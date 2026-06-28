@@ -1,0 +1,31 @@
+# Local dev only. Production service lives in ~/apps/docker-compose.yml on the server.
+# Requires the shared postgres: run `docker compose up -d` from web/ first.
+name: renegades-bot
+services:
+  web:
+    build: .
+    command: sh -c "alembic upgrade head && uvicorn web.main:app --host 0.0.0.0 --port 5010 --reload"
+    volumes:
+      - .:/app
+    ports:
+      - "5010:5010"
+    env_file: .env
+    environment:
+      - AUTHLIB_INSECURE_TRANSPORT=1
+      - DATABASE_URL=postgresql+asyncpg://renegades:renegades@postgres:5432/renegades
+    restart: on-failure
+
+  bot:
+    build: .
+    command: python -m bot.main
+    volumes:
+      - .:/app
+    env_file: .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://renegades:renegades@postgres:5432/renegades
+    restart: unless-stopped
+
+networks:
+  default:
+    name: web
+    external: true

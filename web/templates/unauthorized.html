@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Access Denied{% endblock %}
+{% block content %}
+<div class="text-center mt-20">
+  <h1 class="text-3xl font-bold text-red-400 mb-2">Access Denied</h1>
+  <p class="text-gray-400">Your Google account isn't on the officer list. Contact a guild master.</p>
+  <a href="/logout" class="mt-6 inline-block text-yellow-400 hover:underline">Try a different account</a>
+</div>
+{% endblock %}

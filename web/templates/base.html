@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}RenegadesBot{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+
+  <nav class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-6">
+      <span class="text-yellow-400 font-bold text-lg">⚔️ Renegades</span>
+      <a href="/mounts/" class="text-gray-300 hover:text-white text-sm">Mounts</a>
+    </div>
+    {% if user is defined and user %}
+    <div class="flex items-center gap-3 text-sm text-gray-400">
+      {% if user.picture %}
+      <img src="{{ user.picture }}" class="w-7 h-7 rounded-full" alt="">
+      {% endif %}
+      <span>{{ user.name }}</span>
+      <a href="/logout" class="text-red-400 hover:text-red-300">Logout</a>
+    </div>
+    {% endif %}
+  </nav>
+
+  <main class="p-6 max-w-5xl mx-auto">
+    {% block content %}{% endblock %}
+  </main>
+
+</body>
+</html>
