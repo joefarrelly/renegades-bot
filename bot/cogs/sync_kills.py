@@ -2,38 +2,23 @@
 
 import datetime
 import logging
-from base64 import b64encode
 
 import httpx
 from discord.ext import commands, tasks
 from sqlalchemy import select
 
-from bot.config import settings
+from bot.blizzard import get_token
+from bot.cogs.mounts import sync_mounts
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, RaiderKill
 
 log = logging.getLogger(__name__)
 
-BNET_TOKEN_URL = "https://oauth.battle.net/token"
 _ENCOUNTERS_URL = (
     "https://{region}.api.blizzard.com"
     "/profile/wow/character/{realm}/{name}/encounters/raids"
     "?namespace=profile-{region}&locale=en_US"
 )
-
-
-async def _get_token() -> str:
-    credentials = b64encode(
-        f"{settings.bnet_client_id}:{settings.bnet_client_secret}".encode()
-    ).decode()
-    async with httpx.AsyncClient() as client:
-        resp = await client.post(
-            BNET_TOKEN_URL,
-            headers={"Authorization": f"Basic {credentials}"},
-            data={"grant_type": "client_credentials"},
-        )
-        resp.raise_for_status()
-        return resp.json()["access_token"]
 
 
 async def _fetch_mythic_kills(
@@ -69,7 +54,7 @@ async def _fetch_mythic_kills(
 async def sync_kills() -> tuple[int, int]:
     """Sync mythic kill records for all active raiders. Returns (raiders_checked, kills_added)."""
     try:
-        token = await _get_token()
+        token = await get_token()
     except httpx.HTTPError as exc:
         log.error("Failed to get Blizzard token for kill sync: %s", exc)
         return 0, 0
@@ -126,12 +111,12 @@ class SyncKills(commands.Cog):
 
     @tasks.loop(time=datetime.time(hour=1, minute=0, tzinfo=datetime.timezone.utc))
     async def sync_loop(self) -> None:
-        log.info("Starting mythic kill sync...")
+        log.info("Starting daily sync...")
         checked, added = await sync_kills()
+        log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
+        checked, updated = await sync_mounts()
         log.info(
-            "Kill sync complete: %d raiders checked, %d new kills recorded",
-            checked,
-            added,
+            "Mount sync: %d raiders checked, %d statuses updated", checked, updated
         )
 
     @sync_loop.before_loop

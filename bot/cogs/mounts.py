@@ -1,12 +1,76 @@
+import logging
+
 import discord
+import httpx
 from discord import app_commands
 from discord.ext import commands
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from bot.blizzard import fetch_character_mount_ids, get_token
 from bot.checks import is_officer
 from shared.database import AsyncSessionLocal
 from shared.models import Mount, MountStatus, Raider
+
+log = logging.getLogger(__name__)
+
+
+async def sync_mounts() -> tuple[int, int]:
+    """Check character mount collections and mark has_mount for any raider who owns a tracked mount.
+
+    Returns (raiders_checked, statuses_updated).
+    """
+    async with AsyncSessionLocal() as session:
+        mounts = list(
+            await session.scalars(
+                select(Mount).where(Mount.blizzard_mount_id.is_not(None))
+            )
+        )
+        if not mounts:
+            return 0, 0
+
+        raiders = list(
+            await session.scalars(
+                select(Raider).where(
+                    Raider.is_active == True,  # noqa: E712
+                    Raider.discord_id.is_not(None),
+                )
+            )
+        )
+
+        try:
+            token = await get_token()
+        except httpx.HTTPError as exc:
+            log.error("Failed to get Blizzard token for mount sync: %s", exc)
+            return 0, 0
+
+        updated = 0
+
+        async with httpx.AsyncClient(timeout=15) as client:
+            for raider in raiders:
+                collected = await fetch_character_mount_ids(
+                    client, token, raider.realm_slug, raider.character_name
+                )
+                for mount in mounts:
+                    if mount.blizzard_mount_id not in collected:
+                        continue
+                    status = await session.scalar(
+                        select(MountStatus).where(
+                            MountStatus.raider_id == raider.id,
+                            MountStatus.mount_id == mount.id,
+                        )
+                    )
+                    if status is None:
+                        status = MountStatus(raider_id=raider.id, mount_id=mount.id)
+                        session.add(status)
+                    if not status.has_mount:
+                        status.has_mount = True
+                        status.wants_mount = False
+                        updated += 1
+
+        await session.commit()
+
+    return len(raiders), updated
 
 
 class MountPollView(discord.ui.View):
@@ -16,12 +80,7 @@ class MountPollView(discord.ui.View):
         super().__init__(timeout=3600)  # poll open for 1 hour
         self.mount = mount
 
-    async def _upsert_status(
-        self,
-        interaction: discord.Interaction,
-        wants: bool,
-        has: bool,
-    ) -> None:
+    async def _handle(self, interaction: discord.Interaction, wants: bool) -> None:
         discord_id = str(interaction.user.id)
         async with AsyncSessionLocal() as session:
             raider = await session.scalar(
@@ -40,42 +99,36 @@ class MountPollView(discord.ui.View):
                     MountStatus.mount_id == self.mount.id,
                 )
             )
+            if status and status.has_mount:
+                await interaction.response.send_message(
+                    f"You already have the {self.mount.name}.",
+                    ephemeral=True,
+                )
+                return
+
             if status is None:
                 status = MountStatus(raider_id=raider.id, mount_id=self.mount.id)
                 session.add(status)
 
             status.wants_mount = wants
-            status.has_mount = has
             await session.commit()
 
-        label = (
-            "recorded as wanting the mount"
-            if wants
-            else ("already have it" if has else "passing")
-        )
+        label = "recorded as wanting it" if wants else "recorded as not wanting it"
         await interaction.response.send_message(
             f"Got it, {raider.character_name} — {label}.", ephemeral=True
         )
 
-    @discord.ui.button(label="I want it", style=discord.ButtonStyle.primary, emoji="🐉")
+    @discord.ui.button(label="I want it", style=discord.ButtonStyle.primary)
     async def want(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
-        await self._upsert_status(interaction, wants=True, has=False)
+        await self._handle(interaction, wants=True)
 
-    @discord.ui.button(
-        label="Already have it", style=discord.ButtonStyle.secondary, emoji="✅"
-    )
-    async def have(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        await self._upsert_status(interaction, wants=False, has=True)
-
-    @discord.ui.button(label="Pass", style=discord.ButtonStyle.secondary, emoji="❌")
+    @discord.ui.button(label="I don't want it", style=discord.ButtonStyle.secondary)
     async def skip(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
-        await self._upsert_status(interaction, wants=False, has=False)
+        await self._handle(interaction, wants=False)
 
 
 class Mounts(commands.Cog):
@@ -102,11 +155,8 @@ class Mounts(commands.Cog):
                 return
 
         embed = discord.Embed(
-            title=f"🐉 {mount.name} — Mount Poll",
-            description=(
-                f"**{mount.drops_per_kill} mount(s)** drop per kill.\n"
-                "React below to record whether you want it."
-            ),
+            title=f"{mount.name} — Mount Poll",
+            description="Click below to register your preference.",
             color=discord.Color.gold(),
         )
         await interaction.response.send_message(embed=embed, view=MountPollView(mount))
@@ -143,7 +193,7 @@ class Mounts(commands.Cog):
             have_names = ", ".join(s.raider.character_name for s in having) or "Nobody"
 
             embed = discord.Embed(
-                title=f"🐉 {mount.name} — Status",
+                title=f"{mount.name} — Status",
                 color=discord.Color.blue(),
             )
             embed.add_field(

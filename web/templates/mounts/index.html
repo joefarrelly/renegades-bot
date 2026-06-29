@@ -1,7 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Mounts — RenegadesBot{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-yellow-400 mb-2">Mount Tracker</h1>
+<div class="flex items-center justify-between mb-2">
+  <h1 class="text-2xl font-bold text-yellow-400">Mount Tracker</h1>
+  <form method="post" action="/mounts/sync" data-fetch>
+    <button type="submit" data-loading="Syncing…"
+      class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+      Sync from Blizzard
+    </button>
+  </form>
+</div>
 <p class="text-sm text-gray-500 mb-6">Add mounts via <a href="/setup/" class="text-blue-400 hover:text-blue-300">Setup</a>. Use the Discord <code>/mount_poll</code> command to run a poll.</p>
 
 {% if not mounts %}
@@ -10,6 +18,7 @@
 
 {% for mount in mounts %}
 {% set wanting = mount.raider_statuses | selectattr("wants_mount") | selectattr("has_mount", "equalto", false) | list %}
+{% set not_wanting = mount.raider_statuses | selectattr("wants_mount", "equalto", false) | selectattr("has_mount", "equalto", false) | list %}
 {% set having = mount.raider_statuses | selectattr("has_mount") | list %}
 {% set kills_needed = mount.kills_needed() %}
 
@@ -27,20 +36,35 @@
     </div>
   </div>
 
-  <div class="grid grid-cols-2 gap-4 text-sm mb-4">
+  <div class="grid grid-cols-3 gap-4 text-sm mb-4">
     <div>
       <p class="text-gray-400 mb-1">Want it ({{ wanting | length }})</p>
       {% for s in wanting %}
-      <span class="inline-flex items-center gap-1 mr-1 mb-1">
+      <span class="inline-flex items-center gap-0.5 mr-1 mb-1">
         <span class="inline-block bg-blue-950 rounded px-2 py-0.5 border border-blue-900"
           style="color: {{ class_colors.get(s.raider.wow_class, '#ffffff') }}">
           {{ s.raider.character_name }}
         </span>
-        <form method="post" action="/mounts/{{ mount.id }}/award/{{ s.raider_id }}" class="inline">
-          <button type="submit" title="Mark as received"
-            class="text-xs text-green-500 hover:text-green-300 leading-none px-1 py-0.5 rounded hover:bg-green-950 transition-colors">
-            ✓
-          </button>
+        <form method="post" action="/mounts/{{ mount.id }}/pass/{{ s.raider_id }}" class="inline" data-fetch>
+          <button type="submit" title="Move to don't want"
+            class="text-xs text-gray-600 hover:text-red-400 leading-none transition-colors">✗</button>
+        </form>
+      </span>
+      {% else %}
+      <span class="text-gray-600">—</span>
+      {% endfor %}
+    </div>
+    <div>
+      <p class="text-gray-400 mb-1">Don't want it ({{ not_wanting | length }})</p>
+      {% for s in not_wanting %}
+      <span class="inline-flex items-center gap-0.5 mr-1 mb-1">
+        <span class="inline-block bg-gray-800 rounded px-2 py-0.5 border border-gray-700"
+          style="color: {{ class_colors.get(s.raider.wow_class, '#ffffff') }}">
+          {{ s.raider.character_name }}
+        </span>
+        <form method="post" action="/mounts/{{ mount.id }}/want/{{ s.raider_id }}" class="inline" data-fetch>
+          <button type="submit" title="Move to want"
+            class="text-xs text-gray-600 hover:text-green-400 leading-none transition-colors">✓</button>
         </form>
       </span>
       {% else %}
@@ -50,17 +74,9 @@
     <div>
       <p class="text-gray-400 mb-1">Have it ({{ having | length }})</p>
       {% for s in having %}
-      <span class="inline-flex items-center gap-1 mr-1 mb-1">
-        <span class="inline-block bg-green-950 rounded px-2 py-0.5 border border-green-900"
-          style="color: {{ class_colors.get(s.raider.wow_class, '#ffffff') }}">
-          {{ s.raider.character_name }}
-        </span>
-        <form method="post" action="/mounts/{{ mount.id }}/revoke/{{ s.raider_id }}" class="inline">
-          <button type="submit" title="Move back to wanting"
-            class="text-xs text-gray-500 hover:text-red-400 leading-none px-1 py-0.5 rounded hover:bg-red-950 transition-colors">
-            ↩
-          </button>
-        </form>
+      <span class="inline-block bg-green-950 rounded px-2 py-0.5 border border-green-900 mr-1 mb-1"
+        style="color: {{ class_colors.get(s.raider.wow_class, '#ffffff') }}">
+        {{ s.raider.character_name }}
       </span>
       {% else %}
       <span class="text-gray-600">—</span>
@@ -69,16 +85,21 @@
   </div>
 
   <form method="post" action="/mounts/{{ mount.id }}/add-raider"
-    class="flex items-center gap-2 pt-3 border-t border-gray-800">
+    class="flex items-center gap-2 pt-3 border-t border-gray-800" data-fetch>
     <select name="raider_id"
       class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200 flex-1">
       {% for raider in raiders %}
       <option value="{{ raider.id }}">{{ raider.character_name }}</option>
       {% endfor %}
     </select>
+    <select name="wants"
+      class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200">
+      <option value="want">Wants it</option>
+      <option value="pass">Doesn't want it</option>
+    </select>
     <button type="submit"
       class="bg-blue-800 hover:bg-blue-700 text-white text-sm px-3 py-1 rounded transition-colors whitespace-nowrap">
-      Add to want list
+      Add
     </button>
   </form>
 </div>

@@ -2,8 +2,8 @@ from base64 import b64encode
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -244,12 +244,9 @@ async def create_boss(
     tier_id: int = Form(...),
     name: str = Form(...),
     order: int = Form(...),
-    is_final: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    session.add(
-        Boss(tier_id=tier_id, name=name, order=order, is_final=is_final is not None)
-    )
+    session.add(Boss(tier_id=tier_id, name=name, order=order))
     await session.commit()
     return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
 
@@ -273,14 +270,12 @@ async def update_boss(
     boss_id: int,
     name: str = Form(...),
     order: int = Form(...),
-    is_final: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss:
         boss.name = name
         boss.order = order
-        boss.is_final = is_final is not None
         await session.commit()
         return RedirectResponse(url=f"/setup/tiers/{boss.tier_id}", status_code=303)
     return RedirectResponse(url="/setup/", status_code=303)
@@ -313,13 +308,54 @@ async def delete_boss(
 # ── Mounts (standalone) ───────────────────────────────────────────────────────
 
 
+@router.get("/mounts/search")
+async def search_mounts(
+    q: str = Query(..., min_length=2),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    credentials = b64encode(
+        f"{settings.bnet_client_id}:{settings.bnet_client_secret}".encode()
+    ).decode()
+    async with httpx.AsyncClient(timeout=10) as client:
+        token_resp = await client.post(
+            "https://oauth.battle.net/token",
+            headers={"Authorization": f"Basic {credentials}"},
+            data={"grant_type": "client_credentials"},
+        )
+        token_resp.raise_for_status()
+        token = token_resp.json()["access_token"]
+
+        index_resp = await client.get(
+            f"https://{settings.bnet_region}.api.blizzard.com/data/wow/mount/index",
+            params={"namespace": f"static-{settings.bnet_region}", "locale": "en_US"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    index_resp.raise_for_status()
+    needle = q.lower()
+    results = [
+        {"id": m["id"], "name": m["name"]}
+        for m in index_resp.json().get("mounts", [])
+        if needle in m["name"].lower()
+    ]
+    results.sort(key=lambda r: r["name"])
+    return JSONResponse(results)
+
+
 @router.post("/mounts")
 async def create_mount(
     name: str = Form(...),
     drops_per_kill: int = Form(3),
+    blizzard_mount_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    session.add(Mount(name=name, drops_per_kill=drops_per_kill))
+    session.add(
+        Mount(
+            name=name,
+            drops_per_kill=drops_per_kill,
+            blizzard_mount_id=blizzard_mount_id,
+        )
+    )
     await session.commit()
     return RedirectResponse(url="/setup/", status_code=303)
 
@@ -343,12 +379,14 @@ async def update_mount(
     mount_id: int,
     name: str = Form(...),
     drops_per_kill: int = Form(3),
+    blizzard_mount_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     mount = await session.get(Mount, mount_id)
     if mount:
         mount.name = name
         mount.drops_per_kill = drops_per_kill
+        mount.blizzard_mount_id = blizzard_mount_id
         await session.commit()
     return RedirectResponse(url="/setup/", status_code=303)
 
@@ -529,7 +567,6 @@ async def import_seed(
                         tier_id=tier.id,
                         name=enc_name,
                         order=order,
-                        is_final=(order == len(inst.get("encounters", []))),
                     )
                 )
 
