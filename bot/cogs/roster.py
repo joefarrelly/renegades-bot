@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 from sqlalchemy import select
 
+from bot.checks import is_officer
 from bot.config import settings
 from shared.database import AsyncSessionLocal
 from shared.models import Raider
@@ -88,7 +89,7 @@ class Roster(commands.Cog):
         name="sync_roster",
         description="Pull guild roster from Battle.net and auto-link Discord users via channels",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @is_officer()
     async def sync_roster(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
 
@@ -201,7 +202,7 @@ class Roster(commands.Cog):
     @app_commands.describe(
         member="Discord user to link", character_name="Exact character name"
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @is_officer()
     async def link_raider(
         self,
         interaction: discord.Interaction,
@@ -231,7 +232,7 @@ class Roster(commands.Cog):
         description="Remove a manual Discord link from a raider",
     )
     @app_commands.describe(character_name="Exact character name")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @is_officer()
     async def unlink_raider(
         self,
         interaction: discord.Interaction,
@@ -258,7 +259,7 @@ class Roster(commands.Cog):
         name="roster",
         description="Show the current active roster with Discord link status",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @is_officer()
     async def roster(self, interaction: discord.Interaction) -> None:
         async with AsyncSessionLocal() as session:
             raiders: list[Raider] = list(

@@ -1,28 +1,33 @@
 {% extends "base.html" %}
-{% block title %}Setup — Expansions{% endblock %}
+{% block title %}Setup — RenegadesBot{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup — Expansions</h1>
+<h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup</h1>
 
 {% if msg %}
 <div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
 {% endif %}
 
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
-  <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Expansion</h2>
+{# ── Expansions ── #}
+<div class="flex items-center justify-between mb-3">
+  <h2 class="text-lg font-semibold text-gray-200">Expansions & Raids</h2>
+  <a href="/setup/import/" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+    Import from Blizzard →
+  </a>
+</div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Expansion</h3>
   <form method="post" action="/setup/expansions" class="flex flex-wrap gap-3 items-end">
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
-      <input name="name" required placeholder="The War Within"
+      <input name="name" required placeholder="Midnight"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Slug</label>
-      <input name="slug" required placeholder="the-war-within"
+      <input name="slug" required placeholder="midnight"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
-    <label class="flex items-center gap-2 text-sm text-gray-300 pb-1">
-      <input type="checkbox" name="is_current"> Current
-    </label>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
   </form>
@@ -33,12 +38,9 @@
   <div>
     <span class="font-semibold text-white">{{ expansion.name }}</span>
     <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
-    {% if expansion.is_current %}
-    <span class="ml-2 bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Current</span>
-    {% endif %}
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Tiers →</a>
+    <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Raids →</a>
     <a href="/setup/expansions/{{ expansion.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
     <form method="post" action="/setup/expansions/{{ expansion.id }}/delete"
       onsubmit="return confirm('Delete {{ expansion.name }}?')">
@@ -47,6 +49,47 @@
   </div>
 </div>
 {% else %}
-<p class="text-gray-500">No expansions yet.</p>
+<p class="text-gray-500 mb-8">No expansions yet.</p>
 {% endfor %}
+
+{# ── Mounts ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Mounts</h2>
+<p class="text-sm text-gray-500 mb-4">Standalone mounts used for polls. Not tied to specific bosses.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Mount</h3>
+  <form method="post" action="/setup/mounts" class="flex flex-wrap gap-3 items-end">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input name="name" required placeholder="Thundering Onyx Cloud Serpent"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-72">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Drops/kill</label>
+      <input name="drops_per_kill" type="number" min="1" value="3"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-16">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+  </form>
+</div>
+
+{% for mount in mounts %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
+  <div>
+    <span class="font-semibold text-white">{{ mount.name }}</span>
+    <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
+  </div>
+  <div class="flex items-center gap-4">
+    <a href="/setup/mounts/{{ mount.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <form method="post" action="/setup/mounts/{{ mount.id }}/delete"
+      onsubmit="return confirm('Delete {{ mount.name }}?')">
+      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    </form>
+  </div>
+</div>
+{% else %}
+<p class="text-gray-500">No mounts yet.</p>
+{% endfor %}
+
 {% endblock %}

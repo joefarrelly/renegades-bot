@@ -1,6 +1,7 @@
-from typing import Optional
+from base64 import b64encode
 from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from shared.models import Boss, Expansion, Mount, Tier
+from web.config import settings
 from web.deps import get_session, require_officer
 
 router = APIRouter(prefix="/setup", dependencies=[Depends(require_officer)])
@@ -30,12 +32,14 @@ async def setup_index(
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     expansions = list(await session.scalars(select(Expansion).order_by(Expansion.name)))
+    mounts = list(await session.scalars(select(Mount).order_by(Mount.name)))
     return templates.TemplateResponse(
         "setup/index.html",
         {
             "request": request,
             "user": user,
             "expansions": expansions,
+            "mounts": mounts,
             "msg": request.query_params.get("msg"),
         },
     )
@@ -45,10 +49,9 @@ async def setup_index(
 async def create_expansion(
     name: str = Form(...),
     slug: str = Form(...),
-    is_current: Optional[str] = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    session.add(Expansion(name=name, slug=slug, is_current=is_current is not None))
+    session.add(Expansion(name=name, slug=slug))
     await session.commit()
     return RedirectResponse(url="/setup/", status_code=303)
 
@@ -72,14 +75,12 @@ async def update_expansion(
     expansion_id: int,
     name: str = Form(...),
     slug: str = Form(...),
-    is_current: Optional[str] = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     expansion = await session.get(Expansion, expansion_id)
     if expansion:
         expansion.name = name
         expansion.slug = slug
-        expansion.is_current = is_current is not None
         await session.commit()
     return RedirectResponse(url="/setup/", status_code=303)
 
@@ -135,16 +136,12 @@ async def create_tier(
     name: str = Form(...),
     slug: str = Form(...),
     season: str = Form(...),
-    is_current: Optional[str] = Form(None),
+    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
         Tier(
-            expansion_id=expansion_id,
-            name=name,
-            slug=slug,
-            season=season,
-            is_current=is_current is not None,
+            expansion_id=expansion_id, name=name, slug=slug, season=season, order=order
         )
     )
     await session.commit()
@@ -171,7 +168,7 @@ async def update_tier(
     name: str = Form(...),
     slug: str = Form(...),
     season: str = Form(...),
-    is_current: Optional[str] = Form(None),
+    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     tier = await session.get(Tier, tier_id)
@@ -179,7 +176,7 @@ async def update_tier(
         tier.name = name
         tier.slug = slug
         tier.season = season
-        tier.is_current = is_current is not None
+        tier.order = order
         await session.commit()
         return RedirectResponse(
             url=f"/setup/expansions/{tier.expansion_id}", status_code=303
@@ -227,7 +224,7 @@ async def bosses_index(
         select(Tier)
         .where(Tier.id == tier_id)
         .options(
-            selectinload(Tier.bosses).selectinload(Boss.mounts),
+            selectinload(Tier.bosses),
             selectinload(Tier.expansion),
         )
     )
@@ -247,7 +244,7 @@ async def create_boss(
     tier_id: int = Form(...),
     name: str = Form(...),
     order: int = Form(...),
-    is_final: Optional[str] = Form(None),
+    is_final: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
@@ -276,7 +273,7 @@ async def update_boss(
     boss_id: int,
     name: str = Form(...),
     order: int = Form(...),
-    is_final: Optional[str] = Form(None),
+    is_final: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
@@ -305,7 +302,7 @@ async def delete_boss(
             return RedirectResponse(
                 url=_err(
                     f"/setup/tiers/{tier_id}",
-                    "Cannot delete: boss has mounts or kill records",
+                    "Cannot delete: boss has kill records",
                 ),
                 status_code=303,
             )
@@ -313,20 +310,18 @@ async def delete_boss(
     return RedirectResponse(url="/setup/", status_code=303)
 
 
-# ── Mounts ────────────────────────────────────────────────────────────────────
+# ── Mounts (standalone) ───────────────────────────────────────────────────────
 
 
 @router.post("/mounts")
 async def create_mount(
-    boss_id: int = Form(...),
-    tier_id: int = Form(...),
     name: str = Form(...),
     drops_per_kill: int = Form(3),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    session.add(Mount(boss_id=boss_id, name=name, drops_per_kill=drops_per_kill))
+    session.add(Mount(name=name, drops_per_kill=drops_per_kill))
     await session.commit()
-    return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+    return RedirectResponse(url="/setup/", status_code=303)
 
 
 @router.get("/mounts/{mount_id}/edit", response_class=HTMLResponse)
@@ -336,9 +331,7 @@ async def edit_mount_form(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    mount = await session.scalar(
-        select(Mount).where(Mount.id == mount_id).options(selectinload(Mount.boss))
-    )
+    mount = await session.get(Mount, mount_id)
     return templates.TemplateResponse(
         "setup/mount_form.html",
         {"request": request, "user": user, "mount": mount},
@@ -352,16 +345,11 @@ async def update_mount(
     drops_per_kill: int = Form(3),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    mount = await session.scalar(
-        select(Mount).where(Mount.id == mount_id).options(selectinload(Mount.boss))
-    )
+    mount = await session.get(Mount, mount_id)
     if mount:
         mount.name = name
         mount.drops_per_kill = drops_per_kill
         await session.commit()
-        return RedirectResponse(
-            url=f"/setup/tiers/{mount.boss.tier_id}", status_code=303
-        )
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -370,22 +358,180 @@ async def delete_mount(
     mount_id: int,
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    mount = await session.scalar(
-        select(Mount).where(Mount.id == mount_id).options(selectinload(Mount.boss))
-    )
+    mount = await session.get(Mount, mount_id)
     if mount:
-        tier_id = mount.boss.tier_id
         try:
             await session.delete(mount)
             await session.commit()
         except IntegrityError:
             await session.rollback()
             return RedirectResponse(
-                url=_err(
-                    f"/setup/tiers/{tier_id}",
-                    "Cannot delete: mount has raider status records",
-                ),
+                url=_err("/setup/", "Cannot delete: mount has raider status records"),
                 status_code=303,
             )
-        return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Blizzard Import ───────────────────────────────────────────────────────────
+
+
+async def _bnet_token() -> str:
+    credentials = b64encode(
+        f"{settings.bnet_client_id}:{settings.bnet_client_secret}".encode()
+    ).decode()
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(
+            "https://oauth.battle.net/token",
+            headers={"Authorization": f"Basic {credentials}"},
+            data={"grant_type": "client_credentials"},
+        )
+        resp.raise_for_status()
+        return resp.json()["access_token"]
+
+
+async def _bnet_get(token: str, path: str) -> dict:
+    region = settings.bnet_region
+    async with httpx.AsyncClient() as client:
+        resp = await client.get(
+            f"https://{region}.api.blizzard.com{path}",
+            params={"namespace": f"static-{region}", "locale": "en_US"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+@router.get("/import/", response_class=HTMLResponse)
+async def import_index(
+    request: Request,
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    try:
+        token = await _bnet_token()
+        data = await _bnet_get(token, "/data/wow/journal-expansion/index")
+        expansions = sorted(data.get("tiers", []), key=lambda e: e["name"])
+    except httpx.HTTPError as exc:
+        return templates.TemplateResponse(
+            "setup/import_expansions.html",
+            {"request": request, "user": user, "expansions": [], "error": str(exc)},
+        )
+    return templates.TemplateResponse(
+        "setup/import_expansions.html",
+        {"request": request, "user": user, "expansions": expansions, "error": None},
+    )
+
+
+@router.get("/import/{expansion_id}", response_class=HTMLResponse)
+async def import_preview(
+    request: Request,
+    expansion_id: int,
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    try:
+        token = await _bnet_token()
+        exp_data = await _bnet_get(token, f"/data/wow/journal-expansion/{expansion_id}")
+        raids = []
+        for inst_ref in exp_data.get("raids", []):
+            inst = await _bnet_get(
+                token, f"/data/wow/journal-instance/{inst_ref['id']}"
+            )
+            raids.append(
+                {
+                    "id": inst_ref["id"],
+                    "name": inst.get("name", ""),
+                    "boss_count": len(inst.get("encounters", [])),
+                }
+            )
+    except httpx.HTTPError as exc:
+        return templates.TemplateResponse(
+            "setup/import_raids.html",
+            {
+                "request": request,
+                "user": user,
+                "expansion_id": expansion_id,
+                "expansion_name": "",
+                "raids": [],
+                "error": str(exc),
+            },
+        )
+    return templates.TemplateResponse(
+        "setup/import_raids.html",
+        {
+            "request": request,
+            "user": user,
+            "expansion_id": expansion_id,
+            "expansion_name": exp_data.get("name", ""),
+            "raids": raids,
+            "error": None,
+        },
+    )
+
+
+@router.post("/import/{expansion_id}")
+async def import_seed(
+    expansion_id: int,
+    season: str = Form(...),
+    instance_ids: list[int] = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    try:
+        token = await _bnet_token()
+        exp_data = await _bnet_get(token, f"/data/wow/journal-expansion/{expansion_id}")
+    except httpx.HTTPError as exc:
+        return RedirectResponse(
+            url=_err("/setup/import/", f"Blizzard API error: {exc}"), status_code=303
+        )
+
+    exp_name = exp_data.get("name", "")
+    exp_slug = exp_name.lower().replace(" ", "-").replace("'", "")
+
+    expansion = await session.scalar(
+        select(Expansion).where(Expansion.slug == exp_slug)
+    )
+    if expansion is None:
+        expansion = Expansion(name=exp_name, slug=exp_slug)
+        session.add(expansion)
+        await session.flush()
+
+    for inst_ref in exp_data.get("raids", []):
+        if inst_ref["id"] not in instance_ids:
+            continue
+        try:
+            inst = await _bnet_get(
+                token, f"/data/wow/journal-instance/{inst_ref['id']}"
+            )
+        except httpx.HTTPError:
+            continue
+
+        inst_name = inst.get("name", "")
+        inst_slug = inst_name.lower().replace(" ", "-").replace("'", "")
+
+        tier = await session.scalar(select(Tier).where(Tier.slug == inst_slug))
+        if tier is None:
+            tier = Tier(
+                expansion_id=expansion.id,
+                name=inst_name,
+                slug=inst_slug,
+                season=season,
+            )
+            session.add(tier)
+            await session.flush()
+
+        for order, enc in enumerate(inst.get("encounters", []), start=1):
+            enc_name = enc["name"]
+            boss = await session.scalar(
+                select(Boss).where(Boss.tier_id == tier.id, Boss.name == enc_name)
+            )
+            if boss is None:
+                session.add(
+                    Boss(
+                        tier_id=tier.id,
+                        name=enc_name,
+                        order=order,
+                        is_final=(order == len(inst.get("encounters", []))),
+                    )
+                )
+
+    await session.commit()
     return RedirectResponse(url="/setup/", status_code=303)

@@ -48,27 +48,32 @@ alembic revision -m "describe the change"
 alembic upgrade head
 ```
 
-`alembic upgrade head` runs automatically on web container startup.
+`alembic upgrade head` runs automatically on web container startup. Alembic is the sole schema authority — do not call `create_tables()` anywhere.
 
 ## Model hierarchy
 
 ```
-Expansion → Tier → Boss → Mount
-                        → BossKill → BossKillAttendance
+Expansion → Tier → Boss → RaiderKill (per raider/boss: have they killed it)
+Mount (standalone, not linked to a boss)
 Raider → MountStatus (per raider/mount: wants, has)
 ```
 
 - `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
-- `Raider.discord_id` — nullable until linked via `/sync_roster` or `/link_raider`.
+- `Raider.discord_id` — nullable until linked via `/sync_roster` or `/link_raider`. All tracking (kills, mounts) filters to linked raiders only (`discord_id IS NOT NULL`).
 - `Raider.discord_id_locked` — if true, `/sync_roster` will not clear this raider's Discord link.
-- `Tier.season` — e.g. "Season 1". Renamed from `patch`.
-- `Mount.drops_per_kill` — default 3. `kills_needed = ceil(wanting / drops_per_kill)`.
+- `Tier.season` — e.g. "Season 1". Multiple tiers can share a season; kills page groups by season and defaults to the highest.
+- `Tier.order` — controls display order within a season on the kills page.
+- `Mount.drops_per_kill` — default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
 
 ## Adding a new cog
 
 1. Create `bot/cogs/<name>.py` with a `setup(bot)` async function
 2. Add `"bot.cogs.<name>"` to the `COGS` list in `bot/main.py`
 3. `docker compose restart bot`
+
+## Officer check
+
+Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, which checks `DISCORD_OFFICER_ROLE_IDS`. Falls back to `manage_guild` permission if no role IDs are configured.
 
 ## Key commands
 
@@ -78,26 +83,26 @@ Raider → MountStatus (per raider/mount: wants, has)
 | `/link_raider @user <name>` | Officers | Manually link a Discord user to a raider (locked — survives `/sync_roster`) |
 | `/unlink_raider <name>` | Officers | Remove a manual Discord link and its lock |
 | `/roster` | Officers | Show linked raiders |
-| `/mount_poll <boss>` | Officers | Post mount want/pass poll after a kill |
-| `/mount_status <boss>` | Anyone | Show mount want/have summary and kills needed |
+| `/mount_poll <mount>` | Officers | Post mount want/pass poll (mount name, not boss name) |
+| `/mount_status <mount>` | Anyone | Show mount want/have summary and kills needed |
 
 ## Web admin pages
 
-- `/mounts/` — mount tracker (read-only, current tier only)
+- `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; manual ✓/✗ override; "Sync from Blizzard" button for on-demand sync
+- `/mounts/` — standalone mount tracker with award/revoke and add-to-want-list
 - `/roster/` — raid team (linked raiders by default); toggle to show all
-- `/setup/` — CRUD for expansions → tiers → bosses → mounts (drill-down)
+- `/setup/` — CRUD for expansions → raids → bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
 
 ## Seeding raid data
 
-```bash
-# List available expansions from the Blizzard journal API
-docker compose exec web python scripts/seed_raids.py
+Preferred: use the **Import from Blizzard** button in `/setup/` — select an expansion, pick raids, set the season, and import.
 
-# Seed a specific expansion (bosses only; add mounts via /setup/)
+CLI fallback:
+```bash
 docker compose exec web python scripts/seed_raids.py "Midnight"
 ```
 
-After seeding, set `is_current` and `season` on the relevant expansion/tier via `/setup/`.
+After importing, set `order` on each tier via `/setup/` to control display order on the kills page.
 
 ## Environment
 
@@ -105,4 +110,5 @@ See `.env.example` for all required vars. Key ones:
 
 - `DISCORD_RAIDER_CATEGORY` — category name to scan for per-raider channels (default: `Feedbacks`)
 - `BNET_OFFICER_MAX_RANK` — Blizzard ranks ≤ this are treated as officers (default: `2`)
+- `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION` — used by both bot and web for Blizzard API calls
 - `ALLOWED_EMAILS` — comma-separated officer emails for web admin access

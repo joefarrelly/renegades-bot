@@ -5,7 +5,6 @@ import discord
 from discord.ext import commands
 
 from bot.config import settings
-from shared.database import create_tables
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -13,6 +12,7 @@ log = logging.getLogger(__name__)
 COGS = [
     "bot.cogs.mounts",
     "bot.cogs.roster",
+    "bot.cogs.sync_kills",
 ]
 
 
@@ -23,7 +23,6 @@ class RenegadesBot(commands.Bot):
         super().__init__(command_prefix="!", intents=intents)
 
     async def setup_hook(self) -> None:
-        await create_tables()
         for cog in COGS:
             await self.load_extension(cog)
         guild = discord.Object(id=settings.discord_guild_id)
@@ -33,6 +32,18 @@ class RenegadesBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (ID: %s)", self.user, self.user.id)
+
+    async def on_app_command_error(
+        self,
+        interaction: discord.Interaction,
+        error: discord.app_commands.AppCommandError,
+    ) -> None:
+        if isinstance(error, discord.app_commands.CheckFailure):
+            await interaction.response.send_message(
+                "You don't have permission to use this command.", ephemeral=True
+            )
+        else:
+            raise error
 
 
 async def main() -> None:

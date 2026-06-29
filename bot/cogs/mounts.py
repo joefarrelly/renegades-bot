@@ -4,12 +4,13 @@ from discord.ext import commands
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from bot.checks import is_officer
 from shared.database import AsyncSessionLocal
-from shared.models import Boss, BossKill, Mount, MountStatus, Raider
+from shared.models import Mount, MountStatus, Raider
 
 
 class MountPollView(discord.ui.View):
-    """Buttons posted after a boss kill so raiders can record their mount preference."""
+    """Buttons posted so raiders can record their mount preference."""
 
     def __init__(self, mount: Mount) -> None:
         super().__init__(timeout=3600)  # poll open for 1 hour
@@ -82,42 +83,27 @@ class Mounts(commands.Cog):
         self.bot = bot
 
     @app_commands.command(
-        name="mount_poll", description="Post a mount poll after a boss kill"
+        name="mount_poll", description="Post a mount poll for raiders to vote on"
     )
-    @app_commands.describe(boss_name="Name of the boss killed (partial match ok)")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(mount_name="Name of the mount (partial match ok)")
+    @is_officer()
     async def mount_poll(
-        self, interaction: discord.Interaction, boss_name: str
+        self, interaction: discord.Interaction, mount_name: str
     ) -> None:
         async with AsyncSessionLocal() as session:
-            boss = await session.scalar(
-                select(Boss)
-                .where(Boss.name.ilike(f"%{boss_name}%"))
-                .options(selectinload(Boss.mounts))
-                .limit(1)
+            mount = await session.scalar(
+                select(Mount).where(Mount.name.ilike(f"%{mount_name}%")).limit(1)
             )
-            if boss is None:
+            if mount is None:
                 await interaction.response.send_message(
-                    f"No boss found matching '{boss_name}'.", ephemeral=True
-                )
-                return
-
-            if not boss.mounts:
-                await interaction.response.send_message(
-                    f"{boss.name} has no mounts configured. Add one via the admin panel.",
+                    f"No mount found matching '{mount_name}'. Add one via the admin panel at /setup/.",
                     ephemeral=True,
                 )
                 return
 
-            kill = BossKill(boss_id=boss.id)
-            session.add(kill)
-            await session.commit()
-
-        mount = boss.mounts[0]
         embed = discord.Embed(
             title=f"🐉 {mount.name} — Mount Poll",
             description=(
-                f"We just killed **{boss.name}**!\n\n"
                 f"**{mount.drops_per_kill} mount(s)** drop per kill.\n"
                 "React below to record whether you want it."
             ),
@@ -126,30 +112,27 @@ class Mounts(commands.Cog):
         await interaction.response.send_message(embed=embed, view=MountPollView(mount))
 
     @app_commands.command(
-        name="mount_status", description="Show mount want/have summary for a boss"
+        name="mount_status", description="Show mount want/have summary"
     )
-    @app_commands.describe(boss_name="Name of the boss (partial match ok)")
+    @app_commands.describe(mount_name="Name of the mount (partial match ok)")
     async def mount_status(
-        self, interaction: discord.Interaction, boss_name: str
+        self, interaction: discord.Interaction, mount_name: str
     ) -> None:
         async with AsyncSessionLocal() as session:
-            boss = await session.scalar(
-                select(Boss)
-                .where(Boss.name.ilike(f"%{boss_name}%"))
+            mount = await session.scalar(
+                select(Mount)
+                .where(Mount.name.ilike(f"%{mount_name}%"))
                 .options(
-                    selectinload(Boss.mounts)
-                    .selectinload(Mount.raider_statuses)
-                    .selectinload(MountStatus.raider)
+                    selectinload(Mount.raider_statuses).selectinload(MountStatus.raider)
                 )
                 .limit(1)
             )
-            if boss is None or not boss.mounts:
+            if mount is None:
                 await interaction.response.send_message(
-                    f"No boss/mount found matching '{boss_name}'.", ephemeral=True
+                    f"No mount found matching '{mount_name}'.", ephemeral=True
                 )
                 return
 
-            mount = boss.mounts[0]
             wanting = [
                 s for s in mount.raider_statuses if s.wants_mount and not s.has_mount
             ]
