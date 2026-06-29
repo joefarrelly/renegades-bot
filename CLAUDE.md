@@ -56,6 +56,7 @@ alembic upgrade head
 Expansion → Tier → Boss → RaiderKill (per raider/boss: have they killed it)
 Mount (standalone, not linked to a boss)
 Raider → MountStatus (per raider/mount: wants, has)
+MountPoll (one row per active poll message; re-registered on restart; expires after 30 days)
 ```
 
 - `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
@@ -83,7 +84,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 | `/link_raider @user <name>` | Officers | Manually link a Discord user to a raider (locked — survives `/sync_roster`) |
 | `/unlink_raider <name>` | Officers | Remove a manual Discord link and its lock |
 | `/roster` | Officers | Show linked raiders |
-| `/mount_poll <mount>` | Officers | Post mount want/pass poll (mount name, not boss name) |
+| `/mount_poll <mount>` | Officers | Post persistent mount want/pass poll (30-day expiry; survives bot restarts) |
 | `/mount_status <mount>` | Anyone | Show mount want/have summary and kills needed |
 
 ## Web admin pages
