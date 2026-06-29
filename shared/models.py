@@ -1,6 +1,10 @@
 import math
+from datetime import datetime
+
 from sqlalchemy import (
+    BigInteger,
     Boolean,
+    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -122,6 +126,20 @@ class MountStatus(Base):
 
     raider: Mapped["Raider"] = relationship(back_populates="mount_statuses")
     mount: Mapped["Mount"] = relationship(back_populates="raider_statuses")
+
+
+class MountPoll(Base):
+    """Tracks an active mount poll message so it can be re-registered after restarts."""
+
+    __tablename__ = "mount_polls"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    channel_id: Mapped[int] = mapped_column(BigInteger)
+    mount_id: Mapped[int] = mapped_column(ForeignKey("mounts.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    mount: Mapped["Mount"] = relationship()
 
 
 class RaiderKill(Base):

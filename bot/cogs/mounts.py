@@ -1,18 +1,21 @@
 import logging
+from datetime import datetime, timedelta, timezone
 
 import discord
 import httpx
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from bot.blizzard import fetch_character_mount_ids, get_token
 from bot.checks import is_officer
 from shared.database import AsyncSessionLocal
-from shared.models import Mount, MountStatus, Raider
+from shared.models import Mount, MountPoll, MountStatus, Raider
 
 log = logging.getLogger(__name__)
+
+POLL_DURATION = timedelta(days=30)
 
 
 async def sync_mounts() -> tuple[int, int]:
@@ -74,11 +77,37 @@ async def sync_mounts() -> tuple[int, int]:
 
 
 class MountPollView(discord.ui.View):
-    """Buttons posted so raiders can record their mount preference."""
+    """Persistent view for mount want/pass polls.
+
+    Uses stable custom_ids so Discord can route button interactions after bot restarts.
+    """
 
     def __init__(self, mount: Mount) -> None:
-        super().__init__(timeout=3600)  # poll open for 1 hour
+        super().__init__(timeout=None)
         self.mount = mount
+
+        want_btn = discord.ui.Button(
+            label="I want it",
+            style=discord.ButtonStyle.primary,
+            custom_id=f"mount_want_{mount.id}",
+        )
+        want_btn.callback = self._want
+
+        skip_btn = discord.ui.Button(
+            label="I don't want it",
+            style=discord.ButtonStyle.secondary,
+            custom_id=f"mount_skip_{mount.id}",
+        )
+        skip_btn.callback = self._skip
+
+        self.add_item(want_btn)
+        self.add_item(skip_btn)
+
+    async def _want(self, interaction: discord.Interaction) -> None:
+        await self._handle(interaction, wants=True)
+
+    async def _skip(self, interaction: discord.Interaction) -> None:
+        await self._handle(interaction, wants=False)
 
     async def _handle(self, interaction: discord.Interaction, wants: bool) -> None:
         discord_id = str(interaction.user.id)
@@ -118,22 +147,78 @@ class MountPollView(discord.ui.View):
             f"Got it, {raider.character_name} — {label}.", ephemeral=True
         )
 
-    @discord.ui.button(label="I want it", style=discord.ButtonStyle.primary)
-    async def want(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        await self._handle(interaction, wants=True)
 
-    @discord.ui.button(label="I don't want it", style=discord.ButtonStyle.secondary)
-    async def skip(
-        self, interaction: discord.Interaction, button: discord.ui.Button
-    ) -> None:
-        await self._handle(interaction, wants=False)
+def _closed_view() -> discord.ui.View:
+    view = discord.ui.View()
+    view.add_item(
+        discord.ui.Button(
+            label="I want it", style=discord.ButtonStyle.primary, disabled=True
+        )
+    )
+    view.add_item(
+        discord.ui.Button(
+            label="I don't want it", style=discord.ButtonStyle.secondary, disabled=True
+        )
+    )
+    return view
 
 
 class Mounts(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+
+    async def cog_load(self) -> None:
+        async with AsyncSessionLocal() as session:
+            now = datetime.now(tz=timezone.utc)
+            active = list(
+                await session.scalars(
+                    select(MountPoll)
+                    .where(MountPoll.expires_at > now)
+                    .options(selectinload(MountPoll.mount))
+                )
+            )
+            for poll in active:
+                self.bot.add_view(MountPollView(poll.mount), message_id=poll.message_id)
+        self._expire_polls.start()
+
+    async def cog_unload(self) -> None:
+        self._expire_polls.cancel()
+
+    @tasks.loop(hours=1)
+    async def _expire_polls(self) -> None:
+        async with AsyncSessionLocal() as session:
+            now = datetime.now(tz=timezone.utc)
+            expired = list(
+                await session.scalars(
+                    select(MountPoll).where(MountPoll.expires_at <= now)
+                )
+            )
+            for poll in expired:
+                channel = self.bot.get_channel(poll.channel_id)
+                if channel is None:
+                    try:
+                        channel = await self.bot.fetch_channel(poll.channel_id)
+                    except discord.NotFound:
+                        channel = None
+                if channel is not None:
+                    try:
+                        msg = await channel.fetch_message(poll.message_id)  # type: ignore[union-attr]
+                        await msg.edit(
+                            content=(
+                                "This poll has closed. If you haven't responded yet, "
+                                "please let us know in your feedback channel."
+                            ),
+                            view=_closed_view(),
+                        )
+                    except discord.NotFound:
+                        pass
+                await session.delete(poll)
+            if expired:
+                await session.commit()
+
+    @_expire_polls.before_loop
+    async def _before_expire(self) -> None:
+        await self.bot.wait_until_ready()
 
     @app_commands.command(
         name="mount_poll", description="Post a mount poll for raiders to vote on"
@@ -155,11 +240,25 @@ class Mounts(commands.Cog):
                 return
 
         embed = discord.Embed(
-            title=f"{mount.name} — Mount Poll",
+            title=mount.name,
             description="Click below to register your preference.",
             color=discord.Color.gold(),
         )
-        await interaction.response.send_message(embed=embed, view=MountPollView(mount))
+        view = MountPollView(mount)
+        await interaction.response.send_message(embed=embed, view=view)
+        msg = await interaction.original_response()
+
+        expires_at = datetime.now(tz=timezone.utc) + POLL_DURATION
+        async with AsyncSessionLocal() as session:
+            session.add(
+                MountPoll(
+                    message_id=msg.id,
+                    channel_id=msg.channel.id,
+                    mount_id=mount.id,
+                    expires_at=expires_at,
+                )
+            )
+            await session.commit()
 
     @app_commands.command(
         name="mount_status", description="Show mount want/have summary"
