@@ -1,13 +1,14 @@
 import math
 from datetime import datetime
+
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
     Integer,
     String,
     UniqueConstraint,
-    func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -22,7 +23,6 @@ class Expansion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     slug: Mapped[str] = mapped_column(String(50), unique=True)
-    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
 
     tiers: Mapped[list["Tier"]] = relationship(back_populates="expansion")
 
@@ -31,7 +31,7 @@ class Expansion(Base):
 
 
 class Tier(Base):
-    """A raid tier within an expansion, e.g. 'Nerub'ar Palace'."""
+    """A raid instance within an expansion, e.g. 'The Voidspire'."""
 
     __tablename__ = "tiers"
 
@@ -39,8 +39,8 @@ class Tier(Base):
     expansion_id: Mapped[int] = mapped_column(ForeignKey("expansions.id"))
     name: Mapped[str] = mapped_column(String(100))
     slug: Mapped[str] = mapped_column(String(50), unique=True)
-    patch: Mapped[str] = mapped_column(String(10))  # e.g. "11.0"
-    is_current: Mapped[bool] = mapped_column(Boolean, default=False)
+    season: Mapped[str] = mapped_column(String(20))  # e.g. "Season 1"
+    order: Mapped[int] = mapped_column(Integer, default=0)
 
     expansion: Mapped["Expansion"] = relationship(back_populates="tiers")
     bosses: Mapped[list["Boss"]] = relationship(
@@ -57,26 +57,25 @@ class Boss(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     tier_id: Mapped[int] = mapped_column(ForeignKey("tiers.id"))
     name: Mapped[str] = mapped_column(String(100))
-    order: Mapped[int] = mapped_column(Integer)  # position within the raid (1-based)
-    is_final: Mapped[bool] = mapped_column(Boolean, default=False)
+    order: Mapped[int] = mapped_column(Integer)
 
     tier: Mapped["Tier"] = relationship(back_populates="bosses")
-    mounts: Mapped[list["Mount"]] = relationship(back_populates="boss")
-    kills: Mapped[list["BossKill"]] = relationship(back_populates="boss")
+    raider_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="boss")
 
     def __repr__(self) -> str:
         return f"<Boss {self.name}>"
 
 
 class Mount(Base):
+    """A standalone mount tracked for distribution. Not tied to a specific boss."""
+
     __tablename__ = "mounts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
     name: Mapped[str] = mapped_column(String(100))
     drops_per_kill: Mapped[int] = mapped_column(Integer, default=3)
+    blizzard_mount_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    boss: Mapped["Boss"] = relationship(back_populates="mounts")
     raider_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="mount")
 
     def kills_needed(self) -> int:
@@ -99,18 +98,15 @@ class Raider(Base):
     character_name: Mapped[str] = mapped_column(String(50), unique=True)
     realm_slug: Mapped[str] = mapped_column(String(50))
     wow_class: Mapped[str] = mapped_column(String(30))
-    # Blizzard guild rank (0 = GM, lower number = higher rank).
-    # Which ranks count as officers is configured via BNET_OFFICER_MAX_RANK.
     bnet_rank: Mapped[int] = mapped_column(Integer, default=9)
     discord_id: Mapped[str | None] = mapped_column(
         String(20), unique=True, nullable=True
     )
+    discord_id_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
-    kill_attendances: Mapped[list["BossKillAttendance"]] = relationship(
-        back_populates="raider"
-    )
+    boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
 
     def __repr__(self) -> str:
         return f"<Raider {self.character_name}-{self.realm_slug}>"
@@ -132,31 +128,29 @@ class MountStatus(Base):
     mount: Mapped["Mount"] = relationship(back_populates="raider_statuses")
 
 
-class BossKill(Base):
-    """A recorded kill of a boss, with the raiders who were present."""
+class MountPoll(Base):
+    """Tracks an active mount poll message so it can be re-registered after restarts."""
 
-    __tablename__ = "boss_kills"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
-    killed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
-
-    boss: Mapped["Boss"] = relationship(back_populates="kills")
-    attendees: Mapped[list["BossKillAttendance"]] = relationship(back_populates="kill")
-
-
-class BossKillAttendance(Base):
-    """Which raiders were present for a specific boss kill."""
-
-    __tablename__ = "boss_kill_attendances"
-    __table_args__ = (UniqueConstraint("kill_id", "raider_id"),)
+    __tablename__ = "mount_polls"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    kill_id: Mapped[int] = mapped_column(ForeignKey("boss_kills.id"))
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    channel_id: Mapped[int] = mapped_column(BigInteger)
+    mount_id: Mapped[int] = mapped_column(ForeignKey("mounts.id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    mount: Mapped["Mount"] = relationship()
+
+
+class RaiderKill(Base):
+    """Records that a raider has killed a boss on mythic. One row = they've done it."""
+
+    __tablename__ = "raider_kills"
+    __table_args__ = (UniqueConstraint("raider_id", "boss_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
     raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id"))
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
 
-    kill: Mapped["BossKill"] = relationship(back_populates="attendees")
-    raider: Mapped["Raider"] = relationship(back_populates="kill_attendances")
+    raider: Mapped["Raider"] = relationship(back_populates="boss_kills")
+    boss: Mapped["Boss"] = relationship(back_populates="raider_kills")

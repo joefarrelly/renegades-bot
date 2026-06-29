@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Setup — RenegadesBot{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup</h1>
+
+{% if msg %}
+<div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
+{% endif %}
+
+{# ── Expansions ── #}
+<div class="flex items-center justify-between mb-3">
+  <h2 class="text-lg font-semibold text-gray-200">Expansions & Raids</h2>
+  <a href="/setup/import/" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+    Import from Blizzard →
+  </a>
+</div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Expansion</h3>
+  <form method="post" action="/setup/expansions" class="flex flex-wrap gap-3 items-end">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input name="name" required placeholder="Midnight"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Slug</label>
+      <input name="slug" required placeholder="midnight"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+  </form>
+</div>
+
+{% for expansion in expansions %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
+  <div>
+    <span class="font-semibold text-white">{{ expansion.name }}</span>
+    <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
+  </div>
+  <div class="flex items-center gap-4">
+    <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Raids →</a>
+    <a href="/setup/expansions/{{ expansion.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <form method="post" action="/setup/expansions/{{ expansion.id }}/delete"
+      onsubmit="return confirm('Delete {{ expansion.name }}?')">
+      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    </form>
+  </div>
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No expansions yet.</p>
+{% endfor %}
+
+{# ── Mounts ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Mounts</h2>
+<p class="text-sm text-gray-500 mb-4">Standalone mounts used for polls. Not tied to specific bosses.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Mount</h3>
+
+  <div class="flex gap-2 items-end mb-3">
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Search Blizzard</label>
+      <input id="mount-search" type="text" placeholder="Ashes of Belo'ren"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button id="mount-search-btn" type="button"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Search
+    </button>
+  </div>
+  <div id="mount-search-results" class="mb-3 hidden"></div>
+
+  <form method="post" action="/setup/mounts" class="flex flex-wrap gap-3 items-end">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input id="mount-name" name="name" required placeholder="Display name on Discord"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-72">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Drops/kill</label>
+      <input name="drops_per_kill" type="number" min="1" value="3"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-16">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Blizzard Mount ID</label>
+      <input id="mount-blizzard-id" name="blizzard_mount_id" type="number" placeholder="optional"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+  </form>
+</div>
+
+<script>
+  document.getElementById('mount-search-btn').addEventListener('click', async () => {
+    const q = document.getElementById('mount-search').value.trim();
+    if (q.length < 2) return;
+    const btn = document.getElementById('mount-search-btn');
+    const resultsEl = document.getElementById('mount-search-results');
+    btn.textContent = 'Searching…';
+    btn.disabled = true;
+    resultsEl.classList.add('hidden');
+    resultsEl.innerHTML = '';
+    try {
+      const res = await fetch(`/setup/mounts/search?q=${encodeURIComponent(q)}`);
+      const results = await res.json();
+      if (results.length === 0) {
+        resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matches found.</p>';
+      } else {
+        resultsEl.innerHTML = results.map(r =>
+          `<button type="button" data-id="${r.id}" data-name="${r.name}"
+            class="mount-result mr-2 mb-2 inline-block bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded px-3 py-1.5 text-sm text-left transition-colors">
+            <span class="text-white">${r.name}</span>
+            <span class="text-gray-500 ml-2 text-xs">#${r.id}</span>
+          </button>`
+        ).join('');
+        resultsEl.querySelectorAll('.mount-result').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.getElementById('mount-name').value = btn.dataset.name;
+            document.getElementById('mount-blizzard-id').value = btn.dataset.id;
+            resultsEl.classList.add('hidden');
+            document.getElementById('mount-search').value = '';
+          });
+        });
+      }
+      resultsEl.classList.remove('hidden');
+    } finally {
+      btn.textContent = 'Search';
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('mount-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); document.getElementById('mount-search-btn').click(); }
+  });
+</script>
+
+{% for mount in mounts %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
+  <div>
+    <span class="font-semibold text-white">{{ mount.name }}</span>
+    <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
+  </div>
+  <div class="flex items-center gap-4">
+    <a href="/setup/mounts/{{ mount.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <form method="post" action="/setup/mounts/{{ mount.id }}/delete"
+      onsubmit="return confirm('Delete {{ mount.name }}?')">
+      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    </form>
+  </div>
+</div>
+{% else %}
+<p class="text-gray-500">No mounts yet.</p>
+{% endfor %}
+
+{% endblock %}

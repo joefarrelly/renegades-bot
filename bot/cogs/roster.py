@@ -1,4 +1,5 @@
 import logging
+import unicodedata
 from base64 import b64encode
 
 import discord
@@ -7,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 from sqlalchemy import select
 
+from bot.checks import is_officer
 from bot.config import settings
 from shared.database import AsyncSessionLocal
 from shared.models import Raider
@@ -80,6 +82,11 @@ def _parse_member(member: dict) -> dict | None:
     }
 
 
+def _ascii_lower(name: str) -> str:
+    """Strip diacritics and lowercase — used to match channel names to characters."""
+    return unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode().lower()
+
+
 class Roster(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -88,7 +95,7 @@ class Roster(commands.Cog):
         name="sync_roster",
         description="Pull guild roster from Battle.net and auto-link Discord users via channels",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @is_officer()
     async def sync_roster(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
 
@@ -126,31 +133,39 @@ class Roster(commands.Cog):
                 upserted += 1
             await session.commit()
 
-        linked = await self._link_via_channels(interaction.guild)
+        linked, skipped = await self._link_via_channels(interaction.guild)
 
-        await interaction.followup.send(
+        msg = (
             f"Synced **{upserted}** characters from Battle.net.\n"
-            f"Linked **{linked}** Discord accounts via channel names.",
-            ephemeral=True,
+            f"Linked **{linked}** Discord accounts via channel names."
         )
+        if skipped:
+            msg += f"\nSkipped **{skipped}** channel{'s' if skipped != 1 else ''} — Discord ID already locked to a different character."
+        await interaction.followup.send(msg, ephemeral=True)
 
-    async def _link_via_channels(self, guild: discord.Guild) -> int:
+    async def _link_via_channels(self, guild: discord.Guild) -> tuple[int, int]:
         """
         For each text channel whose name matches a character name, find the single
         non-officer, non-bot member with access and link them to that Raider row.
         """
         officer_role_ids = settings.officer_role_id_set()
         linked = 0
+        skipped = 0
 
         async with AsyncSessionLocal() as session:
             raiders: list[Raider] = list(
                 await session.scalars(select(Raider).where(Raider.is_active == True))  # noqa: E712
             )
             # Clear all links first so removed/archived channels don't stay linked.
+            # Skip locked entries (manually-linked officers).
             for r in raiders:
-                r.discord_id = None
+                if not r.discord_id_locked:
+                    r.discord_id = None
+            locked_discord_ids: set[str] = {
+                r.discord_id for r in raiders if r.discord_id_locked and r.discord_id
+            }
             name_to_raider: dict[str, Raider] = {
-                r.character_name.lower(): r for r in raiders
+                _ascii_lower(r.character_name): r for r in raiders
             }
 
             for channel in guild.text_channels:
@@ -159,7 +174,7 @@ class Roster(commands.Cog):
                     or channel.category.name != settings.discord_raider_category
                 ):
                     continue
-                raider = name_to_raider.get(channel.name.lower())
+                raider = name_to_raider.get(_ascii_lower(channel.name))
                 if raider is None:
                     continue
 
@@ -184,19 +199,87 @@ class Roster(commands.Cog):
                     continue
 
                 new_discord_id = str(candidates[0].id)
+                if new_discord_id in locked_discord_ids:
+                    log.debug(
+                        "Channel #%s: discord_id %s is locked to another raider, skipping",
+                        channel.name,
+                        new_discord_id,
+                    )
+                    skipped += 1
+                    continue
                 if raider.discord_id != new_discord_id:
                     raider.discord_id = new_discord_id
                     linked += 1
 
             await session.commit()
 
-        return linked
+        return linked, skipped
+
+    @app_commands.command(
+        name="link_raider",
+        description="Manually link a Discord user to a raider (persists across /sync_roster)",
+    )
+    @app_commands.describe(
+        member="Discord user to link", character_name="Exact character name"
+    )
+    @is_officer()
+    async def link_raider(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        character_name: str,
+    ) -> None:
+        async with AsyncSessionLocal() as session:
+            raider = await session.scalar(
+                select(Raider).where(Raider.character_name.ilike(character_name))
+            )
+            if raider is None:
+                await interaction.response.send_message(
+                    f"No raider found matching '{character_name}'.", ephemeral=True
+                )
+                return
+            raider.discord_id = str(member.id)
+            raider.discord_id_locked = True
+            await session.commit()
+
+        await interaction.response.send_message(
+            f"Linked **{raider.character_name}** to {member.mention} (locked — won't be cleared by /sync_roster).",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="unlink_raider",
+        description="Remove a manual Discord link from a raider",
+    )
+    @app_commands.describe(character_name="Exact character name")
+    @is_officer()
+    async def unlink_raider(
+        self,
+        interaction: discord.Interaction,
+        character_name: str,
+    ) -> None:
+        async with AsyncSessionLocal() as session:
+            raider = await session.scalar(
+                select(Raider).where(Raider.character_name.ilike(character_name))
+            )
+            if raider is None:
+                await interaction.response.send_message(
+                    f"No raider found matching '{character_name}'.", ephemeral=True
+                )
+                return
+            raider.discord_id = None
+            raider.discord_id_locked = False
+            await session.commit()
+
+        await interaction.response.send_message(
+            f"Unlinked **{raider.character_name}** and removed lock.", ephemeral=True
+        )
 
     @app_commands.command(
         name="roster",
         description="Show the current active roster with Discord link status",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @is_officer()
     async def roster(self, interaction: discord.Interaction) -> None:
         async with AsyncSessionLocal() as session:
             raiders: list[Raider] = list(
