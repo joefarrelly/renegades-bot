@@ -27,8 +27,8 @@ async def roster_index(
     all_raiders = list(
         await session.scalars(
             select(Raider)
-            .where(Raider.is_active == True)
-            .order_by(Raider.character_name)  # noqa: E712
+            .where(Raider.is_active == True)  # noqa: E712
+            .order_by(Raider.character_name)
         )
     )
 
