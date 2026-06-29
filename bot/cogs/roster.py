@@ -1,4 +1,5 @@
 import logging
+import unicodedata
 from base64 import b64encode
 
 import discord
@@ -81,6 +82,11 @@ def _parse_member(member: dict) -> dict | None:
     }
 
 
+def _ascii_lower(name: str) -> str:
+    """Strip diacritics and lowercase — used to match channel names to characters."""
+    return unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode().lower()
+
+
 class Roster(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -127,21 +133,24 @@ class Roster(commands.Cog):
                 upserted += 1
             await session.commit()
 
-        linked = await self._link_via_channels(interaction.guild)
+        linked, skipped = await self._link_via_channels(interaction.guild)
 
-        await interaction.followup.send(
+        msg = (
             f"Synced **{upserted}** characters from Battle.net.\n"
-            f"Linked **{linked}** Discord accounts via channel names.",
-            ephemeral=True,
+            f"Linked **{linked}** Discord accounts via channel names."
         )
+        if skipped:
+            msg += f"\nSkipped **{skipped}** channel{'s' if skipped != 1 else ''} — Discord ID already locked to a different character."
+        await interaction.followup.send(msg, ephemeral=True)
 
-    async def _link_via_channels(self, guild: discord.Guild) -> int:
+    async def _link_via_channels(self, guild: discord.Guild) -> tuple[int, int]:
         """
         For each text channel whose name matches a character name, find the single
         non-officer, non-bot member with access and link them to that Raider row.
         """
         officer_role_ids = settings.officer_role_id_set()
         linked = 0
+        skipped = 0
 
         async with AsyncSessionLocal() as session:
             raiders: list[Raider] = list(
@@ -152,8 +161,11 @@ class Roster(commands.Cog):
             for r in raiders:
                 if not r.discord_id_locked:
                     r.discord_id = None
+            locked_discord_ids: set[str] = {
+                r.discord_id for r in raiders if r.discord_id_locked and r.discord_id
+            }
             name_to_raider: dict[str, Raider] = {
-                r.character_name.lower(): r for r in raiders
+                _ascii_lower(r.character_name): r for r in raiders
             }
 
             for channel in guild.text_channels:
@@ -162,7 +174,7 @@ class Roster(commands.Cog):
                     or channel.category.name != settings.discord_raider_category
                 ):
                     continue
-                raider = name_to_raider.get(channel.name.lower())
+                raider = name_to_raider.get(_ascii_lower(channel.name))
                 if raider is None:
                     continue
 
@@ -187,13 +199,21 @@ class Roster(commands.Cog):
                     continue
 
                 new_discord_id = str(candidates[0].id)
+                if new_discord_id in locked_discord_ids:
+                    log.debug(
+                        "Channel #%s: discord_id %s is locked to another raider, skipping",
+                        channel.name,
+                        new_discord_id,
+                    )
+                    skipped += 1
+                    continue
                 if raider.discord_id != new_discord_id:
                     raider.discord_id = new_discord_id
                     linked += 1
 
             await session.commit()
 
-        return linked
+        return linked, skipped
 
     @app_commands.command(
         name="link_raider",
