@@ -10,6 +10,13 @@ Two services, one image (`Dockerfile`), shared Postgres via the `web` Docker net
 - **web** — FastAPI + Jinja2 + Tailwind CDN, Google OAuth (officers only)
 - **shared/** — SQLAlchemy models and DB session used by both services
 
+## Branch structure
+
+- `dev` — active development; all feature branches target here
+- `main` — production; triggers deploy on push to [renegades.wowapp.uk](https://renegades.wowapp.uk)
+
+Two bot tokens in use: prod token on the VPS, dev token in local `.env`. Never swap them.
+
 ## Running locally
 
 Start the shared Postgres first (only needed once):
