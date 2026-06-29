@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Setup — Tiers{% endblock %}
+{% block title %}Setup — Raids{% endblock %}
 {% block content %}
 <div class="flex items-center gap-3 mb-6">
   <a href="/setup/" class="text-gray-400 hover:text-white text-sm">← Expansions</a>
-  <h1 class="text-2xl font-bold text-yellow-400">{{ expansion.name }} — Tiers</h1>
+  <h1 class="text-2xl font-bold text-yellow-400">{{ expansion.name }} — Raids</h1>
 </div>
 
 {% if msg %}
@@ -11,27 +11,29 @@
 {% endif %}
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
-  <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Tier</h2>
+  <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Raid</h2>
   <form method="post" action="/setup/tiers" class="flex flex-wrap gap-3 items-end">
     <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
-      <input name="name" required placeholder="Nerub'ar Palace"
+      <input name="name" required placeholder="The Voidspire"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Slug</label>
-      <input name="slug" required placeholder="nerubar-palace"
+      <input name="slug" required placeholder="the-voidspire"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <div>
-      <label class="block text-xs text-gray-400 mb-1">Patch</label>
-      <input name="season" required placeholder="11.0"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-20">
+      <label class="block text-xs text-gray-400 mb-1">Season</label>
+      <input name="season" required placeholder="Season 1"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
     </div>
-    <label class="flex items-center gap-2 text-sm text-gray-300 pb-1">
-      <input type="checkbox" name="is_current"> Current
-    </label>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Order</label>
+      <input name="order" type="number" value="0"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-16">
+    </div>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
   </form>
@@ -40,11 +42,9 @@
 {% for tier in expansion.tiers | sort(attribute='season') %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
   <div>
+    <span class="text-gray-500 text-sm mr-2">#{{ tier.order }}</span>
     <span class="font-semibold text-white">{{ tier.name }}</span>
-    <span class="text-gray-500 text-sm ml-2">season {{ tier.season }}</span>
-    {% if tier.is_current %}
-    <span class="ml-2 bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Current</span>
-    {% endif %}
+    <span class="text-gray-500 text-sm ml-2">{{ tier.season }}</span>
   </div>
   <div class="flex items-center gap-4">
     <a href="/setup/tiers/{{ tier.id }}" class="text-sm text-blue-400 hover:text-blue-300">Bosses →</a>
@@ -56,6 +56,6 @@
   </div>
 </div>
 {% else %}
-<p class="text-gray-500">No tiers yet.</p>
+<p class="text-gray-500">No raids yet.</p>
 {% endfor %}
 {% endblock %}

@@ -144,7 +144,7 @@ async def seed(expansion_name: str | None) -> None:
             select(Expansion).where(Expansion.slug == slug)
         )
         if expansion is None:
-            expansion = Expansion(name=match["name"], slug=slug, is_current=False)
+            expansion = Expansion(name=match["name"], slug=slug)
             session.add(expansion)
             await session.flush()
             print(f"\nCreated expansion: {expansion.name}")
@@ -162,7 +162,6 @@ async def seed(expansion_name: str | None) -> None:
                     name=inst_name,
                     slug=inst_slug,
                     season="",
-                    is_current=False,
                 )
                 session.add(tier)
                 await session.flush()
@@ -190,8 +189,8 @@ async def seed(expansion_name: str | None) -> None:
 
         await session.commit()
 
-    print("\nDone. Set is_current and add patch numbers via the web admin at /setup/")
-    print("Then add mounts to each boss via /setup/ as well.")
+    print("\nDone. Set the season (e.g. 'Season 1') on each raid via /setup/")
+    print("Mounts are standalone — add them separately via /setup/")
 
 
 if __name__ == "__main__":

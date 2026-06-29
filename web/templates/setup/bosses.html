@@ -2,7 +2,7 @@
 {% block title %}Setup — Bosses{% endblock %}
 {% block content %}
 <div class="flex items-center gap-3 mb-6">
-  <a href="/setup/expansions/{{ tier.expansion_id }}" class="text-gray-400 hover:text-white text-sm">← Tiers</a>
+  <a href="/setup/expansions/{{ tier.expansion_id }}" class="text-gray-400 hover:text-white text-sm">← Raids</a>
   <h1 class="text-2xl font-bold text-yellow-400">{{ tier.name }} — Bosses</h1>
 </div>
 
@@ -34,53 +34,18 @@
 </div>
 
 {% for boss in tier.bosses | sort(attribute='order') %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
-  <div class="flex items-center justify-between mb-3">
-    <div>
-      <span class="font-semibold text-white">{{ boss.order }}. {{ boss.name }}</span>
-      {% if boss.is_final %}
-      <span class="ml-2 bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Final</span>
-      {% endif %}
-    </div>
-    <div class="flex items-center gap-3">
-      <a href="/setup/bosses/{{ boss.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
-      <form method="post" action="/setup/bosses/{{ boss.id }}/delete"
-        onsubmit="return confirm('Delete {{ boss.name }}?')">
-        <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
-      </form>
-    </div>
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 flex items-center justify-between">
+  <div>
+    <span class="font-semibold text-white">{{ boss.order }}. {{ boss.name }}</span>
+    {% if boss.is_final %}
+    <span class="ml-2 bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Final</span>
+    {% endif %}
   </div>
-
-  <div class="ml-4 border-l border-gray-700 pl-4 mt-2">
-    <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Mounts</p>
-    {% for mount in boss.mounts %}
-    <div class="flex items-center justify-between py-1">
-      <span class="text-sm text-gray-300">
-        {{ mount.name }}
-        <span class="text-gray-500 ml-1">{{ mount.drops_per_kill }}/kill</span>
-      </span>
-      <div class="flex items-center gap-3">
-        <a href="/setup/mounts/{{ mount.id }}/edit" class="text-xs text-gray-400 hover:text-white">Edit</a>
-        <form method="post" action="/setup/mounts/{{ mount.id }}/delete"
-          onsubmit="return confirm('Delete mount {{ mount.name }}?')">
-          <button type="submit" class="text-xs text-red-400 hover:text-red-300">Delete</button>
-        </form>
-      </div>
-    </div>
-    {% else %}
-    <p class="text-sm text-gray-600 mb-2">No mounts.</p>
-    {% endfor %}
-
-    <form method="post" action="/setup/mounts" class="flex gap-2 items-center mt-3">
-      <input type="hidden" name="boss_id" value="{{ boss.id }}">
-      <input type="hidden" name="tier_id" value="{{ tier.id }}">
-      <input name="name" required placeholder="Mount name"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1 text-sm text-white">
-      <input name="drops_per_kill" type="number" min="1" value="3"
-        class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-white w-16">
-      <span class="text-xs text-gray-500">/kill</span>
-      <button type="submit"
-        class="bg-gray-700 hover:bg-gray-600 text-white text-xs font-medium px-3 py-1 rounded">Add mount</button>
+  <div class="flex items-center gap-3">
+    <a href="/setup/bosses/{{ boss.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <form method="post" action="/setup/bosses/{{ boss.id }}/delete"
+      onsubmit="return confirm('Delete {{ boss.name }}?')">
+      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
     </form>
   </div>
 </div>

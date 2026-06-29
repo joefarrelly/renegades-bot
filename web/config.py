@@ -10,6 +10,9 @@ class WebSettings(BaseSettings):
     google_client_id: str
     google_client_secret: str
     allowed_emails: str  # comma-separated
+    bnet_client_id: str
+    bnet_client_secret: str
+    bnet_region: str = "eu"
     bnet_officer_max_rank: int = 2
 
     def allowed_email_set(self) -> set[str]:

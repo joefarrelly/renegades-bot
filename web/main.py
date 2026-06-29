@@ -4,25 +4,20 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from shared.database import create_tables
 from web.config import settings
-from web.routers import auth, mounts, roster, setup
+from web.routers import auth, kills, mounts, roster, setup
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
 
 app.include_router(auth.router)
+app.include_router(kills.router)
 app.include_router(mounts.router)
 app.include_router(roster.router)
 app.include_router(setup.router)
 
 templates = Jinja2Templates(directory="web/templates")
-
-
-@app.on_event("startup")
-async def startup() -> None:
-    await create_tables()
 
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
