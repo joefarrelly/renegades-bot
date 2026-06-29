@@ -23,6 +23,7 @@
         <th class="px-4 py-3">Role</th>
         <th class="px-4 py-3">Discord</th>
         {% if show_all %}<th class="px-4 py-3">Status</th>{% endif %}
+        <th class="px-4 py-3"></th>
       </tr>
     </thead>
     <tbody>
@@ -39,7 +40,7 @@
         </td>
         <td class="px-4 py-3">
           {% if raider.discord_id %}
-          <span class="text-green-400">Linked</span>
+          <span class="text-green-400">Linked{% if raider.discord_id_locked %} 🔒{% endif %}</span>
           {% else %}
           <span class="text-gray-600">—</span>
           {% endif %}
@@ -53,10 +54,19 @@
           {% endif %}
         </td>
         {% endif %}
+        <td class="px-4 py-3 text-right">
+          {% if raider.discord_id %}
+          <button
+            onclick="openRelink({{ raider.id }}, '{{ raider.character_name }}')"
+            class="text-xs text-gray-500 hover:text-yellow-400 border border-gray-700 hover:border-yellow-600 px-2 py-1 rounded">
+            Change character
+          </button>
+          {% endif %}
+        </td>
       </tr>
       {% else %}
       <tr>
-        <td colspan="5" class="px-4 py-6 text-center text-gray-500">
+        <td colspan="6" class="px-4 py-6 text-center text-gray-500">
           {% if show_all %}No raiders found.{% else %}No linked raiders. Run /sync_roster to link Discord accounts.{% endif %}
         </td>
       </tr>
@@ -66,4 +76,104 @@
 </div>
 
 <p class="text-xs text-gray-600 mt-3">{{ raiders | length }} raider{{ 's' if raiders | length != 1 }}</p>
+
+<!-- Relink modal -->
+<div id="relink-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md">
+    <h2 class="text-lg font-semibold text-yellow-400 mb-1">Change character</h2>
+    <p class="text-sm text-gray-400 mb-4">
+      Move the Discord link from <strong id="relink-from" class="text-white"></strong> to another guild character.
+      The new link will be locked so <code>/sync_roster</code> won't overwrite it.
+    </p>
+
+    <input
+      id="relink-search"
+      type="text"
+      placeholder="Search character..."
+      class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm text-white placeholder-gray-500 mb-2 focus:outline-none focus:border-yellow-500"
+      oninput="filterCharacters(this.value)"
+    >
+
+    <div id="relink-list" class="max-h-60 overflow-y-auto rounded border border-gray-700 mb-4 text-sm">
+      {% for r in all_raiders %}
+      <label
+        class="relink-option flex items-center gap-2 px-3 py-2 hover:bg-gray-800 cursor-pointer border-b border-gray-800 last:border-0"
+        data-name="{{ r.character_name | lower }}">
+        <input type="radio" name="target_raider_id" value="{{ r.id }}" class="accent-yellow-400">
+        <span style="color: {{ class_colors.get(r.wow_class, '#ffffff') }}">{{ r.character_name }}</span>
+        <span class="text-gray-500 text-xs ml-auto">{{ r.wow_class }}</span>
+        {% if r.discord_id %}<span class="text-yellow-600 text-xs">linked</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+
+    <p id="relink-warning" class="text-xs text-yellow-500 mb-3 hidden">
+      Warning: this character already has a Discord link — you cannot reassign to them.
+    </p>
+
+    <form id="relink-form" method="post">
+      <input type="hidden" id="relink-target-input" name="target_raider_id" value="">
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="closeRelink()" class="px-4 py-2 text-sm text-gray-400 hover:text-white">Cancel</button>
+        <button type="submit" id="relink-submit"
+          class="px-4 py-2 text-sm bg-yellow-600 hover:bg-yellow-500 text-black font-medium rounded disabled:opacity-40 disabled:cursor-not-allowed"
+          disabled>
+          Save
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  const linkedIds = new Set([
+    {% for r in all_raiders %}{% if r.discord_id %}{{ r.id }},{% endif %}{% endfor %}
+  ]);
+
+  let currentRaiderId = null;
+
+  function openRelink(raiderId, name) {
+    currentRaiderId = raiderId;
+    document.getElementById('relink-from').textContent = name;
+    document.getElementById('relink-form').action = `/roster/${raiderId}/relink`;
+    document.getElementById('relink-search').value = '';
+    document.getElementById('relink-target-input').value = '';
+    document.getElementById('relink-submit').disabled = true;
+    document.getElementById('relink-warning').classList.add('hidden');
+
+    // Reset radio buttons
+    document.querySelectorAll('input[name="target_raider_id"]').forEach(r => r.checked = false);
+    filterCharacters('');
+    document.getElementById('relink-modal').classList.remove('hidden');
+    document.getElementById('relink-search').focus();
+  }
+
+  function closeRelink() {
+    document.getElementById('relink-modal').classList.add('hidden');
+    currentRaiderId = null;
+  }
+
+  function filterCharacters(query) {
+    const q = query.toLowerCase();
+    document.querySelectorAll('.relink-option').forEach(el => {
+      el.style.display = el.dataset.name.includes(q) ? '' : 'none';
+    });
+  }
+
+  document.getElementById('relink-list').addEventListener('change', e => {
+    if (e.target.name !== 'target_raider_id') return;
+    const targetId = parseInt(e.target.value);
+    const isLinked = linkedIds.has(targetId) && targetId !== currentRaiderId;
+    document.getElementById('relink-warning').classList.toggle('hidden', !isLinked);
+    document.getElementById('relink-submit').disabled = isLinked;
+
+    // Sync hidden input so the form submits the right value
+    document.getElementById('relink-target-input').value = isLinked ? '' : e.target.value;
+  });
+
+  // Close on backdrop click
+  document.getElementById('relink-modal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeRelink();
+  });
+</script>
 {% endblock %}
