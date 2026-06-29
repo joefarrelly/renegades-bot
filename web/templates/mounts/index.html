@@ -31,7 +31,8 @@
         <div>
           <p class="text-gray-400 mb-1">Want it ({{ wanting | length }})</p>
           {% for s in wanting %}
-          <span class="inline-block bg-blue-900 text-blue-200 rounded px-2 py-0.5 mr-1 mb-1">
+          <span class="inline-block bg-blue-950 rounded px-2 py-0.5 mr-1 mb-1 border border-blue-900"
+            style="color: {{ class_colors.get(s.raider.wow_class, '#ffffff') }}">
             {{ s.raider.character_name }}
           </span>
           {% else %}
@@ -41,7 +42,8 @@
         <div>
           <p class="text-gray-400 mb-1">Have it ({{ having | length }})</p>
           {% for s in having %}
-          <span class="inline-block bg-green-900 text-green-200 rounded px-2 py-0.5 mr-1 mb-1">
+          <span class="inline-block bg-green-950 rounded px-2 py-0.5 mr-1 mb-1 border border-green-900"
+            style="color: {{ class_colors.get(s.raider.wow_class, '#ffffff') }}">
             {{ s.raider.character_name }}
           </span>
           {% else %}

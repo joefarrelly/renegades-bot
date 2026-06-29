@@ -28,8 +28,8 @@
     <tbody>
       {% for raider in raiders %}
       <tr class="border-b border-gray-800 last:border-0 {% if not raider.is_active %}opacity-40{% endif %}">
-        <td class="px-4 py-3 font-medium text-white">{{ raider.character_name }}</td>
-        <td class="px-4 py-3 text-gray-300">{{ raider.wow_class }}</td>
+        <td class="px-4 py-3 font-medium" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.character_name }}</td>
+        <td class="px-4 py-3" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.wow_class }}</td>
         <td class="px-4 py-3">
           {% if raider.bnet_rank <= officer_max_rank %}
           <span class="bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Officer</span>
