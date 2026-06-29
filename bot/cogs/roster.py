@@ -21,9 +21,19 @@ BNET_ROSTER_URL = (
 
 # Blizzard class IDs → display names
 BNET_CLASS_NAMES: dict[int, str] = {
-    1: "Warrior", 2: "Paladin", 3: "Hunter", 4: "Rogue", 5: "Priest",
-    6: "Death Knight", 7: "Shaman", 8: "Mage", 9: "Warlock", 10: "Monk",
-    11: "Druid", 12: "Demon Hunter", 13: "Evoker",
+    1: "Warrior",
+    2: "Paladin",
+    3: "Hunter",
+    4: "Rogue",
+    5: "Priest",
+    6: "Death Knight",
+    7: "Shaman",
+    8: "Mage",
+    9: "Warlock",
+    10: "Monk",
+    11: "Druid",
+    12: "Demon Hunter",
+    13: "Evoker",
 }
 
 
@@ -86,12 +96,16 @@ class Roster(commands.Cog):
             token = await _get_bnet_token()
             members = await _fetch_guild_roster(token)
         except httpx.HTTPError as exc:
-            await interaction.followup.send(f"Battle.net API error: {exc}", ephemeral=True)
+            await interaction.followup.send(
+                f"Battle.net API error: {exc}", ephemeral=True
+            )
             return
 
         parsed = [m for raw in members if (m := _parse_member(raw))]
         if not parsed:
-            await interaction.followup.send("No members returned from Battle.net.", ephemeral=True)
+            await interaction.followup.send(
+                "No members returned from Battle.net.", ephemeral=True
+            )
             return
 
         async with AsyncSessionLocal() as session:
@@ -140,7 +154,10 @@ class Roster(commands.Cog):
             }
 
             for channel in guild.text_channels:
-                if not channel.category or channel.category.name != settings.discord_raider_category:
+                if (
+                    not channel.category
+                    or channel.category.name != settings.discord_raider_category
+                ):
                     continue
                 raider = name_to_raider.get(channel.name.lower())
                 if raider is None:
@@ -150,7 +167,8 @@ class Roster(commands.Cog):
                 # always available regardless of whether the bot can see the channel,
                 # and give us the explicit per-user grants without needing the cache.
                 candidates = [
-                    target for target, overwrite in channel.overwrites.items()
+                    target
+                    for target, overwrite in channel.overwrites.items()
                     if isinstance(target, discord.Member)
                     and not target.bot
                     and not any(r.id in officer_role_ids for r in target.roles)
@@ -193,13 +211,19 @@ class Roster(commands.Cog):
             )
 
         if not raiders:
-            await interaction.response.send_message("No linked raiders found.", ephemeral=True)
+            await interaction.response.send_message(
+                "No linked raiders found.", ephemeral=True
+            )
             return
 
         lines: list[str] = []
         for r in raiders:
-            rank_label = "Officer" if r.bnet_rank <= settings.bnet_officer_max_rank else "Raider"
-            lines.append(f"**{r.character_name}** ({r.wow_class}) — {rank_label} — <@{r.discord_id}>")
+            rank_label = (
+                "Officer" if r.bnet_rank <= settings.bnet_officer_max_rank else "Raider"
+            )
+            lines.append(
+                f"**{r.character_name}** ({r.wow_class}) — {rank_label} — <@{r.discord_id}>"
+            )
 
         embed = discord.Embed(
             title=f"Renegades Roster — linked ({len(raiders)})",

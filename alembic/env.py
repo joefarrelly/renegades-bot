@@ -33,7 +33,9 @@ async def run_migrations_online() -> None:
     connectable = create_async_engine(get_url())
     async with connectable.connect() as connection:
         await connection.run_sync(
-            lambda conn: context.configure(connection=conn, target_metadata=target_metadata)
+            lambda conn: context.configure(
+                connection=conn, target_metadata=target_metadata
+            )
         )
         async with connection.begin():
             await connection.run_sync(lambda _: context.run_migrations())

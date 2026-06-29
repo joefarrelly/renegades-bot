@@ -18,7 +18,11 @@ class BotSettings(BaseSettings):
     bnet_officer_max_rank: int = 2
 
     def officer_role_id_set(self) -> set[int]:
-        return {int(r.strip()) for r in self.discord_officer_role_ids.split(",") if r.strip()}
+        return {
+            int(r.strip())
+            for r in self.discord_officer_role_ids.split(",")
+            if r.strip()
+        }
 
 
 settings = BotSettings()

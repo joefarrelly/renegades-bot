@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+# Python: run ruff via uvx (no-op if no .py files)
+if command -v uvx >/dev/null 2>&1; then
+    uvx ruff check --fix . 2>/dev/null || true
+    uvx ruff format . 2>/dev/null || true
+    git add -u
+fi

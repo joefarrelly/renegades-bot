@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from shared.database import AsyncSessionLocal
-from shared.models import Boss, BossKill, BossKillAttendance, Mount, MountStatus, Raider, Tier
+from shared.models import Boss, BossKill, Mount, MountStatus, Raider
 
 
 class MountPollView(discord.ui.View):
@@ -47,21 +47,33 @@ class MountPollView(discord.ui.View):
             status.has_mount = has
             await session.commit()
 
-        label = "recorded as wanting the mount" if wants else ("already have it" if has else "passing")
+        label = (
+            "recorded as wanting the mount"
+            if wants
+            else ("already have it" if has else "passing")
+        )
         await interaction.response.send_message(
             f"Got it, {raider.character_name} — {label}.", ephemeral=True
         )
 
     @discord.ui.button(label="I want it", style=discord.ButtonStyle.primary, emoji="🐉")
-    async def want(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    async def want(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
         await self._upsert_status(interaction, wants=True, has=False)
 
-    @discord.ui.button(label="Already have it", style=discord.ButtonStyle.secondary, emoji="✅")
-    async def have(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    @discord.ui.button(
+        label="Already have it", style=discord.ButtonStyle.secondary, emoji="✅"
+    )
+    async def have(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
         await self._upsert_status(interaction, wants=False, has=True)
 
     @discord.ui.button(label="Pass", style=discord.ButtonStyle.secondary, emoji="❌")
-    async def skip(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    async def skip(
+        self, interaction: discord.Interaction, button: discord.ui.Button
+    ) -> None:
         await self._upsert_status(interaction, wants=False, has=False)
 
 
@@ -69,10 +81,14 @@ class Mounts(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
 
-    @app_commands.command(name="mount_poll", description="Post a mount poll after a boss kill")
+    @app_commands.command(
+        name="mount_poll", description="Post a mount poll after a boss kill"
+    )
     @app_commands.describe(boss_name="Name of the boss killed (partial match ok)")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def mount_poll(self, interaction: discord.Interaction, boss_name: str) -> None:
+    async def mount_poll(
+        self, interaction: discord.Interaction, boss_name: str
+    ) -> None:
         async with AsyncSessionLocal() as session:
             boss = await session.scalar(
                 select(Boss)
@@ -109,15 +125,20 @@ class Mounts(commands.Cog):
         )
         await interaction.response.send_message(embed=embed, view=MountPollView(mount))
 
-    @app_commands.command(name="mount_status", description="Show mount want/have summary for a boss")
+    @app_commands.command(
+        name="mount_status", description="Show mount want/have summary for a boss"
+    )
     @app_commands.describe(boss_name="Name of the boss (partial match ok)")
-    async def mount_status(self, interaction: discord.Interaction, boss_name: str) -> None:
+    async def mount_status(
+        self, interaction: discord.Interaction, boss_name: str
+    ) -> None:
         async with AsyncSessionLocal() as session:
             boss = await session.scalar(
                 select(Boss)
                 .where(Boss.name.ilike(f"%{boss_name}%"))
                 .options(
-                    selectinload(Boss.mounts).selectinload(Mount.raider_statuses)
+                    selectinload(Boss.mounts)
+                    .selectinload(Mount.raider_statuses)
                     .selectinload(MountStatus.raider)
                 )
                 .limit(1)
@@ -129,7 +150,9 @@ class Mounts(commands.Cog):
                 return
 
             mount = boss.mounts[0]
-            wanting = [s for s in mount.raider_statuses if s.wants_mount and not s.has_mount]
+            wanting = [
+                s for s in mount.raider_statuses if s.wants_mount and not s.has_mount
+            ]
             having = [s for s in mount.raider_statuses if s.has_mount]
             kills_needed = mount.kills_needed()
 
@@ -140,8 +163,12 @@ class Mounts(commands.Cog):
                 title=f"🐉 {mount.name} — Status",
                 color=discord.Color.blue(),
             )
-            embed.add_field(name=f"Want it ({len(wanting)})", value=want_names, inline=False)
-            embed.add_field(name=f"Have it ({len(having)})", value=have_names, inline=False)
+            embed.add_field(
+                name=f"Want it ({len(wanting)})", value=want_names, inline=False
+            )
+            embed.add_field(
+                name=f"Have it ({len(having)})", value=have_names, inline=False
+            )
             embed.add_field(
                 name="Kills needed",
                 value=str(kills_needed) if kills_needed > 0 else "Everyone's sorted!",

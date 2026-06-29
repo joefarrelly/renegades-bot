@@ -1,7 +1,13 @@
 import math
 from datetime import datetime
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -37,7 +43,9 @@ class Tier(Base):
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
 
     expansion: Mapped["Expansion"] = relationship(back_populates="tiers")
-    bosses: Mapped[list["Boss"]] = relationship(back_populates="tier", order_by="Boss.order")
+    bosses: Mapped[list["Boss"]] = relationship(
+        back_populates="tier", order_by="Boss.order"
+    )
 
     def __repr__(self) -> str:
         return f"<Tier {self.name}>"
@@ -73,7 +81,9 @@ class Mount(Base):
 
     def kills_needed(self) -> int:
         """How many more kills to get the mount to every raider who wants it."""
-        wanting = sum(1 for s in self.raider_statuses if s.wants_mount and not s.has_mount)
+        wanting = sum(
+            1 for s in self.raider_statuses if s.wants_mount and not s.has_mount
+        )
         if wanting == 0:
             return 0
         return math.ceil(wanting / self.drops_per_kill)
@@ -92,11 +102,15 @@ class Raider(Base):
     # Blizzard guild rank (0 = GM, lower number = higher rank).
     # Which ranks count as officers is configured via BNET_OFFICER_MAX_RANK.
     bnet_rank: Mapped[int] = mapped_column(Integer, default=9)
-    discord_id: Mapped[str | None] = mapped_column(String(20), unique=True, nullable=True)
+    discord_id: Mapped[str | None] = mapped_column(
+        String(20), unique=True, nullable=True
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
-    kill_attendances: Mapped[list["BossKillAttendance"]] = relationship(back_populates="raider")
+    kill_attendances: Mapped[list["BossKillAttendance"]] = relationship(
+        back_populates="raider"
+    )
 
     def __repr__(self) -> str:
         return f"<Raider {self.character_name}-{self.realm_slug}>"
@@ -125,7 +139,9 @@ class BossKill(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
-    killed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    killed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     boss: Mapped["Boss"] = relationship(back_populates="kills")

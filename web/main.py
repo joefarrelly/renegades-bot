@@ -33,4 +33,6 @@ async def index(request: Request) -> RedirectResponse | HTMLResponse:
 
 @app.get("/unauthorized", response_class=HTMLResponse)
 async def unauthorized(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse("unauthorized.html", {"request": request}, status_code=403)
+    return templates.TemplateResponse(
+        "unauthorized.html", {"request": request}, status_code=403
+    )

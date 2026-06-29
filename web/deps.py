@@ -13,5 +13,7 @@ def require_officer(request: Request) -> dict:
     """Dependency that enforces Google-authenticated officer session."""
     user = request.session.get("user")
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+        )
     return user

@@ -7,10 +7,12 @@ from web.config import settings
 
 router = APIRouter()
 
-_config = Config(environ={
-    "GOOGLE_CLIENT_ID": settings.google_client_id,
-    "GOOGLE_CLIENT_SECRET": settings.google_client_secret,
-})
+_config = Config(
+    environ={
+        "GOOGLE_CLIENT_ID": settings.google_client_id,
+        "GOOGLE_CLIENT_SECRET": settings.google_client_secret,
+    }
+)
 oauth = OAuth(_config)
 oauth.register(
     name="google",
