@@ -1,15 +1,45 @@
+from collections import Counter
+
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.class_data import ARMOR_TYPE, TIER_TOKEN
 from shared.models import Raider
 from web.config import settings
 from web.deps import get_session, require_officer
 
 router = APIRouter(prefix="/roster", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
+
+VALID_ROLES = {"tank", "healer", "ranged", "melee"}
+
+
+def _roster_stats(raiders: list[Raider]) -> dict:
+    composition: Counter = Counter()
+    armor: Counter = Counter()
+    tokens: Counter = Counter()
+
+    for r in raiders:
+        composition[r.role] += 1
+        armor_type = ARMOR_TYPE.get(r.wow_class, "Unknown")
+        armor[armor_type] += 1
+        token = TIER_TOKEN.get(r.wow_class, "Unknown")
+        tokens[token] += 1
+
+    return {
+        "composition": {
+            "Tank": composition["tank"],
+            "Healer": composition["healer"],
+            "Ranged": composition["ranged"],
+            "Melee": composition["melee"],
+            "Total": sum(composition.values()),
+        },
+        "armor": {k: armor[k] for k in ("Cloth", "Leather", "Mail", "Plate")},
+        "tokens": {k: tokens[k] for k in ("Dreadful", "Mystic", "Venerated", "Zenith")},
+    }
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -32,6 +62,8 @@ async def roster_index(
         )
     )
 
+    linked_raiders = [r for r in raiders if r.discord_id is not None]
+
     return templates.TemplateResponse(
         "roster/index.html",
         {
@@ -41,8 +73,57 @@ async def roster_index(
             "all_raiders": all_raiders,
             "show_all": show_all,
             "officer_max_rank": settings.bnet_officer_max_rank,
+            "stats": _roster_stats(linked_raiders),
         },
     )
+
+
+@router.post("/{raider_id}/role")
+async def update_role(
+    raider_id: int,
+    role: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    if role not in VALID_ROLES:
+        raise HTTPException(status_code=422, detail="Invalid role")
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    raider.role = role
+    await session.commit()
+    return RedirectResponse("/roster/", status_code=303)
+
+
+@router.post("/{raider_id}/unlink")
+async def unlink_raider(
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    raider.discord_id = None
+    raider.discord_id_locked = False
+    await session.commit()
+    return RedirectResponse("/roster/", status_code=303)
+
+
+@router.post("/{raider_id}/deactivate")
+async def deactivate_raider(
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    raider.is_active = False
+    raider.discord_id = None
+    raider.discord_id_locked = False
+    await session.commit()
+    return RedirectResponse("/roster/", status_code=303)
 
 
 @router.post("/{raider_id}/relink")

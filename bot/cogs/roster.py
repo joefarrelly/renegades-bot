@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from bot.checks import is_officer
 from bot.config import settings
+from shared.class_data import CLASS_DEFAULT_ROLE
 from shared.database import AsyncSessionLocal
 from shared.models import Raider
 
@@ -124,12 +125,16 @@ class Roster(commands.Cog):
                     )
                 )
                 if raider is None:
-                    raider = Raider(**data)
+                    raider = Raider(
+                        **data,
+                        role=CLASS_DEFAULT_ROLE.get(data["wow_class"], "ranged"),
+                    )
                     session.add(raider)
                 else:
                     raider.realm_slug = data["realm_slug"]
                     raider.bnet_rank = data["bnet_rank"]
                     raider.wow_class = data["wow_class"]
+                    raider.is_active = True
                 upserted += 1
             await session.commit()
 

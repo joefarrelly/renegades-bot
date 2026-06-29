@@ -104,6 +104,7 @@ class Raider(Base):
     )
     discord_id_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    role: Mapped[str] = mapped_column(String(10), default="melee")
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
     boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
