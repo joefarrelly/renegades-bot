@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from bot.cogs.sync_kills import sync_kills
-from shared.models import Boss, Raider, RaiderKill, Tier
+from shared.models import Boss, Raider, Tier
 from web.deps import get_session, require_officer
 
 router = APIRouter(prefix="/kills", dependencies=[Depends(require_officer)])
@@ -93,44 +93,4 @@ async def trigger_sync(
     user: dict = Depends(require_officer),
 ) -> RedirectResponse:
     await sync_kills()
-    return RedirectResponse(f"/kills/?season={quote(season, safe='')}", status_code=303)
-
-
-@router.post("/{boss_id}/mark/{raider_id}")
-async def mark_kill(
-    boss_id: int,
-    raider_id: int,
-    season: str = Form(...),
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> RedirectResponse:
-    existing = await session.scalar(
-        select(RaiderKill).where(
-            RaiderKill.boss_id == boss_id,
-            RaiderKill.raider_id == raider_id,
-        )
-    )
-    if existing is None:
-        session.add(RaiderKill(boss_id=boss_id, raider_id=raider_id))
-        await session.commit()
-    return RedirectResponse(f"/kills/?season={quote(season, safe='')}", status_code=303)
-
-
-@router.post("/{boss_id}/unmark/{raider_id}")
-async def unmark_kill(
-    boss_id: int,
-    raider_id: int,
-    season: str = Form(...),
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> RedirectResponse:
-    existing = await session.scalar(
-        select(RaiderKill).where(
-            RaiderKill.boss_id == boss_id,
-            RaiderKill.raider_id == raider_id,
-        )
-    )
-    if existing is not None:
-        await session.delete(existing)
-        await session.commit()
     return RedirectResponse(f"/kills/?season={quote(season, safe='')}", status_code=303)

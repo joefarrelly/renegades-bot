@@ -180,7 +180,6 @@ async def seed(expansion_name: str | None) -> None:
                         tier_id=tier.id,
                         name=enc_name,
                         order=order,
-                        is_final=(order == len(encounters)),
                     )
                     session.add(boss)
                     print(f"    Created boss: {boss.name} (order={order})")

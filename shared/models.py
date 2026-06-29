@@ -54,7 +54,6 @@ class Boss(Base):
     tier_id: Mapped[int] = mapped_column(ForeignKey("tiers.id"))
     name: Mapped[str] = mapped_column(String(100))
     order: Mapped[int] = mapped_column(Integer)
-    is_final: Mapped[bool] = mapped_column(Boolean, default=False)
 
     tier: Mapped["Tier"] = relationship(back_populates="bosses")
     raider_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="boss")
@@ -71,6 +70,7 @@ class Mount(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     drops_per_kill: Mapped[int] = mapped_column(Integer, default=3)
+    blizzard_mount_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     raider_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="mount")
 

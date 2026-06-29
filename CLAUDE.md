@@ -88,8 +88,8 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 
 ## Web admin pages
 
-- `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; manual ✓/✗ override; "Sync from Blizzard" button for on-demand sync
-- `/mounts/` — standalone mount tracker with award/revoke and add-to-want-list
+- `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; "Sync from Blizzard" button for on-demand sync
+- `/mounts/` — standalone mount tracker; want/pass per raider; has_mount set by Blizzard sync only; "Sync from Blizzard" button checks character collections
 - `/roster/` — raid team (linked raiders by default); toggle to show all
 - `/setup/` — CRUD for expansions → raids → bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
 
@@ -103,6 +103,21 @@ docker compose exec web python scripts/seed_raids.py "Midnight"
 ```
 
 After importing, set `order` on each tier via `/setup/` to control display order on the kills page.
+
+## Ajax form pattern
+
+The admin UI avoids full page reloads. All mutating actions use a `data-fetch` attribute on the `<form>` element. A delegated event listener in `base.html` intercepts submit, POSTs via `fetch`, and swaps the `<main>` content from the response (following any 303 redirect transparently).
+
+```html
+<form method="post" action="/kills/sync" data-fetch>
+  <button type="submit" data-loading="Syncing…">Sync from Blizzard</button>
+</form>
+```
+
+- `data-fetch` — opt a form into the no-reload pattern.
+- `data-loading="…"` on the submit button — text to show while the request is in flight; button is disabled during the request.
+
+When adding new mutating actions to the web UI, always use `data-fetch`. Do not add full-page-reload forms.
 
 ## Environment
 

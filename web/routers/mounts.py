@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from bot.cogs.mounts import sync_mounts
 from shared.models import Mount, MountStatus, Raider
 from web.deps import get_session, require_officer
 
@@ -43,55 +44,17 @@ async def mount_overview(
     )
 
 
-@router.post("/{mount_id}/award/{raider_id}")
-async def award_mount(
-    mount_id: int,
-    raider_id: int,
-    session: AsyncSession = Depends(get_session),
+@router.post("/sync")
+async def trigger_sync(
     user: dict = Depends(require_officer),
 ) -> RedirectResponse:
-    status = await session.scalar(
-        select(MountStatus).where(
-            MountStatus.mount_id == mount_id,
-            MountStatus.raider_id == raider_id,
-        )
-    )
-    if status is None:
-        status = MountStatus(mount_id=mount_id, raider_id=raider_id)
-        session.add(status)
-    status.has_mount = True
-    status.wants_mount = False
-    await session.commit()
+    await sync_mounts()
     return RedirectResponse("/mounts/", status_code=303)
 
 
-@router.post("/{mount_id}/revoke/{raider_id}")
-async def revoke_mount(
-    mount_id: int,
-    raider_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> RedirectResponse:
-    status = await session.scalar(
-        select(MountStatus).where(
-            MountStatus.mount_id == mount_id,
-            MountStatus.raider_id == raider_id,
-        )
-    )
-    if status is not None:
-        status.has_mount = False
-        status.wants_mount = True
-        await session.commit()
-    return RedirectResponse("/mounts/", status_code=303)
-
-
-@router.post("/{mount_id}/add-raider")
-async def add_raider_to_mount(
-    mount_id: int,
-    raider_id: int = Form(...),
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> RedirectResponse:
+async def _set_wants(
+    session: AsyncSession, mount_id: int, raider_id: int, wants: bool
+) -> None:
     status = await session.scalar(
         select(MountStatus).where(
             MountStatus.mount_id == mount_id,
@@ -100,9 +63,42 @@ async def add_raider_to_mount(
     )
     if status is None:
         session.add(
-            MountStatus(mount_id=mount_id, raider_id=raider_id, wants_mount=True)
+            MountStatus(mount_id=mount_id, raider_id=raider_id, wants_mount=wants)
         )
-    else:
-        status.wants_mount = True
+    elif not status.has_mount:
+        status.wants_mount = wants
     await session.commit()
+
+
+@router.post("/{mount_id}/want/{raider_id}")
+async def set_want(
+    mount_id: int,
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    await _set_wants(session, mount_id, raider_id, wants=True)
+    return RedirectResponse("/mounts/", status_code=303)
+
+
+@router.post("/{mount_id}/pass/{raider_id}")
+async def set_pass(
+    mount_id: int,
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    await _set_wants(session, mount_id, raider_id, wants=False)
+    return RedirectResponse("/mounts/", status_code=303)
+
+
+@router.post("/{mount_id}/add-raider")
+async def add_raider_to_mount(
+    mount_id: int,
+    raider_id: int = Form(...),
+    wants: str = Form("want"),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    await _set_wants(session, mount_id, raider_id, wants=(wants == "want"))
     return RedirectResponse("/mounts/", status_code=303)
