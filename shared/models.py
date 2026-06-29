@@ -39,7 +39,7 @@ class Tier(Base):
     expansion_id: Mapped[int] = mapped_column(ForeignKey("expansions.id"))
     name: Mapped[str] = mapped_column(String(100))
     slug: Mapped[str] = mapped_column(String(50), unique=True)
-    patch: Mapped[str] = mapped_column(String(10))  # e.g. "11.0"
+    season: Mapped[str] = mapped_column(String(20))  # e.g. "Season 1"
     is_current: Mapped[bool] = mapped_column(Boolean, default=False)
 
     expansion: Mapped["Expansion"] = relationship(back_populates="tiers")
@@ -105,6 +105,7 @@ class Raider(Base):
     discord_id: Mapped[str | None] = mapped_column(
         String(20), unique=True, nullable=True
     )
+    discord_id_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")

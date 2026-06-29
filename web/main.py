@@ -6,7 +6,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from shared.database import create_tables
 from web.config import settings
-from web.routers import auth, mounts
+from web.routers import auth, mounts, roster, setup
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
@@ -14,6 +14,8 @@ app.mount("/static", StaticFiles(directory="web/static"), name="static")
 
 app.include_router(auth.router)
 app.include_router(mounts.router)
+app.include_router(roster.router)
+app.include_router(setup.router)
 
 templates = Jinja2Templates(directory="web/templates")
 

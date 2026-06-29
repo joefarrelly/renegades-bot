@@ -12,4 +12,5 @@ jinja2==3.1.4
 python-dotenv==1.0.1
 pydantic-settings==2.6.1
 itsdangerous==2.2.0
+python-multipart==0.0.20
 ruff==0.8.6

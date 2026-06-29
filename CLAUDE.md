@@ -59,7 +59,9 @@ Raider → MountStatus (per raider/mount: wants, has)
 ```
 
 - `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
-- `Raider.discord_id` — nullable until linked via `/sync_roster`.
+- `Raider.discord_id` — nullable until linked via `/sync_roster` or `/link_raider`.
+- `Raider.discord_id_locked` — if true, `/sync_roster` will not clear this raider's Discord link.
+- `Tier.season` — e.g. "Season 1". Renamed from `patch`.
 - `Mount.drops_per_kill` — default 3. `kills_needed = ceil(wanting / drops_per_kill)`.
 
 ## Adding a new cog
@@ -73,9 +75,29 @@ Raider → MountStatus (per raider/mount: wants, has)
 | Command | Who | What |
 |---|---|---|
 | `/sync_roster` | Officers | Pull Battle.net roster, re-link Discord accounts via Feedbacks channels |
+| `/link_raider @user <name>` | Officers | Manually link a Discord user to a raider (locked — survives `/sync_roster`) |
+| `/unlink_raider <name>` | Officers | Remove a manual Discord link and its lock |
 | `/roster` | Officers | Show linked raiders |
 | `/mount_poll <boss>` | Officers | Post mount want/pass poll after a kill |
 | `/mount_status <boss>` | Anyone | Show mount want/have summary and kills needed |
+
+## Web admin pages
+
+- `/mounts/` — mount tracker (read-only, current tier only)
+- `/roster/` — raid team (linked raiders by default); toggle to show all
+- `/setup/` — CRUD for expansions → tiers → bosses → mounts (drill-down)
+
+## Seeding raid data
+
+```bash
+# List available expansions from the Blizzard journal API
+docker compose exec web python scripts/seed_raids.py
+
+# Seed a specific expansion (bosses only; add mounts via /setup/)
+docker compose exec web python scripts/seed_raids.py "Midnight"
+```
+
+After seeding, set `is_current` and `season` on the relevant expansion/tier via `/setup/`.
 
 ## Environment
 
