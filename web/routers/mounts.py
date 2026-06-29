@@ -16,6 +16,7 @@ templates = Jinja2Templates(directory="web/templates")
 async def mount_overview(
     request: Request,
     session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     tiers = await session.scalars(
         select(Tier)
@@ -29,5 +30,5 @@ async def mount_overview(
     )
     return templates.TemplateResponse(
         "mounts/index.html",
-        {"request": request, "tiers": list(tiers)},
+        {"request": request, "user": user, "tiers": list(tiers)},
     )

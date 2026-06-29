@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Setup — Expansions{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup — Expansions</h1>
+
+{% if msg %}
+<div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
+{% endif %}
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
+  <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Expansion</h2>
+  <form method="post" action="/setup/expansions" class="flex flex-wrap gap-3 items-end">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input name="name" required placeholder="The War Within"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Slug</label>
+      <input name="slug" required placeholder="the-war-within"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <label class="flex items-center gap-2 text-sm text-gray-300 pb-1">
+      <input type="checkbox" name="is_current"> Current
+    </label>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+  </form>
+</div>
+
+{% for expansion in expansions %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
+  <div>
+    <span class="font-semibold text-white">{{ expansion.name }}</span>
+    <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
+    {% if expansion.is_current %}
+    <span class="ml-2 bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Current</span>
+    {% endif %}
+  </div>
+  <div class="flex items-center gap-4">
+    <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Tiers →</a>
+    <a href="/setup/expansions/{{ expansion.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <form method="post" action="/setup/expansions/{{ expansion.id }}/delete"
+      onsubmit="return confirm('Delete {{ expansion.name }}?')">
+      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    </form>
+  </div>
+</div>
+{% else %}
+<p class="text-gray-500">No expansions yet.</p>
+{% endfor %}
+{% endblock %}

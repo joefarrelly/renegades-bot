@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Roster — RenegadesBot{% endblock %}
+{% block content %}
+<div class="flex items-center justify-between mb-6">
+  <div>
+    <h1 class="text-2xl font-bold text-yellow-400">Roster</h1>
+    <p class="text-sm text-gray-500 mt-0.5">
+      {% if show_all %}All raiders{% else %}Raid team — Discord linked{% endif %}
+    </p>
+  </div>
+  <a href="/roster/?show_all={{ 'false' if show_all else 'true' }}"
+    class="text-sm px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white hover:border-gray-500">
+    {% if show_all %}Show raid team only{% else %}Show all{% endif %}
+  </a>
+</div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+  <table class="w-full text-sm">
+    <thead>
+      <tr class="border-b border-gray-800 text-left text-xs text-gray-500 uppercase tracking-wide">
+        <th class="px-4 py-3">Character</th>
+        <th class="px-4 py-3">Class</th>
+        <th class="px-4 py-3">Role</th>
+        <th class="px-4 py-3">Discord</th>
+        {% if show_all %}<th class="px-4 py-3">Status</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for raider in raiders %}
+      <tr class="border-b border-gray-800 last:border-0 {% if not raider.is_active %}opacity-40{% endif %}">
+        <td class="px-4 py-3 font-medium text-white">{{ raider.character_name }}</td>
+        <td class="px-4 py-3 text-gray-300">{{ raider.wow_class }}</td>
+        <td class="px-4 py-3">
+          {% if raider.bnet_rank <= officer_max_rank %}
+          <span class="bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Officer</span>
+          {% else %}
+          <span class="text-gray-500">Raider</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3">
+          {% if raider.discord_id %}
+          <span class="text-green-400">Linked</span>
+          {% else %}
+          <span class="text-gray-600">—</span>
+          {% endif %}
+        </td>
+        {% if show_all %}
+        <td class="px-4 py-3">
+          {% if raider.is_active %}
+          <span class="text-gray-400">Active</span>
+          {% else %}
+          <span class="text-gray-600">Inactive</span>
+          {% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% else %}
+      <tr>
+        <td colspan="5" class="px-4 py-6 text-center text-gray-500">
+          {% if show_all %}No raiders found.{% else %}No linked raiders. Run /sync_roster to link Discord accounts.{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<p class="text-xs text-gray-600 mt-3">{{ raiders | length }} raider{{ 's' if raiders | length != 1 }}</p>
+{% endblock %}

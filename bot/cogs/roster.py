@@ -147,8 +147,10 @@ class Roster(commands.Cog):
                 await session.scalars(select(Raider).where(Raider.is_active == True))  # noqa: E712
             )
             # Clear all links first so removed/archived channels don't stay linked.
+            # Skip locked entries (manually-linked officers).
             for r in raiders:
-                r.discord_id = None
+                if not r.discord_id_locked:
+                    r.discord_id = None
             name_to_raider: dict[str, Raider] = {
                 r.character_name.lower(): r for r in raiders
             }
@@ -191,6 +193,66 @@ class Roster(commands.Cog):
             await session.commit()
 
         return linked
+
+    @app_commands.command(
+        name="link_raider",
+        description="Manually link a Discord user to a raider (persists across /sync_roster)",
+    )
+    @app_commands.describe(
+        member="Discord user to link", character_name="Exact character name"
+    )
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def link_raider(
+        self,
+        interaction: discord.Interaction,
+        member: discord.Member,
+        character_name: str,
+    ) -> None:
+        async with AsyncSessionLocal() as session:
+            raider = await session.scalar(
+                select(Raider).where(Raider.character_name.ilike(character_name))
+            )
+            if raider is None:
+                await interaction.response.send_message(
+                    f"No raider found matching '{character_name}'.", ephemeral=True
+                )
+                return
+            raider.discord_id = str(member.id)
+            raider.discord_id_locked = True
+            await session.commit()
+
+        await interaction.response.send_message(
+            f"Linked **{raider.character_name}** to {member.mention} (locked — won't be cleared by /sync_roster).",
+            ephemeral=True,
+        )
+
+    @app_commands.command(
+        name="unlink_raider",
+        description="Remove a manual Discord link from a raider",
+    )
+    @app_commands.describe(character_name="Exact character name")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def unlink_raider(
+        self,
+        interaction: discord.Interaction,
+        character_name: str,
+    ) -> None:
+        async with AsyncSessionLocal() as session:
+            raider = await session.scalar(
+                select(Raider).where(Raider.character_name.ilike(character_name))
+            )
+            if raider is None:
+                await interaction.response.send_message(
+                    f"No raider found matching '{character_name}'.", ephemeral=True
+                )
+                return
+            raider.discord_id = None
+            raider.discord_id_locked = False
+            await session.commit()
+
+        await interaction.response.send_message(
+            f"Unlinked **{raider.character_name}** and removed lock.", ephemeral=True
+        )
 
     @app_commands.command(
         name="roster",
