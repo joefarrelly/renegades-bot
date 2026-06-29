@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from bot.blizzard import get_token
 from bot.cogs.mounts import sync_mounts
+from bot.config import settings
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, RaiderKill
 
