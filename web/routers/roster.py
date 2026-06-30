@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.class_data import ARMOR_TYPE, TIER_TOKEN
-from shared.models import Raider
+from shared.models import MountStatus, Raider
 from web.config import settings
 from web.deps import get_session, require_officer
 
@@ -153,6 +153,28 @@ async def relink_raider(
 
     target.discord_id = discord_id
     target.discord_id_locked = True
+
+    # Transfer mount statuses from source to target, merging where target already has a row
+    source_statuses = list(
+        await session.scalars(
+            select(MountStatus).where(MountStatus.raider_id == source.id)
+        )
+    )
+    for src_status in source_statuses:
+        target_status = await session.scalar(
+            select(MountStatus).where(
+                MountStatus.raider_id == target.id,
+                MountStatus.mount_id == src_status.mount_id,
+            )
+        )
+        if target_status is None:
+            src_status.raider_id = target.id
+        else:
+            target_status.wants_mount = (
+                target_status.wants_mount or src_status.wants_mount
+            )
+            target_status.has_mount = target_status.has_mount or src_status.has_mount
+            await session.delete(src_status)
 
     await session.commit()
     return RedirectResponse("/roster/", status_code=303)

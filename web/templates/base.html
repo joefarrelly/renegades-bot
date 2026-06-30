@@ -29,6 +29,7 @@
       <a href="/kills/" class="text-gray-300 hover:text-white text-sm">Kills</a>
       <a href="/mounts/" class="text-gray-300 hover:text-white text-sm">Mounts</a>
       <a href="/roster/" class="text-gray-300 hover:text-white text-sm">Roster</a>
+      <a href="/applications/" class="text-gray-300 hover:text-white text-sm">Applications</a>
       <a href="/setup/" class="text-gray-300 hover:text-white text-sm">Setup</a>
       {% if user is defined and user and user.is_super_admin %}
       <a href="/admin/" class="text-yellow-400 hover:text-yellow-300 text-sm">Admin</a>
@@ -45,7 +46,7 @@
     {% endif %}
   </nav>
 
-  <main class="p-6 max-w-5xl mx-auto">
+  <main class="p-6 {% block main_class %}max-w-5xl{% endblock %} mx-auto">
     {% block content %}{% endblock %}
   </main>
 

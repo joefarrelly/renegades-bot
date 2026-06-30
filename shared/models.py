@@ -153,6 +153,27 @@ class OfficerEmail(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime())
 
 
+class SeasonSurvey(Base):
+    """An end-of-tier survey response submitted via Discord."""
+
+    __tablename__ = "season_surveys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    discord_id: Mapped[str] = mapped_column(String(20))
+    discord_username: Mapped[str] = mapped_column(String(100))
+    discord_display_name: Mapped[str] = mapped_column(String(100))
+    ingame_name: Mapped[str] = mapped_column(String(50))
+    wow_class: Mapped[str] = mapped_column(String(30))
+    role: Mapped[str] = mapped_column(String(20))
+    off_specs: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    alts: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    feedback: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<SeasonSurvey {self.ingame_name} by {self.discord_username}>"
+
+
 class RaiderKill(Base):
     """Records that a raider has killed a boss on mythic. One row = they've done it."""
 

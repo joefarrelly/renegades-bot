@@ -57,6 +57,7 @@ Expansion → Tier → Boss → RaiderKill (per raider/boss: have they killed it
 Mount (standalone, not linked to a boss)
 Raider → MountStatus (per raider/mount: wants, has)
 MountPoll (one row per active poll message; re-registered on restart; expires after 30 days)
+SeasonSurvey (one row per end-of-tier survey response submitted via Discord)
 ```
 
 - `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
@@ -86,12 +87,14 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 | `/unlink_raider <name>` | Officers | Remove a manual Discord link and its lock |
 | `/roster` | Officers | Show linked raiders |
 | `/mount_poll <mount>` | Officers | Post persistent mount want/pass poll (30-day expiry; survives bot restarts) |
+| `/post_season_survey` | Officers | Post end-of-tier survey embed; raiders click to fill in a 2-step class/role/feedback form |
 
 ## Web admin pages
 
 - `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; "Sync from Blizzard" button for on-demand sync
 - `/mounts/` — standalone mount tracker; want/pass per raider; has_mount set by Blizzard sync only; "Sync from Blizzard" button checks character collections
-- `/roster/` — raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row
+- `/roster/` — raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
+- `/applications/` — end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); delete with confirm modal
 - `/setup/` — CRUD for expansions → raids → bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
 
 ## Seeding raid data
@@ -128,3 +131,4 @@ See `.env.example` for all required vars. Key ones:
 - `BNET_OFFICER_MAX_RANK` — Blizzard ranks ≤ this are treated as officers (default: `2`)
 - `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION` — used by both bot and web for Blizzard API calls
 - `SUPER_ADMIN_EMAIL` — single email address with super admin access; can manage officer emails via `/admin/`
+- `DISCORD_APPLY_CHANNEL_ID` — channel ID where survey submissions are posted as an officer-visible embed
