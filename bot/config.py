@@ -17,6 +17,8 @@ class BotSettings(BaseSettings):
     bnet_guild_slug: str
     bnet_officer_max_rank: int = 2
 
+    discord_apply_channel_id: int | None = None
+
     def officer_role_id_set(self) -> set[int]:
         return {
             int(r.strip())
