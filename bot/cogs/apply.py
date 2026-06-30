@@ -60,7 +60,7 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
         pending = self._cog._pending.pop(interaction.user.id, {})
         if not pending.get("wow_class") or not pending.get("role"):
             await interaction.response.send_message(
-                "Something went wrong — please click the button again.",
+                "Something went wrong. Please click the button again.",
                 ephemeral=True,
             )
             return
@@ -223,7 +223,7 @@ class Apply(commands.Cog):
             return
 
         embed = discord.Embed(
-            title=f"Survey response — {survey.ingame_name}",
+            title=f"Survey response: {survey.ingame_name}",
             color=discord.Color.gold(),
             timestamp=survey.submitted_at,
         )

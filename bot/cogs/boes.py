@@ -1,4 +1,4 @@
-"""BoE item tracking — log drops via /boe_looted, notify raiders when sold."""
+"""BoE item tracking: log drops via /boe_looted, notify raiders when sold."""
 
 import logging
 import unicodedata

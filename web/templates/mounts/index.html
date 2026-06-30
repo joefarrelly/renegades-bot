@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Mounts — RenegadesBot{% endblock %}
+{% block title %}Mounts | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-2">
   <h1 class="text-2xl font-bold text-yellow-400">Mount Tracker</h1>
@@ -51,7 +51,7 @@
         </form>
       </span>
       {% else %}
-      <span class="text-gray-600">—</span>
+      <span class="text-gray-600">-</span>
       {% endfor %}
     </div>
     <div>
@@ -68,7 +68,7 @@
         </form>
       </span>
       {% else %}
-      <span class="text-gray-600">—</span>
+      <span class="text-gray-600">-</span>
       {% endfor %}
     </div>
     <div>
@@ -79,7 +79,7 @@
         {{ s.raider.character_name }}
       </span>
       {% else %}
-      <span class="text-gray-600">—</span>
+      <span class="text-gray-600">-</span>
       {% endfor %}
     </div>
   </div>

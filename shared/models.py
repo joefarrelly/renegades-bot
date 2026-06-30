@@ -114,7 +114,7 @@ class Raider(Base):
 
 
 class MountStatus(Base):
-    """One row per (raider, mount) pair — created on first interaction."""
+    """One row per (raider, mount) pair; created on first interaction."""
 
     __tablename__ = "mount_statuses"
     __table_args__ = (UniqueConstraint("raider_id", "mount_id"),)

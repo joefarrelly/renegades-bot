@@ -11,7 +11,7 @@ from shared.class_data import ARMOR_TYPE, TIER_TOKEN
 from shared.models import SeasonSurvey
 from web.deps import get_session, require_officer
 
-router = APIRouter(prefix="/applications", dependencies=[Depends(require_officer)])
+router = APIRouter(prefix="/surveys", dependencies=[Depends(require_officer)])
 
 WOW_CLASSES = [
     "Death Knight",
@@ -114,7 +114,7 @@ async def applications_index(
     )
 
     return templates.TemplateResponse(
-        "applications/index.html",
+        "surveys/index.html",
         {
             "request": request,
             "user": user,
