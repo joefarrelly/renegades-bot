@@ -84,11 +84,12 @@
     </div>
   </div>
 
+  {% set tracked_ids = (wanting + not_wanting + having) | map(attribute="raider_id") | list %}
   <form method="post" action="/mounts/{{ mount.id }}/add-raider"
     class="flex items-center gap-2 pt-3 border-t border-gray-800" data-fetch>
     <select name="raider_id"
       class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200 flex-1">
-      {% for raider in raiders %}
+      {% for raider in raiders if raider.id not in tracked_ids %}
       <option value="{{ raider.id }}">{{ raider.character_name }}</option>
       {% endfor %}
     </select>
