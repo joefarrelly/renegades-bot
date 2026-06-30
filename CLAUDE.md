@@ -86,7 +86,6 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 | `/unlink_raider <name>` | Officers | Remove a manual Discord link and its lock |
 | `/roster` | Officers | Show linked raiders |
 | `/mount_poll <mount>` | Officers | Post persistent mount want/pass poll (30-day expiry; survives bot restarts) |
-| `/mount_status <mount>` | Anyone | Show mount want/have summary and kills needed |
 
 ## Web admin pages
 
