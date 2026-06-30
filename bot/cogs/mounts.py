@@ -264,54 +264,6 @@ class Mounts(commands.Cog):
             )
             await session.commit()
 
-    @app_commands.command(
-        name="mount_status", description="Show mount want/have summary"
-    )
-    @app_commands.describe(mount_name="Name of the mount (partial match ok)")
-    async def mount_status(
-        self, interaction: discord.Interaction, mount_name: str
-    ) -> None:
-        async with AsyncSessionLocal() as session:
-            mount = await session.scalar(
-                select(Mount)
-                .where(Mount.name.ilike(f"%{mount_name}%"))
-                .options(
-                    selectinload(Mount.raider_statuses).selectinload(MountStatus.raider)
-                )
-                .limit(1)
-            )
-            if mount is None:
-                await interaction.response.send_message(
-                    f"No mount found matching '{mount_name}'.", ephemeral=True
-                )
-                return
-
-            wanting = [
-                s for s in mount.raider_statuses if s.wants_mount and not s.has_mount
-            ]
-            having = [s for s in mount.raider_statuses if s.has_mount]
-            kills_needed = mount.kills_needed()
-
-            want_names = ", ".join(s.raider.character_name for s in wanting) or "Nobody"
-            have_names = ", ".join(s.raider.character_name for s in having) or "Nobody"
-
-            embed = discord.Embed(
-                title=f"{mount.name} — Status",
-                color=discord.Color.blue(),
-            )
-            embed.add_field(
-                name=f"Want it ({len(wanting)})", value=want_names, inline=False
-            )
-            embed.add_field(
-                name=f"Have it ({len(having)})", value=have_names, inline=False
-            )
-            embed.add_field(
-                name="Kills needed",
-                value=str(kills_needed) if kills_needed > 0 else "Everyone's sorted!",
-                inline=False,
-            )
-            await interaction.response.send_message(embed=embed)
-
 
 async def setup(bot: commands.Bot) -> None:
     await bot.add_cog(Mounts(bot))
