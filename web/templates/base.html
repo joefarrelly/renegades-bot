@@ -25,14 +25,24 @@
 
   <nav class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
     <div class="flex items-center gap-6">
-      <span class="text-yellow-400 font-bold text-lg">⚔️ Renegades</span>
-      <a href="/kills/" class="text-gray-300 hover:text-white text-sm">Kills</a>
-      <a href="/mounts/" class="text-gray-300 hover:text-white text-sm">Mounts</a>
-      <a href="/roster/" class="text-gray-300 hover:text-white text-sm">Roster</a>
-      <a href="/applications/" class="text-gray-300 hover:text-white text-sm">Applications</a>
-      <a href="/setup/" class="text-gray-300 hover:text-white text-sm">Setup</a>
+      <a href="/" class="text-yellow-400 font-bold text-lg hover:text-yellow-300">⚔️ Renegades</a>
+      {% set path = request.url.path %}
+      {% macro navlink(href, label) %}
+        <a href="{{ href }}"
+          class="text-sm {% if path.startswith(href) %}text-white border-b border-yellow-400 pb-0.5{% else %}text-gray-300 hover:text-white{% endif %}">
+          {{ label }}
+        </a>
+      {% endmacro %}
+      {{ navlink('/kills/', 'Kills') }}
+      {{ navlink('/mounts/', 'Mounts') }}
+      {{ navlink('/roster/', 'Roster') }}
+      {{ navlink('/applications/', 'Applications') }}
+      {{ navlink('/setup/', 'Setup') }}
       {% if user is defined and user and user.is_super_admin %}
-      <a href="/admin/" class="text-yellow-400 hover:text-yellow-300 text-sm">Admin</a>
+      <a href="/admin/"
+        class="text-sm {% if path.startswith('/admin/') %}text-yellow-300 border-b border-yellow-400 pb-0.5{% else %}text-yellow-400 hover:text-yellow-300{% endif %}">
+        Admin
+      </a>
       {% endif %}
     </div>
     {% if user is defined and user %}
@@ -46,7 +56,7 @@
     {% endif %}
   </nav>
 
-  <main class="p-6 {% block main_class %}max-w-5xl{% endblock %} mx-auto">
+  <main class="p-6 {% block main_class %}max-w-7xl{% endblock %} mx-auto">
     {% block content %}{% endblock %}
   </main>
 
