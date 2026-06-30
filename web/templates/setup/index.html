@@ -42,9 +42,9 @@
   <div class="flex items-center gap-4">
     <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Raids →</a>
     <a href="/setup/expansions/{{ expansion.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
-    <form method="post" action="/setup/expansions/{{ expansion.id }}/delete"
-      onsubmit="return confirm('Delete {{ expansion.name }}?')">
-      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    <form method="post" action="/setup/expansions/{{ expansion.id }}/delete">
+      <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
+        class="text-sm text-red-400 hover:text-red-300">Delete</button>
     </form>
   </div>
 </div>
@@ -145,9 +145,9 @@
   </div>
   <div class="flex items-center gap-4">
     <a href="/setup/mounts/{{ mount.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
-    <form method="post" action="/setup/mounts/{{ mount.id }}/delete"
-      onsubmit="return confirm('Delete {{ mount.name }}?')">
-      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    <form method="post" action="/setup/mounts/{{ mount.id }}/delete">
+      <button type="button" onclick="openConfirm('Delete {{ mount.name }}?', () => this.closest('form').requestSubmit())"
+        class="text-sm text-red-400 hover:text-red-300">Delete</button>
     </form>
   </div>
 </div>

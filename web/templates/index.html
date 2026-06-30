@@ -1,6 +1,68 @@
 {% extends "base.html" %}
 {% block title %}Dashboard — RenegadesBot{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-yellow-400 mb-4">Dashboard</h1>
-<p class="text-gray-400">Welcome back, {{ user.name }}. Use the nav above to manage guild data.</p>
+
+<div class="mb-8">
+  <h1 class="text-2xl font-bold text-yellow-400">Links</h1>
+</div>
+
+{% set tools = [
+  {
+    "name": "WoWAudit",
+    "desc": "Loot history, wishlists, and gear tracking",
+    "url": "https://wowaudit.com/guild/eu/korgall/renegades/teams/main/roster",
+    "accent": "border-green-600"
+  },
+  {
+    "name": "WoWAudit Spreadsheet",
+    "desc": "Loot council spreadsheet and wishlist overview",
+    "url": "https://docs.google.com/spreadsheets/d/17N3Q3Fz8_HBnN2L7wtIdaBjSIH6AmAuYAlj7_yJ3CEE",
+    "accent": "border-green-600"
+  },
+  {
+    "name": "Viserio",
+    "desc": "Cooldown planning and raid utilities",
+    "url": "https://wowutils.com/viserio-cooldowns/planning",
+    "accent": "border-red-600"
+  },
+  {
+    "name": "Warcraftlogs",
+    "desc": "Log uploads, parse analysis, and encounter breakdowns",
+    "url": "https://www.warcraftlogs.com/guild/id/640475",
+    "accent": "border-orange-500"
+  },
+  {
+    "name": "Raider.IO",
+    "desc": "Guild progression, rankings, and character scores",
+    "url": "https://raider.io/guilds/eu/korgall/Renegades",
+    "accent": "border-yellow-600"
+  },
+  {
+    "name": "WoWProgress",
+    "desc": "Realm and world guild rankings",
+    "url": "https://www.wowprogress.com/guild/eu/kor-gall/Renegades",
+    "accent": "border-sky-400"
+  },
+  {
+    "name": "Raidplan.io",
+    "desc": "Raid roster planning and sign-ups",
+    "url": "https://raidplan.io/",
+    "accent": "border-purple-600"
+  }
+] %}
+
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+  {% for tool in tools %}
+  <a href="{{ tool.url }}" target="_blank" rel="noopener"
+    class="group bg-gray-900 border border-gray-800 border-t-2 {{ tool.accent }} rounded-lg p-5
+           hover:bg-gray-800 hover:border-gray-700 transition-colors flex flex-col gap-2">
+    <span class="font-semibold text-white group-hover:text-yellow-400 transition-colors">
+      {{ tool.name }}
+    </span>
+    <span class="text-sm text-gray-400 flex-1">{{ tool.desc }}</span>
+    <span class="text-xs text-gray-600 group-hover:text-gray-400 transition-colors mt-1">Visit ↗</span>
+  </a>
+  {% endfor %}
+</div>
+
 {% endblock %}

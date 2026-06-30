@@ -25,13 +25,25 @@
 
   <nav class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
     <div class="flex items-center gap-6">
-      <span class="text-yellow-400 font-bold text-lg">⚔️ Renegades</span>
-      <a href="/kills/" class="text-gray-300 hover:text-white text-sm">Kills</a>
-      <a href="/mounts/" class="text-gray-300 hover:text-white text-sm">Mounts</a>
-      <a href="/roster/" class="text-gray-300 hover:text-white text-sm">Roster</a>
-      <a href="/setup/" class="text-gray-300 hover:text-white text-sm">Setup</a>
+      <a href="/" class="text-yellow-400 font-bold text-lg hover:text-yellow-300">⚔️ Renegades</a>
+      {% set path = request.url.path %}
+      {% macro navlink(href, label) %}
+        <a href="{{ href }}"
+          class="text-sm {% if path.startswith(href) %}text-white border-b border-yellow-400 pb-0.5{% else %}text-gray-300 hover:text-white{% endif %}">
+          {{ label }}
+        </a>
+      {% endmacro %}
+      {{ navlink('/kills/', 'Kills') }}
+      {{ navlink('/mounts/', 'Mounts') }}
+      {{ navlink('/boes/', 'BoEs') }}
+      {{ navlink('/roster/', 'Roster') }}
+      {{ navlink('/applications/', 'Applications') }}
+      {{ navlink('/setup/', 'Setup') }}
       {% if user is defined and user and user.is_super_admin %}
-      <a href="/admin/" class="text-yellow-400 hover:text-yellow-300 text-sm">Admin</a>
+      <a href="/admin/"
+        class="text-sm {% if path.startswith('/admin/') %}text-yellow-300 border-b border-yellow-400 pb-0.5{% else %}text-yellow-400 hover:text-yellow-300{% endif %}">
+        Admin
+      </a>
       {% endif %}
     </div>
     {% if user is defined and user %}
@@ -45,7 +57,7 @@
     {% endif %}
   </nav>
 
-  <main class="p-6 max-w-5xl mx-auto">
+  <main class="p-6 {% block main_class %}max-w-7xl{% endblock %} mx-auto">
     {% block content %}{% endblock %}
   </main>
 
@@ -82,6 +94,41 @@
       }
     });
   </script>
+
+<!-- Confirm modal -->
+<div id="confirm-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-sm shadow-xl">
+    <p id="confirm-message" class="text-gray-200 mb-6"></p>
+    <div class="flex justify-end gap-3">
+      <button onclick="closeConfirm()" class="px-4 py-2 text-sm text-gray-400 hover:text-white">Cancel</button>
+      <button id="confirm-ok" class="px-4 py-2 text-sm bg-red-700 hover:bg-red-600 text-white rounded">Delete</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let _confirmCallback = null;
+
+  function openConfirm(message, onConfirm) {
+    document.getElementById('confirm-message').textContent = message;
+    _confirmCallback = onConfirm;
+    document.getElementById('confirm-modal').classList.remove('hidden');
+  }
+
+  function closeConfirm() {
+    document.getElementById('confirm-modal').classList.add('hidden');
+    _confirmCallback = null;
+  }
+
+  document.getElementById('confirm-ok').addEventListener('click', () => {
+    if (_confirmCallback) _confirmCallback();
+    closeConfirm();
+  });
+
+  document.getElementById('confirm-modal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeConfirm();
+  });
+</script>
 
 </body>
 </html>

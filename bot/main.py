@@ -10,6 +10,8 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
 COGS = [
+    "bot.cogs.apply",
+    "bot.cogs.boes",
     "bot.cogs.mounts",
     "bot.cogs.roster",
     "bot.cogs.sync_kills",

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}BoEs — RenegadesBot{% endblock %}
+{% block content %}
+
+<h1 class="text-2xl font-bold text-yellow-400 mb-6">BoE Tracker</h1>
+
+{% if not boes %}
+<p class="text-gray-500">No BoEs logged yet. Use <code>/boe_looted</code> in Discord to record a drop.</p>
+{% else %}
+
+<div class="overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead>
+      <tr class="text-left text-gray-400 border-b border-gray-800">
+        <th class="pb-2 pr-4 font-medium">Raider</th>
+        <th class="pb-2 pr-4 font-medium">Difficulty</th>
+        <th class="pb-2 pr-4 font-medium">Item</th>
+        <th class="pb-2 pr-4 font-medium">Looted</th>
+        <th class="pb-2 pr-4 font-medium">Sale</th>
+        <th class="pb-2 pr-4 font-medium">Cut (20%)</th>
+        <th class="pb-2 pr-4 font-medium">Status</th>
+        <th class="pb-2 font-medium">Actions</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-gray-800">
+      {% for boe in boes %}
+      <tr class="align-top">
+        <td class="py-3 pr-4 font-medium" style="color: {{ class_colors.get(boe.raider.wow_class, '#ffffff') }}">{{ boe.raider.character_name }}</td>
+        <td class="py-3 pr-4">
+          {% if boe.difficulty == 'Mythic' %}
+            <span class="text-xs bg-orange-950 text-orange-300 px-2 py-0.5 rounded">Mythic</span>
+          {% elif boe.difficulty == 'Heroic' %}
+            <span class="text-xs bg-purple-950 text-purple-300 px-2 py-0.5 rounded">Heroic</span>
+          {% else %}
+            <span class="text-xs bg-gray-800 text-gray-300 px-2 py-0.5 rounded">Normal</span>
+          {% endif %}
+        </td>
+        <td class="py-3 pr-4 text-gray-300 capitalize">{{ boe.armour_type if boe.armour_type != 'misc' else '' }} {{ boe.slot }}</td>
+        <td class="py-3 pr-4 text-gray-400 whitespace-nowrap">
+          {{ boe.looted_at.strftime('%d %b %Y') }}
+        </td>
+
+        {% if boe.sold_at %}
+        <td class="py-3 pr-4 text-yellow-300 whitespace-nowrap">{{ '{:,}'.format(boe.sale_amount) }}g</td>
+        <td class="py-3 pr-4 text-green-400 whitespace-nowrap">{{ '{:,}'.format(boe.player_cut()) }}g</td>
+        {% else %}
+        <td class="py-3 pr-4 text-gray-600">—</td>
+        <td class="py-3 pr-4 text-gray-600">—</td>
+        {% endif %}
+
+        <td class="py-3 pr-4 whitespace-nowrap">
+          {% if boe.gold_traded %}
+            <span class="text-xs bg-green-900 text-green-300 px-2 py-0.5 rounded">Settled</span>
+          {% elif boe.sold_at %}
+            <span class="text-xs bg-yellow-900 text-yellow-300 px-2 py-0.5 rounded">Awaiting payout</span>
+          {% else %}
+            <span class="text-xs bg-gray-800 text-gray-400 px-2 py-0.5 rounded">Pending sale</span>
+          {% endif %}
+        </td>
+
+        <td class="py-3">
+          <div class="flex items-center gap-2">
+            {% if not boe.sold_at %}
+            <form method="post" action="/boes/{{ boe.id }}/sell" class="flex items-center gap-1" data-fetch>
+              <input type="hidden" name="sale_amount">
+              <input type="text" inputmode="numeric" placeholder="0" data-gold
+                class="w-36 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200
+                       focus:outline-none focus:border-yellow-600 text-right"
+                required>
+              <button type="submit"
+                class="bg-yellow-700 hover:bg-yellow-600 text-white text-xs px-3 py-1 rounded transition-colors whitespace-nowrap">
+                Mark Sold
+              </button>
+            </form>
+            {% elif not boe.gold_traded %}
+            <form method="post" action="/boes/{{ boe.id }}/traded" data-fetch>
+              <button type="submit"
+                class="bg-green-800 hover:bg-green-700 text-white text-xs px-3 py-1 rounded transition-colors whitespace-nowrap">
+                Mark Gold Traded
+              </button>
+            </form>
+            {% endif %}
+            <form method="post" action="/boes/{{ boe.id }}/delete" data-fetch>
+              <button type="button"
+                onclick="openConfirm('Delete this BoE entry?', () => this.closest('form').requestSubmit())"
+                class="text-gray-600 hover:text-red-400 text-xs transition-colors">
+                Delete
+              </button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<script>
+  document.querySelectorAll('input[data-gold]').forEach(display => {
+    const hidden = display.previousElementSibling;
+
+    display.addEventListener('input', () => {
+      const raw = display.value.replace(/\D/g, '');
+      hidden.value = raw;
+      display.value = raw ? parseInt(raw, 10).toLocaleString('en-GB') : '';
+    });
+
+    display.closest('form').addEventListener('submit', () => {
+      hidden.value = display.value.replace(/\D/g, '');
+    });
+  });
+</script>
+
+{% endblock %}
