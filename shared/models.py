@@ -143,6 +143,16 @@ class MountPoll(Base):
     mount: Mapped["Mount"] = relationship()
 
 
+class OfficerEmail(Base):
+    """Emails permitted to log in to the web admin."""
+
+    __tablename__ = "officer_emails"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(100), unique=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime())
+
+
 class RaiderKill(Base):
     """Records that a raider has killed a boss on mythic. One row = they've done it."""
 

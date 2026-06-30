@@ -128,4 +128,4 @@ See `.env.example` for all required vars. Key ones:
 - `DISCORD_RAIDER_CATEGORY` — category name to scan for per-raider channels (default: `Feedbacks`)
 - `BNET_OFFICER_MAX_RANK` — Blizzard ranks ≤ this are treated as officers (default: `2`)
 - `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION` — used by both bot and web for Blizzard API calls
-- `ALLOWED_EMAILS` — comma-separated officer emails for web admin access
+- `SUPER_ADMIN_EMAIL` — single email address with super admin access; can manage officer emails via `/admin/`

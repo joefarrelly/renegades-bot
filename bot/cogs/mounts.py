@@ -94,7 +94,7 @@ class MountPollView(discord.ui.View):
         want_btn.callback = self._want
 
         skip_btn = discord.ui.Button(
-            label="I don't want it",
+            label="I don't care",
             style=discord.ButtonStyle.secondary,
             custom_id=f"mount_skip_{mount.id}",
         )
@@ -142,7 +142,7 @@ class MountPollView(discord.ui.View):
             status.wants_mount = wants
             await session.commit()
 
-        label = "recorded as wanting it" if wants else "recorded as not wanting it"
+        label = "recorded as wanting it" if wants else "recorded as not caring"
         await interaction.response.send_message(
             f"Got it, {raider.character_name} — {label}.", ephemeral=True
         )
@@ -157,7 +157,7 @@ def _closed_view() -> discord.ui.View:
     )
     view.add_item(
         discord.ui.Button(
-            label="I don't want it", style=discord.ButtonStyle.secondary, disabled=True
+            label="I don't care", style=discord.ButtonStyle.secondary, disabled=True
         )
     )
     return view
@@ -241,7 +241,11 @@ class Mounts(commands.Cog):
 
         embed = discord.Embed(
             title=mount.name,
-            description="Click below to register your preference.",
+            description=(
+                "We want to see how many rekills we need. If you definitely want it, click "
+                "**I want it**. If you aren't bothered whether you end up getting one or not, "
+                "click **I don't care**."
+            ),
             color=discord.Color.gold(),
         )
         view = MountPollView(mount)
