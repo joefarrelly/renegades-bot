@@ -49,9 +49,9 @@
   <div class="flex items-center gap-4">
     <a href="/setup/tiers/{{ tier.id }}" class="text-sm text-blue-400 hover:text-blue-300">Bosses →</a>
     <a href="/setup/tiers/{{ tier.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
-    <form method="post" action="/setup/tiers/{{ tier.id }}/delete"
-      onsubmit="return confirm('Delete {{ tier.name }}?')">
-      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    <form method="post" action="/setup/tiers/{{ tier.id }}/delete">
+      <button type="button" onclick="openConfirm('Delete {{ tier.name }}?', () => this.closest('form').requestSubmit())"
+        class="text-sm text-red-400 hover:text-red-300">Delete</button>
     </form>
   </div>
 </div>
