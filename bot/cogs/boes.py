@@ -137,12 +137,12 @@ class Boes(commands.Cog):
                         or_(
                             and_(
                                 BoeItem.sold_at.is_not(None),
-                                BoeItem.notification_sent == False,
-                            ),  # noqa: E712
+                                BoeItem.notification_sent == False,  # noqa: E712
+                            ),
                             and_(
-                                BoeItem.gold_traded == True,
-                                BoeItem.gold_traded_notification_sent == False,
-                            ),  # noqa: E712
+                                BoeItem.gold_traded == True,  # noqa: E712
+                                BoeItem.gold_traded_notification_sent == False,  # noqa: E712
+                            ),
                         )
                     )
                     .options(joinedload(BoeItem.raider))
