@@ -38,9 +38,9 @@
   </div>
   <div class="flex items-center gap-3">
     <a href="/setup/bosses/{{ boss.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
-    <form method="post" action="/setup/bosses/{{ boss.id }}/delete"
-      onsubmit="return confirm('Delete {{ boss.name }}?')">
-      <button type="submit" class="text-sm text-red-400 hover:text-red-300">Delete</button>
+    <form method="post" action="/setup/bosses/{{ boss.id }}/delete">
+      <button type="button" onclick="openConfirm('Delete {{ boss.name }}?', () => this.closest('form').requestSubmit())"
+        class="text-sm text-red-400 hover:text-red-300">Delete</button>
     </form>
   </div>
 </div>

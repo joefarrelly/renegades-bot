@@ -174,6 +174,40 @@ class SeasonSurvey(Base):
         return f"<SeasonSurvey {self.ingame_name} by {self.discord_username}>"
 
 
+class BoeItem(Base):
+    """A BoE item looted in the raid, tracked through sale and gold payout."""
+
+    __tablename__ = "boe_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id"))
+    armour_type: Mapped[str] = mapped_column(String(20))
+    slot: Mapped[str] = mapped_column(String(20))
+    difficulty: Mapped[str] = mapped_column(String(10))
+    looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    sale_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sold_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    notification_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    gold_traded: Mapped[bool] = mapped_column(Boolean, default=False)
+    gold_traded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    raider: Mapped["Raider"] = relationship()
+
+    def player_cut(self) -> int | None:
+        if self.sale_amount is None:
+            return None
+        return self.sale_amount // 5  # 20%
+
+    def item_label(self) -> str:
+        if self.armour_type == "misc":
+            return f"{self.difficulty} {self.slot} BoE"
+        return f"{self.difficulty} {self.armour_type} {self.slot} BoE"
+
+
 class RaiderKill(Base):
     """Records that a raider has killed a boss on mythic. One row = they've done it."""
 

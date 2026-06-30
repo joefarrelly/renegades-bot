@@ -58,6 +58,7 @@ Mount (standalone, not linked to a boss)
 Raider → MountStatus (per raider/mount: wants, has)
 MountPoll (one row per active poll message; re-registered on restart; expires after 30 days)
 SeasonSurvey (one row per end-of-tier survey response submitted via Discord)
+BoeItem (per BoE drop: raider, armour type, slot, difficulty, sale lifecycle)
 ```
 
 - `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
@@ -93,6 +94,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 
 - `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; "Sync from Blizzard" button for on-demand sync
 - `/mounts/` — standalone mount tracker; want/pass per raider; has_mount set by Blizzard sync only; "Sync from Blizzard" button checks character collections
+- `/boes/` — BoE item tracker; log drops via `/boe_looted` Discord command; Mark Sold (enters gold amount, triggers Discord notification within 1 min); Mark Gold Traded; Delete
 - `/roster/` — raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
 - `/applications/` — end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); delete with confirm modal
 - `/setup/` — CRUD for expansions → raids → bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
@@ -122,6 +124,20 @@ The admin UI avoids full page reloads. All mutating actions use a `data-fetch` a
 - `data-loading="…"` on the submit button — text to show while the request is in flight; button is disabled during the request.
 
 When adding new mutating actions to the web UI, always use `data-fetch`. Do not add full-page-reload forms.
+
+## Confirm dialogs
+
+Never use the browser-native `confirm()` dialog. Use the shared modal in `base.html` instead:
+
+```html
+<form method="post" action="/some/delete" data-fetch>
+  <button type="button"
+    onclick="openConfirm('Delete this thing?', () => this.closest('form').requestSubmit())"
+    class="...">Delete</button>
+</form>
+```
+
+`openConfirm(message, onConfirm)` is a global function defined in `base.html`. The button must be `type="button"` so it doesn't submit the form directly — `requestSubmit()` is called inside the callback, which triggers the `data-fetch` handler as normal.
 
 ## Environment
 
