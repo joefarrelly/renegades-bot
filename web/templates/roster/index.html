@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Roster — RenegadesBot{% endblock %}
+{% block title %}Roster | RenegadesBot{% endblock %}
 {% block main_class %}max-w-7xl{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-6">
   <div>
     <h1 class="text-2xl font-bold text-yellow-400">Roster</h1>
     <p class="text-sm text-gray-500 mt-0.5">
-      {% if show_all %}All raiders{% else %}Raid team — Discord linked{% endif %}
+      {% if show_all %}All raiders{% else %}Raid team (Discord linked){% endif %}
     </p>
   </div>
   <a href="/roster/?show_all={{ 'false' if show_all else 'true' }}"
@@ -58,7 +58,7 @@
               {% if raider.discord_id %}
               <span class="text-green-400">Linked{% if raider.discord_id_locked %} 🔒{% endif %}</span>
               {% else %}
-              <span class="text-gray-600">—</span>
+              <span class="text-gray-600">-</span>
               {% endif %}
             </td>
             {% if show_all %}
@@ -178,7 +178,7 @@
     </div>
 
     <p id="relink-warning" class="text-xs text-yellow-500 mb-3 hidden">
-      Warning: this character already has a Discord link — you cannot reassign to them.
+      Warning: this character already has a Discord link. You cannot reassign to them.
     </p>
 
     <form id="relink-form" method="post">

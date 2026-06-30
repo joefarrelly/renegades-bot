@@ -26,7 +26,7 @@ def upgrade() -> None:
     op.drop_constraint("mounts_boss_id_fkey", "mounts", type_="foreignkey")
     op.drop_column("mounts", "boss_id")
 
-    # Remove is_current flags — season string is the source of truth now
+    # Remove is_current flags; season string is the source of truth now
     op.drop_column("expansions", "is_current")
     op.drop_column("tiers", "is_current")
 

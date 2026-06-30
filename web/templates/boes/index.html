@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}BoEs — RenegadesBot{% endblock %}
+{% block title %}BoEs | RenegadesBot{% endblock %}
 {% block content %}
 
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">BoE Tracker</h1>
@@ -44,8 +44,8 @@
         <td class="py-3 pr-4 text-yellow-300 whitespace-nowrap">{{ '{:,}'.format(boe.sale_amount) }}g</td>
         <td class="py-3 pr-4 text-green-400 whitespace-nowrap">{{ '{:,}'.format(boe.player_cut()) }}g</td>
         {% else %}
-        <td class="py-3 pr-4 text-gray-600">—</td>
-        <td class="py-3 pr-4 text-gray-600">—</td>
+        <td class="py-3 pr-4 text-gray-600">-</td>
+        <td class="py-3 pr-4 text-gray-600">-</td>
         {% endif %}
 
         <td class="py-3 pr-4 whitespace-nowrap">

@@ -144,7 +144,7 @@ class MountPollView(discord.ui.View):
 
         label = "recorded as wanting it" if wants else "recorded as not caring"
         await interaction.response.send_message(
-            f"Got it, {raider.character_name} — {label}.", ephemeral=True
+            f"Got it, {raider.character_name}: {label}.", ephemeral=True
         )
 
 

@@ -6,14 +6,14 @@ Discord bot + FastAPI admin UI for the Renegades WoW raiding guild.
 
 Two services, one image (`Dockerfile`), shared Postgres via the `web` Docker network:
 
-- **bot** — discord.py 2.x, slash commands, async SQLAlchemy
-- **web** — FastAPI + Jinja2 + Tailwind CDN, Google OAuth (officers only)
-- **shared/** — SQLAlchemy models and DB session used by both services
+- **bot**: discord.py 2.x, slash commands, async SQLAlchemy
+- **web**: FastAPI + Jinja2 + Tailwind CDN, Google OAuth (officers only)
+- **shared/**: SQLAlchemy models and DB session used by both services
 
 ## Branch structure
 
-- `dev` — active development; all feature branches target here
-- `main` — production; triggers deploy on push to [renegades.wowapp.uk](https://renegades.wowapp.uk)
+- `dev`: active development; all feature branches target here
+- `main`: production; triggers deploy on push to [renegades.wowapp.uk](https://renegades.wowapp.uk)
 
 Two bot tokens in use: prod token on the VPS, dev token in local `.env`. Never swap them.
 
@@ -39,7 +39,7 @@ docker compose restart bot
 
 PostgreSQL via shared `web` network. User/DB: `renegades`/`renegades`.
 
-Migrations use plain Alembic — never autogenerate, always write by hand:
+Migrations use plain Alembic; never autogenerate, always write by hand:
 ```bash
 # create a migration
 alembic revision -m "describe the change"
@@ -48,7 +48,7 @@ alembic revision -m "describe the change"
 alembic upgrade head
 ```
 
-`alembic upgrade head` runs automatically on web container startup. Alembic is the sole schema authority — do not call `create_tables()` anywhere.
+`alembic upgrade head` runs automatically on web container startup. Alembic is the sole schema authority. Do not call `create_tables()` anywhere.
 
 ## Model hierarchy
 
@@ -61,13 +61,13 @@ SeasonSurvey (one row per end-of-tier survey response submitted via Discord)
 BoeItem (per BoE drop: raider, armour type, slot, difficulty, sale lifecycle)
 ```
 
-- `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
-- `Raider.discord_id` — nullable until linked via `/sync_roster` or `/link_raider`. All tracking (kills, mounts) filters to linked raiders only (`discord_id IS NOT NULL`).
-- `Raider.discord_id_locked` — if true, `/sync_roster` will not clear this raider's Discord link.
-- `Raider.role` — `tank | healer | ranged | melee`. Defaults from class on first sync (via `shared/class_data.py`); never overwritten by subsequent syncs. Set per-raider in the web UI.
-- `Tier.season` — e.g. "Season 1". Multiple tiers can share a season; kills page groups by season and defaults to the highest.
-- `Tier.order` — controls display order within a season on the kills page.
-- `Mount.drops_per_kill` — default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
+- `Raider.bnet_rank`: Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
+- `Raider.discord_id`: nullable until linked via `/sync_roster` or `/link_raider`. All tracking (kills, mounts) filters to linked raiders only (`discord_id IS NOT NULL`).
+- `Raider.discord_id_locked`: if true, `/sync_roster` will not clear this raider's Discord link.
+- `Raider.role`: `tank | healer | ranged | melee`. Defaults from class on first sync (via `shared/class_data.py`); never overwritten by subsequent syncs. Set per-raider in the web UI.
+- `Tier.season`: e.g. "Season 1". Multiple tiers can share a season; kills page groups by season and defaults to the highest.
+- `Tier.order`: controls display order within a season on the kills page.
+- `Mount.drops_per_kill`: default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
 
 ## Adding a new cog
 
@@ -84,7 +84,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 | Command | Who | What |
 |---|---|---|
 | `/sync_roster` | Officers | Pull Battle.net roster, re-link Discord accounts via Feedbacks channels |
-| `/link_raider @user <name>` | Officers | Manually link a Discord user to a raider (locked — survives `/sync_roster`) |
+| `/link_raider @user <name>` | Officers | Manually link a Discord user to a raider (locked; survives `/sync_roster`) |
 | `/unlink_raider <name>` | Officers | Remove a manual Discord link and its lock |
 | `/roster` | Officers | Show linked raiders |
 | `/mount_poll <mount>` | Officers | Post persistent mount want/pass poll (30-day expiry; survives bot restarts) |
@@ -92,16 +92,16 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 
 ## Web admin pages
 
-- `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; "Sync from Blizzard" button for on-demand sync
-- `/mounts/` — standalone mount tracker; want/pass per raider; has_mount set by Blizzard sync only; "Sync from Blizzard" button checks character collections
-- `/boes/` — BoE item tracker; log drops via `/boe_looted` Discord command; Mark Sold (enters gold amount, triggers Discord notification within 1 min); Mark Gold Traded; Delete
-- `/roster/` — raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
-- `/applications/` — end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); Edit (class/role/off-specs only) and Delete per row
-- `/setup/` — CRUD for expansions → raids → bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
+- `/kills/`: mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; "Sync from Blizzard" button for on-demand sync
+- `/mounts/`: standalone mount tracker; want/pass per raider; has_mount set by Blizzard sync only; "Sync from Blizzard" button checks character collections
+- `/boes/`: BoE item tracker; log drops via `/boe_looted` Discord command; Mark Sold (enters gold amount, triggers Discord notification within 1 min); Mark Gold Traded; Delete
+- `/roster/`: raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
+- `/surveys/`: end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); Edit (class/role/off-specs only) and Delete per row
+- `/setup/`: CRUD for expansions -> raids -> bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
 
 ## Seeding raid data
 
-Preferred: use the **Import from Blizzard** button in `/setup/` — select an expansion, pick raids, set the season, and import.
+Preferred: use the **Import from Blizzard** button in `/setup/`. Select an expansion, pick raids, set the season, and import.
 
 CLI fallback:
 ```bash
@@ -120,8 +120,8 @@ The admin UI avoids full page reloads. All mutating actions use a `data-fetch` a
 </form>
 ```
 
-- `data-fetch` — opt a form into the no-reload pattern.
-- `data-loading="…"` on the submit button — text to show while the request is in flight; button is disabled during the request.
+- `data-fetch`: opt a form into the no-reload pattern.
+- `data-loading="…"` on the submit button: text to show while the request is in flight; button is disabled during the request.
 
 When adding new mutating actions to the web UI, always use `data-fetch`. Do not add full-page-reload forms.
 
@@ -137,14 +137,14 @@ Never use the browser-native `confirm()` dialog. Use the shared modal in `base.h
 </form>
 ```
 
-`openConfirm(message, onConfirm)` is a global function defined in `base.html`. The button must be `type="button"` so it doesn't submit the form directly — `requestSubmit()` is called inside the callback, which triggers the `data-fetch` handler as normal.
+`openConfirm(message, onConfirm)` is a global function defined in `base.html`. The button must be `type="button"` so it doesn't submit the form directly. `requestSubmit()` is called inside the callback, which triggers the `data-fetch` handler as normal.
 
 ## Environment
 
 See `.env.example` for all required vars. Key ones:
 
-- `DISCORD_RAIDER_CATEGORY` — category name to scan for per-raider channels (default: `Feedbacks`)
-- `BNET_OFFICER_MAX_RANK` — Blizzard ranks ≤ this are treated as officers (default: `2`)
-- `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION` — used by both bot and web for Blizzard API calls
-- `SUPER_ADMIN_EMAIL` — single email address with super admin access; can manage officer emails via `/admin/`
-- `DISCORD_APPLY_CHANNEL_ID` — channel ID where survey submissions are posted as an officer-visible embed
+- `DISCORD_RAIDER_CATEGORY`: category name to scan for per-raider channels (default: `Feedbacks`)
+- `BNET_OFFICER_MAX_RANK`: Blizzard ranks ≤ this are treated as officers (default: `2`)
+- `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION`: used by both bot and web for Blizzard API calls
+- `SUPER_ADMIN_EMAIL`: single email address with super admin access; can manage officer emails via `/admin/`
+- `DISCORD_APPLY_CHANNEL_ID`: channel ID where survey submissions are posted as an officer-visible embed
