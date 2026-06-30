@@ -94,7 +94,7 @@ class MountPollView(discord.ui.View):
         want_btn.callback = self._want
 
         skip_btn = discord.ui.Button(
-            label="I don't want it",
+            label="I don't care",
             style=discord.ButtonStyle.secondary,
             custom_id=f"mount_skip_{mount.id}",
         )
@@ -142,7 +142,7 @@ class MountPollView(discord.ui.View):
             status.wants_mount = wants
             await session.commit()
 
-        label = "recorded as wanting it" if wants else "recorded as not wanting it"
+        label = "recorded as wanting it" if wants else "recorded as not caring"
         await interaction.response.send_message(
             f"Got it, {raider.character_name} — {label}.", ephemeral=True
         )
@@ -157,7 +157,7 @@ def _closed_view() -> discord.ui.View:
     )
     view.add_item(
         discord.ui.Button(
-            label="I don't want it", style=discord.ButtonStyle.secondary, disabled=True
+            label="I don't care", style=discord.ButtonStyle.secondary, disabled=True
         )
     )
     return view
@@ -241,7 +241,11 @@ class Mounts(commands.Cog):
 
         embed = discord.Embed(
             title=mount.name,
-            description="Click below to register your preference.",
+            description=(
+                "We want to see how many rekills we need. If you definitely want it, click "
+                "**I want it**. If you aren't bothered whether you end up getting one or not, "
+                "click **I don't care**."
+            ),
             color=discord.Color.gold(),
         )
         view = MountPollView(mount)
@@ -259,54 +263,6 @@ class Mounts(commands.Cog):
                 )
             )
             await session.commit()
-
-    @app_commands.command(
-        name="mount_status", description="Show mount want/have summary"
-    )
-    @app_commands.describe(mount_name="Name of the mount (partial match ok)")
-    async def mount_status(
-        self, interaction: discord.Interaction, mount_name: str
-    ) -> None:
-        async with AsyncSessionLocal() as session:
-            mount = await session.scalar(
-                select(Mount)
-                .where(Mount.name.ilike(f"%{mount_name}%"))
-                .options(
-                    selectinload(Mount.raider_statuses).selectinload(MountStatus.raider)
-                )
-                .limit(1)
-            )
-            if mount is None:
-                await interaction.response.send_message(
-                    f"No mount found matching '{mount_name}'.", ephemeral=True
-                )
-                return
-
-            wanting = [
-                s for s in mount.raider_statuses if s.wants_mount and not s.has_mount
-            ]
-            having = [s for s in mount.raider_statuses if s.has_mount]
-            kills_needed = mount.kills_needed()
-
-            want_names = ", ".join(s.raider.character_name for s in wanting) or "Nobody"
-            have_names = ", ".join(s.raider.character_name for s in having) or "Nobody"
-
-            embed = discord.Embed(
-                title=f"{mount.name} — Status",
-                color=discord.Color.blue(),
-            )
-            embed.add_field(
-                name=f"Want it ({len(wanting)})", value=want_names, inline=False
-            )
-            embed.add_field(
-                name=f"Have it ({len(having)})", value=have_names, inline=False
-            )
-            embed.add_field(
-                name="Kills needed",
-                value=str(kills_needed) if kills_needed > 0 else "Everyone's sorted!",
-                inline=False,
-            )
-            await interaction.response.send_message(embed=embed)
 
 
 async def setup(bot: commands.Bot) -> None:

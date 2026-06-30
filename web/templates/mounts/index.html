@@ -46,7 +46,7 @@
           {{ s.raider.character_name }}
         </span>
         <form method="post" action="/mounts/{{ mount.id }}/pass/{{ s.raider_id }}" class="inline" data-fetch>
-          <button type="submit" title="Move to don't want"
+          <button type="submit" title="Move to not bothered"
             class="text-xs text-gray-600 hover:text-red-400 leading-none transition-colors">✗</button>
         </form>
       </span>
@@ -55,7 +55,7 @@
       {% endfor %}
     </div>
     <div>
-      <p class="text-gray-400 mb-1">Don't want it ({{ not_wanting | length }})</p>
+      <p class="text-gray-400 mb-1">Don't care ({{ not_wanting | length }})</p>
       {% for s in not_wanting %}
       <span class="inline-flex items-center gap-0.5 mr-1 mb-1">
         <span class="inline-block bg-gray-800 rounded px-2 py-0.5 border border-gray-700"
@@ -96,7 +96,7 @@
     <select name="wants"
       class="bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200">
       <option value="want">Wants it</option>
-      <option value="pass">Doesn't want it</option>
+      <option value="pass">Don't care</option>
     </select>
     <button type="submit"
       class="bg-blue-800 hover:bg-blue-700 text-white text-sm px-3 py-1 rounded transition-colors whitespace-nowrap">

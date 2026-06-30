@@ -1,9 +1,13 @@
 from authlib.integrations.starlette_client import OAuth
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.config import Config
 
+from shared.models import OfficerEmail
 from web.config import settings
+from web.deps import get_session
 
 router = APIRouter()
 
@@ -28,18 +32,28 @@ async def login(request: Request) -> RedirectResponse:
 
 
 @router.get("/auth/callback")
-async def auth_callback(request: Request) -> RedirectResponse:
+async def auth_callback(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
     token = await oauth.google.authorize_access_token(request)
     user_info = token.get("userinfo")
     email = (user_info.get("email") or "").lower()
 
-    if email not in settings.allowed_email_set():
-        return RedirectResponse(url="/unauthorized")
+    is_super_admin = email == settings.super_admin_email.lower()
+
+    if not is_super_admin:
+        officer = await session.scalar(
+            select(OfficerEmail).where(OfficerEmail.email == email)
+        )
+        if officer is None:
+            return RedirectResponse(url="/unauthorized")
 
     request.session["user"] = {
         "email": email,
         "name": user_info.get("name"),
         "picture": user_info.get("picture"),
+        "is_super_admin": is_super_admin,
     }
     return RedirectResponse(url="/")
 
