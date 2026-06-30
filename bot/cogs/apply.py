@@ -98,7 +98,7 @@ class SurveyStep1View(discord.ui.View):
         self._cog = cog
 
         self.class_select = discord.ui.Select(
-            placeholder="Select your class...",
+            placeholder="Class you plan to play next season...",
             options=[discord.SelectOption(label=c) for c in WOW_CLASSES],
             custom_id="survey_class",
         )
@@ -106,7 +106,7 @@ class SurveyStep1View(discord.ui.View):
         self.add_item(self.class_select)
 
         self.role_select = discord.ui.Select(
-            placeholder="Select your main role...",
+            placeholder="Main role you plan to play next season...",
             options=[discord.SelectOption(label=r) for r in ROLES],
             custom_id="survey_role",
         )
@@ -114,7 +114,7 @@ class SurveyStep1View(discord.ui.View):
         self.add_item(self.role_select)
 
         self.offspec_select = discord.ui.Select(
-            placeholder="Select any off-specs you can cover (optional)...",
+            placeholder="Off-specs you can cover next season (optional)...",
             options=[discord.SelectOption(label=r) for r in ROLES],
             min_values=0,
             max_values=len(ROLES),
@@ -174,7 +174,7 @@ class SurveyView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
         await interaction.response.send_message(
-            "Select your class, main role, and any off-specs, then click **Continue**.",
+            "Select the class, main role, and any off-specs you plan to play **next season**, then click **Continue**.",
             view=SurveyStep1View(self._cog),
             ephemeral=True,
         )
