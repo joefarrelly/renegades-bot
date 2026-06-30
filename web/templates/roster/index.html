@@ -14,68 +14,137 @@
   </a>
 </div>
 
-<div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
-  <table class="w-full text-sm">
-    <thead>
-      <tr class="border-b border-gray-800 text-left text-xs text-gray-500 uppercase tracking-wide">
-        <th class="px-4 py-3">Character</th>
-        <th class="px-4 py-3">Class</th>
-        <th class="px-4 py-3">Role</th>
-        <th class="px-4 py-3">Discord</th>
-        {% if show_all %}<th class="px-4 py-3">Status</th>{% endif %}
-        <th class="px-4 py-3"></th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for raider in raiders %}
-      <tr class="border-b border-gray-800 last:border-0 {% if not raider.is_active %}opacity-40{% endif %}">
-        <td class="px-4 py-3 font-medium" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.character_name }}</td>
-        <td class="px-4 py-3" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.wow_class }}</td>
-        <td class="px-4 py-3">
-          {% if raider.bnet_rank <= officer_max_rank %}
-          <span class="bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Officer</span>
+<div class="flex gap-6 items-start">
+  <!-- Main table -->
+  <div class="flex-1 min-w-0">
+    <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+      <table class="w-full text-sm">
+        <thead>
+          <tr class="border-b border-gray-800 text-left text-xs text-gray-500 uppercase tracking-wide">
+            <th class="px-4 py-3">Character</th>
+            <th class="px-4 py-3">Class</th>
+            <th class="px-4 py-3">Role</th>
+            <th class="px-4 py-3">Rank</th>
+            <th class="px-4 py-3">Discord</th>
+            {% if show_all %}<th class="px-4 py-3">Status</th>{% endif %}
+            <th class="px-4 py-3"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for raider in raiders %}
+          <tr class="border-b border-gray-800 last:border-0 {% if not raider.is_active %}opacity-40{% endif %}">
+            <td class="px-4 py-3 font-medium" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.character_name }}</td>
+            <td class="px-4 py-3" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.wow_class }}</td>
+            <td class="px-4 py-3">
+              <form method="post" action="/roster/{{ raider.id }}/role" data-fetch>
+                <select name="role" onchange="this.form.requestSubmit()"
+                  class="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 cursor-pointer">
+                  <option value="tank" {% if raider.role == 'tank' %}selected{% endif %}>Tank</option>
+                  <option value="healer" {% if raider.role == 'healer' %}selected{% endif %}>Healer</option>
+                  <option value="ranged" {% if raider.role == 'ranged' %}selected{% endif %}>Ranged</option>
+                  <option value="melee" {% if raider.role == 'melee' %}selected{% endif %}>Melee</option>
+                </select>
+              </form>
+            </td>
+            <td class="px-4 py-3">
+              {% if raider.bnet_rank <= officer_max_rank %}
+              <span class="bg-yellow-900 text-yellow-300 text-xs px-2 py-0.5 rounded">Officer</span>
+              {% else %}
+              <span class="text-gray-500">Raider</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3">
+              {% if raider.discord_id %}
+              <span class="text-green-400">Linked{% if raider.discord_id_locked %} 🔒{% endif %}</span>
+              {% else %}
+              <span class="text-gray-600">—</span>
+              {% endif %}
+            </td>
+            {% if show_all %}
+            <td class="px-4 py-3">
+              {% if raider.is_active %}
+              <span class="text-gray-400">Active</span>
+              {% else %}
+              <span class="text-gray-600">Inactive</span>
+              {% endif %}
+            </td>
+            {% endif %}
+            <td class="px-4 py-3 text-right">
+              <div class="flex gap-1.5 justify-end">
+                {% if raider.discord_id %}
+                <button
+                  onclick="openRelink({{ raider.id }}, '{{ raider.character_name }}')"
+                  class="text-xs text-gray-500 hover:text-yellow-400 border border-gray-700 hover:border-yellow-600 px-2 py-1 rounded">
+                  Change character
+                </button>
+                <form method="post" action="/roster/{{ raider.id }}/unlink" data-fetch>
+                  <button type="submit"
+                    class="text-xs text-gray-500 hover:text-red-400 border border-gray-700 hover:border-red-700 px-2 py-1 rounded">
+                    Unlink
+                  </button>
+                </form>
+                {% endif %}
+                {% if raider.is_active %}
+                <form method="post" action="/roster/{{ raider.id }}/deactivate" data-fetch>
+                  <button type="submit"
+                    class="text-xs text-gray-500 hover:text-red-400 border border-gray-700 hover:border-red-700 px-2 py-1 rounded">
+                    Deactivate
+                  </button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
           {% else %}
-          <span class="text-gray-500">Raider</span>
-          {% endif %}
-        </td>
-        <td class="px-4 py-3">
-          {% if raider.discord_id %}
-          <span class="text-green-400">Linked{% if raider.discord_id_locked %} 🔒{% endif %}</span>
-          {% else %}
-          <span class="text-gray-600">—</span>
-          {% endif %}
-        </td>
-        {% if show_all %}
-        <td class="px-4 py-3">
-          {% if raider.is_active %}
-          <span class="text-gray-400">Active</span>
-          {% else %}
-          <span class="text-gray-600">Inactive</span>
-          {% endif %}
-        </td>
-        {% endif %}
-        <td class="px-4 py-3 text-right">
-          {% if raider.discord_id %}
-          <button
-            onclick="openRelink({{ raider.id }}, '{{ raider.character_name }}')"
-            class="text-xs text-gray-500 hover:text-yellow-400 border border-gray-700 hover:border-yellow-600 px-2 py-1 rounded">
-            Change character
-          </button>
-          {% endif %}
-        </td>
-      </tr>
-      {% else %}
-      <tr>
-        <td colspan="6" class="px-4 py-6 text-center text-gray-500">
-          {% if show_all %}No raiders found.{% else %}No linked raiders. Run /sync_roster to link Discord accounts.{% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+          <tr>
+            <td colspan="7" class="px-4 py-6 text-center text-gray-500">
+              {% if show_all %}No raiders found.{% else %}No linked raiders. Run /sync_roster to link Discord accounts.{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
 
-<p class="text-xs text-gray-600 mt-3">{{ raiders | length }} raider{{ 's' if raiders | length != 1 }}</p>
+    <p class="text-xs text-gray-600 mt-3">{{ raiders | length }} raider{{ 's' if raiders | length != 1 }}</p>
+  </div>
+
+  <!-- Stats sidebar -->
+  <div class="w-44 flex-shrink-0 space-y-3 text-sm">
+    <!-- Composition -->
+    <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+      <div class="bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-300 uppercase tracking-wide text-center">Composition</div>
+      {% for label, count in stats.composition.items() %}
+      <div class="flex justify-between px-3 py-1.5 border-t border-gray-800 {% if label == 'Total' %}font-semibold text-gray-200{% else %}text-gray-400{% endif %}">
+        <span>{{ label }}</span>
+        <span>{{ count }}</span>
+      </div>
+      {% endfor %}
+    </div>
+
+    <!-- Armor Types -->
+    <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+      <div class="bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-300 uppercase tracking-wide text-center">Armor Types</div>
+      {% for label, count in stats.armor.items() %}
+      <div class="flex justify-between px-3 py-1.5 border-t border-gray-800 text-gray-400">
+        <span>{{ label }}</span>
+        <span>{{ count }}</span>
+      </div>
+      {% endfor %}
+    </div>
+
+    <!-- Tier Tokens -->
+    <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+      <div class="bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-300 uppercase tracking-wide text-center">Tier Tokens</div>
+      {% for label, count in stats.tokens.items() %}
+      <div class="flex justify-between px-3 py-1.5 border-t border-gray-800 text-gray-400">
+        <span>{{ label }}</span>
+        <span>{{ count }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
 
 <!-- Relink modal -->
 <div id="relink-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
@@ -141,7 +210,6 @@
     document.getElementById('relink-submit').disabled = true;
     document.getElementById('relink-warning').classList.add('hidden');
 
-    // Reset radio buttons
     document.querySelectorAll('input[name="target_raider_id"]').forEach(r => r.checked = false);
     filterCharacters('');
     document.getElementById('relink-modal').classList.remove('hidden');
@@ -167,11 +235,9 @@
     document.getElementById('relink-warning').classList.toggle('hidden', !isLinked);
     document.getElementById('relink-submit').disabled = isLinked;
 
-    // Sync hidden input so the form submits the right value
     document.getElementById('relink-target-input').value = isLinked ? '' : e.target.value;
   });
 
-  // Close on backdrop click
   document.getElementById('relink-modal').addEventListener('click', e => {
     if (e.target === e.currentTarget) closeRelink();
   });

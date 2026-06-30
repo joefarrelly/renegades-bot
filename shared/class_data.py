@@ -1,0 +1,47 @@
+CLASS_DEFAULT_ROLE: dict[str, str] = {
+    "Death Knight": "melee",
+    "Demon Hunter": "melee",
+    "Druid": "ranged",
+    "Mage": "ranged",
+    "Monk": "melee",
+    "Paladin": "melee",
+    "Priest": "ranged",
+    "Rogue": "melee",
+    "Shaman": "melee",
+    "Warlock": "ranged",
+    "Warrior": "melee",
+    "Hunter": "ranged",
+    "Evoker": "ranged",
+}
+
+ARMOR_TYPE: dict[str, str] = {
+    "Mage": "Cloth",
+    "Priest": "Cloth",
+    "Warlock": "Cloth",
+    "Druid": "Leather",
+    "Demon Hunter": "Leather",
+    "Monk": "Leather",
+    "Rogue": "Leather",
+    "Evoker": "Mail",
+    "Hunter": "Mail",
+    "Shaman": "Mail",
+    "Death Knight": "Plate",
+    "Paladin": "Plate",
+    "Warrior": "Plate",
+}
+
+TIER_TOKEN: dict[str, str] = {
+    "Death Knight": "Dreadful",
+    "Demon Hunter": "Dreadful",
+    "Warlock": "Dreadful",
+    "Druid": "Mystic",
+    "Mage": "Mystic",
+    "Paladin": "Mystic",
+    "Hunter": "Venerated",
+    "Priest": "Venerated",
+    "Shaman": "Venerated",
+    "Evoker": "Zenith",
+    "Monk": "Zenith",
+    "Rogue": "Zenith",
+    "Warrior": "Zenith",
+}

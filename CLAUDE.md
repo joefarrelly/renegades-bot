@@ -62,6 +62,7 @@ MountPoll (one row per active poll message; re-registered on restart; expires af
 - `Raider.bnet_rank` — Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
 - `Raider.discord_id` — nullable until linked via `/sync_roster` or `/link_raider`. All tracking (kills, mounts) filters to linked raiders only (`discord_id IS NOT NULL`).
 - `Raider.discord_id_locked` — if true, `/sync_roster` will not clear this raider's Discord link.
+- `Raider.role` — `tank | healer | ranged | melee`. Defaults from class on first sync (via `shared/class_data.py`); never overwritten by subsequent syncs. Set per-raider in the web UI.
 - `Tier.season` — e.g. "Season 1". Multiple tiers can share a season; kills page groups by season and defaults to the highest.
 - `Tier.order` — controls display order within a season on the kills page.
 - `Mount.drops_per_kill` — default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
@@ -91,7 +92,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 
 - `/kills/` — mythic boss kill tracker by season; synced from Blizzard daily at 1am UTC; "Sync from Blizzard" button for on-demand sync
 - `/mounts/` — standalone mount tracker; want/pass per raider; has_mount set by Blizzard sync only; "Sync from Blizzard" button checks character collections
-- `/roster/` — raid team (linked raiders by default); toggle to show all
+- `/roster/` — raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row
 - `/setup/` — CRUD for expansions → raids → bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
 
 ## Seeding raid data
