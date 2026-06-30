@@ -194,6 +194,7 @@ class BoeItem(Base):
     gold_traded_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    gold_traded_notification_sent: Mapped[bool] = mapped_column(Boolean, default=False)
 
     raider: Mapped["Raider"] = relationship()
 
