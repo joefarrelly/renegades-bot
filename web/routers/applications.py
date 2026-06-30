@@ -3,6 +3,7 @@ from collections import Counter
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +12,31 @@ from shared.models import SeasonSurvey
 from web.deps import get_session, require_officer
 
 router = APIRouter(prefix="/applications", dependencies=[Depends(require_officer)])
+
+WOW_CLASSES = [
+    "Death Knight",
+    "Demon Hunter",
+    "Druid",
+    "Evoker",
+    "Hunter",
+    "Mage",
+    "Monk",
+    "Paladin",
+    "Priest",
+    "Rogue",
+    "Shaman",
+    "Warlock",
+    "Warrior",
+]
+ROLES = ["Tank", "Healer", "Ranged DPS", "Melee DPS"]
+
+
+class SurveyEdit(BaseModel):
+    wow_class: str
+    role: str
+    off_specs: str | None = None
+
+
 templates = Jinja2Templates(directory="web/templates")
 
 
@@ -99,8 +125,31 @@ async def applications_index(
             "token_counts": token_counts,
             "composition": composition,
             "flex_rows": flex_rows,
+            "wow_classes": WOW_CLASSES,
+            "roles": ROLES,
         },
     )
+
+
+@router.patch("/{survey_id}")
+async def edit_survey(
+    survey_id: int,
+    body: SurveyEdit,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> Response:
+    if body.wow_class not in WOW_CLASSES:
+        raise HTTPException(status_code=422, detail="Invalid class")
+    if body.role not in ROLES:
+        raise HTTPException(status_code=422, detail="Invalid role")
+    survey = await session.get(SeasonSurvey, survey_id)
+    if survey is None:
+        raise HTTPException(status_code=404, detail="Survey not found")
+    survey.wow_class = body.wow_class
+    survey.role = body.role
+    survey.off_specs = body.off_specs or None
+    await session.commit()
+    return Response(status_code=204)
 
 
 @router.delete("/{survey_id}")
