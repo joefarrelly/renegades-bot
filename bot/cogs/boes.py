@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
-from sqlalchemy import select
+from sqlalchemy import or_, and_, select
 from sqlalchemy.orm import joinedload
 
 from bot.checks import is_officer
@@ -134,8 +134,16 @@ class Boes(commands.Cog):
                 await session.scalars(
                     select(BoeItem)
                     .where(
-                        BoeItem.sold_at.is_not(None),
-                        BoeItem.notification_sent == False,  # noqa: E712
+                        or_(
+                            and_(
+                                BoeItem.sold_at.is_not(None),
+                                BoeItem.notification_sent == False,
+                            ),  # noqa: E712
+                            and_(
+                                BoeItem.gold_traded == True,
+                                BoeItem.gold_traded_notification_sent == False,
+                            ),  # noqa: E712
+                        )
                     )
                     .options(joinedload(BoeItem.raider))
                 )
@@ -151,22 +159,40 @@ class Boes(commands.Cog):
 
             for boe in pending:
                 channel = channel_by_name.get(_ascii_lower(boe.raider.character_name))
-                if channel is not None:
-                    try:
-                        await channel.send(
-                            f"Your {boe.item_label()} sold for {boe.sale_amount:,}g"
-                            f", you will receive {boe.player_cut():,}g"
-                        )
-                    except discord.HTTPException as exc:
-                        log.warning(
-                            "Failed to notify %s about BoE #%d: %s",
-                            boe.raider.character_name,
-                            boe.id,
-                            exc,
-                        )
-                        continue
 
-                boe.notification_sent = True
+                if boe.sold_at and not boe.notification_sent:
+                    if channel is not None:
+                        try:
+                            await channel.send(
+                                f"Your {boe.item_label()} sold for {boe.sale_amount:,}g"
+                                f", you will receive {boe.player_cut():,}g"
+                            )
+                        except discord.HTTPException as exc:
+                            log.warning(
+                                "Failed to notify %s about BoE #%d sale: %s",
+                                boe.raider.character_name,
+                                boe.id,
+                                exc,
+                            )
+                            continue
+                    boe.notification_sent = True
+
+                if boe.gold_traded and not boe.gold_traded_notification_sent:
+                    if channel is not None:
+                        try:
+                            await channel.send(
+                                f"Your {boe.player_cut():,}g cut for your {boe.item_label()}"
+                                f" has been traded to you in game."
+                            )
+                        except discord.HTTPException as exc:
+                            log.warning(
+                                "Failed to notify %s about BoE #%d gold trade: %s",
+                                boe.raider.character_name,
+                                boe.id,
+                                exc,
+                            )
+                            continue
+                    boe.gold_traded_notification_sent = True
 
             await session.commit()
 

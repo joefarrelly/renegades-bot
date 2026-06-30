@@ -25,7 +25,7 @@
     <tbody class="divide-y divide-gray-800">
       {% for boe in boes %}
       <tr class="align-top">
-        <td class="py-3 pr-4 font-medium text-white">{{ boe.raider.character_name }}</td>
+        <td class="py-3 pr-4 font-medium" style="color: {{ class_colors.get(boe.raider.wow_class, '#ffffff') }}">{{ boe.raider.character_name }}</td>
         <td class="py-3 pr-4">
           {% if boe.difficulty == 'Mythic' %}
             <span class="text-xs bg-orange-950 text-orange-300 px-2 py-0.5 rounded">Mythic</span>
