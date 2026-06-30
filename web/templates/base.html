@@ -30,6 +30,9 @@
       <a href="/mounts/" class="text-gray-300 hover:text-white text-sm">Mounts</a>
       <a href="/roster/" class="text-gray-300 hover:text-white text-sm">Roster</a>
       <a href="/setup/" class="text-gray-300 hover:text-white text-sm">Setup</a>
+      {% if user is defined and user and user.is_super_admin %}
+      <a href="/admin/" class="text-yellow-400 hover:text-yellow-300 text-sm">Admin</a>
+      {% endif %}
     </div>
     {% if user is defined and user %}
     <div class="flex items-center gap-3 text-sm text-gray-400">

@@ -1,21 +1,37 @@
 from fastapi import FastAPI, Request
+from fastapi.exceptions import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from web.config import settings
-from web.routers import auth, kills, mounts, roster, setup
+from web.routers import admin, auth, kills, mounts, roster, setup
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 
 app.include_router(auth.router)
+app.include_router(admin.router)
 app.include_router(kills.router)
 app.include_router(mounts.router)
 app.include_router(roster.router)
 app.include_router(setup.router)
 
 templates = Jinja2Templates(directory="web/templates")
+
+
+@app.exception_handler(401)
+async def redirect_unauthenticated(
+    request: Request, exc: HTTPException
+) -> RedirectResponse:
+    return RedirectResponse(url="/")
+
+
+@app.exception_handler(403)
+async def forbidden(request: Request, exc: HTTPException) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "unauthorized.html", {"request": request}, status_code=403
+    )
 
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
