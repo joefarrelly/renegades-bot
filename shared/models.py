@@ -2,6 +2,7 @@ import math
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
@@ -207,6 +208,71 @@ class BoeItem(Base):
         if self.armour_type == "misc":
             return f"{self.difficulty} {self.slot} BoE"
         return f"{self.difficulty} {self.armour_type} {self.slot} BoE"
+
+
+class WarcraftLogsReport(Base):
+    """A Warcraft Logs report ingested for post-raid analysis."""
+
+    __tablename__ = "warcraftlogs_reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_code: Mapped[str] = mapped_column(String(20), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    zone_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    fights: Mapped[list["Fight"]] = relationship(back_populates="report")
+
+    def __repr__(self) -> str:
+        return f"<WarcraftLogsReport {self.report_code} {self.title}>"
+
+
+class Fight(Base):
+    """One pull within a Warcraft Logs report, with computed death/cooldown analysis."""
+
+    __tablename__ = "fights"
+    __table_args__ = (UniqueConstraint("report_id", "wcl_fight_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("warcraftlogs_reports.id"))
+    wcl_fight_id: Mapped[int] = mapped_column(Integer)
+    boss_name: Mapped[str] = mapped_column(String(100))
+    difficulty: Mapped[str] = mapped_column(String(20))
+    pull_number: Mapped[int] = mapped_column(Integer)
+    kill: Mapped[bool] = mapped_column(Boolean)
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    analysis: Mapped[dict] = mapped_column(JSON)
+
+    report: Mapped["WarcraftLogsReport"] = relationship(back_populates="fights")
+    raw_events: Mapped["FightRawEvents"] = relationship(
+        back_populates="fight", uselist=False
+    )
+
+    def __repr__(self) -> str:
+        return f"<Fight {self.boss_name} pull {self.pull_number}>"
+
+
+class FightRawEvents(Base):
+    """Raw, ability-name-annotated WCL events for one fight.
+
+    Kept separate from Fight so analysis logic (Fight.analysis) can be recomputed locally from
+    this data whenever the algorithm changes, without re-querying the WCL API — the API calls
+    are the expensive/rate-limited part, not the analysis itself.
+    """
+
+    __tablename__ = "fight_raw_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
+    deaths: Mapped[list] = mapped_column(JSON)
+    damage_taken: Mapped[list] = mapped_column(JSON)
+    casts: Mapped[list] = mapped_column(JSON)
+    buffs: Mapped[list] = mapped_column(JSON)
+    player_details: Mapped[dict] = mapped_column(JSON)
+
+    fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
 
 class RaiderKill(Base):

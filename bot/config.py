@@ -19,6 +19,10 @@ class BotSettings(BaseSettings):
 
     discord_apply_channel_id: int | None = None
 
+    warcraftlogs_client_id: str
+    warcraftlogs_client_secret: str
+    warcraftlogs_guild_id: int
+
     def officer_role_id_set(self) -> set[int]:
         return {
             int(r.strip())
