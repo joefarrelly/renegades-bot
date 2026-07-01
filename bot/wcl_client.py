@@ -118,6 +118,9 @@ async def fetch_report_fights(
           zone {
             name
           }
+          owner {
+            name
+          }
           fights {
             id
             name
