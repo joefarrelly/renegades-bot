@@ -59,6 +59,7 @@ Raider → MountStatus (per raider/mount: wants, has)
 MountPoll (one row per active poll message; re-registered on restart; expires after 30 days)
 SeasonSurvey (one row per end-of-tier survey response submitted via Discord)
 BoeItem (per BoE drop: raider, armour type, slot, difficulty, sale lifecycle)
+WarcraftLogsReport → Fight → FightRawEvents (raw WCL events; Fight.analysis is derived from this)
 ```
 
 - `Raider.bnet_rank`: Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
@@ -68,6 +69,8 @@ BoeItem (per BoE drop: raider, armour type, slot, difficulty, sale lifecycle)
 - `Tier.season`: e.g. "Season 1". Multiple tiers can share a season; kills page groups by season and defaults to the highest.
 - `Tier.order`: controls display order within a season on the kills page.
 - `Mount.drops_per_kill`: default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
+- `Fight.analysis`: computed JSON (deaths with damage/buff timeline, raid cooldown usage, potion usage) derived from `FightRawEvents` via `bot/wcl_analysis.py:analyze_fight()`. Recompute locally after changing analysis logic with `scripts/reanalyze_fights.py` — no WCL API calls needed, since raw events are already stored.
+- `FightRawEvents`: one row per `Fight`, holding ability-name-annotated raw WCL events (deaths, damage_taken, casts, buffs) plus `player_details` (gear/talents, fetched per-fight since loadouts can change between pulls).
 
 ## Adding a new cog
 
@@ -98,6 +101,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/roster/`: raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
 - `/surveys/`: end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); Edit (class/role/off-specs only) and Delete per row
 - `/setup/`: CRUD for expansions -> raids -> bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
+- `/logs/`: Warcraft Logs pull review; list of ingested reports -> pulls within a report -> per-pull death/cooldown breakdown (first 10 deaths get full detail: chronological damage+buff timeline, unused cooldowns, active defensive buffs at death). No manual trigger; ingestion is fully automatic (see below)
 
 ## Seeding raid data
 
@@ -109,6 +113,35 @@ docker compose exec web python scripts/seed_raids.py "Midnight"
 ```
 
 After importing, set `order` on each tier via `/setup/` to control display order on the kills page.
+
+## Warcraft Logs integration
+
+`bot/cogs/logs.py` polls WCL for new reports every 30s, but **only during raid windows**
+(Mon early-season/Wed/Thu 19:00-23:30 UK time + 1hr buffer — edit `RAID_DAYS`/`RAID_START`/
+`RAID_END` in that file by hand when the schedule changes). Ingestion is incremental: a
+live-logged report grows fight-by-fight through the night, so every poll re-checks the fight
+list and only fetches/stores newly-finished pulls, never re-ingesting a whole report. Trash/
+filler segments (`encounterID == 0`) are filtered out — only real boss pulls are stored.
+
+Raw WCL events (deaths, damage taken, casts, buffs, per-fight gear/talents) are stored in
+`FightRawEvents` separately from the computed `Fight.analysis`. This means analysis logic
+(`bot/wcl_analysis.py`, `bot/wcl_cooldowns.py`) can be changed and reapplied to already-ingested
+fights with `python scripts/reanalyze_fights.py` — no WCL API calls, safe to run anytime.
+
+`bot/wcl_client.py` is the only place that talks to the WCL v2 GraphQL API (OAuth
+client-credentials flow). Key constraints learned from the live API, not obvious from the docs:
+- Events must be fetched once per report per dataType (not per fight) and grouped locally by
+  the `fight` field each event carries — per-fight queries multiply overhead for no benefit.
+- The `Buffs` dataType is enormous unfiltered (1M+ events/report) — always pass
+  `filterExpression` (WCL query-string syntax) to scope it.
+- WCL archives reports after some retention window; archived reports are only accessible via
+  the subscriber `/user` API (different OAuth flow), which we don't have. `_ingest_report_data`
+  catches `ReportArchivedError` and skips them.
+
+One-off backfill (last 4 weeks only, older reports are likely archived):
+```bash
+docker compose exec bot python scripts/backfill_wcl_reports.py
+```
 
 ## Ajax form pattern
 
@@ -148,3 +181,5 @@ See `.env.example` for all required vars. Key ones:
 - `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION`: used by both bot and web for Blizzard API calls
 - `SUPER_ADMIN_EMAIL`: single email address with super admin access; can manage officer emails via `/admin/`
 - `DISCORD_APPLY_CHANNEL_ID`: channel ID where survey submissions are posted as an officer-visible embed
+- `WARCRAFTLOGS_CLIENT_ID` / `WARCRAFTLOGS_CLIENT_SECRET`: WCL v2 API client-credentials, from https://www.warcraftlogs.com/api/clients/
+- `WARCRAFTLOGS_GUILD_ID`: numeric guild ID from the guild's WCL page URL (`warcraftlogs.com/guild/id/<this>`)

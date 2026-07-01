@@ -1,0 +1,225 @@
+"""Warcraft Logs v2 API client (OAuth client-credentials + GraphQL)."""
+
+from base64 import b64encode
+from typing import Any
+
+import httpx
+
+from bot.config import settings
+
+TOKEN_URL = "https://www.warcraftlogs.com/oauth/token"
+GRAPHQL_URL = "https://www.warcraftlogs.com/api/v2/client"
+
+
+class ReportArchivedError(RuntimeError):
+    """Report content is archived and only accessible via the subscriber /user API."""
+
+
+async def get_token() -> str:
+    credentials = b64encode(
+        f"{settings.warcraftlogs_client_id}:{settings.warcraftlogs_client_secret}".encode()
+    ).decode()
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(
+            TOKEN_URL,
+            headers={"Authorization": f"Basic {credentials}"},
+            data={"grant_type": "client_credentials"},
+        )
+        resp.raise_for_status()
+        return resp.json()["access_token"]
+
+
+async def graphql(
+    client: httpx.AsyncClient, token: str, query: str, variables: dict[str, Any]
+) -> dict[str, Any]:
+    resp = await client.post(
+        GRAPHQL_URL,
+        headers={"Authorization": f"Bearer {token}"},
+        json={"query": query, "variables": variables},
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    if "errors" in body:
+        message = str(body["errors"])
+        if "archived" in message.lower():
+            raise ReportArchivedError(message)
+        raise RuntimeError(f"Warcraft Logs GraphQL error: {body['errors']}")
+    return body["data"]
+
+
+async def fetch_rate_limit(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
+    query = """
+    query {
+      rateLimitData {
+        limitPerHour
+        pointsSpentThisHour
+        pointsResetIn
+      }
+    }
+    """
+    data = await graphql(client, token, query, {})
+    return data["rateLimitData"]
+
+
+async def fetch_recent_reports(
+    client: httpx.AsyncClient, token: str, guild_id: int, since_ms: int
+) -> list[dict[str, Any]]:
+    """Return the newest page of reports for the guild starting after since_ms.
+
+    Only used by the ongoing raid-window poller, which never expects more than a page's worth
+    of new reports; use fetch_reports_page directly if you need to paginate (e.g. backfilling).
+    """
+    page = await fetch_reports_page(client, token, guild_id, since_ms, page=1)
+    return page["data"]
+
+
+async def fetch_reports_page(
+    client: httpx.AsyncClient, token: str, guild_id: int, since_ms: int, page: int
+) -> dict[str, Any]:
+    """Return one page of reports for the guild starting after since_ms (epoch milliseconds)."""
+    query = """
+    query ($guildID: Int!, $startTime: Float!, $page: Int!) {
+      reportData {
+        reports(guildID: $guildID, startTime: $startTime, page: $page, limit: 25) {
+          data {
+            code
+            title
+            startTime
+            endTime
+            zone {
+              name
+            }
+          }
+          has_more_pages
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client,
+        token,
+        query,
+        {"guildID": guild_id, "startTime": since_ms, "page": page},
+    )
+    return data["reportData"]["reports"]
+
+
+async def fetch_report_fights(
+    client: httpx.AsyncClient, token: str, code: str
+) -> dict[str, Any] | None:
+    """Return the report's metadata, fights, and player actors."""
+    query = """
+    query ($code: String!) {
+      reportData {
+        report(code: $code) {
+          title
+          startTime
+          endTime
+          zone {
+            name
+          }
+          fights {
+            id
+            name
+            encounterID
+            difficulty
+            kill
+            startTime
+            endTime
+          }
+          masterData {
+            actors(type: "Player") {
+              id
+              name
+              subType
+            }
+            abilities {
+              gameID
+              name
+            }
+          }
+        }
+      }
+    }
+    """
+    data = await graphql(client, token, query, {"code": code})
+    return data["reportData"]["report"]
+
+
+async def fetch_player_details(
+    client: httpx.AsyncClient, token: str, code: str, start_time: float, end_time: float
+) -> dict[str, Any]:
+    """Return per-role player rosters for a time window, with gear/talents/spec.
+
+    Costs ~3 points flat regardless of the time window (dominated by combatant data size, not
+    range) — cheap enough to call per-fight so loadout changes between pulls are captured
+    accurately, confirmed against the live API.
+    """
+    query = """
+    query ($code: String!, $startTime: Float!, $endTime: Float!) {
+      reportData {
+        report(code: $code) {
+          playerDetails(startTime: $startTime, endTime: $endTime, includeCombatantInfo: true)
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client,
+        token,
+        query,
+        {"code": code, "startTime": start_time, "endTime": end_time},
+    )
+    return data["reportData"]["report"]["playerDetails"]["data"]["playerDetails"]
+
+
+async def fetch_report_events(
+    client: httpx.AsyncClient,
+    token: str,
+    code: str,
+    data_type: str,
+    start_time: float,
+    end_time: float,
+    filter_expression: str | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch all events of a given dataType across the whole report, paginating via
+    nextPageTimestamp. Each event carries a `fight` field, so callers group by fight
+    themselves rather than querying per-fight — one query per dataType per report is far
+    cheaper than one per fight (confirmed against the live API: ~60 calls/report either way
+    it's split, but per-fight multiplies fixed per-call overhead by fight count for no benefit).
+
+    filter_expression uses WCL's query-string syntax (e.g. ability.name in ("A", "B")) — pass
+    one for high-volume dataTypes like Buffs (a full raid's buff churn is 1M+ events; scoping
+    to a handful of known ability names cuts that to a few dozen, confirmed against the live API).
+    """
+    query = """
+    query ($code: String!, $dataType: EventDataType!, $startTime: Float!, $endTime: Float!, $filterExpression: String) {
+      reportData {
+        report(code: $code) {
+          events(dataType: $dataType, startTime: $startTime, endTime: $endTime, filterExpression: $filterExpression) {
+            data
+            nextPageTimestamp
+          }
+        }
+      }
+    }
+    """
+    events: list[dict[str, Any]] = []
+    cursor = start_time
+    while cursor is not None:
+        data = await graphql(
+            client,
+            token,
+            query,
+            {
+                "code": code,
+                "dataType": data_type,
+                "startTime": cursor,
+                "endTime": end_time,
+                "filterExpression": filter_expression,
+            },
+        )
+        page = data["reportData"]["report"]["events"]
+        events.extend(page["data"])
+        cursor = page["nextPageTimestamp"]
+    return events

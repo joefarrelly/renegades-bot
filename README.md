@@ -11,6 +11,7 @@ Discord bot + web admin for the Renegades WoW raiding guild.
 - `/mount_status <boss>`: show mount want/have summary and kills needed
 
 **Web admin**: officer-only panel at [renegades.wowapp.uk](https://renegades.wowapp.uk), login via Google OAuth
+- `/logs/`: Warcraft Logs pull review — deaths, unused cooldowns, and raid cooldown/potion usage per pull, ingested automatically during raid nights
 
 ## Running locally
 

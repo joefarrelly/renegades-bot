@@ -5,7 +5,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from web.config import settings
-from web.routers import admin, auth, boes, kills, mounts, roster, setup, surveys
+from web.routers import admin, auth, boes, kills, logs, mounts, roster, setup, surveys
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
@@ -15,6 +15,7 @@ app.include_router(admin.router)
 app.include_router(surveys.router)
 app.include_router(boes.router)
 app.include_router(kills.router)
+app.include_router(logs.router)
 app.include_router(mounts.router)
 app.include_router(roster.router)
 app.include_router(setup.router)

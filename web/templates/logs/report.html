@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ report.title }} | RenegadesBot{% endblock %}
+{% block content %}
+<div class="mb-2">
+  <a href="/logs/" class="text-xs text-gray-500 hover:text-gray-300">&larr; Logs</a>
+</div>
+<h1 class="text-2xl font-bold text-yellow-400 mb-1">{{ report.title }}</h1>
+<p class="text-sm text-gray-500 mb-6">{{ report.start_time.strftime('%d %b %Y') }}{% if report.zone_name %} &middot; {{ report.zone_name }}{% endif %}</p>
+
+{% if not fights %}
+<p class="text-gray-500">No pulls recorded in this report.</p>
+{% else %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+  {% for fight in fights %}
+  <a href="/logs/{{ report.id }}/fights/{{ fight.id }}" class="flex items-center justify-between px-4 py-3 hover:bg-gray-800">
+    <div class="flex items-center gap-3">
+      <span class="text-gray-500 text-xs w-8 text-right shrink-0">Pull {{ fight.pull_number }}</span>
+      <span class="font-medium text-white text-sm">{{ fight.boss_name }}</span>
+      <span class="text-xs text-gray-500">{{ fight.difficulty }}</span>
+    </div>
+    <div class="flex items-center gap-3">
+      {% if fight.kill %}
+      <span class="text-xs bg-green-950 text-green-400 border border-green-900 px-1.5 py-0.5 rounded">Kill</span>
+      {% else %}
+      <span class="text-xs bg-red-950 text-red-400 border border-red-900 px-1.5 py-0.5 rounded">Wipe</span>
+      {% endif %}
+      <span class="text-xs text-gray-500 font-mono">{{ (fight.duration_ms / 1000) | round(0, 'floor') | int }}s</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
