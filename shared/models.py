@@ -219,6 +219,7 @@ class WarcraftLogsReport(Base):
     report_code: Mapped[str] = mapped_column(String(20), unique=True)
     title: Mapped[str] = mapped_column(String(200))
     zone_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    owner_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

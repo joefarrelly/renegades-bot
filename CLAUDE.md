@@ -101,7 +101,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/roster/`: raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
 - `/surveys/`: end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); Edit (class/role/off-specs only) and Delete per row
 - `/setup/`: CRUD for expansions -> raids -> bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
-- `/logs/`: Warcraft Logs pull review; list of ingested reports -> pulls within a report -> per-pull death/cooldown breakdown (first 10 deaths get full detail: chronological damage+buff timeline, unused cooldowns, active defensive buffs at death). No manual trigger; ingestion is fully automatic (see below)
+- `/logs/`: Warcraft Logs pull review; list of ingested reports (title, zone, owner, date) -> pulls within a report -> per-pull death/cooldown breakdown (first 10 deaths get full detail: chronological damage+buff timeline, unused cooldowns, active defensive buffs at death). No manual trigger; ingestion is fully automatic (see below). Delete (entire report, cascades to its pulls) is restricted to the super admin
 
 ## Seeding raid data
 
@@ -123,6 +123,15 @@ live-logged report grows fight-by-fight through the night, so every poll re-chec
 list and only fetches/stores newly-finished pulls, never re-ingesting a whole report. Trash/
 filler segments (`encounterID == 0`) are filtered out — only real boss pulls are stored.
 
+A report's `title`/`zone_name`/`owner_name` are re-checked on every poll, not just captured once
+at first sight — a report that's still live when first polled has no zone yet, so WCL only
+classifies it once logging is further along. The same re-check also catches the "boss reset"
+case: a pull that briefly looked like a real attempt (non-zero `encounterID`) at poll time, then
+got reclassified as filler once the report finalized. Previously-stored fights that WCL now
+considers filler are deleted (with their `FightRawEvents`) and `pull_number` is renumbered to
+stay contiguous. `difficulty` is stored as a name (`DIFFICULTY_NAMES` in `bot/cogs/logs.py`:
+LFR/Normal/Heroic/Mythic), not WCL's raw numeric code.
+
 Raw WCL events (deaths, damage taken, casts, buffs, per-fight gear/talents) are stored in
 `FightRawEvents` separately from the computed `Fight.analysis`. This means analysis logic
 (`bot/wcl_analysis.py`, `bot/wcl_cooldowns.py`) can be changed and reapplied to already-ingested
@@ -141,6 +150,12 @@ client-credentials flow). Key constraints learned from the live API, not obvious
 One-off backfill (last 4 weeks only, older reports are likely archived):
 ```bash
 docker compose exec bot python scripts/backfill_wcl_reports.py
+```
+
+One-off refresh of `title`/`zone_name`/`owner_name` (and the stale-fight/pull_number cleanup
+above) for already-ingested reports, without re-fetching event data:
+```bash
+docker compose exec bot python scripts/backfill_report_metadata.py
 ```
 
 ## Ajax form pattern

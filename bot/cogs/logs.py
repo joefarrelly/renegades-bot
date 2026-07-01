@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from discord.ext import commands, tasks
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from bot.config import settings
 from bot.wcl_analysis import analyze_fight
@@ -39,6 +39,10 @@ RAID_START = time(
 )  # 30 min before pulls start, since logging is usually on before raid
 RAID_END = time(23, 30)
 POST_RAID_BUFFER = timedelta(hours=1)  # catch the log finishing upload after raid ends
+
+# Confirmed against this guild's zone via reportData.report.zone.difficulties; consistent with
+# WCL's standard retail raid difficulty IDs.
+DIFFICULTY_NAMES = {1: "LFR", 3: "Normal", 4: "Heroic", 5: "Mythic"}
 
 
 def _is_raid_polling_time(now: datetime) -> bool:
@@ -108,7 +112,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             db_report = WarcraftLogsReport(
                 report_code=code,
                 title=report["title"],
-                zone_name=report["zone"]["name"] if report.get("zone") else None,
                 start_time=datetime.fromtimestamp(
                     report["startTime"] / 1000, tz=timezone.utc
                 ),
@@ -120,11 +123,44 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             existing_fight_ids: set[int] = set()
         else:
             db_report.end_time = report_end_dt
-            existing_fight_ids = set(
+            existing_fights = list(
                 await session.scalars(
-                    select(Fight.wcl_fight_id).where(Fight.report_id == db_report.id)
+                    select(Fight)
+                    .where(Fight.report_id == db_report.id)
+                    .order_by(Fight.pull_number)
                 )
             )
+
+            # A live pull can carry a real (non-zero) encounterID at the moment we first poll
+            # it, then get reclassified as filler by WCL once the report is finalized — this is
+            # the boss-reset case, where a pull starts and is instantly reset. Re-check
+            # previously-stored fights against the current fights list on every poll and drop
+            # any WCL now considers filler, renumbering pull_number so the rest stay contiguous.
+            current_by_id = {f["id"]: f for f in report["fights"]}
+            stale = [
+                f
+                for f in existing_fights
+                if not current_by_id.get(f.wcl_fight_id, {}).get("encounterID")
+            ]
+            if stale:
+                stale_ids = {f.id for f in stale}
+                await session.execute(
+                    delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
+                )
+                await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
+                existing_fights = [f for f in existing_fights if f.id not in stale_ids]
+                for i, f in enumerate(existing_fights, start=1):
+                    f.pull_number = i
+                await session.flush()
+
+            existing_fight_ids = {f.wcl_fight_id for f in existing_fights}
+
+        # A live report has no zone yet on the poll that first discovers it; WCL only
+        # classifies title/zone once logging is underway, so re-check on every poll rather
+        # than only capturing these at creation.
+        db_report.title = report["title"]
+        db_report.zone_name = report["zone"]["name"] if report.get("zone") else None
+        db_report.owner_name = report["owner"]["name"] if report.get("owner") else None
 
         # encounterID == 0 marks filler/trash segments (travel, non-boss pulls between
         # encounters) rather than an actual boss pull — never store those as fights.
@@ -214,7 +250,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 # WCL includes filler entries (e.g. unfinished trash pulls) with no name/
                 # difficulty/kill status; fall back to sane defaults rather than erroring.
                 boss_name=fight.get("name") or "Unknown",
-                difficulty=str(fight["difficulty"])
+                difficulty=DIFFICULTY_NAMES.get(
+                    fight["difficulty"], str(fight["difficulty"])
+                )
                 if fight.get("difficulty") is not None
                 else "",
                 pull_number=pull_number,
