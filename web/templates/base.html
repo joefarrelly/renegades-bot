@@ -58,11 +58,37 @@
     {% endif %}
   </nav>
 
+  <div id="pull-banner" class="hidden bg-yellow-600 text-gray-950 text-sm font-medium text-center py-2 cursor-pointer hover:bg-yellow-500">
+    New pull ingested &mdash; click to reload
+  </div>
+
   <main class="p-6 {% block main_class %}max-w-7xl{% endblock %} mx-auto">
     {% block content %}{% endblock %}
   </main>
 
   <script>
+    // Polls /logs/<report_id>/latest-pull-id every 15s while viewing a report or pull page,
+    // showing a banner (rather than a full reload) so an officer mid-read isn't interrupted.
+    function startPullPoller(reportId, currentPullNumber) {
+      const intervalId = setInterval(async () => {
+        try {
+          const res = await fetch(`/logs/${reportId}/latest-pull-id`);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.pull_number && data.pull_number > currentPullNumber) {
+            clearInterval(intervalId);
+            const banner = document.getElementById('pull-banner');
+            banner.classList.remove('hidden');
+            banner.addEventListener('click', () => {
+              window.location.href = `/logs/${reportId}/latest`;
+            });
+          }
+        } catch {
+          // Network blip -- just try again on the next tick.
+        }
+      }, 15000);
+    }
+
     document.addEventListener('submit', async (e) => {
       const form = e.target;
       if (!('fetch' in form.dataset)) return;
@@ -130,6 +156,8 @@
     if (e.target === e.currentTarget) closeConfirm();
   });
 </script>
+
+{% block scripts %}{% endblock %}
 
 </body>
 </html>

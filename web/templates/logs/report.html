@@ -48,3 +48,6 @@
 </div>
 {% endif %}
 {% endblock %}
+{% block scripts %}
+<script>startPullPoller({{ report.id }}, {{ fights[-1].pull_number if fights else 0 }});</script>
+{% endblock %}

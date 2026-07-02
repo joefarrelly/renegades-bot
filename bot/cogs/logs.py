@@ -403,7 +403,7 @@ class Logs(commands.Cog):
     def cog_unload(self) -> None:
         self._poll.cancel()
 
-    @tasks.loop(seconds=30)
+    @tasks.loop(seconds=10)
     async def _poll(self) -> None:
         now = datetime.now(tz=LONDON)
         if not _is_raid_polling_time(now):
