@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -53,6 +53,19 @@ async def latest_pull(
     return templates.TemplateResponse(
         "logs/fight.html", {"request": request, "user": user, "fight": fight}
     )
+
+
+@router.get("/{report_id}/latest-pull-id")
+async def latest_pull_id(
+    report_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> dict:
+    """Cheap poll target for the browser toast: just the highest pull_number ingested so far."""
+    pull_number = await session.scalar(
+        select(func.max(Fight.pull_number)).where(Fight.report_id == report_id)
+    )
+    return {"pull_number": pull_number}
 
 
 @router.get("/{report_id}", response_class=HTMLResponse)
