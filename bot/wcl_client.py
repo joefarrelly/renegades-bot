@@ -129,6 +129,7 @@ async def fetch_report_fights(
             kill
             startTime
             endTime
+            fightPercentage
           }
           masterData {
             actors(type: "Player") {
@@ -139,6 +140,7 @@ async def fetch_report_fights(
             abilities {
               gameID
               name
+              icon
             }
           }
         }
@@ -184,6 +186,7 @@ async def fetch_report_events(
     start_time: float,
     end_time: float,
     filter_expression: str | None = None,
+    include_resources: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch all events of a given dataType across the whole report, paginating via
     nextPageTimestamp. Each event carries a `fight` field, so callers group by fight
@@ -194,12 +197,16 @@ async def fetch_report_events(
     filter_expression uses WCL's query-string syntax (e.g. ability.name in ("A", "B")) — pass
     one for high-volume dataTypes like Buffs (a full raid's buff churn is 1M+ events; scoping
     to a handful of known ability names cuts that to a few dozen, confirmed against the live API).
+
+    include_resources adds `hitPoints`/`maxHitPoints` (and other resource-bar fields) to each
+    event, but only on events where WCL happened to sample the target's resources (roughly once
+    per second per actor, confirmed against the live API) — not every damage event carries them.
     """
     query = """
-    query ($code: String!, $dataType: EventDataType!, $startTime: Float!, $endTime: Float!, $filterExpression: String) {
+    query ($code: String!, $dataType: EventDataType!, $startTime: Float!, $endTime: Float!, $filterExpression: String, $includeResources: Boolean) {
       reportData {
         report(code: $code) {
-          events(dataType: $dataType, startTime: $startTime, endTime: $endTime, filterExpression: $filterExpression) {
+          events(dataType: $dataType, startTime: $startTime, endTime: $endTime, filterExpression: $filterExpression, includeResources: $includeResources) {
             data
             nextPageTimestamp
           }
@@ -220,9 +227,12 @@ async def fetch_report_events(
                 "startTime": cursor,
                 "endTime": end_time,
                 "filterExpression": filter_expression,
+                "includeResources": include_resources,
             },
         )
         page = data["reportData"]["report"]["events"]
-        events.extend(page["data"])
+        # WCL returns `data: null` (rather than an empty list) for some empty pages, confirmed
+        # against the live API on a report with no matching events for the requested window.
+        events.extend(page["data"] or [])
         cursor = page["nextPageTimestamp"]
     return events

@@ -15,7 +15,7 @@ from discord.ext import commands, tasks
 from sqlalchemy import delete, select
 
 from bot.config import settings
-from bot.wcl_analysis import analyze_fight
+from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight
 from bot.wcl_client import (
     ReportArchivedError,
     fetch_player_details,
@@ -25,8 +25,9 @@ from bot.wcl_client import (
     get_token,
 )
 from bot.wcl_cooldowns import defensive_buffs_filter_expression
+from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, FightRawEvents, WarcraftLogsReport
+from shared.models import Fight, FightRawEvents, LogsConsumable, WarcraftLogsReport
 
 log = logging.getLogger(__name__)
 
@@ -72,18 +73,20 @@ def _group_by_fight(events: list[dict]) -> dict[int, list[dict]]:
 
 
 def _annotate_ability_names(
-    events: list[dict], ability_lookup: dict[int, str]
+    events: list[dict], ability_lookup: dict[int, dict[str, str | None]]
 ) -> list[dict]:
-    """Resolve abilityGameID/killingAbilityGameID to names via the report's ability list."""
+    """Resolve abilityGameID/killingAbilityGameID to names/icons via the report's ability list."""
     annotated = []
     for event in events:
         event = dict(event)
         if "abilityGameID" in event:
-            event["ability_name"] = ability_lookup.get(event["abilityGameID"])
+            ability = ability_lookup.get(event["abilityGameID"], {})
+            event["ability_name"] = ability.get("name")
+            event["ability_icon"] = ability.get("icon")
         if "killingAbilityGameID" in event:
-            event["killing_ability_name"] = ability_lookup.get(
-                event["killingAbilityGameID"]
-            )
+            killing_ability = ability_lookup.get(event["killingAbilityGameID"], {})
+            event["killing_ability_name"] = killing_ability.get("name")
+            event["killing_ability_icon"] = killing_ability.get("icon")
         annotated.append(event)
     return annotated
 
@@ -95,13 +98,31 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
     appended as each pull ends — so this can't be a one-shot "skip if report_code exists"
     ingest, or a poll partway through raid would permanently miss the rest of the night. Safe
     to call repeatedly: only newly-finished fights (by wcl_fight_id) are ever fetched/inserted.
+
+    A report the super admin has deleted via the web UI is marked `ignored` rather than removed
+    outright, so it's not re-ingested by a later poll that still finds it within the lookback
+    window; checked before spending a WCL API call on it.
     """
+    async with AsyncSessionLocal() as session:
+        if await session.scalar(
+            select(WarcraftLogsReport.ignored).where(
+                WarcraftLogsReport.report_code == code
+            )
+        ):
+            return
+
     report = await fetch_report_fights(client, token, code)
     if report is None:
         return
 
-    actors = report["masterData"]["actors"]
-    ability_lookup = {a["gameID"]: a["name"] for a in report["masterData"]["abilities"]}
+    # A brand-new live report can have masterData not yet populated (null rather than an
+    # empty list) on the poll that first discovers it, same underlying cause as title/zone
+    # not being classified yet -- treat as empty and pick it up fully on the next poll.
+    actors = report["masterData"]["actors"] or []
+    ability_lookup = {
+        a["gameID"]: {"name": a["name"], "icon": a.get("icon")}
+        for a in report["masterData"]["abilities"] or []
+    }
     report_end_dt = datetime.fromtimestamp(report["endTime"] / 1000, tz=timezone.utc)
 
     async with AsyncSessionLocal() as session:
@@ -184,7 +205,13 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             )
             damage_by_fight = _group_by_fight(
                 await fetch_report_events(
-                    client, token, code, "DamageTaken", events_start, report["endTime"]
+                    client,
+                    token,
+                    code,
+                    "DamageTaken",
+                    events_start,
+                    report["endTime"],
+                    include_resources=True,
                 )
             )
             casts_by_fight = _group_by_fight(
@@ -209,15 +236,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             )
             return
 
+        talent_node_names = await load_talent_node_names()
+        talent_gated_names = set(talent_node_names.values())
+        actor_name_by_id = {a["id"]: a["name"] for a in actors}
+        consumables = [
+            {"name": c.name, "kind": c.kind, "icon": c.icon, "ability_id": c.ability_id}
+            for c in await session.scalars(select(LogsConsumable))
+        ]
+
         pull_number = len(existing_fight_ids) + 1
         for fight in new_fights:
             fight_start = fight["startTime"]
             fight_end = fight["endTime"]
+            raw_fight_deaths = deaths_by_fight.get(fight["id"], [])
             deaths = _annotate_ability_names(
-                _relative_to_fight_start(
-                    deaths_by_fight.get(fight["id"], []), fight_start
-                ),
-                ability_lookup,
+                _relative_to_fight_start(raw_fight_deaths, fight_start), ability_lookup
             )
             damage_taken = _annotate_ability_names(
                 _relative_to_fight_start(
@@ -237,12 +270,59 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 ),
                 ability_lookup,
             )
-            analysis = analyze_fight(actors, deaths, damage_taken, casts, buffs)
+            # Fetched per-fight rather than batched with the other event types above: an
+            # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
+            # API), and even filtering by "everyone who died anywhere in the report" barely
+            # helps on a multi-wipe raid night since most of the roster dies eventually.
+            # Scoping to just this fight's dying players and their death windows keeps it
+            # bounded to what the timeline can actually use.
+            healing = []
+            died_names = {
+                actor_name_by_id[d["targetID"]]
+                for d in raw_fight_deaths
+                if d["targetID"] in actor_name_by_id
+            }
+            if died_names:
+                heal_window_start = (
+                    min(d["timestamp"] for d in raw_fight_deaths) - DEATH_WINDOW_MS
+                )
+                heal_window_end = max(d["timestamp"] for d in raw_fight_deaths)
+                names_expr = ", ".join(f'"{n}"' for n in sorted(died_names))
+                healing = _annotate_ability_names(
+                    _relative_to_fight_start(
+                        await fetch_report_events(
+                            client,
+                            token,
+                            code,
+                            "Healing",
+                            heal_window_start,
+                            heal_window_end,
+                            include_resources=True,
+                            filter_expression=f"target.name in ({names_expr})",
+                        ),
+                        fight_start,
+                    ),
+                    ability_lookup,
+                )
             # Per-fight, not per-report: gear/talents can change between pulls during
             # progression (reforges, gem/enchant swaps, talent respecs) — cheap enough
             # (~3 points flat) to capture accurately rather than assume a static loadout.
             player_details = await fetch_player_details(
                 client, token, code, fight_start, fight_end
+            )
+            player_talents = player_talents_from_details(
+                player_details, talent_node_names
+            )
+            analysis = analyze_fight(
+                actors,
+                deaths,
+                damage_taken,
+                casts,
+                buffs,
+                talent_gated_names,
+                player_talents,
+                healing,
+                consumables,
             )
             new_fight = Fight(
                 report_id=db_report.id,
@@ -258,6 +338,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 pull_number=pull_number,
                 kill=bool(fight.get("kill")),
                 duration_ms=fight_end - fight_start,
+                fight_percentage=fight.get("fightPercentage"),
                 analysis=analysis,
             )
             session.add(new_fight)
@@ -269,6 +350,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     damage_taken=damage_taken,
                     casts=casts,
                     buffs=buffs,
+                    healing=healing,
                     player_details=player_details,
                 )
             )
@@ -328,8 +410,12 @@ class Logs(commands.Cog):
             return
         try:
             await poll_new_reports()
-        except httpx.HTTPError as exc:
-            log.error("Warcraft Logs poll failed: %s", exc)
+        except Exception:
+            # An unhandled exception here stops discord.ext.tasks' loop permanently, silently
+            # ending ingestion for the rest of the raid night -- confirmed against a live
+            # incident (a WCL masterData quirk crashed the loop mid-raid). Log and keep polling
+            # rather than let one bad report take down the whole night.
+            log.exception("Warcraft Logs poll failed")
 
     @_poll.before_loop
     async def _before_poll(self) -> None:

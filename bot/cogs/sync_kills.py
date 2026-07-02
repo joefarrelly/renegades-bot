@@ -10,8 +10,11 @@ from sqlalchemy import select
 from bot.blizzard import get_token
 from bot.cogs.mounts import sync_mounts
 from bot.config import settings
+from bot.wcl_talents import sync_talent_nodes
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, RaiderKill
+
+TALENT_SYNC_WEEKDAY = 0  # Monday; talent trees rarely change, so weekly is plenty
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +122,12 @@ class SyncKills(commands.Cog):
         log.info(
             "Mount sync: %d raiders checked, %d statuses updated", checked, updated
         )
+        if (
+            datetime.datetime.now(tz=datetime.timezone.utc).weekday()
+            == TALENT_SYNC_WEEKDAY
+        ):
+            node_count = await sync_talent_nodes()
+            log.info("Talent node sync: %d nodes", node_count)
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:

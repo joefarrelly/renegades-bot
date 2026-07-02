@@ -2,15 +2,16 @@ from base64 import b64encode
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from shared.models import Boss, Expansion, Mount, Tier
+from bot.wcl_reanalyze import lookup_ability, reanalyze_all_fights
+from shared.models import Boss, Expansion, LogsConsumable, Mount, Tier
 from web.config import settings
 from web.deps import get_session, require_officer
 
@@ -33,6 +34,9 @@ async def setup_index(
 ) -> HTMLResponse:
     expansions = list(await session.scalars(select(Expansion).order_by(Expansion.name)))
     mounts = list(await session.scalars(select(Mount).order_by(Mount.name)))
+    consumables = list(
+        await session.scalars(select(LogsConsumable).order_by(LogsConsumable.name))
+    )
     return templates.TemplateResponse(
         "setup/index.html",
         {
@@ -40,6 +44,7 @@ async def setup_index(
             "user": user,
             "expansions": expansions,
             "mounts": mounts,
+            "consumables": consumables,
             "msg": request.query_params.get("msg"),
         },
     )
@@ -407,6 +412,103 @@ async def delete_mount(
                 url=_err("/setup/", "Cannot delete: mount has raider status records"),
                 status_code=303,
             )
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Logs Consumables ─────────────────────────────────────────────────────────
+
+
+@router.get("/consumables/search")
+async def search_consumables(
+    q: str = Query(..., min_length=2),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    """Search ability names that have actually appeared in our own ingested logs (Casts
+    events), rather than requiring officers to type/guess the exact WCL spelling.
+    """
+    result = await session.execute(
+        text(
+            """
+            SELECT DISTINCT elem->>'ability_name' AS name, elem->>'ability_icon' AS icon
+            FROM fight_raw_events, jsonb_array_elements(casts::jsonb) AS elem
+            WHERE elem->>'ability_name' ILIKE :q
+            ORDER BY name
+            LIMIT 30
+            """
+        ),
+        {"q": f"%{q}%"},
+    )
+    return JSONResponse([{"name": row.name, "icon": row.icon} for row in result])
+
+
+@router.post("/consumables")
+async def create_consumable(
+    background_tasks: BackgroundTasks,
+    name: str = Form(...),
+    kind: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    ability_id, icon = await lookup_ability(session, name)
+    session.add(LogsConsumable(name=name, kind=kind, ability_id=ability_id, icon=icon))
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/setup/", f"A consumable named {name} already exists"),
+            status_code=303,
+        )
+    # Re-applies the new consumable to already-ingested pulls (no WCL API calls), not just
+    # future ingests -- otherwise an officer adding a healthstone/potion wouldn't see it on
+    # any pull logged before today.
+    background_tasks.add_task(reanalyze_all_fights)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.get("/consumables/{consumable_id}/edit", response_class=HTMLResponse)
+async def edit_consumable_form(
+    request: Request,
+    consumable_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    consumable = await session.get(LogsConsumable, consumable_id)
+    return templates.TemplateResponse(
+        "setup/consumable_form.html",
+        {"request": request, "user": user, "consumable": consumable},
+    )
+
+
+@router.post("/consumables/{consumable_id}/edit")
+async def update_consumable(
+    background_tasks: BackgroundTasks,
+    consumable_id: int,
+    name: str = Form(...),
+    kind: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    consumable = await session.get(LogsConsumable, consumable_id)
+    if consumable:
+        consumable.name = name
+        consumable.kind = kind
+        consumable.ability_id, consumable.icon = await lookup_ability(session, name)
+        await session.commit()
+        background_tasks.add_task(reanalyze_all_fights)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/consumables/{consumable_id}/delete")
+async def delete_consumable(
+    background_tasks: BackgroundTasks,
+    consumable_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    consumable = await session.get(LogsConsumable, consumable_id)
+    if consumable:
+        await session.delete(consumable)
+        await session.commit()
+        background_tasks.add_task(reanalyze_all_fights)
     return RedirectResponse(url="/setup/", status_code=303)
 
 
