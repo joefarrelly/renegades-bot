@@ -60,6 +60,8 @@ MountPoll (one row per active poll message; re-registered on restart; expires af
 SeasonSurvey (one row per end-of-tier survey response submitted via Discord)
 BoeItem (per BoE drop: raider, armour type, slot, difficulty, sale lifecycle)
 WarcraftLogsReport → Fight → FightRawEvents (raw WCL events; Fight.analysis is derived from this)
+TalentNode (Blizzard talent tree node id -> ability name; refreshed weekly)
+LogsConsumable (healthstone/healing/combat potion tracked in pull analysis; officer-managed)
 ```
 
 - `Raider.bnet_rank`: Blizzard guild rank (0 = GM). Ranks ≤ `BNET_OFFICER_MAX_RANK` are officers.
@@ -69,8 +71,10 @@ WarcraftLogsReport → Fight → FightRawEvents (raw WCL events; Fight.analysis 
 - `Tier.season`: e.g. "Season 1". Multiple tiers can share a season; kills page groups by season and defaults to the highest.
 - `Tier.order`: controls display order within a season on the kills page.
 - `Mount.drops_per_kill`: default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
-- `Fight.analysis`: computed JSON (deaths with damage/buff timeline, raid cooldown usage, potion usage) derived from `FightRawEvents` via `bot/wcl_analysis.py:analyze_fight()`. Recompute locally after changing analysis logic with `scripts/reanalyze_fights.py` — no WCL API calls needed, since raw events are already stored.
-- `FightRawEvents`: one row per `Fight`, holding ability-name-annotated raw WCL events (deaths, damage_taken, casts, buffs) plus `player_details` (gear/talents, fetched per-fight since loadouts can change between pulls).
+- `Fight.analysis`: computed JSON (deaths with damage/heal/absorb/buff timeline, raid cooldown usage, potion usage, per-death cooldown/consumable status) derived from `FightRawEvents` via `bot/wcl_analysis.py:analyze_fight()`. Recompute locally after changing analysis logic, or after adding/editing a `LogsConsumable`, with `bot/wcl_reanalyze.py:reanalyze_all_fights()` (CLI wrapper: `scripts/reanalyze_fights.py`) — no WCL API calls needed, since raw events are already stored.
+- `Fight.fight_percentage`: WCL's "how far into the fight" remaining-percentage metric (0 = kill); shown on wipe cards in `/logs/<report_id>`.
+- `FightRawEvents`: one row per `Fight`, holding ability-name-annotated raw WCL events (deaths, damage_taken, casts, buffs, healing) plus `player_details` (gear/talents, fetched per-fight since loadouts can change between pulls).
+- `LogsConsumable.kind`: `healthstone | healing_potion | combat_potion`. Healthstone/healing potion are treated as single-use per pull (Blizzard's shared "Potion" category cooldown), not a real elapsed-time cooldown. `ability_id`/`icon` are captured from our own ingested Casts events (global across all reports, not per-pull) when the row is added/edited in `/setup/`, and self-heal on the next reanalyze once the ability has actually been cast by anyone.
 
 ## Adding a new cog
 
@@ -100,8 +104,8 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/boes/`: BoE item tracker; log drops via `/boe_looted` Discord command; Mark Sold (enters gold amount, triggers Discord notification within 1 min); Mark Gold Traded; Delete
 - `/roster/`: raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
 - `/surveys/`: end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); Edit (class/role/off-specs only) and Delete per row
-- `/setup/`: CRUD for expansions -> raids -> bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API
-- `/logs/`: Warcraft Logs pull review; list of ingested reports (title, zone, owner, date) -> pulls within a report -> per-pull death/cooldown breakdown (first 10 deaths get full detail: chronological damage+buff timeline, unused cooldowns, active defensive buffs at death). No manual trigger; ingestion is fully automatic (see below). Delete (entire report, cascades to its pulls) is restricted to the super admin
+- `/setup/`: CRUD for expansions -> raids -> bosses, plus standalone mounts; "Import from Blizzard" button fetches expansions/raids from the journal API. Also CRUD for Logs Consumables (healthstone/healing/combat potion names, since they change every tier) — search box queries ability names already seen in our own ingested logs rather than requiring exact WCL spelling; adding/editing/deleting one auto-triggers `reanalyze_all_fights()` in the background so the change applies to already-ingested pulls immediately
+- `/logs/`: Warcraft Logs pull review; list of ingested reports (title, zone, owner, date) -> pulls-as-cards within a report (kill/wipe badge, wipe % via `fight_percentage`) -> per-pull death breakdown, every death shown (not capped), each with a chronological damage/heal/absorb/buff timeline (healing collapses into one expandable group per run), defensive cooldown/consumable status (every tracked one shown, not just missed ones — off-cooldown/never-used in orange, still-on-cooldown in gray, each with icon + Wowhead link + HP% at time of use for consumables), and active defensive buffs at death. `/logs/<report_id>/latest` renders the newest pull at a fixed URL (not a redirect) so refreshing during raid always shows whatever's currently newest. No manual ingestion trigger; fully automatic (see below). Delete (entire report, cascades to its pulls) is restricted to the super admin
 
 ## Seeding raid data
 
@@ -132,10 +136,32 @@ considers filler are deleted (with their `FightRawEvents`) and `pull_number` is 
 stay contiguous. `difficulty` is stored as a name (`DIFFICULTY_NAMES` in `bot/cogs/logs.py`:
 LFR/Normal/Heroic/Mythic), not WCL's raw numeric code.
 
-Raw WCL events (deaths, damage taken, casts, buffs, per-fight gear/talents) are stored in
-`FightRawEvents` separately from the computed `Fight.analysis`. This means analysis logic
+Raw WCL events (deaths, damage taken, casts, buffs, healing, per-fight gear/talents) are stored
+in `FightRawEvents` separately from the computed `Fight.analysis`. This means analysis logic
 (`bot/wcl_analysis.py`, `bot/wcl_cooldowns.py`) can be changed and reapplied to already-ingested
-fights with `python scripts/reanalyze_fights.py` — no WCL API calls, safe to run anytime.
+fights with `python scripts/reanalyze_fights.py` — no WCL API calls, safe to run anytime. The
+same reanalysis (`bot/wcl_reanalyze.py:reanalyze_all_fights()`) also runs automatically as a
+background task whenever a `LogsConsumable` is added/edited/deleted from `/setup/`.
+
+Healing is fetched per-fight (not per-report like the other event types) — an unfiltered
+report-wide Healing query is 1M+ events, confirmed against the live API — scoped to just that
+fight's dying players and their death windows (`DEATH_WINDOW_MS` before the earliest death
+through the latest). WCL's Healing dataType conflates real heals (`type: "heal"`) with damage
+shields being consumed (`type: "absorbed"`, e.g. Will of the Necropolis) — both are tracked
+separately (green vs purple in the timeline) since an absorb consumption isn't "healed up" and
+carries no HP snapshot.
+
+Defensive cooldown talent-gating uses `TalentNode` (Blizzard Game Data API talent-tree node id
+-> ability name, refreshed weekly via `bot/wcl_talents.py:sync_talent_nodes()`, folded into the
+existing daily 1am sync loop in `bot/cogs/sync_kills.py`) cross-referenced against each player's
+`combatantInfo.talentTree` node ids from `fetch_player_details()` — a cooldown gated behind a
+talent node is only flagged "available but unused" if the player actually has that talent.
+
+The raid-window poller (`Logs._poll`, `tasks.loop(seconds=30)`) must never let an unhandled
+exception escape its coroutine — discord.ext.tasks permanently stops a loop on one, silently
+ending ingestion for the rest of the raid night (a real production incident: a WCL masterData
+quirk on a brand-new live report crashed the loop with no recovery until the bot was manually
+restarted). `_poll` catches all exceptions, not just `httpx.HTTPError`.
 
 `bot/wcl_client.py` is the only place that talks to the WCL v2 GraphQL API (OAuth
 client-credentials flow). Key constraints learned from the live API, not obvious from the docs:
@@ -156,6 +182,19 @@ One-off refresh of `title`/`zone_name`/`owner_name` (and the stale-fight/pull_nu
 above) for already-ingested reports, without re-fetching event data:
 ```bash
 docker compose exec bot python scripts/backfill_report_metadata.py
+```
+
+One-off re-fetch of ability icons, player HP, and `fight_percentage` onto already-ingested
+fights (fields added to the WCL queries after those fights were first ingested) — re-fetches
+events from WCL, unlike `reanalyze_fights.py`:
+```bash
+docker compose exec bot python scripts/backfill_fight_events.py
+```
+
+Lighter version of the above for when only `fight_percentage` is missing (one cheap query per
+report, no event data):
+```bash
+docker compose exec bot python scripts/backfill_fight_percentage.py
 ```
 
 ## Ajax form pattern

@@ -6,6 +6,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -223,6 +224,9 @@ class WarcraftLogsReport(Base):
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ignored: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
 
     fights: Mapped[list["Fight"]] = relationship(back_populates="report")
 
@@ -244,6 +248,10 @@ class Fight(Base):
     pull_number: Mapped[int] = mapped_column(Integer)
     kill: Mapped[bool] = mapped_column(Boolean)
     duration_ms: Mapped[int] = mapped_column(Integer)
+    # WCL's "how far into the fight" metric, remaining-percentage oriented (0 = kill, matches
+    # the raid-parlance convention of "we got it to 6%"). Preferred over bossPercentage for
+    # multi-stage/healing-boss encounters, where boss HP alone can be misleading mid-fight.
+    fight_percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
     analysis: Mapped[dict] = mapped_column(JSON)
 
     report: Mapped["WarcraftLogsReport"] = relationship(back_populates="fights")
@@ -271,9 +279,54 @@ class FightRawEvents(Base):
     damage_taken: Mapped[list] = mapped_column(JSON)
     casts: Mapped[list] = mapped_column(JSON)
     buffs: Mapped[list] = mapped_column(JSON)
+    # Only fetched for fights with deaths, scoped to the dying players' names and death
+    # windows -- unfiltered per-report healing volume is 1M+ events (confirmed against the
+    # live API), same problem Buffs already has, but healing has no small fixed vocabulary
+    # to filter by like ability names do.
+    healing: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     player_details: Mapped[dict] = mapped_column(JSON)
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
+
+
+class LogsConsumable(Base):
+    """A healthstone/healing potion/combat potion tracked in Warcraft Logs pull analysis.
+
+    Matched by ability name against WCL cast events, same as CLASS_COOLDOWNS in
+    bot/wcl_cooldowns.py -- kept in the DB rather than hardcoded since potion names change
+    every tier and officers need to update them without a code deploy.
+    """
+
+    __tablename__ = "logs_consumables"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    kind: Mapped[str] = mapped_column(
+        String(20)
+    )  # healthstone | healing_potion | combat_potion
+    # Captured once from our own ingested Casts events when the consumable is added/edited, so
+    # the icon shows up even on pulls where nobody happened to use it that specific fight (a
+    # per-fight ability_icon_lookup misses those, since it only sees that fight's own events).
+    ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<LogsConsumable {self.name} ({self.kind})>"
+
+
+class TalentNode(Base):
+    """Blizzard talent tree node id -> ability name, refreshed weekly from the Game Data API.
+
+    Node ids are unique across all specs (confirmed against the live API), so this is a single
+    flat table rather than one per spec. Used to check whether a WCL combatantInfo.talentTree
+    entry (which carries the same node id) corresponds to a defensive/external cooldown we track,
+    so "available but unused" only flags cooldowns the player was actually talented into.
+    """
+
+    __tablename__ = "talent_nodes"
+
+    node_id: Mapped[int] = mapped_column(primary_key=True)
+    ability_name: Mapped[str] = mapped_column(String(100))
 
 
 class RaiderKill(Base):

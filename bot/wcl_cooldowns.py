@@ -91,11 +91,6 @@ CLASS_COOLDOWNS: dict[str, list[dict[str, object]]] = {
     ],
 }
 
-POTION_ITEM_NAMES = {
-    "Potion of Unwavering Focus",
-    "Elusive Potion of the Deep Waters",
-}
-
 # Personal defensive/external buffs worth checking "was this active at time of death" —
 # excludes "raid" kind cooldowns, which are raid-wide and less meaningful per-death.
 DEFENSIVE_BUFF_NAMES = {
