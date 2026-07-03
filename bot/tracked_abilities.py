@@ -14,6 +14,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.wcl_analysis import spaced_class_name
 from shared.models import FightRawEvents, TrackedAbility
 
+# TrackedAbility kinds shown on the per-boss consistency view (web/routers/logs.py) --
+# interrupt/dispel are excluded since they're situational/fight-dependent rather than
+# "press on cooldown" abilities.
+CONSISTENCY_KINDS = (
+    "defensive",
+    "external",
+    "raid",
+    "healing",
+    "dps",
+    "healthstone",
+    "healing_potion",
+    "combat_potion",
+)
+
 WOW_CLASSES = [
     "Death Knight",
     "Demon Hunter",

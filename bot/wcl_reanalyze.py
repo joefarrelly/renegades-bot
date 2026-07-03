@@ -9,10 +9,15 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bot.wcl_analysis import actors_from_player_details, analyze_fight
+from bot.tracked_abilities import CONSISTENCY_KINDS
+from bot.wcl_analysis import (
+    actors_from_player_details,
+    analyze_fight,
+    fight_ability_usage,
+)
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, TrackedAbility
+from shared.models import Fight, FightAbilityUsage, TrackedAbility
 
 
 async def lookup_ability(
@@ -45,7 +50,11 @@ async def reanalyze_all_fights() -> tuple[int, int]:
 
     async with AsyncSessionLocal() as session:
         fights = list(
-            await session.scalars(select(Fight).options(selectinload(Fight.raw_events)))
+            await session.scalars(
+                select(Fight).options(
+                    selectinload(Fight.raw_events), selectinload(Fight.ability_usage)
+                )
+            )
         )
 
         tracked_rows = list(await session.scalars(select(TrackedAbility)))
@@ -71,11 +80,12 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 skipped += 1
                 continue
 
+            actors = actors_from_player_details(fight.raw_events.player_details)
             player_talents = player_talents_from_details(
                 fight.raw_events.player_details, talent_node_names
             )
             fight.analysis = analyze_fight(
-                actors=actors_from_player_details(fight.raw_events.player_details),
+                actors=actors,
                 deaths=fight.raw_events.deaths,
                 damage_taken=fight.raw_events.damage_taken,
                 casts=fight.raw_events.casts,
@@ -85,6 +95,18 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 healing=fight.raw_events.healing,
                 tracked_abilities=tracked_abilities,
             )
+
+            usage = fight_ability_usage(
+                actors,
+                fight.raw_events.casts,
+                tracked_abilities,
+                set(CONSISTENCY_KINDS),
+            )
+            if fight.ability_usage is None:
+                fight.ability_usage = FightAbilityUsage(fight_id=fight.id, usage=usage)
+            else:
+                fight.ability_usage.usage = usage
+
             updated += 1
 
         await session.commit()
