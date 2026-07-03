@@ -10,6 +10,7 @@ from sqlalchemy import select
 from bot.blizzard import get_token
 from bot.cogs.mounts import sync_mounts
 from bot.config import settings
+from bot.wcl_reanalyze import reanalyze_all_fights
 from bot.wcl_talents import sync_talent_nodes
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, RaiderKill
@@ -128,6 +129,11 @@ class SyncKills(commands.Cog):
         ):
             node_count = await sync_talent_nodes()
             log.info("Talent node sync: %d nodes", node_count)
+
+        # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
+        # since the last run and backfills them onto already-ingested pulls.
+        updated, skipped = await reanalyze_all_fights()
+        log.info("Fight reanalysis: %d updated, %d skipped", updated, skipped)
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:

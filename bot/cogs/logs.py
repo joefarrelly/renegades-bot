@@ -24,10 +24,10 @@ from bot.wcl_client import (
     fetch_report_fights,
     get_token,
 )
-from bot.wcl_cooldowns import defensive_buffs_filter_expression
+from bot.tracked_abilities import defensive_buffs_filter_expression
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, FightRawEvents, LogsConsumable, WarcraftLogsReport
+from shared.models import Fight, FightRawEvents, TrackedAbility, WarcraftLogsReport
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +197,20 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         # Only fetch events covering the newly finished fights, not the whole report again —
         # matters a lot on raid night, where this runs every 15 minutes for hours.
         events_start = min(f["startTime"] for f in new_fights)
+        tracked_ability_rows = list(await session.scalars(select(TrackedAbility)))
+        tracked_abilities = [
+            {
+                "name": r.name,
+                "wow_class": r.wow_class,
+                "kind": r.kind,
+                "cooldown_seconds": r.cooldown_seconds,
+                "ability_id": r.ability_id,
+                "icon": r.icon,
+            }
+            for r in tracked_ability_rows
+        ]
+        tracked_by_name = {a["name"]: a for a in tracked_abilities}
+        tracked_rows_by_name = {r.name: r for r in tracked_ability_rows}
         try:
             deaths_by_fight = _group_by_fight(
                 await fetch_report_events(
@@ -227,7 +241,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     "Buffs",
                     events_start,
                     report["endTime"],
-                    filter_expression=defensive_buffs_filter_expression(),
+                    filter_expression=defensive_buffs_filter_expression(
+                        tracked_abilities
+                    ),
                 )
             )
         except ReportArchivedError:
@@ -239,10 +255,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         talent_node_names = await load_talent_node_names()
         talent_gated_names = set(talent_node_names.values())
         actor_name_by_id = {a["id"]: a["name"] for a in actors}
-        consumables = [
-            {"name": c.name, "kind": c.kind, "icon": c.icon, "ability_id": c.ability_id}
-            for c in await session.scalars(select(LogsConsumable))
-        ]
 
         pull_number = len(existing_fight_ids) + 1
         for fight in new_fights:
@@ -264,6 +276,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 ),
                 ability_lookup,
             )
+            # Self-heal any tracked ability's icon from this fight's own casts the first time
+            # it's actually cast, so later pulls where nobody uses it still show an icon (a
+            # per-fight ability_icon_lookup only sees that fight's own events). Mutates the
+            # dicts already referenced by `tracked_abilities` in place, so it also takes effect
+            # immediately for the rest of this ingestion pass, not just future polls.
+            for cast in casts:
+                name = cast.get("ability_name")
+                icon = cast.get("ability_icon")
+                entry = tracked_by_name.get(name)
+                if entry and icon and entry["icon"] is None:
+                    entry["ability_id"] = cast.get("abilityGameID")
+                    entry["icon"] = icon
+                    row = tracked_rows_by_name[name]
+                    row.ability_id = cast.get("abilityGameID")
+                    row.icon = icon
             buffs = _annotate_ability_names(
                 _relative_to_fight_start(
                     buffs_by_fight.get(fight["id"], []), fight_start
@@ -322,7 +349,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 talent_gated_names,
                 player_talents,
                 healing,
-                consumables,
+                tracked_abilities,
             )
             new_fight = Fight(
                 report_id=db_report.id,

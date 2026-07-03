@@ -6,11 +6,11 @@ Usage (from inside the bot or web container):
     python scripts/reanalyze_fights.py
 
 Run this after changing analyze_fight() or anything it depends on (bot/wcl_analysis.py,
-bot/wcl_cooldowns.py) to apply the new logic to already-ingested fights. Requires
+bot/tracked_abilities.py) to apply the new logic to already-ingested fights. Requires
 FightRawEvents rows, which only exist for fights ingested after the raw-storage table was
 added — older fights without raw_events are skipped and logged.
 
-Note: adding/editing/deleting a LogsConsumable via the setup web UI already triggers this
+Note: adding/editing/deleting a TrackedAbility via the setup web UI already triggers this
 automatically, so a manual run is only needed after a code change.
 """
 

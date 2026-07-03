@@ -1,7 +1,7 @@
 """Recompute Fight.analysis for every already-ingested fight from stored FightRawEvents.
 
 Shared by scripts/reanalyze_fights.py (manual CLI run) and the setup web UI (auto-triggered
-whenever a LogsConsumable is added/edited/deleted, so officers see the change applied to
+whenever a TrackedAbility is added/edited/deleted, so officers see the change applied to
 past pulls immediately rather than only to future ingests). No Warcraft Logs API calls.
 """
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from bot.wcl_analysis import analyze_fight
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, LogsConsumable
+from shared.models import Fight, TrackedAbility
 
 
 async def lookup_ability(
@@ -20,7 +20,7 @@ async def lookup_ability(
 ) -> tuple[int | None, str | None]:
     """Ability id/icon for `name` from our own ingested Casts events, if it's ever been cast
     in a logged pull. Global across every report we've ingested, not just one -- so a
-    consumable added before anyone had used it gets picked up here the first time they do.
+    tracked ability added before anyone had used it gets picked up here the first time they do.
     """
     row = (
         await session.execute(
@@ -64,13 +64,20 @@ async def reanalyze_all_fights() -> tuple[int, int]:
             await session.scalars(select(Fight).options(selectinload(Fight.raw_events)))
         )
 
-        consumable_rows = list(await session.scalars(select(LogsConsumable)))
-        for row in consumable_rows:
+        tracked_rows = list(await session.scalars(select(TrackedAbility)))
+        for row in tracked_rows:
             if row.icon is None:
                 row.ability_id, row.icon = await lookup_ability(session, row.name)
-        consumables = [
-            {"name": c.name, "kind": c.kind, "icon": c.icon, "ability_id": c.ability_id}
-            for c in consumable_rows
+        tracked_abilities = [
+            {
+                "name": r.name,
+                "wow_class": r.wow_class,
+                "kind": r.kind,
+                "cooldown_seconds": r.cooldown_seconds,
+                "ability_id": r.ability_id,
+                "icon": r.icon,
+            }
+            for r in tracked_rows
         ]
 
         skipped = 0
@@ -92,7 +99,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 talent_gated_names=talent_gated_names,
                 player_talents=player_talents,
                 healing=fight.raw_events.healing,
-                consumables=consumables,
+                tracked_abilities=tracked_abilities,
             )
             updated += 1
 

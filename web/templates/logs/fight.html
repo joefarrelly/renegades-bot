@@ -185,9 +185,17 @@
   {% else %}
   <div class="flex flex-wrap gap-1.5">
     {% for cd in fight.analysis.raid_cooldown_usage | sort(attribute='timestamp_ms') %}
-    <span class="text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+    <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
       {{ mmss(cd.timestamp_ms) }} &mdash;
-      <span style="color: {{ class_colors.get(cd.class, '#ffffff') }}">{{ cd.player }}</span>: {{ cd.ability }}
+      <span style="color: {{ class_colors.get(cd.class, '#ffffff') }}">{{ cd.player }}</span>:
+      {% if cd.icon %}
+      <img src="https://wow.zamimg.com/images/wow/icons/small/{{ cd.icon }}" class="w-4 h-4 rounded shrink-0" alt="">
+      {% endif %}
+      {% if cd.ability_id %}
+      <a href="https://www.wowhead.com/spell={{ cd.ability_id }}" target="_blank" rel="noopener" class="hover:underline">{{ cd.ability }}</a>
+      {% else %}
+      {{ cd.ability }}
+      {% endif %}
     </span>
     {% endfor %}
   </div>
@@ -211,5 +219,5 @@
 </section>
 {% endblock %}
 {% block scripts %}
-<script>startPullPoller({{ fight.report_id }}, {{ fight.pull_number }});</script>
+<script>startPullPoller({{ fight.report_id }}, {{ latest_pull_number }});</script>
 {% endblock %}

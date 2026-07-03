@@ -51,7 +51,13 @@ async def latest_pull(
     if fight is None:
         raise HTTPException(status_code=404, detail="No pulls ingested yet")
     return templates.TemplateResponse(
-        "logs/fight.html", {"request": request, "user": user, "fight": fight}
+        "logs/fight.html",
+        {
+            "request": request,
+            "user": user,
+            "fight": fight,
+            "latest_pull_number": fight.pull_number,
+        },
     )
 
 
@@ -127,6 +133,15 @@ async def fight_detail(
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
+    latest_pull_number = await session.scalar(
+        select(func.max(Fight.pull_number)).where(Fight.report_id == report_id)
+    )
     return templates.TemplateResponse(
-        "logs/fight.html", {"request": request, "user": user, "fight": fight}
+        "logs/fight.html",
+        {
+            "request": request,
+            "user": user,
+            "fight": fight,
+            "latest_pull_number": latest_pull_number,
+        },
     )
