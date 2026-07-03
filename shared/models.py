@@ -409,6 +409,25 @@ class TrackedAbility(Base):
         return f"<TrackedAbility {self.name} ({self.wow_class or 'any'}/{self.kind})>"
 
 
+class AbilityCooldownExport(Base):
+    """Every ability/cooldown pair from the most recent RenegadesCooldownExport addon upload
+    (see addon/README.md), keyed by name regardless of whether it's currently a TrackedAbility.
+
+    Storing the whole export (not just matches against already-tracked abilities) means an
+    officer can browse/bulk-add or single-add a new TrackedAbility later and have its
+    cooldown_seconds auto-filled from here, instead of needing to re-upload the export or type
+    the cooldown in from memory.
+    """
+
+    __tablename__ = "ability_cooldown_exports"
+
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    cooldown_seconds: Mapped[int] = mapped_column(Integer)
+
+    def __repr__(self) -> str:
+        return f"<AbilityCooldownExport {self.name} ({self.cooldown_seconds}s)>"
+
+
 class TalentNode(Base):
     """Blizzard talent tree node id -> ability name, refreshed weekly from the Game Data API.
 
