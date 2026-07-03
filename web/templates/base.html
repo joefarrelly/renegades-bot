@@ -152,7 +152,10 @@
           body: new URLSearchParams(new FormData(form)),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          console.error(`Form submit to ${form.action} failed: ${res.status} ${res.statusText}`);
+          return;
+        }
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const newMain = doc.querySelector('main');

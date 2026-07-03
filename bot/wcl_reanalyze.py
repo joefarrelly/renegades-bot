@@ -5,6 +5,10 @@ whenever a TrackedAbility is added/edited/deleted, so officers see the change ap
 past pulls immediately rather than only to future ingests). No Warcraft Logs API calls.
 """
 
+import asyncio
+import logging
+import sys
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -18,6 +22,8 @@ from bot.wcl_analysis import (
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import Fight, FightAbilityUsage, TrackedAbility
+
+log = logging.getLogger(__name__)
 
 
 async def lookup_ability(
@@ -112,3 +118,32 @@ async def reanalyze_all_fights() -> tuple[int, int]:
         await session.commit()
 
     return updated, skipped
+
+
+async def spawn_reanalyze_subprocess() -> None:
+    """Runs scripts/reanalyze_fights.py (which just calls reanalyze_all_fights()) in a separate
+    OS process, for use as a FastAPI background task instead of calling reanalyze_all_fights()
+    directly in-process.
+
+    analyze_fight() is pure CPU-bound Python with no `await` inside its per-fight loop, so
+    running it in-process on the web server's event loop blocks every other request (including
+    the redirect the same officer's browser follows right after the triggering add/edit/delete)
+    for the whole pass -- worse the more pulls are ingested, and worse still if several edits
+    queue up back-to-back passes. A subprocess has its own event loop and GIL, so it can't starve
+    the web server no matter how long it runs.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "scripts/reanalyze_fights.py",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    if process.returncode != 0:
+        log.error(
+            "reanalyze_fights.py exited %s: %s",
+            process.returncode,
+            stderr.decode(errors="replace").strip(),
+        )
+    elif stdout:
+        log.info(stdout.decode(errors="replace").strip())
