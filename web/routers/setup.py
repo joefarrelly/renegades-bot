@@ -2,7 +2,16 @@ from base64 import b64encode
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, text
@@ -10,8 +19,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bot.tracked_abilities import WOW_CLASSES, browse_class_casts
-from bot.wcl_reanalyze import lookup_ability, reanalyze_all_fights
+from bot.tracked_abilities import WOW_CLASSES, browse_class_casts, parse_cooldown_export
+from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.models import (
     Boss,
     BossFlaggedAbility,
@@ -634,6 +643,94 @@ async def class_casts(
     return JSONResponse(results)
 
 
+@router.post("/tracked-abilities/bulk")
+async def bulk_create_tracked_abilities(
+    background_tasks: BackgroundTasks,
+    wow_class: str = Form(...),
+    kind: str = Form(...),
+    names: list[str] = Form(...),
+    cooldown_seconds: list[str] = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Adds several class cooldowns at once (one wow_class/kind shared across all of them, but
+    each with its own cooldown), for the "browse casts by class" picker's multi-select -- avoids
+    re-submitting the single-add form one ability at a time when categorizing a whole kit.
+    `names` and `cooldown_seconds` are rendered as paired form fields in the same DOM order on
+    the client, so they line up positionally here; a blank cooldown is left unset, same as a
+    single manual add with the field cleared.
+    """
+    skipped = []
+    for name, cooldown_raw in zip(names, cooldown_seconds):
+        ability_id, icon = await lookup_ability(session, name)
+        session.add(
+            TrackedAbility(
+                name=name,
+                wow_class=wow_class,
+                kind=kind,
+                cooldown_seconds=int(cooldown_raw) if cooldown_raw.strip() else None,
+                ability_id=ability_id,
+                icon=icon,
+            )
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            skipped.append(name)
+    background_tasks.add_task(spawn_reanalyze_subprocess)
+    if skipped:
+        return RedirectResponse(
+            url=_err("/setup/", f"Already tracked, skipped: {', '.join(skipped)}"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/tracked-abilities/import-cooldowns")
+async def import_cooldowns(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Bulk-sets cooldown_seconds on already-tracked abilities from an uploaded WoW addon
+    SavedVariables file (see bot/tracked_abilities.py:parse_cooldown_export) -- real base
+    cooldowns are read from the game client this way instead of typed in from memory. Only
+    updates rows that already exist (added via the single/bulk add forms); it doesn't create
+    new TrackedAbility rows, since kind/wow_class aren't part of the export.
+    """
+    # This is a plain (non-ajax) form submission since file uploads can't go through the
+    # data-fetch pattern's URLSearchParams(FormData) body -- append #logs so the redirect lands
+    # back on the tab this action was taken from, instead of resetting to the default tab.
+    contents = (await file.read()).decode("utf-8", errors="replace")
+    cooldowns_by_name = parse_cooldown_export(contents)
+    if not cooldowns_by_name:
+        return RedirectResponse(
+            url=_err("/setup/", "No cooldown entries found in that file") + "#logs",
+            status_code=303,
+        )
+
+    tracked_abilities = list(await session.scalars(select(TrackedAbility)))
+    updated = []
+    for ability in tracked_abilities:
+        seconds = cooldowns_by_name.get(ability.name)
+        if seconds is not None and seconds != ability.cooldown_seconds:
+            ability.cooldown_seconds = seconds
+            updated.append(ability.name)
+    await session.commit()
+    if updated:
+        background_tasks.add_task(spawn_reanalyze_subprocess)
+        return RedirectResponse(
+            url=_err("/setup/", f"Updated cooldowns for {len(updated)} abilities")
+            + "#logs",
+            status_code=303,
+        )
+    return RedirectResponse(
+        url=_err("/setup/", "No matching tracked abilities found in that file")
+        + "#logs",
+        status_code=303,
+    )
+
+
 @router.post("/tracked-abilities")
 async def create_tracked_ability(
     background_tasks: BackgroundTasks,
@@ -664,7 +761,7 @@ async def create_tracked_ability(
         )
     # Re-applies the new ability to already-ingested pulls (no WCL API calls), not just future
     # ingests -- otherwise an officer adding one wouldn't see it on any pull logged before today.
-    background_tasks.add_task(reanalyze_all_fights)
+    background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -688,7 +785,7 @@ async def update_tracked_ability(
             session, name
         )
         await session.commit()
-        background_tasks.add_task(reanalyze_all_fights)
+        background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -702,7 +799,7 @@ async def delete_tracked_ability(
     if tracked_ability:
         await session.delete(tracked_ability)
         await session.commit()
-        background_tasks.add_task(reanalyze_all_fights)
+        background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/setup/", status_code=303)
 
 

@@ -316,6 +316,12 @@ def _cooldown_status(
             seconds_since_use = round((death_ts - last_cast_ts) / 1000, 1)
             available = False
             used_at_hp_pct = _nearest_hp_pct(hp_samples, last_cast_ts)
+        elif item["cooldown_seconds"] is None:
+            # No cooldown value set yet (e.g. bulk-added and not filled in via Edit) -- we
+            # genuinely can't tell whether it's off cooldown, so don't guess; renders the same
+            # as "still on cooldown" rather than risking a false "available" flag.
+            seconds_since_use = round((death_ts - last_cast_ts) / 1000, 1)
+            available = False
         else:
             elapsed = death_ts - last_cast_ts
             seconds_since_use = round(elapsed / 1000, 1)

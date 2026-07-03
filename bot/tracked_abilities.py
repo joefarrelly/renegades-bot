@@ -6,6 +6,7 @@ Matched by ability name against WCL cast events rather than spell ID, since abil
 stable across talent/scaling changes and WCL already resolves them for us.
 """
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -13,6 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.wcl_analysis import spaced_class_name
 from shared.models import FightRawEvents, TrackedAbility
+
+# Matches a `["Ability Name"] = 180,` entry from a WoW addon SavedVariables file -- see
+# parse_cooldown_export() for the exact table shape this expects.
+_COOLDOWN_EXPORT_ENTRY = re.compile(r'\["([^"]+)"\]\s*=\s*(\d+)')
 
 # TrackedAbility kinds shown on the per-boss consistency view (web/routers/logs.py) --
 # interrupt/dispel are excluded since they're situational/fight-dependent rather than
@@ -79,6 +84,25 @@ def defensive_buffs_filter_expression(tracked_abilities: list[dict[str, Any]]) -
         f'"{name}"' for name in sorted(defensive_buff_names(tracked_abilities))
     )
     return f"ability.name in ({names})"
+
+
+def parse_cooldown_export(text: str) -> dict[str, int]:
+    """Parses ability-name -> base-cooldown-seconds pairs out of a WoW addon SavedVariables
+    file, for the /setup/ Logs tab's cooldown import.
+
+    Expects a saved global table shaped like:
+        RenegadesCooldownExportDB = {
+            ["Icebound Fortitude"] = 180,
+            ["Vampiric Blood"] = 90,
+        }
+    Extracted with a regex rather than a real Lua parser -- SavedVariables files are Lua source
+    in general, but this only ever needs to read a flat string-to-number table our own addon
+    wrote, so a small, dependency-free pattern match is enough and can't execute arbitrary code
+    from an uploaded file.
+    """
+    return {
+        name: int(seconds) for name, seconds in _COOLDOWN_EXPORT_ENTRY.findall(text)
+    }
 
 
 async def browse_class_casts(

@@ -302,7 +302,19 @@
 <p class="text-sm text-gray-500 mb-4">Defensive/external/raid cooldowns tracked per class in pull review. Browse everything a class has actually cast in our logs, or search by name directly.</p>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Import cooldowns from addon export</h3>
+  <p class="text-xs text-gray-500 mb-3">Upload a SavedVariables file exported in-game to set real base cooldowns on abilities already tracked below. Only updates existing rows -- add the ability first (browse/bulk-add above), then import to fill in its cooldown.</p>
+  <form method="post" action="/setup/tracked-abilities/import-cooldowns" enctype="multipart/form-data" class="flex flex-wrap gap-3 items-end">
+    <input name="file" type="file" accept=".lua" required
+      class="text-sm text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-sm hover:file:bg-gray-600">
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Import</button>
+  </form>
+</div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Browse casts by class</h3>
+  <p class="text-xs text-gray-500 mb-3">Tick one or more results and bulk-add them under one kind, or type an exact name below to add it on its own.</p>
   <div class="flex gap-2 items-end mb-3">
     <div>
       <label class="block text-xs text-gray-400 mb-1">Class</label>
@@ -318,6 +330,29 @@
     </button>
   </div>
   <div id="class-browse-results" class="mb-3 hidden max-h-64 overflow-y-auto"></div>
+
+  <form id="bulk-cooldown-form" method="post" action="/setup/tracked-abilities/bulk"
+    class="hidden mb-4 bg-gray-800/50 border border-gray-700 rounded p-3" data-fetch>
+    <input type="hidden" name="wow_class" id="bulk-cooldown-class">
+    <div id="bulk-selected-rows" class="flex flex-wrap gap-2 mb-3"></div>
+    <div class="flex flex-wrap gap-3 items-end">
+      <span id="bulk-cooldown-count" class="text-sm text-gray-300"></span>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Kind</label>
+        <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          <option value="defensive">Defensive</option>
+          <option value="external">External</option>
+          <option value="raid">Raid cooldown</option>
+          <option value="healing">Healing cooldown</option>
+          <option value="dps">DPS cooldown</option>
+          <option value="interrupt">Interrupt</option>
+          <option value="dispel">Dispel</option>
+        </select>
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add selected</button>
+    </div>
+  </form>
 
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3 mt-4">Add Class Cooldown</h3>
   <form method="post" action="/setup/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
@@ -357,33 +392,64 @@
 </div>
 
 <script>
+  // Runs inside an IIFE, not as bare top-level declarations -- every ajax data-fetch swap on
+  // this page replaces and re-executes every <script> in <main> (see base.html), and top-level
+  // `const`/`let` live in a page-wide lexical scope shared across script tags, so a bare
+  // top-level `const` here would throw "redeclaration" the next time any form on the page
+  // submits, silently killing this whole block.
+  (() => {
   document.getElementById('class-browse-btn').addEventListener('click', async () => {
+    // Cooldown values typed into the bulk "selected" rows, keyed by ability name, so they
+    // survive re-rendering that list as the user ticks/unticks checkboxes. Scoped to a single
+    // browse (freshly created each click) since that's the only lifetime it needs.
+    const bulkCooldownValues = new Map();
     const wowClass = document.getElementById('class-browse-select').value;
     const btn = document.getElementById('class-browse-btn');
     const resultsEl = document.getElementById('class-browse-results');
+    const bulkForm = document.getElementById('bulk-cooldown-form');
+    const selectedRowsEl = document.getElementById('bulk-selected-rows');
     btn.textContent = 'Browsing…';
     btn.disabled = true;
     resultsEl.classList.add('hidden');
     resultsEl.innerHTML = '';
+    bulkForm.classList.add('hidden');
     try {
       const res = await fetch(`/setup/tracked-abilities/class-casts?wow_class=${encodeURIComponent(wowClass)}`);
       const results = await res.json();
       if (results.length === 0) {
         resultsEl.innerHTML = '<p class="text-sm text-gray-500">No untracked casts found for this class in our logs.</p>';
       } else {
+        // The whole row is the <label>, so clicking anywhere on it (icon, name, padding)
+        // toggles the checkbox natively -- no separate click handler competing with it.
         resultsEl.innerHTML = results.map(r =>
-          `<button type="button" data-name="${r.name}"
-            class="class-cast-result mr-2 mb-2 inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded px-3 py-1.5 text-sm text-left transition-colors">
+          `<label class="class-cast-result mr-2 mb-2 inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded px-3 py-1.5 text-sm cursor-pointer transition-colors">
+            <input type="checkbox" class="class-cast-checkbox" value="${r.name}">
             ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
             <span class="text-white">${r.name}</span>
-          </button>`
+          </label>`
         ).join('');
-        resultsEl.querySelectorAll('.class-cast-result').forEach(resultBtn => {
-          resultBtn.addEventListener('click', () => {
-            document.getElementById('cooldown-name').value = resultBtn.dataset.name;
-            document.getElementById('cooldown-class').value = wowClass;
-            resultsEl.classList.add('hidden');
+
+        const renderSelectedRows = () => {
+          const checked = Array.from(resultsEl.querySelectorAll('.class-cast-checkbox:checked')).map(c => c.value);
+          selectedRowsEl.innerHTML = checked.map(name =>
+            `<div class="flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded px-2 py-1">
+              <input type="hidden" name="names" value="${name}">
+              <span class="text-xs text-white">${name}</span>
+              <input type="number" min="1" name="cooldown_seconds" placeholder="cooldown (s)"
+                value="${bulkCooldownValues.get(name) || ''}"
+                class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-white w-24">
+            </div>`
+          ).join('');
+          selectedRowsEl.querySelectorAll('input[type="number"]').forEach((input, i) => {
+            input.addEventListener('input', () => bulkCooldownValues.set(checked[i], input.value));
           });
+          document.getElementById('bulk-cooldown-class').value = wowClass;
+          document.getElementById('bulk-cooldown-count').textContent = `${checked.length} selected`;
+          bulkForm.classList.toggle('hidden', checked.length === 0);
+        };
+
+        resultsEl.querySelectorAll('.class-cast-checkbox').forEach(cb => {
+          cb.addEventListener('change', renderSelectedRows);
         });
       }
       resultsEl.classList.remove('hidden');
@@ -392,6 +458,7 @@
       btn.disabled = false;
     }
   });
+  })();
 </script>
 
 {% set kind_labels_cd = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'interrupt': 'Interrupt', 'dispel': 'Dispel'} %}
@@ -417,7 +484,7 @@
         <span class="font-semibold text-white text-sm truncate">{{ cd.name }}</span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds }}s</span>
+        <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds ~ 's' if cd.cooldown_seconds else 'no cooldown set' }}</span>
         <button type="button" class="text-xs text-gray-400 hover:text-white" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
         <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/delete" data-fetch class="flex items-center">
           <button type="button" onclick="openConfirm('Delete {{ cd.name }}?', () => this.closest('form').requestSubmit())"
@@ -453,7 +520,7 @@
       </div>
       <div>
         <label class="block text-xs text-gray-400 mb-1">Cooldown (seconds)</label>
-        <input name="cooldown_seconds" type="number" min="1" required value="{{ cd.cooldown_seconds }}"
+        <input name="cooldown_seconds" type="number" min="1" required value="{{ cd.cooldown_seconds or '' }}"
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
       </div>
       <button type="submit"
