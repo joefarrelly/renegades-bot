@@ -107,7 +107,9 @@ async def fetch_reports_page(
 async def fetch_report_fights(
     client: httpx.AsyncClient, token: str, code: str
 ) -> dict[str, Any] | None:
-    """Return the report's metadata, fights, and player actors."""
+    """Return the report's metadata, fights, and actors (all types -- Player/NPC/Pet -- since
+    callers need NPC actor ids to distinguish boss-sourced Debuffs from player pet/totem ones,
+    not just the player roster)."""
     query = """
     query ($code: String!) {
       reportData {
@@ -132,9 +134,10 @@ async def fetch_report_fights(
             fightPercentage
           }
           masterData {
-            actors(type: "Player") {
+            actors {
               id
               name
+              type
               subType
             }
             abilities {
@@ -187,6 +190,7 @@ async def fetch_report_events(
     end_time: float,
     filter_expression: str | None = None,
     include_resources: bool = False,
+    hostility_type: str | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch all events of a given dataType across the whole report, paginating via
     nextPageTimestamp. Each event carries a `fight` field, so callers group by fight
@@ -201,12 +205,16 @@ async def fetch_report_events(
     include_resources adds `hitPoints`/`maxHitPoints` (and other resource-bar fields) to each
     event, but only on events where WCL happened to sample the target's resources (roughly once
     per second per actor, confirmed against the live API) — not every damage event carries them.
+
+    hostility_type ("Friendlies" | "Enemies") scopes by which side the event's *target* is on --
+    e.g. "Friendlies" for Debuffs returns boss-applied debuffs on players (~10k/report, confirmed
+    against the live API), a much smaller and more relevant set than unfiltered Buffs.
     """
     query = """
-    query ($code: String!, $dataType: EventDataType!, $startTime: Float!, $endTime: Float!, $filterExpression: String, $includeResources: Boolean) {
+    query ($code: String!, $dataType: EventDataType!, $startTime: Float!, $endTime: Float!, $filterExpression: String, $includeResources: Boolean, $hostilityType: HostilityType) {
       reportData {
         report(code: $code) {
-          events(dataType: $dataType, startTime: $startTime, endTime: $endTime, filterExpression: $filterExpression, includeResources: $includeResources) {
+          events(dataType: $dataType, startTime: $startTime, endTime: $endTime, filterExpression: $filterExpression, includeResources: $includeResources, hostilityType: $hostilityType) {
             data
             nextPageTimestamp
           }
@@ -228,6 +236,7 @@ async def fetch_report_events(
                 "endTime": end_time,
                 "filterExpression": filter_expression,
                 "includeResources": include_resources,
+                "hostilityType": hostility_type,
             },
         )
         page = data["reportData"]["report"]["events"]

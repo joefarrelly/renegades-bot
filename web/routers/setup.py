@@ -12,7 +12,14 @@ from sqlalchemy.orm import selectinload
 
 from bot.tracked_abilities import WOW_CLASSES, browse_class_casts
 from bot.wcl_reanalyze import lookup_ability, reanalyze_all_fights
-from shared.models import Boss, Expansion, Mount, Tier, TrackedAbility
+from shared.models import (
+    Boss,
+    BossFlaggedAbility,
+    Expansion,
+    Mount,
+    Tier,
+    TrackedAbility,
+)
 from web.config import settings
 from web.deps import get_session, require_officer
 
@@ -272,10 +279,19 @@ async def edit_boss_form(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    boss = await session.get(Boss, boss_id)
+    boss = await session.scalar(
+        select(Boss)
+        .where(Boss.id == boss_id)
+        .options(selectinload(Boss.flagged_abilities))
+    )
     return templates.TemplateResponse(
         "setup/boss_form.html",
-        {"request": request, "user": user, "boss": boss},
+        {
+            "request": request,
+            "user": user,
+            "boss": boss,
+            "msg": request.query_params.get("msg"),
+        },
     )
 
 
@@ -316,6 +332,155 @@ async def delete_boss(
                 status_code=303,
             )
         return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Boss Flagged Abilities (avoidable damage + heal-absorb debuffs) ──────────
+
+
+async def _search_boss_ability_names(
+    session: AsyncSession, boss_name: str, column: str, q: str
+) -> list[dict]:
+    """Search names in this boss's own ingested `column` cache (dozens of entries), rather
+    than requiring officers to type/guess the exact WCL spelling or unnesting the raw event
+    list directly (tens of thousands of events per pull -- confirmed 13s+ per keystroke on a
+    boss with 234 ingested pulls). An empty `q` browses everything. `column` is always one of
+    the two literals passed by the routes below, never user input, so it's safe to interpolate.
+    """
+    result = await session.execute(
+        text(
+            f"""
+            SELECT DISTINCT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
+                   elem->>'icon' AS icon
+            FROM fight_raw_events fre
+            JOIN fights f ON f.id = fre.fight_id
+            CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+            WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
+            ORDER BY name
+            LIMIT 50
+            """
+        ),
+        {"boss_name": boss_name, "q": f"%{q}%"},
+    )
+    return [
+        {"name": row.name, "ability_id": row.ability_id, "icon": row.icon}
+        for row in result
+    ]
+
+
+async def _lookup_boss_ability(
+    session: AsyncSession, boss_name: str, column: str, name: str
+) -> tuple[int | None, str | None]:
+    """Ability id/icon for `name` from this boss's own ingested `column` cache, mirroring
+    bot/wcl_reanalyze.py:lookup_ability but scoped to this boss rather than global.
+    """
+    row = (
+        await session.execute(
+            text(
+                f"""
+                SELECT (elem->>'ability_id')::int AS ability_id, elem->>'icon' AS icon
+                FROM fight_raw_events fre
+                JOIN fights f ON f.id = fre.fight_id
+                CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+                WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' = :name
+                LIMIT 1
+                """
+            ),
+            {"boss_name": boss_name, "name": name},
+        )
+    ).first()
+    return (row.ability_id, row.icon) if row else (None, None)
+
+
+async def _create_flagged_ability(
+    session: AsyncSession, boss_id: int, name: str, kind: str, column: str
+) -> RedirectResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    ability_id, icon = await _lookup_boss_ability(session, boss.name, column, name)
+    session.add(
+        BossFlaggedAbility(
+            boss_id=boss_id, name=name, kind=kind, ability_id=ability_id, icon=icon
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err(
+                f"/setup/bosses/{boss_id}/edit",
+                f"{name} is already flagged for this boss",
+            ),
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.get("/bosses/{boss_id}/avoidable-abilities/search")
+async def search_avoidable_abilities(
+    boss_id: int,
+    q: str = Query(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return JSONResponse([])
+    return JSONResponse(
+        await _search_boss_ability_names(session, boss.name, "damage_ability_names", q)
+    )
+
+
+@router.post("/bosses/{boss_id}/avoidable-abilities")
+async def create_avoidable_ability(
+    boss_id: int,
+    name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    return await _create_flagged_ability(
+        session, boss_id, name, "avoidable_damage", "damage_ability_names"
+    )
+
+
+@router.get("/bosses/{boss_id}/heal-absorb-debuffs/search")
+async def search_heal_absorb_debuffs(
+    boss_id: int,
+    q: str = Query(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return JSONResponse([])
+    return JSONResponse(
+        await _search_boss_ability_names(session, boss.name, "debuff_ability_names", q)
+    )
+
+
+@router.post("/bosses/{boss_id}/heal-absorb-debuffs")
+async def create_heal_absorb_debuff(
+    boss_id: int,
+    name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    return await _create_flagged_ability(
+        session, boss_id, name, "heal_absorb", "debuff_ability_names"
+    )
+
+
+@router.post("/flagged-abilities/{flagged_ability_id}/delete")
+async def delete_flagged_ability(
+    flagged_ability_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    ability = await session.get(BossFlaggedAbility, flagged_ability_id)
+    if ability:
+        boss_id = ability.boss_id
+        await session.delete(ability)
+        await session.commit()
+        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
     return RedirectResponse(url="/setup/", status_code=303)
 
 

@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bot.wcl_analysis import analyze_fight
+from bot.wcl_analysis import actors_from_player_details, analyze_fight
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import Fight, TrackedAbility
@@ -36,22 +36,6 @@ async def lookup_ability(
         )
     ).first()
     return (row.ability_id, row.icon) if row else (None, None)
-
-
-def _actors_from_player_details(player_details: dict | list) -> list[dict]:
-    """analyze_fight expects masterData.actors shape ({id, name, subType}); derive it from
-    the per-fight roster already embedded in stored player_details.
-
-    WCL returns an empty list (not the usual {tanks, healers, dps} dict) for zero-duration
-    filler fights with no roster -- treat that as an empty actor list.
-    """
-    if isinstance(player_details, list):
-        return []
-    return [
-        {"id": player["id"], "name": player["name"], "subType": player["type"]}
-        for role_players in player_details.values()
-        for player in role_players
-    ]
 
 
 async def reanalyze_all_fights() -> tuple[int, int]:
@@ -91,7 +75,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 fight.raw_events.player_details, talent_node_names
             )
             fight.analysis = analyze_fight(
-                actors=_actors_from_player_details(fight.raw_events.player_details),
+                actors=actors_from_player_details(fight.raw_events.player_details),
                 deaths=fight.raw_events.deaths,
                 damage_taken=fight.raw_events.damage_taken,
                 casts=fight.raw_events.casts,

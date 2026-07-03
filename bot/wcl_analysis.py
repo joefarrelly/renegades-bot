@@ -32,6 +32,22 @@ def build_actor_lookup(actors: list[dict[str, Any]]) -> dict[int, dict[str, Any]
     }
 
 
+def actors_from_player_details(player_details: dict | list) -> list[dict[str, Any]]:
+    """analyze_fight/build_actor_lookup expect masterData.actors shape ({id, name, subType});
+    derive it from the per-fight roster already embedded in stored player_details.
+
+    WCL returns an empty list (not the usual {tanks, healers, dps} dict) for zero-duration
+    filler fights with no roster -- treat that as an empty actor list.
+    """
+    if isinstance(player_details, list):
+        return []
+    return [
+        {"id": player["id"], "name": player["name"], "subType": player["type"]}
+        for role_players in player_details.values()
+        for player in role_players
+    ]
+
+
 def _ability_name(event: dict[str, Any]) -> str:
     return event.get("ability_name") or "Unknown Ability"
 
@@ -133,7 +149,7 @@ def _hp_pct(event: dict[str, Any]) -> int | None:
     )
 
 
-def _build_hp_samples_by_actor(
+def build_hp_samples_by_actor(
     *event_lists: list[dict[str, Any]],
 ) -> dict[int, tuple[list[int], list[int]]]:
     """targetID -> (sorted timestamps, parallel hp_pct values), from any event carrying a
@@ -165,7 +181,51 @@ def _nearest_hp_pct(hp_samples: tuple[list[int], list[int]], ts: int) -> int | N
     return hp_pcts[best_idx]
 
 
-def _build_ability_icon_lookup(
+def build_debuff_intervals(
+    debuffs: list[dict[str, Any]],
+) -> dict[tuple[int, str], list[tuple[int, int | None]]]:
+    """Same shape as _build_buff_intervals, but for boss-applied debuff events (type
+    "applydebuff"/"removedebuff" rather than "applybuff"/"removebuff")."""
+    normalized = [
+        {
+            **e,
+            "type": "applybuff" if e["type"] == "applydebuff" else "removebuff",
+        }
+        for e in debuffs
+        if e["type"] in ("applydebuff", "removedebuff")
+    ]
+    return _build_buff_intervals(normalized)
+
+
+def active_debuffs_at(
+    intervals: dict[tuple[int, str], list[tuple[int, int | None]]],
+    ability_icon_lookup: dict[str, dict[str, Any]],
+    target_id: int,
+    ts: int,
+    names: set[str],
+) -> list[dict[str, Any]]:
+    """Every officer-flagged debuff (`names`, e.g. BossFlaggedAbility rows of kind
+    "heal_absorb") active on `target_id` at `ts` -- shown next to a healthstone/healing-potion
+    use so officers can see it was popped while, say, a heal-absorb shield was still up.
+    """
+    if not names:
+        return []
+    active = []
+    for name in names:
+        spans = intervals.get((target_id, name), [])
+        if any(start <= ts and (end is None or ts <= end) for start, end in spans):
+            icon_info = ability_icon_lookup.get(name, {})
+            active.append(
+                {
+                    "name": name,
+                    "ability_id": icon_info.get("ability_id"),
+                    "icon": icon_info.get("icon"),
+                }
+            )
+    return sorted(active, key=lambda d: d["name"])
+
+
+def build_ability_icon_lookup(
     *event_lists: list[dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
     """ability_name -> {ability_id, icon}, sourced from whichever annotated event list first
@@ -291,6 +351,11 @@ def analyze_fight(
     -- class defensive/external/raid cooldowns (wow_class set) plus universal healthstone/
     healing/combat potions (wow_class None), each already carrying whatever ability_id/icon
     has self-healed onto it from being cast in any previously-ingested pull.
+
+    Boss-applied Debuffs aren't taken here -- BossFlaggedAbility (kind="heal_absorb") config can
+    change after ingest, so which debuffs matter is resolved live per request in
+    web/routers/logs.py, not baked into this stored analysis (same reasoning as avoidable
+    damage -- see bot/wcl_analysis.py:avoidable_damage_hits).
     """
     talent_gated_names = talent_gated_names or set()
     player_talents = player_talents or {}
@@ -317,10 +382,8 @@ def analyze_fight(
         source_casts.sort(key=lambda e: e["timestamp"])
 
     buff_intervals = _build_buff_intervals(buffs)
-    ability_icon_lookup = _build_ability_icon_lookup(
-        casts, buffs, damage_taken, healing
-    )
-    hp_samples_by_actor = _build_hp_samples_by_actor(damage_taken, healing)
+    ability_icon_lookup = build_ability_icon_lookup(casts, buffs, damage_taken, healing)
+    hp_samples_by_actor = build_hp_samples_by_actor(damage_taken, healing)
 
     deaths_sorted = sorted(deaths, key=lambda d: d["timestamp"])
 
@@ -479,8 +542,10 @@ def analyze_fight(
 
         death_entries.append(entry)
 
-    combat_potion_names = {
-        c["name"] for c in consumables if c["kind"] == "combat_potion"
+    potion_kind_by_name = {
+        c["name"]: c["kind"]
+        for c in consumables
+        if c["kind"] in ("healthstone", "healing_potion", "combat_potion")
     }
     raid_cooldown_usage = []
     potion_usage = []
@@ -503,13 +568,22 @@ def analyze_fight(
                     "timestamp_ms": cast["timestamp"],
                 }
             )
-        if name in combat_potion_names:
+        potion_kind = potion_kind_by_name.get(name)
+        if potion_kind is not None:
             potion_usage.append(
                 {
                     "player": source["name"],
                     "class": source.get("class"),
                     "item": name,
+                    "ability_id": cast.get("abilityGameID"),
+                    "icon": cast.get("ability_icon"),
                     "timestamp_ms": cast["timestamp"],
+                    "hp_pct_at_use": _nearest_hp_pct(
+                        hp_samples_by_actor.get(cast["sourceID"], ([], [])),
+                        cast["timestamp"],
+                    )
+                    if potion_kind in ("healthstone", "healing_potion")
+                    else None,
                 }
             )
 
@@ -518,3 +592,123 @@ def analyze_fight(
         "raid_cooldown_usage": raid_cooldown_usage,
         "potion_usage": potion_usage,
     }
+
+
+_HP_TRACKED_POTION_KINDS = ("healthstone", "healing_potion")
+
+
+def character_ability_timeline(
+    casts: list[dict[str, Any]],
+    actor_id: int,
+    actor_class: str | None,
+    tracked_abilities: list[dict[str, Any]],
+    hp_samples: tuple[list[int], list[int]] = ([], []),
+    debuff_intervals: dict[tuple[int, str], list[tuple[int, int | None]]] | None = None,
+    ability_icon_lookup: dict[str, dict[str, Any]] | None = None,
+    heal_absorb_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Every tracked ability (any kind) this actor cast during the whole fight, chronological.
+
+    Computed live per request rather than stored on Fight.analysis, since it only depends on
+    data already in FightRawEvents.casts plus the current TrackedAbility config -- no need to
+    reanalyze past pulls when a class cooldown/interrupt/dispel is added or edited.
+    """
+    debuff_intervals = debuff_intervals or {}
+    ability_icon_lookup = ability_icon_lookup or {}
+    heal_absorb_names = heal_absorb_names or set()
+    relevant = {
+        a["name"]: a
+        for a in tracked_abilities
+        if a["wow_class"] is None or a["wow_class"] == actor_class
+    }
+    timeline = []
+    for cast in casts:
+        if cast["sourceID"] != actor_id or cast.get("fake"):
+            continue
+        info = relevant.get(_ability_name(cast))
+        if info is None:
+            continue
+        is_hp_tracked_potion = info["kind"] in _HP_TRACKED_POTION_KINDS
+        timeline.append(
+            {
+                "timestamp_ms": cast["timestamp"],
+                "name": info["name"],
+                "kind": info["kind"],
+                "ability_id": cast.get("abilityGameID") or info.get("ability_id"),
+                "icon": cast.get("ability_icon") or info.get("icon"),
+                "hp_pct_at_use": _nearest_hp_pct(hp_samples, cast["timestamp"])
+                if is_hp_tracked_potion
+                else None,
+                "active_debuffs": active_debuffs_at(
+                    debuff_intervals,
+                    ability_icon_lookup,
+                    actor_id,
+                    cast["timestamp"],
+                    heal_absorb_names,
+                )
+                if is_hp_tracked_potion
+                else [],
+            }
+        )
+    timeline.sort(key=lambda e: e["timestamp_ms"])
+    return timeline
+
+
+def avoidable_damage_hits(
+    damage_taken: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    avoidable_names: set[str],
+) -> list[dict[str, Any]]:
+    """Every hit on an officer-flagged avoidable ability, whole fight, any target."""
+    if not avoidable_names:
+        return []
+    hits = []
+    for event in damage_taken:
+        name = _ability_name(event)
+        if name not in avoidable_names:
+            continue
+        target = actor_lookup.get(event["targetID"])
+        if target is None:
+            continue
+        hit_points = event.get("hitPoints")
+        max_hit_points = event.get("maxHitPoints")
+        hp_pct_after = (
+            round(100 * hit_points / max_hit_points)
+            if hit_points is not None and max_hit_points
+            else None
+        )
+        hits.append(
+            {
+                "player": target["name"],
+                "class": target.get("class"),
+                "ability": name,
+                "ability_id": event.get("abilityGameID"),
+                "icon": event.get("ability_icon"),
+                "timestamp_ms": event["timestamp"],
+                "amount": event.get("amount", 0),
+                "hp_pct_after": hp_pct_after,
+            }
+        )
+    hits.sort(key=lambda e: e["timestamp_ms"])
+    return hits
+
+
+def distinct_ability_names(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Distinct {name, ability_id, icon} seen in an event list, stored on
+    FightRawEvents.damage_ability_names/debuff_ability_names at ingest time.
+
+    A single pull's damage_taken/debuffs can be tens of thousands of events -- searching/
+    browsing BossFlaggedAbility candidates by unnesting that directly for every officer
+    keystroke is prohibitively slow (confirmed: 13s+ for a boss with 234 ingested pulls). This
+    is the small (dozens of entries) cached index search uses instead.
+    """
+    seen: dict[str, dict[str, Any]] = {}
+    for event in events:
+        name = _ability_name(event)
+        if name not in seen:
+            seen[name] = {
+                "name": name,
+                "ability_id": event.get("abilityGameID"),
+                "icon": event.get("ability_icon"),
+            }
+    return sorted(seen.values(), key=lambda a: a["name"])

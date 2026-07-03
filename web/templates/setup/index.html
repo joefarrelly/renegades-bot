@@ -342,6 +342,8 @@
         <option value="raid">Raid cooldown</option>
         <option value="healing">Healing cooldown</option>
         <option value="dps">DPS cooldown</option>
+        <option value="interrupt">Interrupt</option>
+        <option value="dispel">Dispel</option>
       </select>
     </div>
     <div>
@@ -392,7 +394,7 @@
   });
 </script>
 
-{% set kind_labels_cd = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown'} %}
+{% set kind_labels_cd = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'interrupt': 'Interrupt', 'dispel': 'Dispel'} %}
 {% set ns = namespace(current_class=None, first=True) %}
 {% for cd in class_cooldowns %}
 {% if cd.wow_class != ns.current_class %}
@@ -445,6 +447,8 @@
           <option value="raid" {{ 'selected' if cd.kind == 'raid' }}>Raid cooldown</option>
           <option value="healing" {{ 'selected' if cd.kind == 'healing' }}>Healing cooldown</option>
           <option value="dps" {{ 'selected' if cd.kind == 'dps' }}>DPS cooldown</option>
+          <option value="interrupt" {{ 'selected' if cd.kind == 'interrupt' }}>Interrupt</option>
+          <option value="dispel" {{ 'selected' if cd.kind == 'dispel' }}>Dispel</option>
         </select>
       </div>
       <div>
