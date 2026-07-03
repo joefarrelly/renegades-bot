@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Bosses | RenegadesBot{% endblock %}
+{% block content %}
+<div class="mb-2">
+  <a href="/logs/" class="text-xs text-gray-400 hover:text-gray-300">&larr; Logs</a>
+</div>
+<h1 class="text-2xl font-bold text-yellow-400 mb-2">Bosses</h1>
+<p class="text-sm text-gray-400 mb-6">Ability-usage consistency across every ingested pull of a boss.</p>
+
+{% if not bosses %}
+<p class="text-gray-400">No pulls ingested yet.</p>
+{% else %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+  {% for boss in bosses %}
+  <a href="/logs/bosses/{{ boss.boss_name | urlencode }}/{{ boss.difficulty | urlencode }}"
+    class="flex items-center justify-between px-4 py-3 hover:bg-gray-800">
+    <span class="flex-1">
+      <span class="font-medium text-white text-sm">{{ boss.boss_name }}</span>
+      <span class="text-xs text-gray-400 ml-2">{{ boss.difficulty }}</span>
+    </span>
+    <div class="flex items-center gap-3">
+      <span class="text-xs text-gray-400">{{ boss.pull_count }} pull{{ 's' if boss.pull_count != 1 else '' }}</span>
+      <span class="text-xs text-gray-400">last {{ boss.last_seen.strftime('%d %b %Y') }}</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

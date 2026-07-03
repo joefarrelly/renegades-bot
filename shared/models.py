@@ -295,6 +295,9 @@ class Fight(Base):
     raw_events: Mapped["FightRawEvents"] = relationship(
         back_populates="fight", uselist=False
     )
+    ability_usage: Mapped["FightAbilityUsage | None"] = relationship(
+        back_populates="fight", uselist=False
+    )
 
     def __repr__(self) -> str:
         return f"<Fight {self.boss_name} pull {self.pull_number}>"
@@ -338,6 +341,29 @@ class FightRawEvents(Base):
     debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
+
+
+class FightAbilityUsage(Base):
+    """Lean, precomputed ability-usage timing for one fight, across every actor (not just
+    raiders who died) -- feeds the per-boss consistency view (`/logs/bosses/...`), which needs
+    to page through every pull of a boss at once. Kept separate from `Fight.analysis` (which is
+    dominated by verbose per-death hit-by-hit timelines this view doesn't need, confirmed to
+    average ~400KB/fight) so that view stays cheap regardless of how many pulls a boss has.
+
+    Populated as a side effect of `bot/wcl_reanalyze.py:reanalyze_all_fights()` -- the same
+    nightly (1am UTC) and TrackedAbility-CRUD-triggered pass that already recomputes
+    `Fight.analysis` from `FightRawEvents.casts`, so no separate job or trigger is needed.
+    """
+
+    __tablename__ = "fight_ability_usage"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
+    # [{player, class, name, kind, ability_id, icon, timestamp_ms}, ...] -- see
+    # bot/wcl_analysis.py:fight_ability_usage.
+    usage: Mapped[list] = mapped_column(JSON)
+
+    fight: Mapped["Fight"] = relationship(back_populates="ability_usage")
 
 
 class TrackedAbility(Base):

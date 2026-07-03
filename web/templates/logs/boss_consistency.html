@@ -1,0 +1,224 @@
+{% extends "base.html" %}
+{% block title %}{{ boss_name }} consistency | RenegadesBot{% endblock %}
+{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'consumables': 'Consumables'} %}
+{% block content %}
+<div class="mb-2">
+  <a href="/logs/bosses" class="text-xs text-gray-400 hover:text-gray-300">&larr; Bosses</a>
+</div>
+<div class="flex items-center gap-3 mb-1">
+  <h1 class="text-2xl font-bold text-yellow-400">{{ boss_name }}</h1>
+  <span class="text-sm text-gray-400">{{ difficulty }}</span>
+</div>
+<p class="text-sm text-gray-400 mb-6">
+  {{ pulls_included }} pull{{ 's' if pulls_included != 1 else '' }} across {{ nights_included }} raid night{{ 's' if nights_included != 1 else '' }}, most recent first, every raider overlaid.
+  Tick an ability below to plot it; the darker portion of each bar is time after the pull ended.
+</p>
+
+{% if not ability_groups %}
+<p class="text-gray-400 text-sm">No trackable abilities configured.</p>
+{% else %}
+
+<div class="space-y-3 mb-6" id="ability-legend">
+  {% for group in ability_groups %}
+  <div>
+    <div class="flex items-center gap-2 mb-1.5">
+      <span class="text-xs font-semibold text-gray-400 uppercase tracking-wide">{{ kind_labels.get(group.kind, group.kind) }}</span>
+      {% if group.abilities %}
+      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-kind="{{ group.kind }}" data-select="all">All</button>
+      <span class="text-gray-700">/</span>
+      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-kind="{{ group.kind }}" data-select="none">None</button>
+      {% endif %}
+    </div>
+    {% if not group.abilities %}
+    <p class="text-xs text-gray-600">None configured yet -- add one in /setup/.</p>
+    {% else %}
+    <div class="flex flex-wrap gap-1.5">
+      {% for ability in group.abilities %}
+      <span data-ability-chip="{{ ability.name }}" data-kind="{{ group.kind }}"
+        class="ability-chip flex items-center gap-1 text-xs font-medium pl-1.5 pr-2.5 py-1 rounded-full border border-gray-700 text-gray-400 transition-colors">
+        {% if ability.icon %}
+        <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener" class="shrink-0">
+          <img src="https://wow.zamimg.com/images/wow/icons/small/{{ ability.icon }}" class="w-4 h-4 rounded" alt="">
+        </a>
+        {% endif %}
+        <button type="button" data-ability-name="{{ ability.name }}" class="ability-toggle">
+          {{ ability.name }}
+        </button>
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg mb-8">
+  <div class="flex items-center gap-2 px-3 py-2 border-b border-gray-800">
+    <label for="zoom-slider" class="text-xs text-gray-400">Zoom</label>
+    <input type="range" id="zoom-slider" min="100" max="1000" value="100" step="50" class="w-40">
+    <span id="zoom-value" class="text-xs text-gray-400 font-mono">100%</span>
+    <span class="text-xs text-gray-500">Drag to spread out overlapping icons, then scroll horizontally.</span>
+  </div>
+  {% if axis_ticks %}
+  <div id="axis-sticky" class="sticky top-0 z-30 bg-gray-900 border-b border-gray-800 overflow-hidden">
+    <div id="axis-content" class="px-3 py-1" style="width: 100%; min-width: 100%;">
+      <div class="flex items-center gap-2">
+        <span class="w-16 shrink-0"></span>
+        <div class="relative flex-1 h-4 text-xs font-mono text-gray-400">
+          {% for tick in axis_ticks %}
+          <span class="absolute -translate-x-1/2" style="left: {{ tick.pct }}%">{{ tick.label }}</span>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  <div class="overflow-x-auto" id="timeline-scroll">
+    <div id="timeline-content" class="relative px-3 pt-2 pb-1" style="width: 100%; min-width: 100%;">
+      {% if gridlines %}
+      <div class="absolute inset-0 ml-[4.5rem] pointer-events-none">
+        {% for pct in gridlines %}
+        <div class="absolute inset-y-0 border-l border-dashed border-gray-800" style="left: {{ pct }}%"></div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% if not pulls %}
+      <p class="text-gray-400 text-sm py-2">No pulls in this window.</p>
+      {% endif %}
+      {% for pull in pulls %}
+      {% if pull.is_new_night %}
+      <div class="text-xs text-gray-400 font-medium pt-2 mt-1 {{ '' if loop.first else 'border-t border-gray-800' }}">
+        {{ pull.report_title }} &middot; {{ pull.report_date.strftime('%d %b %Y') }}
+      </div>
+      {% endif %}
+      <div class="flex items-center gap-2 py-2">
+        <span class="w-16 shrink-0 sticky left-0 bg-gray-900 z-20 flex items-center gap-1 text-xs text-gray-400">
+          <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ 'bg-green-500' if pull.kill else 'bg-red-500' }}"></span>
+          P{{ pull.pull_number }}
+        </span>
+        <div class="relative flex-1 h-4 rounded-sm bg-gray-950">
+          <div class="absolute inset-y-0 left-0 rounded-sm bg-gray-800" style="width: {{ pull.alive_pct }}%"></div>
+          {% for use in pull.uses %}
+          <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50"
+            data-ability="{{ use.ability }}" style="left: {{ use.pct }}%">
+            {% if use.icon %}
+            <img src="https://wow.zamimg.com/images/wow/icons/small/{{ use.icon }}" class="w-3.5 h-3.5 rounded-full ring-2 ring-gray-950" alt="">
+            {% else %}
+            <span class="block w-2 h-2 rounded-full ring-2 ring-gray-950 bg-gray-400"></span>
+            {% endif %}
+            <span class="tooltip hidden group-hover/tip:flex absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 items-center gap-1 whitespace-nowrap
+              text-xs px-2 py-1 rounded bg-gray-950 border border-gray-700 shadow-lg">
+              <span class="font-medium" style="color: {{ class_colors.get(use.class, '#ffffff') }}">{{ use.player }}</span>
+              <span class="text-gray-400">- {{ use.ability }} at {{ (use.timestamp_ms // 60000) }}:{{ '%02d' | format((use.timestamp_ms // 1000) % 60) }}</span>
+            </span>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+<section>
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Consistency by raider</h2>
+  {% if not stats %}
+  <p class="text-gray-400 text-sm">No recorded uses in this window.</p>
+  {% else %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="text-xs text-gray-400 uppercase tracking-wide border-b border-gray-800">
+          <th class="text-left px-3 py-2">Raider</th>
+          <th class="text-left px-3 py-2">Ability</th>
+          <th class="text-right px-3 py-2">Pulls attended</th>
+          <th class="text-right px-3 py-2">Uses</th>
+          <th class="text-right px-3 py-2">Median</th>
+          <th class="text-right px-3 py-2">Middle 50% window</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-800">
+        {% for row in stats %}
+        <tr>
+          <td class="px-3 py-1.5 font-medium" style="color: {{ class_colors.get(row.class, '#ffffff') }}">{{ row.player }}</td>
+          <td class="px-3 py-1.5 text-gray-300">{{ row.ability }}</td>
+          <td class="px-3 py-1.5 text-right text-gray-400 font-mono">{{ row.pulls_attended }}</td>
+          <td class="px-3 py-1.5 text-right text-gray-400 font-mono">{{ row.uses }}</td>
+          <td class="px-3 py-1.5 text-right font-mono text-gray-300">{{ row.median }}</td>
+          <td class="px-3 py-1.5 text-right font-mono text-gray-300">{{ row.window }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  function setChipActive(chip, active) {
+    chip.classList.toggle('active', active);
+    chip.classList.toggle('border-gray-700', !active);
+    chip.classList.toggle('text-gray-400', !active);
+    chip.classList.toggle('border-white', active);
+    chip.classList.toggle('text-white', active);
+    const abilityName = chip.dataset.abilityChip;
+    document.querySelectorAll(`.ability-use[data-ability="${CSS.escape(abilityName)}"]`).forEach(use => {
+      use.classList.toggle('hidden', !active);
+    });
+  }
+
+  document.querySelectorAll('.ability-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const chip = btn.closest('.ability-chip');
+      setChipActive(chip, !chip.classList.contains('active'));
+    });
+  });
+
+  document.querySelectorAll('.kind-select').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const active = btn.dataset.select === 'all';
+      document.querySelectorAll(`.ability-chip[data-kind="${CSS.escape(btn.dataset.kind)}"]`).forEach(chip => {
+        setChipActive(chip, active);
+      });
+    });
+  });
+
+  const zoomSlider = document.getElementById('zoom-slider');
+  const zoomValue = document.getElementById('zoom-value');
+  const timelineContent = document.getElementById('timeline-content');
+  const axisContent = document.getElementById('axis-content');
+  const timelineScroll = document.getElementById('timeline-scroll');
+  const axisSticky = document.getElementById('axis-sticky');
+
+  // Pin axis-content's width to timeline-content's actual rendered pixel width, rather than
+  // mirroring the same %, since timeline-scroll grows a scrollbar once zoomed content
+  // overflows while axis-sticky (overflow: hidden, no scrollbar) doesn't -- matching % of two
+  // containers with different pixel widths drifted the time labels out of sync with the icons
+  // below as zoom increased.
+  function syncAxisWidth() {
+    if (axisContent && timelineContent) {
+      axisContent.style.width = timelineContent.getBoundingClientRect().width + 'px';
+    }
+  }
+
+  if (zoomSlider) {
+    zoomSlider.addEventListener('input', () => {
+      timelineContent.style.width = zoomSlider.value + '%';
+      zoomValue.textContent = zoomSlider.value + '%';
+      syncAxisWidth();
+    });
+  }
+  syncAxisWidth();
+  window.addEventListener('resize', syncAxisWidth);
+
+  if (timelineScroll && axisSticky) {
+    timelineScroll.addEventListener('scroll', () => {
+      axisSticky.scrollLeft = timelineScroll.scrollLeft;
+    });
+  }
+</script>
+{% endblock %}

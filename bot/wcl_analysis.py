@@ -654,6 +654,50 @@ def character_ability_timeline(
     return timeline
 
 
+def fight_ability_usage(
+    actors: list[dict[str, Any]],
+    casts: list[dict[str, Any]],
+    tracked_abilities: list[dict[str, Any]],
+    allowed_kinds: set[str],
+) -> list[dict[str, Any]]:
+    """Every tracked ability cast by every actor in the fight (not just one, unlike
+    character_ability_timeline), restricted to `allowed_kinds`. Stored on
+    FightAbilityUsage.usage -- see shared/models.py -- as the lean, page-ready source for the
+    per-boss consistency view, which needs to page through every pull of a boss at once and
+    can't afford to load full FightRawEvents.casts per request.
+    """
+    actor_lookup = build_actor_lookup(actors)
+    by_class: dict[str | None, dict[str, dict[str, Any]]] = defaultdict(dict)
+    for a in tracked_abilities:
+        if a["kind"] in allowed_kinds:
+            by_class[a["wow_class"]][a["name"]] = a
+
+    usage = []
+    for cast in casts:
+        if cast.get("fake"):
+            continue
+        actor = actor_lookup.get(cast["sourceID"])
+        if actor is None:
+            continue
+        name = _ability_name(cast)
+        info = by_class[None].get(name) or by_class[actor.get("class")].get(name)
+        if info is None:
+            continue
+        usage.append(
+            {
+                "player": actor["name"],
+                "class": actor.get("class"),
+                "name": info["name"],
+                "kind": info["kind"],
+                "ability_id": cast.get("abilityGameID") or info.get("ability_id"),
+                "icon": cast.get("ability_icon") or info.get("icon"),
+                "timestamp_ms": cast["timestamp"],
+            }
+        )
+    usage.sort(key=lambda e: e["timestamp_ms"])
+    return usage
+
+
 def avoidable_damage_hits(
     damage_taken: list[dict[str, Any]],
     actor_lookup: dict[int, dict[str, Any]],
