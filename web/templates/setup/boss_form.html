@@ -1,9 +1,72 @@
 {% extends "base.html" %}
 {% block title %}Edit Boss{% endblock %}
+{% macro flagged_section(id_prefix, title, description, placeholder, search_url, create_url, abilities) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 flex-1 min-w-0 w-full">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">{{ title }}</h2>
+  <p class="text-sm text-gray-500 mb-4">{{ description }}</p>
+
+  <div class="flex gap-2 items-end mb-3 max-w-lg">
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Search our logs (leave blank to browse every ability)</label>
+      <input id="{{ id_prefix }}-search" type="text" placeholder="{{ placeholder }}"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button id="{{ id_prefix }}-search-btn" type="button" data-search-url="{{ search_url }}"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Search
+    </button>
+  </div>
+  <div id="{{ id_prefix }}-search-results" class="mb-4 flex flex-wrap gap-2 hidden"></div>
+
+  <form method="post" action="{{ create_url }}" class="flex flex-wrap gap-3 items-end mb-5 max-w-lg" data-fetch>
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input id="{{ id_prefix }}-name" name="name" required placeholder="Exact WCL ability name"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+  </form>
+
+  {% if abilities %}
+  <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Flagged ({{ abilities | length }})</p>
+  <div class="flex flex-wrap gap-2">
+    {% for ability in abilities %}
+    <div class="flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded-full pl-3 pr-1.5 py-1">
+      {% if ability.icon %}
+      <img src="https://wow.zamimg.com/images/wow/icons/small/{{ ability.icon }}" class="w-4 h-4 rounded shrink-0">
+      {% else %}
+      <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
+      {% endif %}
+      {% if ability.ability_id %}
+      <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener"
+        class="text-white text-sm hover:underline">{{ ability.name }}</a>
+      {% else %}
+      <span class="text-white text-sm">{{ ability.name }}</span>
+      {% endif %}
+      <form method="post" action="/setup/flagged-abilities/{{ ability.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Stop flagging {{ ability.name }}?', () => this.closest('form').requestSubmit())"
+          class="w-5 h-5 flex items-center justify-center rounded-full text-gray-400 hover:text-red-400 hover:bg-gray-700 transition-colors">&times;</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm">None flagged for this boss.</p>
+  {% endif %}
+</div>
+{% endmacro %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Edit Boss</h1>
 
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-md">
+{% if msg %}
+<div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
+{% endif %}
+
+<div class="flex flex-col lg:flex-row gap-6 items-start mb-6">
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 w-full lg:w-80 shrink-0">
   <form method="post" action="/setup/bosses/{{ boss.id }}/edit" class="space-y-4">
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
@@ -22,4 +85,79 @@
     </div>
   </form>
 </div>
+
+{{ flagged_section(
+  'avoidable',
+  'Avoidable Abilities',
+  "Abilities raiders should never be hit by on this boss. Search abilities that have already appeared in this boss's ingested logs rather than typing the exact WCL spelling.",
+  'Fixate',
+  '/setup/bosses/' ~ boss.id ~ '/avoidable-abilities/search',
+  '/setup/bosses/' ~ boss.id ~ '/avoidable-abilities',
+  boss.flagged_abilities | selectattr('kind', 'equalto', 'avoidable_damage') | list
+) }}
+
+</div>
+
+<div class="flex flex-col lg:flex-row gap-6 items-start">
+{{ flagged_section(
+  'healabsorb',
+  'Heal Absorb Debuffs',
+  "Boss-applied debuffs that block incoming healing. Flagging one here shows it next to a raider's healthstone/healing-potion usage in /logs/ so officers can tell it was popped while the shield was still up.",
+  'Light Burn',
+  '/setup/bosses/' ~ boss.id ~ '/heal-absorb-debuffs/search',
+  '/setup/bosses/' ~ boss.id ~ '/heal-absorb-debuffs',
+  boss.flagged_abilities | selectattr('kind', 'equalto', 'heal_absorb') | list
+) }}
+</div>
+
+<script>
+  function initFlaggedSearch(idPrefix) {
+    const btn = document.getElementById(idPrefix + '-search-btn');
+    const searchUrl = btn.dataset.searchUrl;
+    const input = document.getElementById(idPrefix + '-search');
+    const resultsEl = document.getElementById(idPrefix + '-search-results');
+
+    btn.addEventListener('click', async () => {
+      const q = input.value.trim();
+      btn.textContent = 'Searching…';
+      btn.disabled = true;
+      resultsEl.classList.add('hidden');
+      resultsEl.innerHTML = '';
+      try {
+        const res = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}`);
+        const results = await res.json();
+        if (results.length === 0) {
+          resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities found in this boss\'s ingested logs.</p>';
+        } else {
+          resultsEl.innerHTML = results.map(r =>
+            `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener" data-name="${r.name}"
+              class="flagged-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
+              ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
+              <span class="text-white">${r.name}</span>
+            </a>`
+          ).join('');
+          resultsEl.querySelectorAll('.flagged-result').forEach(link => {
+            link.addEventListener('click', (e) => {
+              e.preventDefault();
+              document.getElementById(idPrefix + '-name').value = link.dataset.name;
+              resultsEl.classList.add('hidden');
+              input.value = '';
+            });
+          });
+        }
+        resultsEl.classList.remove('hidden');
+      } finally {
+        btn.textContent = 'Search';
+        btn.disabled = false;
+      }
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); btn.click(); }
+    });
+  }
+
+  initFlaggedSearch('avoidable');
+  initFlaggedSearch('healabsorb');
+</script>
 {% endblock %}

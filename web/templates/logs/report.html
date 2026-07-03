@@ -2,7 +2,7 @@
 {% block title %}{{ report.title }} | RenegadesBot{% endblock %}
 {% block content %}
 <div class="mb-2 flex items-center justify-between">
-  <a href="/logs/" class="text-xs text-gray-500 hover:text-gray-300">&larr; Logs</a>
+  <a href="/logs/" class="text-xs text-gray-400 hover:text-gray-300">&larr; Logs</a>
   {% if user.is_super_admin %}
   <form method="post" action="/logs/{{ report.id }}/delete" data-fetch>
     <button type="button"
@@ -19,16 +19,16 @@
   </a>
   {% endif %}
 </div>
-<p class="text-sm text-gray-500 mb-6">{{ report.start_time.strftime('%d %b %Y') }}{% if report.zone_name %} &middot; {{ report.zone_name }}{% endif %}{% if report.owner_name %} &middot; by {{ report.owner_name }}{% endif %}</p>
+<p class="text-sm text-gray-400 mb-6">{{ report.start_time.strftime('%d %b %Y') }}{% if report.zone_name %} &middot; {{ report.zone_name }}{% endif %}{% if report.owner_name %} &middot; by {{ report.owner_name }}{% endif %}</p>
 
 {% if not fights %}
-<p class="text-gray-500">No pulls recorded in this report.</p>
+<p class="text-gray-400">No pulls recorded in this report.</p>
 {% else %}
 <div class="flex flex-wrap gap-3">
   {% for fight in fights %}
   <a href="/logs/{{ report.id }}/fights/{{ fight.pull_number }}" class="w-56 shrink-0 bg-gray-900 border border-gray-800 rounded-lg p-3 hover:bg-gray-800 hover:border-gray-700 transition-colors">
     <div class="flex items-center justify-between mb-1.5">
-      <span class="text-xs text-gray-500">Pull {{ fight.pull_number }}</span>
+      <span class="text-xs text-gray-400">Pull {{ fight.pull_number }}</span>
       {% if fight.kill %}
       <span class="text-xs bg-green-950 text-green-400 border border-green-900 px-1.5 py-0.5 rounded">Kill</span>
       {% else %}
@@ -39,7 +39,7 @@
     {% if not fight.kill and fight.fight_percentage is not none %}
     <div class="text-xs text-orange-400 mb-1">{{ '%.1f' | format(fight.fight_percentage) }}%</div>
     {% endif %}
-    <div class="flex items-center justify-between text-xs text-gray-500">
+    <div class="flex items-center justify-between text-xs text-gray-400">
       <span>{{ fight.difficulty }}</span>
       <span class="font-mono">{{ (fight.duration_ms // 60000) }}:{{ '%02d' | format((fight.duration_ms // 1000) % 60) }}</span>
     </div>

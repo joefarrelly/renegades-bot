@@ -2,10 +2,10 @@
 {% block title %}Logs | RenegadesBot{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-2">Logs</h1>
-<p class="text-sm text-gray-500 mb-6">Ingested automatically from Warcraft Logs during raid nights.</p>
+<p class="text-sm text-gray-400 mb-6">Ingested automatically from Warcraft Logs during raid nights.</p>
 
 {% if not reports %}
-<p class="text-gray-500">No reports ingested yet.</p>
+<p class="text-gray-400">No reports ingested yet.</p>
 {% else %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
   {% for report in reports %}
@@ -13,14 +13,14 @@
     <a href="/logs/{{ report.id }}" class="flex-1">
       <span class="font-medium text-white text-sm">{{ report.title }}</span>
       {% if report.zone_name %}
-      <span class="text-xs text-gray-500 ml-2">{{ report.zone_name }}</span>
+      <span class="text-xs text-gray-400 ml-2">{{ report.zone_name }}</span>
       {% endif %}
       {% if report.owner_name %}
-      <span class="text-xs text-gray-600 ml-2">by {{ report.owner_name }}</span>
+      <span class="text-xs text-gray-400 ml-2">by {{ report.owner_name }}</span>
       {% endif %}
     </a>
     <div class="flex items-center gap-3">
-      <span class="text-xs text-gray-500">{{ report.start_time.strftime('%d %b %Y') }}</span>
+      <span class="text-xs text-gray-400">{{ report.start_time.strftime('%d %b %Y') }}</span>
       {% if user.is_super_admin %}
       <form method="post" action="/logs/{{ report.id }}/delete" data-fetch>
         <button type="button"

@@ -15,7 +15,7 @@ from discord.ext import commands, tasks
 from sqlalchemy import delete, select
 
 from bot.config import settings
-from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight
+from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight, distinct_ability_names
 from bot.wcl_client import (
     ReportArchivedError,
     fetch_player_details,
@@ -246,6 +246,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     ),
                 )
             )
+            # hostilityType="Friendlies" scopes to debuffs applied to players (rather than
+            # players' own debuffs on the boss) -- confirmed ~10k events/report against the
+            # live API, small enough to fetch unfiltered by ability name (unlike Buffs, there's
+            # no fixed small vocabulary to filter by here). Further filtered below to
+            # NPC-sourced entries only, dropping self-inflicted player debuffs (e.g. talent
+            # procs) that aren't boss mechanics.
+            debuffs_raw = await fetch_report_events(
+                client,
+                token,
+                code,
+                "Debuffs",
+                events_start,
+                report["endTime"],
+                hostility_type="Friendlies",
+            )
         except ReportArchivedError:
             log.warning(
                 "Skipping archived report %s (needs subscriber /user API access)", code
@@ -255,6 +270,14 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         talent_node_names = await load_talent_node_names()
         talent_gated_names = set(talent_node_names.values())
         actor_name_by_id = {a["id"]: a["name"] for a in actors}
+        # WCL actor type "Pet" covers player-owned pets/totems/summons -- only "NPC" is an
+        # actual boss/add, confirmed against the live API (a naive `!= "Player"` filter
+        # incorrectly let pet-attributed self-debuffs like Bloodlust's Temporal Displacement
+        # through as if they were boss mechanics).
+        npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
+        debuffs_by_fight = _group_by_fight(
+            [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
+        )
 
         pull_number = len(existing_fight_ids) + 1
         for fight in new_fights:
@@ -294,6 +317,12 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             buffs = _annotate_ability_names(
                 _relative_to_fight_start(
                     buffs_by_fight.get(fight["id"], []), fight_start
+                ),
+                ability_lookup,
+            )
+            debuffs = _annotate_ability_names(
+                _relative_to_fight_start(
+                    debuffs_by_fight.get(fight["id"], []), fight_start
                 ),
                 ability_lookup,
             )
@@ -379,6 +408,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     buffs=buffs,
                     healing=healing,
                     player_details=player_details,
+                    damage_ability_names=distinct_ability_names(damage_taken),
+                    debuff_ability_names=distinct_ability_names(debuffs),
+                    debuffs=debuffs,
                 )
             )
             pull_number += 1

@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """
-One-off backfill of ability icons and player HP onto already-ingested fights.
+One-off backfill of ability icons, player HP, and boss debuffs onto already-ingested fights.
 
 Usage (from inside the bot container):
     python scripts/backfill_fight_events.py
 
 Ability icons and player hitPoints/maxHitPoints (added to the DamageTaken query in
-bot/cogs/logs.py via `includeResources`) are only captured at ingest time and can't be derived
-from raw events already on disk -- both require re-fetching each report's events from WCL. This
-re-runs the same per-report Deaths/DamageTaken/Casts/Buffs queries _ingest_report_data uses,
-grouped locally by fight, and overwrites FightRawEvents + recomputes Fight.analysis for every
-fight already stored. Archived reports (past WCL's retention window) are skipped, same as the
-live poller. Safe to interrupt and re-run: each report is independent and always overwritten
-from scratch.
+bot/cogs/logs.py via `includeResources`), and boss-applied Debuffs (added after these fights
+were first ingested), are only captured at ingest time and can't be derived from raw events
+already on disk -- all require re-fetching each report's events from WCL. This re-runs the same
+per-report Deaths/DamageTaken/Casts/Buffs/Debuffs queries _ingest_report_data uses, grouped
+locally by fight, and overwrites FightRawEvents + recomputes Fight.analysis for every fight
+already stored. Archived reports (past WCL's retention window) are skipped, same as the live
+poller. Safe to interrupt and re-run: each report is independent and always overwritten from
+scratch.
 """
 
 import asyncio
@@ -31,7 +32,11 @@ from bot.cogs.logs import (  # noqa: E402
     _group_by_fight,
     _relative_to_fight_start,
 )
-from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight  # noqa: E402
+from bot.wcl_analysis import (  # noqa: E402
+    DEATH_WINDOW_MS,
+    analyze_fight,
+    distinct_ability_names,
+)
 from bot.wcl_client import (  # noqa: E402
     ReportArchivedError,
     fetch_rate_limit,
@@ -137,6 +142,15 @@ async def _backfill_report(
             report["endTime"],
             filter_expression=defensive_buffs_filter_expression(tracked_abilities),
         )
+        debuffs_raw = await fetch_report_events(
+            client,
+            token,
+            db_report.report_code,
+            "Debuffs",
+            events_start,
+            report["endTime"],
+            hostility_type="Friendlies",
+        )
     except ReportArchivedError:
         print(f"  Skipping archived report {db_report.report_code}")
         return 0
@@ -146,6 +160,15 @@ async def _backfill_report(
     casts_by_fight = _group_by_fight(_annotate_ability_names(casts, ability_lookup))
     buffs_by_fight = _group_by_fight(_annotate_ability_names(buffs, ability_lookup))
     actor_name_by_id = {a["id"]: a["name"] for a in actors}
+    # WCL actor type "Pet" covers player-owned pets/totems/summons -- only "NPC" is an actual
+    # boss/add, see the matching comment in bot/cogs/logs.py.
+    npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
+    debuffs_by_fight = _group_by_fight(
+        _annotate_ability_names(
+            [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids],
+            ability_lookup,
+        )
+    )
 
     async with AsyncSessionLocal() as session:
         updated = 0
@@ -162,6 +185,9 @@ async def _backfill_report(
             )
             fight_buffs = _relative_to_fight_start(
                 buffs_by_fight.get(fight.wcl_fight_id, []), fight_start
+            )
+            fight_debuffs = _relative_to_fight_start(
+                debuffs_by_fight.get(fight.wcl_fight_id, []), fight_start
             )
 
             # Per-fight, scoped to just the dying players' names and death windows -- see the
@@ -205,6 +231,9 @@ async def _backfill_report(
             raw.casts = fight_casts
             raw.buffs = fight_buffs
             raw.healing = fight_healing
+            raw.debuffs = fight_debuffs
+            raw.damage_ability_names = distinct_ability_names(fight_damage)
+            raw.debuff_ability_names = distinct_ability_names(fight_debuffs)
 
             db_fight = await session.get(Fight, fight.id)
             db_fight.fight_percentage = fights_by_wcl_id[fight.wcl_fight_id].get(

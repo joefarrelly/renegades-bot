@@ -63,9 +63,46 @@ class Boss(Base):
 
     tier: Mapped["Tier"] = relationship(back_populates="bosses")
     raider_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="boss")
+    flagged_abilities: Mapped[list["BossFlaggedAbility"]] = relationship(
+        back_populates="boss", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<Boss {self.name}>"
+
+
+class BossFlaggedAbility(Base):
+    """An ability officers have flagged as meaningful on a given boss, officer-managed via
+    /setup/.
+
+    Matched against `Fight.boss_name` by lowercase string comparison, not a foreign key --
+    `Fight.boss_name` is captured verbatim from Warcraft Logs at ingest time and has no FK to
+    `Boss`.
+
+    kind:
+      - "avoidable_damage": raiders should never be hit by this -- matched against our own
+        ingested `DamageTaken` events (see `FightRawEvents.damage_ability_names`).
+      - "heal_absorb": a boss-applied debuff that blocks incoming healing -- matched against our
+        own ingested `Debuffs` events (see `FightRawEvents.debuff_ability_names`). Shown next to
+        healthstone/healing-potion usage in `/logs/` so officers can see it was used while a
+        heal-absorb shield was still up. Not auto-detected: WCL doesn't tag which debuffs are
+        heal-absorb effects, so officers flag them per boss the same way as avoidable abilities.
+    """
+
+    __tablename__ = "boss_flagged_abilities"
+    __table_args__ = (UniqueConstraint("boss_id", "name", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20), default="avoidable_damage")
+    ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    boss: Mapped["Boss"] = relationship(back_populates="flagged_abilities")
+
+    def __repr__(self) -> str:
+        return f"<BossFlaggedAbility {self.name} ({self.kind})>"
 
 
 class Mount(Base):
@@ -285,6 +322,20 @@ class FightRawEvents(Base):
     # to filter by like ability names do.
     healing: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     player_details: Mapped[dict] = mapped_column(JSON)
+    # Distinct {name, ability_id, icon} derived from damage_taken/debuffs at ingest time -- a
+    # small cached index so BossFlaggedAbility search doesn't have to unnest every raw event
+    # (see bot/wcl_analysis.py:distinct_ability_names).
+    damage_ability_names: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
+    debuff_ability_names: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
+    # Boss-applied (NPC-sourced) debuffs on players, fight-wide (WCL Debuffs dataType,
+    # hostilityType=Friendlies) -- used to check whether an officer-flagged heal-absorb debuff
+    # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
+    # healing potion.
+    debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
@@ -312,6 +363,8 @@ class TrackedAbility(Base):
       - "raid": raid-wide damage mitigation cooldown (Anti-Magic Zone, Aura Mastery, ...)
       - "healing": raid-wide healing cooldown (Tranquility, Divine Hymn, ...)
       - "dps": raid-wide or personal damage cooldown
+      - "interrupt": interrupts a boss cast (Kick, Pummel, ...)
+      - "dispel": removes a boss debuff (Dispel Magic, Soothe, ...)
       - "healthstone" / "healing_potion" / "combat_potion": universal consumables
     """
 

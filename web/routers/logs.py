@@ -5,11 +5,117 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from shared.models import Fight, FightRawEvents, WarcraftLogsReport
+from bot.tracked_abilities import load_tracked_abilities
+from bot.wcl_analysis import (
+    active_debuffs_at,
+    actors_from_player_details,
+    avoidable_damage_hits,
+    build_ability_icon_lookup,
+    build_actor_lookup,
+    build_debuff_intervals,
+    build_hp_samples_by_actor,
+    character_ability_timeline,
+)
+from shared.models import Boss, Fight, FightRawEvents, WarcraftLogsReport
 from web.deps import get_session, require_officer, require_super_admin
 
 router = APIRouter(prefix="/logs", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
+
+
+async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
+    """Roster, per-character ability timelines, avoidable-damage hits, and heal-absorb-debuff
+    context for the Player tab and the Overview tab's avoidable-damage/potion-usage sections.
+    Computed live per request rather than stored on Fight.analysis -- see
+    bot/wcl_analysis.py:character_ability_timeline/avoidable_damage_hits for why.
+    """
+    raw = fight.raw_events
+    if raw is None:
+        return {
+            "roster": [],
+            "avoidable_hits": [],
+            "character_data": {},
+            "potion_usage": [],
+        }
+
+    actors = actors_from_player_details(raw.player_details)
+    actor_lookup = build_actor_lookup(actors)
+    name_to_id = {info["name"]: actor_id for actor_id, info in actor_lookup.items()}
+    roster = sorted(
+        (
+            {"id": actor_id, "name": info["name"], "class": info["class"]}
+            for actor_id, info in actor_lookup.items()
+        ),
+        key=lambda a: a["name"],
+    )
+
+    tracked_abilities = await load_tracked_abilities(session)
+
+    # Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
+    # matched case-insensitively as a best effort.
+    boss = await session.scalar(
+        select(Boss)
+        .where(func.lower(Boss.name) == fight.boss_name.lower())
+        .options(selectinload(Boss.flagged_abilities))
+    )
+    flagged = boss.flagged_abilities if boss else []
+    avoidable_names = {a.name for a in flagged if a.kind == "avoidable_damage"}
+    heal_absorb_names = {a.name for a in flagged if a.kind == "heal_absorb"}
+    avoidable_hits = avoidable_damage_hits(
+        raw.damage_taken, actor_lookup, avoidable_names
+    )
+
+    deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
+    hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
+    debuff_intervals = build_debuff_intervals(raw.debuffs)
+    ability_icon_lookup = build_ability_icon_lookup(
+        raw.casts, raw.buffs, raw.damage_taken, raw.healing, raw.debuffs
+    )
+
+    # fight.analysis["potion_usage"] is stored (computed at ingest/reanalyze) and doesn't know
+    # about BossFlaggedAbility config, which can change after ingest -- augment live here rather
+    # than baking it into the stored analysis, same reasoning as avoidable_hits above.
+    potion_usage = [
+        {
+            **p,
+            "active_debuffs": active_debuffs_at(
+                debuff_intervals,
+                ability_icon_lookup,
+                name_to_id[p["player"]],
+                p["timestamp_ms"],
+                heal_absorb_names,
+            )
+            if p["player"] in name_to_id
+            else [],
+        }
+        for p in fight.analysis.get("potion_usage", [])
+    ]
+
+    character_data = {}
+    for actor_id, info in actor_lookup.items():
+        character_data[actor_id] = {
+            "timeline": character_ability_timeline(
+                raw.casts,
+                actor_id,
+                info["class"],
+                tracked_abilities,
+                hp_samples_by_actor.get(actor_id, ([], [])),
+                debuff_intervals,
+                ability_icon_lookup,
+                heal_absorb_names,
+            ),
+            "avoidable_hits": [
+                h for h in avoidable_hits if h["player"] == info["name"]
+            ],
+            "death": deaths_by_player.get(info["name"]),
+        }
+
+    return {
+        "roster": roster,
+        "avoidable_hits": avoidable_hits,
+        "character_data": character_data,
+        "potion_usage": potion_usage,
+    }
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -45,6 +151,7 @@ async def latest_pull(
     fight = await session.scalar(
         select(Fight)
         .where(Fight.report_id == report_id)
+        .options(selectinload(Fight.raw_events))
         .order_by(Fight.pull_number.desc())
         .limit(1)
     )
@@ -57,6 +164,7 @@ async def latest_pull(
             "user": user,
             "fight": fight,
             "latest_pull_number": fight.pull_number,
+            **(await _fight_view_context(fight, session)),
         },
     )
 
@@ -127,9 +235,9 @@ async def fight_detail(
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     fight = await session.scalar(
-        select(Fight).where(
-            Fight.pull_number == pull_number, Fight.report_id == report_id
-        )
+        select(Fight)
+        .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
+        .options(selectinload(Fight.raw_events))
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
@@ -143,5 +251,6 @@ async def fight_detail(
             "user": user,
             "fight": fight,
             "latest_pull_number": latest_pull_number,
+            **(await _fight_view_context(fight, session)),
         },
     )

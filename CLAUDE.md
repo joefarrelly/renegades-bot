@@ -54,6 +54,7 @@ alembic upgrade head
 
 ```
 Expansion → Tier → Boss → RaiderKill (per raider/boss: have they killed it)
+Boss → BossFlaggedAbility (per boss: avoidable-damage ability or heal-absorb debuff; officer-managed)
 Mount (standalone, not linked to a boss)
 Raider → MountStatus (per raider/mount: wants, has)
 MountPoll (one row per active poll message; re-registered on restart; expires after 30 days)
@@ -73,8 +74,9 @@ TrackedAbility (per-class defensive/external/raid cooldown, or universal healths
 - `Mount.drops_per_kill`: default 3. `kills_needed = ceil(wanting / drops_per_kill)`. Mounts are standalone and not tied to specific bosses.
 - `Fight.analysis`: computed JSON (deaths with damage/heal/absorb/buff timeline, raid cooldown usage, potion usage, per-death cooldown/consumable status) derived from `FightRawEvents` via `bot/wcl_analysis.py:analyze_fight()`. Recompute locally after changing analysis logic, or after adding/editing a `TrackedAbility`, with `bot/wcl_reanalyze.py:reanalyze_all_fights()` (CLI wrapper: `scripts/reanalyze_fights.py`) — no WCL API calls needed, since raw events are already stored. Also runs automatically every night as part of the 1am UTC sync loop in `bot/cogs/sync_kills.py`.
 - `Fight.fight_percentage`: WCL's "how far into the fight" remaining-percentage metric (0 = kill); shown on wipe cards in `/logs/<report_id>`.
-- `FightRawEvents`: one row per `Fight`, holding ability-name-annotated raw WCL events (deaths, damage_taken, casts, buffs, healing) plus `player_details` (gear/talents, fetched per-fight since loadouts can change between pulls). WCL synthesizes a `"fake": true` Casts event for every tick of a channeled ability (e.g. Tranquility) alongside the one genuine cast — `analyze_fight()` filters these out.
-- `TrackedAbility`: replaces what used to be a hardcoded `CLASS_COOLDOWNS` dict plus the separate `LogsConsumable` table. `wow_class` is null for universal entries (`kind`: `healthstone | healing_potion | combat_potion`); set to a class name for per-class cooldowns (`kind`: `defensive | external | raid | healing | dps`, with `cooldown_seconds`). `raid` is raid-wide damage mitigation (Anti-Magic Zone, Aura Mastery); `healing` is a raid-wide healing cooldown with no damage-reduction component (Tranquility, Divine Hymn). Healthstone/healing potion are single-use per pull (Blizzard's shared "Potion" category cooldown), not a real elapsed-time cooldown. `ability_id`/`icon` are captured from our own ingested Casts events (global across all reports, not per-pull) when the row is added/edited in `/setup/`, and self-heal on the next reanalyze once the ability has actually been cast by anyone. Matched by ability name, not spell ID — see `bot/tracked_abilities.py`.
+- `FightRawEvents`: one row per `Fight`, holding ability-name-annotated raw WCL events (deaths, damage_taken, casts, buffs, healing, debuffs) plus `player_details` (gear/talents, fetched per-fight since loadouts can change between pulls). WCL synthesizes a `"fake": true` Casts event for every tick of a channeled ability (e.g. Tranquility) alongside the one genuine cast — `analyze_fight()` filters these out. `debuffs` is boss-applied (NPC-sourced) debuffs on players, fight-wide (WCL `Debuffs` dataType, `hostilityType: Friendlies` — confirmed ~1-10k events/report, cheap enough to fetch unfiltered by name unlike `Buffs`); WCL actor type `"Pet"` covers player-owned pets/totems/summons, only `"NPC"` is an actual boss/add, so the NPC-source filter must check `type == "NPC"` specifically, not `!= "Player"`. `damage_ability_names`/`debuff_ability_names` are small per-fight caches of distinct `{name, ability_id, icon}` derived from `damage_taken`/`debuffs` at ingest time (`bot/wcl_analysis.py:distinct_ability_names`), so `BossFlaggedAbility` search doesn't have to unnest raw events per keystroke (confirmed 13s+ without this cache on a boss with 234 ingested pulls, vs. ~40ms with it).
+- `TrackedAbility`: replaces what used to be a hardcoded `CLASS_COOLDOWNS` dict plus the separate `LogsConsumable` table. `wow_class` is null for universal entries (`kind`: `healthstone | healing_potion | combat_potion`); set to a class name for per-class cooldowns (`kind`: `defensive | external | raid | healing | dps | interrupt | dispel`, with `cooldown_seconds`). `raid` is raid-wide damage mitigation (Anti-Magic Zone, Aura Mastery); `healing` is a raid-wide healing cooldown with no damage-reduction component (Tranquility, Divine Hymn); `interrupt`/`dispel` are matched the same way as everything else (against Casts events by name), no separate WCL Interrupts/Dispels dataType fetch. Healthstone/healing potion are single-use per pull (Blizzard's shared "Potion" category cooldown), not a real elapsed-time cooldown. `ability_id`/`icon` are captured from our own ingested Casts events (global across all reports, not per-pull) when the row is added/edited in `/setup/`, and self-heal on the next reanalyze once the ability has actually been cast by anyone. Matched by ability name, not spell ID — see `bot/tracked_abilities.py`.
+- `BossFlaggedAbility`: an ability officers have flagged as meaningful on a given boss, officer-managed via the boss edit page in `/setup/`. Matched against `Fight.boss_name` by lowercase string comparison, not a foreign key — `Fight.boss_name` is captured verbatim from WCL at ingest time. `kind` is `avoidable_damage` (raiders should never be hit by this; matched against `damage_ability_names`/`DamageTaken`) or `heal_absorb` (a boss debuff that blocks incoming healing; matched against `debuff_ability_names`/`Debuffs`) — not auto-detected, since WCL doesn't tag which debuffs block healing, so officers flag them the same way as avoidable abilities. `ability_id`/`icon` resolved via `web/routers/setup.py:_lookup_boss_ability`. Both avoidable-damage hits (`bot/wcl_analysis.py:avoidable_damage_hits()`) and heal-absorb-debuff-active-at-potion-use (`bot/wcl_analysis.py:active_debuffs_at()`) are computed live per request, not stored on `Fight.analysis`, so editing a boss's flagged list applies to already-ingested pulls immediately without a reanalyze.
 
 ## Adding a new cog
 
@@ -104,8 +106,8 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/boes/`: BoE item tracker; log drops via `/boe_looted` Discord command; Mark Sold (enters gold amount, triggers Discord notification within 1 min); Mark Gold Traded; Delete
 - `/roster/`: raid team (linked raiders by default); toggle to show all; inline role selector per raider; sidebar with composition, armor type, and tier token breakdowns; Unlink and Deactivate actions per row; Change Character transfers MountStatus rows to the new raider
 - `/surveys/`: end-of-tier survey responses; tabbed view: Responses (table with expandable rows) and Planning (role breakdown, flexers, class/armor/token stats); Edit (class/role/off-specs only) and Delete per row
-- `/setup/`: tabbed (client-side) — Expansions & Raids, Mounts, and Logs. Expansions & Raids is CRUD for expansions -> raids -> bosses, plus "Import from Blizzard" fetching expansions/raids from the journal API; Mounts is CRUD for standalone mounts. Logs is CRUD for `TrackedAbility` (both universal consumables and per-class cooldowns) — a search box queries ability names already seen in our own ingested logs rather than requiring exact WCL spelling, and a "browse casts by class" picker lists everything a given class has actually cast in our logs that isn't tracked yet, for classifying without knowing WCL's exact ability names up front; adding/editing/deleting a `TrackedAbility` auto-triggers `reanalyze_all_fights()` in the background so the change applies to already-ingested pulls immediately
-- `/logs/`: Warcraft Logs pull review; list of ingested reports (title, zone, owner, date) -> pulls-as-cards within a report (kill/wipe badge, wipe % via `fight_percentage`) -> per-pull death breakdown, every death shown (not capped), each with a chronological damage/heal/absorb/buff timeline (healing collapses into one expandable group per run), defensive cooldown/consumable status (every tracked one shown, not just missed ones — off-cooldown/never-used in orange, still-on-cooldown in gray, each with icon + Wowhead link + HP% at time of use for consumables), and active defensive buffs at death. `/logs/<report_id>/latest` renders the newest pull at a fixed URL (not a redirect) so refreshing during raid always shows whatever's currently newest. While viewing a report or a pull page, the browser polls `/logs/<report_id>/latest-pull-id` (cheap `MAX(pull_number)` query) every 15s and shows a dismiss-free banner ("New pull ingested — click to reload") linking to `/latest` when a newer pull lands, so officers reviewing a death don't need to guess when the next pull finished. No manual ingestion trigger; fully automatic (see below). Delete (entire report, cascades to its pulls) is restricted to the super admin
+- `/setup/`: tabbed (client-side) — Expansions & Raids, Mounts, and Logs. Expansions & Raids is CRUD for expansions -> raids -> bosses, plus "Import from Blizzard" fetching expansions/raids from the journal API; each boss's edit page also has two `BossFlaggedAbility` CRUD sections — Avoidable Abilities (search-as-you-type against that boss's own ingested `DamageTaken` events) and Heal Absorb Debuffs (same pattern, against `Debuffs`). Mounts is CRUD for standalone mounts. Logs is CRUD for `TrackedAbility` (both universal consumables and per-class cooldowns, including `interrupt`/`dispel`) — a search box queries ability names already seen in our own ingested logs rather than requiring exact WCL spelling, and a "browse casts by class" picker lists everything a given class has actually cast in our logs that isn't tracked yet, for classifying without knowing WCL's exact ability names up front; adding/editing/deleting a `TrackedAbility` auto-triggers `reanalyze_all_fights()` in the background so the change applies to already-ingested pulls immediately
+- `/logs/`: Warcraft Logs pull review; list of ingested reports (title, zone, owner, date) -> pulls-as-cards within a report (kill/wipe badge, wipe % via `fight_percentage`) -> per-pull review page, tabbed Overview/Player. Overview: every death shown (not capped), each with a chronological damage/heal/absorb/buff timeline (healing collapses into one expandable group per run), defensive cooldown/consumable status (every tracked one shown, not just missed ones — off-cooldown/never-used in orange, still-on-cooldown in gray, each with icon + Wowhead link + HP% at time of use for consumables), active defensive buffs at death, raid cooldown usage, potion usage (healthstone/healing-potion entries also show HP% at use and any officer-flagged heal-absorb debuff active at that moment), and avoidable-damage hits (any hit on a `BossFlaggedAbility` of kind `avoidable_damage` this pull). Player: pick one raider from the pull's roster (class-colored badges, first one selected by default) to see their whole-fight chronological ability-usage timeline (any `TrackedAbility` kind — cooldowns/potions/interrupts/dispels, not just around a death), their avoidable-damage hits, and their death card if they died — all computed live per request from `FightRawEvents`, not stored on `Fight.analysis` (see `web/routers/logs.py:_fight_view_context`). `/logs/<report_id>/latest` renders the newest pull at a fixed URL (not a redirect) so refreshing during raid always shows whatever's currently newest. While viewing a report or a pull page, the browser polls `/logs/<report_id>/latest-pull-id` (cheap `MAX(pull_number)` query) every 15s and shows a dismiss-free banner ("New pull ingested — click to reload") linking to `/latest` when a newer pull lands, so officers reviewing a death don't need to guess when the next pull finished. No manual ingestion trigger; fully automatic (see below). Delete (entire report, cascades to its pulls) is restricted to the super admin
 
 ## Seeding raid data
 
@@ -173,6 +175,13 @@ client-credentials flow). Key constraints learned from the live API, not obvious
 - WCL archives reports after some retention window; archived reports are only accessible via
   the subscriber `/user` API (different OAuth flow), which we don't have. `_ingest_report_data`
   catches `ReportArchivedError` and skips them.
+- `hostilityType` (`Friendlies` | `Enemies`) scopes an `events()` query by which side the
+  *target* is on — `Debuffs` + `hostilityType: Friendlies` returns boss-applied debuffs on
+  players (~1-10k events/report, confirmed against the live API), cheap enough to fetch
+  unfiltered by ability name unlike `Buffs`. `masterData.actors` must request the `type` field
+  (not just `subType`) to tell real bosses/adds (`type: "NPC"`) apart from player-owned pets/
+  totems/summons (`type: "Pet"`) — a naive `!= "Player"` filter lets pet-attributed self-debuffs
+  through as if they were boss mechanics.
 
 One-off backfill (last 4 weeks only, older reports are likely archived):
 ```bash
@@ -185,9 +194,9 @@ above) for already-ingested reports, without re-fetching event data:
 docker compose exec bot python scripts/backfill_report_metadata.py
 ```
 
-One-off re-fetch of ability icons, player HP, and `fight_percentage` onto already-ingested
-fights (fields added to the WCL queries after those fights were first ingested) — re-fetches
-events from WCL, unlike `reanalyze_fights.py`:
+One-off re-fetch of ability icons, player HP, `fight_percentage`, and boss `Debuffs` onto
+already-ingested fights (fields added to the WCL queries after those fights were first
+ingested) — re-fetches events from WCL, unlike `reanalyze_fights.py`:
 ```bash
 docker compose exec bot python scripts/backfill_fight_events.py
 ```
@@ -197,6 +206,18 @@ report, no event data):
 ```bash
 docker compose exec bot python scripts/backfill_fight_percentage.py
 ```
+
+One-off recompute of `FightRawEvents.damage_ability_names`/`debuff_ability_names` from
+already-stored `damage_taken`/`debuffs` — no WCL API calls, safe to run anytime:
+```bash
+docker compose exec bot python scripts/backfill_damage_ability_names.py
+```
+
+## UI conventions
+
+- Any WoW ability/spell/item shown in the admin UI must include its icon (`https://wow.zamimg.com/images/wow/icons/small/{{ icon }}`) and a Wowhead link (`https://www.wowhead.com/spell={{ ability_id }}`) when those fields are available, falling back to plain text otherwise. This is the pattern already used for defensive cooldown status in `/logs/<report_id>` and applies to any future ability/item listing.
+- No em dashes (`&mdash;`/`—`) in raid cooldown usage or potion usage listings, or in any new UI copy. Use plain punctuation (colon, period, or just a space) instead.
+- Against the `bg-gray-950` page background, use `text-gray-400` (not `text-gray-500`/`text-gray-600`) for secondary/muted text — those darker shades fall below ~4.5:1 contrast and are hard to read. `text-gray-600` is still fine for genuinely low-emphasis elements (decorative icons, destructive-action buttons like "Delete" that should stay visually recessive).
 
 ## Ajax form pattern
 
