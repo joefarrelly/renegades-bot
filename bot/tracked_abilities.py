@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.wcl_analysis import spaced_class_name
-from shared.models import FightRawEvents, TrackedAbility
+from shared.models import AbilityCooldownExport, FightRawEvents, TrackedAbility
 
 # Matches a `["Ability Name"] = 180,` entry from a WoW addon SavedVariables file -- see
 # parse_cooldown_export() for the exact table shape this expects.
@@ -103,6 +103,38 @@ def parse_cooldown_export(text: str) -> dict[str, int]:
     return {
         name: int(seconds) for name, seconds in _COOLDOWN_EXPORT_ENTRY.findall(text)
     }
+
+
+async def store_cooldown_export(
+    session: AsyncSession, cooldowns_by_name: dict[str, int]
+) -> None:
+    """Upserts every name/cooldown pair from an addon export into AbilityCooldownExport,
+    independent of which abilities are currently tracked, so the data is available to auto-fill
+    a TrackedAbility's cooldown_seconds whenever one is added later (see
+    lookup_exported_cooldown) without needing the export re-uploaded.
+    """
+    existing = {
+        row.name: row
+        for row in await session.scalars(select(AbilityCooldownExport))
+        if row.name in cooldowns_by_name
+    }
+    for name, seconds in cooldowns_by_name.items():
+        row = existing.get(name)
+        if row:
+            row.cooldown_seconds = seconds
+        else:
+            session.add(AbilityCooldownExport(name=name, cooldown_seconds=seconds))
+
+
+async def lookup_exported_cooldown(session: AsyncSession, name: str) -> int | None:
+    """The most recently uploaded addon export's cooldown for `name`, if any -- used to
+    auto-fill cooldown_seconds when a new TrackedAbility is added without one typed in.
+    """
+    return await session.scalar(
+        select(AbilityCooldownExport.cooldown_seconds).where(
+            AbilityCooldownExport.name == name
+        )
+    )
 
 
 async def browse_class_casts(

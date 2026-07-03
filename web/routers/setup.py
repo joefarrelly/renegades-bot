@@ -19,7 +19,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bot.tracked_abilities import WOW_CLASSES, browse_class_casts, parse_cooldown_export
+from bot.tracked_abilities import (
+    WOW_CLASSES,
+    browse_class_casts,
+    lookup_exported_cooldown,
+    parse_cooldown_export,
+    store_cooldown_export,
+)
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.models import (
     Boss,
@@ -662,12 +668,17 @@ async def bulk_create_tracked_abilities(
     skipped = []
     for name, cooldown_raw in zip(names, cooldown_seconds):
         ability_id, icon = await lookup_ability(session, name)
+        cooldown = (
+            int(cooldown_raw)
+            if cooldown_raw.strip()
+            else await lookup_exported_cooldown(session, name)
+        )
         session.add(
             TrackedAbility(
                 name=name,
                 wow_class=wow_class,
                 kind=kind,
-                cooldown_seconds=int(cooldown_raw) if cooldown_raw.strip() else None,
+                cooldown_seconds=cooldown,
                 ability_id=ability_id,
                 icon=icon,
             )
@@ -692,11 +703,12 @@ async def import_cooldowns(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    """Bulk-sets cooldown_seconds on already-tracked abilities from an uploaded WoW addon
-    SavedVariables file (see bot/tracked_abilities.py:parse_cooldown_export) -- real base
-    cooldowns are read from the game client this way instead of typed in from memory. Only
-    updates rows that already exist (added via the single/bulk add forms); it doesn't create
-    new TrackedAbility rows, since kind/wow_class aren't part of the export.
+    """Stores every name/cooldown pair from an uploaded WoW addon SavedVariables file (see
+    bot/tracked_abilities.py:parse_cooldown_export) in AbilityCooldownExport, regardless of
+    whether that ability is tracked yet -- real base cooldowns are read from the game client
+    this way instead of typed in from memory. Also immediately backfills cooldown_seconds on
+    any already-tracked ability that matches by name; abilities added later auto-fill from the
+    stored export (see lookup_exported_cooldown), so the export doesn't need re-uploading.
     """
     # This is a plain (non-ajax) form submission since file uploads can't go through the
     # data-fetch pattern's URLSearchParams(FormData) body -- append #logs so the redirect lands
@@ -709,6 +721,8 @@ async def import_cooldowns(
             status_code=303,
         )
 
+    await store_cooldown_export(session, cooldowns_by_name)
+
     tracked_abilities = list(await session.scalars(select(TrackedAbility)))
     updated = []
     for ability in tracked_abilities:
@@ -717,18 +731,12 @@ async def import_cooldowns(
             ability.cooldown_seconds = seconds
             updated.append(ability.name)
     await session.commit()
+
+    message = f"Stored {len(cooldowns_by_name)} ability cooldowns from export"
     if updated:
+        message += f", updated {len(updated)} already-tracked abilities"
         background_tasks.add_task(spawn_reanalyze_subprocess)
-        return RedirectResponse(
-            url=_err("/setup/", f"Updated cooldowns for {len(updated)} abilities")
-            + "#logs",
-            status_code=303,
-        )
-    return RedirectResponse(
-        url=_err("/setup/", "No matching tracked abilities found in that file")
-        + "#logs",
-        status_code=303,
-    )
+    return RedirectResponse(url=_err("/setup/", message) + "#logs", status_code=303)
 
 
 @router.post("/tracked-abilities")
@@ -741,6 +749,8 @@ async def create_tracked_ability(
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     ability_id, icon = await lookup_ability(session, name)
+    if cooldown_seconds is None:
+        cooldown_seconds = await lookup_exported_cooldown(session, name)
     session.add(
         TrackedAbility(
             name=name,
