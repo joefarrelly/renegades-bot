@@ -20,6 +20,50 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}RenegadesBot{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // We render our own icons/links for wowhead.com/spell=<id> links (see fight.html); this
+    // widget only adds the hover tooltip on top of them, not its usual icon/color/rename.
+    var whTooltips = { colorLinks: false, iconizeLinks: false, renameLinks: false };
+  </script>
+  <script src="https://wow.zamimg.com/widgets/power.js"></script>
+  <style>
+    /* Reskin Wowhead's tooltip widget (dark navy/blue by default) to match the app's
+       gray-950/yellow-400 theme. Class names come from the widget's own rendered DOM
+       (.wowhead-tooltip, .whtt-*, .q) -- !important is required since the widget sets
+       some of these inline per render. */
+    .wowhead-tooltip {
+      background: #111827 !important; /* gray-900 */
+      border: 1px solid #ca8a04 !important; /* yellow-600 */
+      border-radius: 0.5rem !important;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6) !important;
+      padding: 0.25rem 0.4rem !important;
+      /* Experimental nudge: the widget anchors to the hovered link's bounding box rather
+         than the cursor, landing noticeably up-and-right of it on our fixed-width timeline
+         labels. Margin still applies to position:absolute elements after their top/left is
+         set, so this pulls it back toward the link without fighting the inline styles. */
+      margin-left: -160px !important;
+    }
+    .wowhead-tooltip table,
+    .wowhead-tooltip tr,
+    .wowhead-tooltip td,
+    .wowhead-tooltip th {
+      background: none !important;
+      background-image: none !important;
+      border: none !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+    }
+    .whtt-name,
+    .whtt-name b {
+      color: #facc15 !important; /* yellow-400 */
+    }
+    .wowhead-tooltip-powered {
+      display: none !important;
+    }
+    .whtt-tooltip-icon {
+      display: none !important;
+    }
+  </style>
 </head>
 <body class="bg-gray-950 text-gray-100 min-h-screen">
 
@@ -112,7 +156,18 @@
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const newMain = doc.querySelector('main');
-        if (newMain) document.querySelector('main').innerHTML = newMain.innerHTML;
+        if (newMain) {
+          const main = document.querySelector('main');
+          main.innerHTML = newMain.innerHTML;
+          // <script> tags inserted via innerHTML don't execute -- replace each with a fresh
+          // element so any page-specific script (tab switchers, search widgets, ...) reruns.
+          main.querySelectorAll('script').forEach(oldScript => {
+            const newScript = document.createElement('script');
+            if (oldScript.src) newScript.src = oldScript.src;
+            newScript.textContent = oldScript.textContent;
+            oldScript.replaceWith(newScript);
+          });
+        }
       } finally {
         if (btn && loadingText) {
           btn.textContent = originalText;

@@ -11,8 +11,6 @@ from bisect import bisect_left
 from collections import defaultdict
 from typing import Any
 
-from bot.wcl_cooldowns import CLASS_COOLDOWNS, DEFENSIVE_BUFF_NAMES
-
 DEATH_WINDOW_MS = 10_000
 # How close a resource sample (from damage/healing events) has to be to a consumable cast to
 # be trusted as "the HP they used it at" -- consumable casts don't carry their own resource
@@ -20,8 +18,8 @@ DEATH_WINDOW_MS = 10_000
 HP_SAMPLE_MAX_GAP_MS = 5_000
 
 
-def _spaced_class_name(sub_type: str | None) -> str | None:
-    """WCL reports class as e.g. "DeathKnight"; CLASS_COOLDOWNS keys use "Death Knight"."""
+def spaced_class_name(sub_type: str | None) -> str | None:
+    """WCL reports class as e.g. "DeathKnight"; TrackedAbility.wow_class uses "Death Knight"."""
     if not sub_type:
         return sub_type
     return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", sub_type)
@@ -29,7 +27,7 @@ def _spaced_class_name(sub_type: str | None) -> str | None:
 
 def build_actor_lookup(actors: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     return {
-        a["id"]: {"name": a["name"], "class": _spaced_class_name(a.get("subType"))}
+        a["id"]: {"name": a["name"], "class": spaced_class_name(a.get("subType"))}
         for a in actors
     }
 
@@ -38,8 +36,10 @@ def _ability_name(event: dict[str, Any]) -> str:
     return event.get("ability_name") or "Unknown Ability"
 
 
-def _lookup_cooldown(wow_class: str | None, name: str) -> dict[str, object] | None:
-    for cd in CLASS_COOLDOWNS.get(wow_class or "", []):
+def _lookup_cooldown(
+    class_cooldowns: list[dict[str, Any]], name: str
+) -> dict[str, Any] | None:
+    for cd in class_cooldowns:
         if cd["name"] == name:
             return cd
     return None
@@ -81,9 +81,10 @@ def _active_buffs_at(
     intervals: dict[tuple[int, str], list[tuple[int, int | None]]],
     target_id: int,
     ts: int,
+    defensive_buff_names: set[str],
 ) -> list[str]:
     active = []
-    for name in DEFENSIVE_BUFF_NAMES:
+    for name in defensive_buff_names:
         for start, end in intervals.get((target_id, name), []):
             if start <= ts and (end is None or ts <= end):
                 active.append(name)
@@ -184,7 +185,7 @@ def _build_ability_icon_lookup(
 
 
 def _cooldown_status(
-    wow_class: str | None,
+    class_cooldowns: list[dict[str, Any]],
     source_casts: list[dict[str, Any]],
     death_ts: int,
     gated_names: set[str],
@@ -198,12 +199,12 @@ def _cooldown_status(
     that happened to be off cooldown) so officers can see when something *was* used too.
     `available` flags whether it was off cooldown (or never used) at time of death.
 
-    Class cooldowns skip any gated behind a talent choice the player didn't take, per
-    `gated_names` (every ability name Blizzard exposes as a talent node for any spec) and
-    `known_names` (this player's own selected talent names). A cooldown absent from
-    `gated_names` entirely is a baseline ability with nothing to gate, so it's never skipped
-    on that basis. Healthstone/healing potions aren't class- or talent-gated -- everyone can
-    carry one.
+    `class_cooldowns` is this player's class's TrackedAbility rows. Class cooldowns skip any
+    gated behind a talent choice the player didn't take, per `gated_names` (every ability name
+    Blizzard exposes as a talent node for any spec) and `known_names` (this player's own
+    selected talent names). A cooldown absent from `gated_names` entirely is a baseline ability
+    with nothing to gate, so it's never skipped on that basis. Healthstone/healing potions
+    aren't class- or talent-gated -- everyone can carry one.
 
     Healthstone/healing potions share Blizzard's "Potion" category cooldown, which in practice
     means at most one use per pull rather than a real elapsed-time cooldown -- so they're
@@ -214,10 +215,10 @@ def _cooldown_status(
             "name": cd["name"],
             "cooldown_seconds": cd["cooldown_seconds"],
             "single_use": False,
-            "ability_id": None,
-            "icon": None,
+            "ability_id": cd.get("ability_id"),
+            "icon": cd.get("icon"),
         }
-        for cd in CLASS_COOLDOWNS.get(wow_class or "", [])
+        for cd in class_cooldowns
         if cd["kind"] == "defensive"
         and (cd["name"] not in gated_names or cd["name"] in known_names)
     ]
@@ -281,17 +282,32 @@ def analyze_fight(
     talent_gated_names: set[str] | None = None,
     player_talents: dict[int, set[str]] | None = None,
     healing: list[dict[str, Any]] | None = None,
-    consumables: list[dict[str, Any]] | None = None,
+    tracked_abilities: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """talent_gated_names/player_talents are optional so this stays usable without a synced
     talent_nodes table; when omitted, no cooldown is treated as talent-gated (today's behavior).
-    healing is optional/empty for fights ingested before it started being fetched. consumables
-    is the officer-configured LogsConsumable list (healthstone/healing/combat potion names).
+    healing is optional/empty for fights ingested before it started being fetched.
+    tracked_abilities is every officer-configured TrackedAbility row (bot/tracked_abilities.py)
+    -- class defensive/external/raid cooldowns (wow_class set) plus universal healthstone/
+    healing/combat potions (wow_class None), each already carrying whatever ability_id/icon
+    has self-healed onto it from being cast in any previously-ingested pull.
     """
     talent_gated_names = talent_gated_names or set()
     player_talents = player_talents or {}
     healing = healing or []
-    consumables = consumables or []
+    tracked_abilities = tracked_abilities or []
+    consumables = [a for a in tracked_abilities if a["wow_class"] is None]
+    class_cooldowns_by_class: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for a in tracked_abilities:
+        if a["wow_class"]:
+            class_cooldowns_by_class[a["wow_class"]].append(a)
+    defensive_buff_names = {
+        a["name"] for a in tracked_abilities if a["kind"] in ("defensive", "external")
+    }
+    # WCL synthesizes a "fake" Casts event for every tick of a channeled ability (e.g.
+    # Tranquility, Divine Hymn), alongside the one genuine cast -- drop those so channels show
+    # as a single cast rather than one entry per tick.
+    casts = [c for c in casts if not c.get("fake")]
     actor_lookup = build_actor_lookup(actors)
 
     casts_by_source: dict[int, list[dict[str, Any]]] = defaultdict(list)
@@ -446,7 +462,7 @@ def analyze_fight(
                 if killing_hit
                 else None,
                 "cooldown_status": _cooldown_status(
-                    actor.get("class"),
+                    class_cooldowns_by_class.get(actor.get("class") or "", []),
                     casts_by_source.get(target_id, []),
                     death_ts,
                     talent_gated_names,
@@ -456,7 +472,7 @@ def analyze_fight(
                     hp_samples_by_actor.get(target_id, ([], [])),
                 ),
                 "active_defensive_buffs": _active_buffs_at(
-                    buff_intervals, target_id, death_ts
+                    buff_intervals, target_id, death_ts, defensive_buff_names
                 ),
             }
         )
@@ -473,13 +489,17 @@ def analyze_fight(
         if source is None:
             continue
         name = _ability_name(cast)
-        cd = _lookup_cooldown(source.get("class"), name)
-        if cd and cd["kind"] == "raid":
+        cd = _lookup_cooldown(
+            class_cooldowns_by_class.get(source.get("class") or "", []), name
+        )
+        if cd and cd["kind"] in ("raid", "healing"):
             raid_cooldown_usage.append(
                 {
                     "player": source["name"],
                     "class": source.get("class"),
                     "ability": name,
+                    "ability_id": cast.get("abilityGameID"),
+                    "icon": cast.get("ability_icon"),
                     "timestamp_ms": cast["timestamp"],
                 }
             )

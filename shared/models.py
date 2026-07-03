@@ -289,29 +289,45 @@ class FightRawEvents(Base):
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
 
-class LogsConsumable(Base):
-    """A healthstone/healing potion/combat potion tracked in Warcraft Logs pull analysis.
+class TrackedAbility(Base):
+    """Every ability tracked in Warcraft Logs pull analysis: per-class defensive/external/raid
+    cooldowns as well as universal healthstone/healing/combat potions. Officer-managed via
+    /setup/ (Logs tab) since both cooldown line-ups and potion names change every tier/expansion
+    and shouldn't require a code deploy.
 
-    Matched by ability name against WCL cast events, same as CLASS_COOLDOWNS in
-    bot/wcl_cooldowns.py -- kept in the DB rather than hardcoded since potion names change
-    every tier and officers need to update them without a code deploy.
+    `wow_class` is null for universal entries (healthstone/healing_potion/combat_potion), which
+    anyone can use regardless of class. `cooldown_seconds` is null for single-use consumables
+    (healthstone/healing potion share Blizzard's "Potion" category cooldown -- effectively one
+    use per pull -- so they're tracked as single-use rather than a real elapsed-time cooldown).
+
+    Matched by ability name against WCL cast events rather than spell ID, since ability names
+    are stable across talent/scaling changes and WCL already resolves them for us. `ability_id`/
+    `icon` are captured once from our own ingested Casts events the first time anyone actually
+    casts it (global across every report, not just one pull) -- self-heals on the next
+    reanalyze once cast, since a per-fight lookup alone would miss any pull nobody used it in.
+
+    kind:
+      - "defensive": self-cast, reduces damage taken or prevents death
+      - "external": cast on someone else (defensive cooldowns healers/tanks give raiders)
+      - "raid": raid-wide damage mitigation cooldown (Anti-Magic Zone, Aura Mastery, ...)
+      - "healing": raid-wide healing cooldown (Tranquility, Divine Hymn, ...)
+      - "dps": raid-wide or personal damage cooldown
+      - "healthstone" / "healing_potion" / "combat_potion": universal consumables
     """
 
-    __tablename__ = "logs_consumables"
+    __tablename__ = "tracked_abilities"
+    __table_args__ = (UniqueConstraint("name", "wow_class"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
-    kind: Mapped[str] = mapped_column(
-        String(20)
-    )  # healthstone | healing_potion | combat_potion
-    # Captured once from our own ingested Casts events when the consumable is added/edited, so
-    # the icon shows up even on pulls where nobody happened to use it that specific fight (a
-    # per-fight ability_icon_lookup misses those, since it only sees that fight's own events).
+    name: Mapped[str] = mapped_column(String(100))
+    wow_class: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    cooldown_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     def __repr__(self) -> str:
-        return f"<LogsConsumable {self.name} ({self.kind})>"
+        return f"<TrackedAbility {self.name} ({self.wow_class or 'any'}/{self.kind})>"
 
 
 class TalentNode(Base):

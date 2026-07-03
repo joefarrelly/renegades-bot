@@ -39,15 +39,13 @@ from bot.wcl_client import (  # noqa: E402
     fetch_report_fights,
     get_token,
 )
-from bot.wcl_cooldowns import defensive_buffs_filter_expression  # noqa: E402
+from bot.tracked_abilities import (  # noqa: E402
+    defensive_buffs_filter_expression,
+    load_tracked_abilities,
+)
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details  # noqa: E402
 from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import (  # noqa: E402
-    Fight,
-    FightRawEvents,
-    LogsConsumable,
-    WarcraftLogsReport,
-)
+from shared.models import Fight, FightRawEvents, WarcraftLogsReport  # noqa: E402
 
 RATE_LIMIT_SAFETY_MARGIN = (
     0.9  # pause once we've used this fraction of the hourly quota
@@ -75,7 +73,7 @@ async def _backfill_report(
     db_report: WarcraftLogsReport,
     talent_node_names: dict[int, str],
     talent_gated_names: set[str],
-    consumables: list[dict],
+    tracked_abilities: list[dict],
 ) -> int:
     """Re-fetch and overwrite raw events for one report's already-stored fights."""
     report = await fetch_report_fights(client, token, db_report.report_code)
@@ -137,7 +135,7 @@ async def _backfill_report(
             "Buffs",
             events_start,
             report["endTime"],
-            filter_expression=defensive_buffs_filter_expression(),
+            filter_expression=defensive_buffs_filter_expression(tracked_abilities),
         )
     except ReportArchivedError:
         print(f"  Skipping archived report {db_report.report_code}")
@@ -221,7 +219,7 @@ async def _backfill_report(
                 talent_gated_names,
                 player_talents,
                 fight_healing,
-                consumables,
+                tracked_abilities,
             )
             updated += 1
 
@@ -240,10 +238,7 @@ async def backfill() -> None:
                 select(WarcraftLogsReport).where(WarcraftLogsReport.ignored.is_(False))
             )
         )
-        consumables = [
-            {"name": c.name, "kind": c.kind, "icon": c.icon, "ability_id": c.ability_id}
-            for c in await session.scalars(select(LogsConsumable))
-        ]
+        tracked_abilities = await load_tracked_abilities(session)
 
     token = await get_token()
     last_token_refresh = time.monotonic()
@@ -260,7 +255,7 @@ async def backfill() -> None:
                 report,
                 talent_node_names,
                 talent_gated_names,
-                consumables,
+                tracked_abilities,
             )
             total_updated += updated
             print(

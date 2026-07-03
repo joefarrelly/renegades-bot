@@ -10,8 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from bot.tracked_abilities import WOW_CLASSES, browse_class_casts
 from bot.wcl_reanalyze import lookup_ability, reanalyze_all_fights
-from shared.models import Boss, Expansion, LogsConsumable, Mount, Tier
+from shared.models import Boss, Expansion, Mount, Tier, TrackedAbility
 from web.config import settings
 from web.deps import get_session, require_officer
 
@@ -34,9 +35,15 @@ async def setup_index(
 ) -> HTMLResponse:
     expansions = list(await session.scalars(select(Expansion).order_by(Expansion.name)))
     mounts = list(await session.scalars(select(Mount).order_by(Mount.name)))
-    consumables = list(
-        await session.scalars(select(LogsConsumable).order_by(LogsConsumable.name))
+    tracked_abilities = list(
+        await session.scalars(
+            select(TrackedAbility).order_by(
+                TrackedAbility.wow_class, TrackedAbility.name
+            )
+        )
     )
+    consumables = [a for a in tracked_abilities if a.wow_class is None]
+    class_cooldowns = [a for a in tracked_abilities if a.wow_class is not None]
     return templates.TemplateResponse(
         "setup/index.html",
         {
@@ -45,6 +52,8 @@ async def setup_index(
             "expansions": expansions,
             "mounts": mounts,
             "consumables": consumables,
+            "class_cooldowns": class_cooldowns,
+            "wow_classes": WOW_CLASSES,
             "msg": request.query_params.get("msg"),
         },
     )
@@ -415,11 +424,11 @@ async def delete_mount(
     return RedirectResponse(url="/setup/", status_code=303)
 
 
-# ── Logs Consumables ─────────────────────────────────────────────────────────
+# ── Tracked Abilities (class cooldowns + universal consumables) ──────────────
 
 
-@router.get("/consumables/search")
-async def search_consumables(
+@router.get("/tracked-abilities/search")
+async def search_tracked_abilities(
     q: str = Query(..., min_length=2),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
@@ -442,71 +451,91 @@ async def search_consumables(
     return JSONResponse([{"name": row.name, "icon": row.icon} for row in result])
 
 
-@router.post("/consumables")
-async def create_consumable(
+@router.get("/tracked-abilities/class-casts")
+async def class_casts(
+    wow_class: str = Query(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    """Every ability actually cast by `wow_class` in our ingested logs that isn't already
+    tracked for that class -- lets an officer browse and categorize instead of guessing names.
+    """
+    existing_names = set(
+        await session.scalars(
+            select(TrackedAbility.name).where(TrackedAbility.wow_class == wow_class)
+        )
+    )
+    results = await browse_class_casts(session, wow_class, existing_names)
+    return JSONResponse(results)
+
+
+@router.post("/tracked-abilities")
+async def create_tracked_ability(
     background_tasks: BackgroundTasks,
     name: str = Form(...),
     kind: str = Form(...),
+    wow_class: str = Form(""),
+    cooldown_seconds: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     ability_id, icon = await lookup_ability(session, name)
-    session.add(LogsConsumable(name=name, kind=kind, ability_id=ability_id, icon=icon))
+    session.add(
+        TrackedAbility(
+            name=name,
+            wow_class=wow_class or None,
+            kind=kind,
+            cooldown_seconds=cooldown_seconds,
+            ability_id=ability_id,
+            icon=icon,
+        )
+    )
     try:
         await session.commit()
     except IntegrityError:
         await session.rollback()
         return RedirectResponse(
-            url=_err("/setup/", f"A consumable named {name} already exists"),
+            url=_err("/setup/", f"{name} is already tracked for that class"),
             status_code=303,
         )
-    # Re-applies the new consumable to already-ingested pulls (no WCL API calls), not just
-    # future ingests -- otherwise an officer adding a healthstone/potion wouldn't see it on
-    # any pull logged before today.
+    # Re-applies the new ability to already-ingested pulls (no WCL API calls), not just future
+    # ingests -- otherwise an officer adding one wouldn't see it on any pull logged before today.
     background_tasks.add_task(reanalyze_all_fights)
     return RedirectResponse(url="/setup/", status_code=303)
 
 
-@router.get("/consumables/{consumable_id}/edit", response_class=HTMLResponse)
-async def edit_consumable_form(
-    request: Request,
-    consumable_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    consumable = await session.get(LogsConsumable, consumable_id)
-    return templates.TemplateResponse(
-        "setup/consumable_form.html",
-        {"request": request, "user": user, "consumable": consumable},
-    )
-
-
-@router.post("/consumables/{consumable_id}/edit")
-async def update_consumable(
+@router.post("/tracked-abilities/{tracked_ability_id}/edit")
+async def update_tracked_ability(
     background_tasks: BackgroundTasks,
-    consumable_id: int,
+    tracked_ability_id: int,
     name: str = Form(...),
     kind: str = Form(...),
+    wow_class: str = Form(""),
+    cooldown_seconds: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    consumable = await session.get(LogsConsumable, consumable_id)
-    if consumable:
-        consumable.name = name
-        consumable.kind = kind
-        consumable.ability_id, consumable.icon = await lookup_ability(session, name)
+    tracked_ability = await session.get(TrackedAbility, tracked_ability_id)
+    if tracked_ability:
+        tracked_ability.name = name
+        tracked_ability.kind = kind
+        tracked_ability.wow_class = wow_class or None
+        tracked_ability.cooldown_seconds = cooldown_seconds
+        tracked_ability.ability_id, tracked_ability.icon = await lookup_ability(
+            session, name
+        )
         await session.commit()
         background_tasks.add_task(reanalyze_all_fights)
     return RedirectResponse(url="/setup/", status_code=303)
 
 
-@router.post("/consumables/{consumable_id}/delete")
-async def delete_consumable(
+@router.post("/tracked-abilities/{tracked_ability_id}/delete")
+async def delete_tracked_ability(
     background_tasks: BackgroundTasks,
-    consumable_id: int,
+    tracked_ability_id: int,
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    consumable = await session.get(LogsConsumable, consumable_id)
-    if consumable:
-        await session.delete(consumable)
+    tracked_ability = await session.get(TrackedAbility, tracked_ability_id)
+    if tracked_ability:
+        await session.delete(tracked_ability)
         await session.commit()
         background_tasks.add_task(reanalyze_all_fights)
     return RedirectResponse(url="/setup/", status_code=303)
