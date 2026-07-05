@@ -109,7 +109,14 @@ async def fetch_report_fights(
 ) -> dict[str, Any] | None:
     """Return the report's metadata, fights, and actors (all types -- Player/NPC/Pet -- since
     callers need NPC actor ids to distinguish boss-sourced Debuffs from player pet/totem ones,
-    not just the player roster)."""
+    not just the player roster).
+
+    Each fight carries its own phaseTransitions here so ingestion (bot/cogs/logs.py) can feed
+    them straight into capture_position_window without a separate fetch_fight_phase_data call
+    per fight -- fetch_fight_phase_data remains for callers (the /logs/ on-demand fallback,
+    bot/wcl_phases.py's nightly example-phases sync) that don't already have this bulk fetch
+    in hand.
+    """
     query = """
     query ($code: String!) {
       reportData {
@@ -132,6 +139,10 @@ async def fetch_report_fights(
             startTime
             endTime
             fightPercentage
+            phaseTransitions {
+              id
+              startTime
+            }
           }
           masterData {
             actors {

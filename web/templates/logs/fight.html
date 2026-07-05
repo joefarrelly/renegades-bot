@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ fight.boss_name }} | RenegadesBot{% endblock %}
+{% block main_class %}max-w-[1800px]{% endblock %}
 {% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'interrupt': 'Interrupt', 'dispel': 'Dispel', 'healthstone': 'Healthstone', 'healing_potion': 'Healing potion', 'combat_potion': 'Combat potion'} %}
 {% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
 {% macro last_used(seconds) %}{% if seconds is none %}never used{% elif seconds >= 60 %}used {{ (seconds // 60) | int }}m {{ (seconds % 60) | round | int }}s ago{% else %}used {{ seconds }}s ago{% endif %}{% endmacro %}
@@ -318,19 +319,16 @@
 
 {% if position_windows %}
 <div id="panel-positions" class="fight-panel hidden">
-  {% if position_windows | length > 1 %}
-  <div class="flex flex-wrap gap-1.5 mb-4">
+  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
     {% for w in position_windows %}
-    <button type="button" data-window-badge="{{ w.id }}"
-      class="window-badge text-xs font-medium px-2.5 py-1 rounded-full border transition-colors {{ 'border-white text-white bg-white/10' if loop.first else 'border-transparent text-gray-400' }}">
-      {{ w.label }}
-    </button>
+    <div class="w-full">
+      <h3 class="text-sm font-medium text-gray-300 mb-2">{{ w.label }}</h3>
+      <div class="positions-content" data-report-id="{{ fight.report_id }}" data-pull-number="{{ fight.pull_number }}"
+        data-window-id="{{ w.id }}">
+        <p class="text-gray-400 text-sm">Loading position replay&hellip;</p>
+      </div>
+    </div>
     {% endfor %}
-  </div>
-  {% endif %}
-  <div id="positions-content" data-report-id="{{ fight.report_id }}" data-pull-number="{{ fight.pull_number }}"
-    data-default-window-id="{{ position_windows[0].id }}">
-    <p class="text-gray-400 text-sm">Loading position replay&hellip;</p>
   </div>
 </div>
 {% endif %}
@@ -662,10 +660,8 @@
     });
   }
 
-  function loadPositionWindow(windowId) {
-    const contentEl = document.getElementById('positions-content');
-    contentEl.innerHTML = '<p class="text-gray-400 text-sm">Loading position replay&hellip;</p>';
-    const url = `/logs/${contentEl.dataset.reportId}/fights/${contentEl.dataset.pullNumber}/positions/${windowId}`;
+  function loadPositionWindow(contentEl) {
+    const url = `/logs/${contentEl.dataset.reportId}/fights/${contentEl.dataset.pullNumber}/positions/${contentEl.dataset.windowId}`;
     fetch(url)
       .then(res => res.text())
       .then(html => {
@@ -675,31 +671,15 @@
       });
   }
 
-  document.querySelectorAll('.window-badge').forEach(badge => {
-    badge.addEventListener('click', () => {
-      document.querySelectorAll('.window-badge').forEach(b => {
-        const selected = b === badge;
-        b.classList.toggle('border-white', selected);
-        b.classList.toggle('text-white', selected);
-        b.classList.toggle('bg-white/10', selected);
-        b.classList.toggle('border-transparent', !selected);
-        b.classList.toggle('text-gray-400', !selected);
-      });
-      loadPositionWindow(badge.dataset.windowBadge);
-    });
-  });
-
   {% if position_windows %}
   let positionsLoaded = false;
-  document.querySelector('.fight-tab[data-tab="positions"]').addEventListener('click', () => {
+  function loadAllPositionWindows() {
     if (positionsLoaded) return;
     positionsLoaded = true;
-    loadPositionWindow(document.getElementById('positions-content').dataset.defaultWindowId);
-  });
-  if (location.hash.slice(1) === 'positions') {
-    positionsLoaded = true;
-    loadPositionWindow(document.getElementById('positions-content').dataset.defaultWindowId);
+    document.querySelectorAll('.positions-content').forEach(loadPositionWindow);
   }
+  document.querySelector('.fight-tab[data-tab="positions"]').addEventListener('click', loadAllPositionWindows);
+  if (location.hash.slice(1) === 'positions') loadAllPositionWindows();
   {% endif %}
 
   document.querySelectorAll('.player-badge').forEach(badge => {

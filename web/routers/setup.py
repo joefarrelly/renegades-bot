@@ -542,6 +542,40 @@ async def create_position_window(
     return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
 
 
+@router.post("/position-windows/{window_id}/duplicate")
+async def duplicate_position_window(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Copies an existing window's map image and calibrated zoom/offset into a new window, for
+    bosses with several windows sharing the same background image and framing (e.g. "Line +
+    Spread 1/2/3") -- saves re-doing the drag/zoom calibration in /logs/ from scratch each time.
+    Phase config is copied too as a starting point, since same-mechanic windows are often close;
+    officers rename/adjust both via the normal edit form afterward. bounding_box is deliberately
+    not copied -- it's the coordinate frame observed from a real pull of this specific window and
+    needs its own calibration, even against an identical background image.
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    session.add(
+        BossPositionWindow(
+            boss_id=window.boss_id,
+            label=f"{window.label} copy",
+            start_phase_id=window.start_phase_id,
+            start_offset_ms=window.start_offset_ms,
+            end_phase_id=window.end_phase_id,
+            end_offset_ms=window.end_offset_ms,
+            map_image_id=window.map_image_id,
+            zoom=window.zoom,
+            offset_x_pct=window.offset_x_pct,
+            offset_y_pct=window.offset_y_pct,
+        )
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
 @router.post("/position-windows/{window_id}/edit")
 async def edit_position_window(
     window_id: int,

@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from discord.ext import commands, tasks
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import selectinload
 
 from bot.config import settings
 from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight, distinct_ability_names
@@ -24,10 +25,17 @@ from bot.wcl_client import (
     fetch_report_fights,
     get_token,
 )
+from bot.wcl_positions import capture_position_window
 from bot.tracked_abilities import defensive_buffs_filter_expression
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, FightRawEvents, TrackedAbility, WarcraftLogsReport
+from shared.models import (
+    Boss,
+    Fight,
+    FightRawEvents,
+    TrackedAbility,
+    WarcraftLogsReport,
+)
 
 log = logging.getLogger(__name__)
 
@@ -279,6 +287,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
         )
 
+        boss_windows_cache: dict[str, list] = {}
+
+        async def _windows_for_boss(boss_name: str) -> list:
+            # Fight.boss_name is a plain string captured from WCL, with no FK to Boss --
+            # matched case-insensitively, same convention as web/routers/logs.py.
+            key = boss_name.lower()
+            if key not in boss_windows_cache:
+                boss = await session.scalar(
+                    select(Boss)
+                    .where(func.lower(Boss.name) == key)
+                    .options(selectinload(Boss.position_windows))
+                )
+                boss_windows_cache[key] = boss.position_windows if boss else []
+            return boss_windows_cache[key]
+
         pull_number = len(existing_fight_ids) + 1
         for fight in new_fights:
             fight_start = fight["startTime"]
@@ -413,6 +436,29 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     debuffs=debuffs,
                 )
             )
+
+            # Captured now rather than lazily on first /logs/ view, so opening a pull's
+            # Positions tab never makes a live WCL call -- same "compute after the pull, not on
+            # navigation" pattern as everything else on Fight/FightRawEvents. phaseTransitions
+            # comes from the bulk fetch_report_fights call already made above, so a boss with
+            # multiple windows doesn't refetch it once per window.
+            phase_transitions = fight.get("phaseTransitions") or []
+            for window in await _windows_for_boss(new_fight.boss_name):
+                capture = await capture_position_window(
+                    client,
+                    token,
+                    code,
+                    fight["id"],
+                    new_fight.id,
+                    player_details,
+                    window,
+                    phase_transitions=phase_transitions,
+                )
+                if capture is not None:
+                    session.add(capture)
+                    if window.bounding_box is None:
+                        window.bounding_box = capture.bounding_box
+
             pull_number += 1
 
         await session.commit()

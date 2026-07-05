@@ -21,13 +21,8 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     character_ability_timeline,
 )
-from bot.wcl_client import (
-    fetch_fight_boss_actors,
-    fetch_fight_phase_data,
-    fetch_report_events,
-    get_token,
-)
-from bot.wcl_positions import merge_position_samples, resolve_window_ms
+from bot.wcl_client import get_token
+from bot.wcl_positions import capture_position_window
 from shared.models import (
     Boss,
     BossPositionWindow,
@@ -569,108 +564,35 @@ async def fight_detail(
 
 
 async def _capture_position_window(
-    fight: Fight, window: BossPositionWindow
+    fight: Fight,
+    window: BossPositionWindow,
+    report_code: str,
+    player_details: dict | list,
 ) -> FightPositionCapture | None:
-    """Fetches and caches player position samples for one (fight, window) pair from the live
-    WCL API, called lazily the first time an officer opens this window's playback for this pull
-    (see fight_positions below) -- returns None if the pull never reached the configured phase.
+    """Fallback for a pull ingested before position capture moved into bot/cogs/logs.py, or a
+    window created after its pull already happened -- capture_position_window is normally run
+    once per (fight, window) right after ingestion, so this live-fetch path shouldn't be hit for
+    new pulls going forward.
 
     Calls bot.wcl_client directly rather than going through the bot process: web already imports
     other bot.* modules (bot.tracked_abilities, bot.wcl_reanalyze) and both containers share the
     same .env, so the WCL credentials are already available here.
 
-    Passes window.bounding_box through to merge_position_samples so an already-calibrated window
-    normalizes against the same fixed coordinate frame on every pull; the caller is responsible
-    for persisting window.bounding_box the first time it comes back set (see fight_positions).
+    Takes report_code/player_details as plain values rather than an eager-loaded Fight, since
+    those are the only two fields this needs out of FightRawEvents/WarcraftLogsReport -- both of
+    which carry other columns that are multiple MB of JSON per row (damage_taken/healing/casts).
     """
     token = await get_token()
     async with httpx.AsyncClient() as client:
-        phase_data = await fetch_fight_phase_data(
-            client, token, fight.report.report_code, fight.wcl_fight_id
-        )
-        if phase_data is None or not phase_data["phaseTransitions"]:
-            return None
-        resolved = resolve_window_ms(
-            phase_data["phaseTransitions"],
-            window.start_phase_id,
-            window.start_offset_ms,
-            window.end_phase_id,
-            window.end_offset_ms,
-        )
-        if resolved is None:
-            return None
-        start_abs, end_abs = resolved
-        # WCL's first phase transition always starts at the fight's own startTime (confirmed
-        # against the live API), so it doubles as the fight-start reference needed to store
-        # samples relative-to-fight-start, matching every other stored timestamp in this app.
-        fight_start_abs = phase_data["phaseTransitions"][0]["startTime"]
-
-        damage_events = await fetch_report_events(
+        return await capture_position_window(
             client,
             token,
-            fight.report.report_code,
-            "DamageTaken",
-            start_abs,
-            end_abs,
-            include_resources=True,
+            report_code,
+            fight.wcl_fight_id,
+            fight.id,
+            player_details,
+            window,
         )
-        healing_events = await fetch_report_events(
-            client,
-            token,
-            fight.report.report_code,
-            "Healing",
-            start_abs,
-            end_abs,
-            include_resources=True,
-        )
-        boss_actors = await fetch_fight_boss_actors(
-            client, token, fight.report.report_code, fight.wcl_fight_id
-        )
-        boss_damage_events = (
-            await fetch_report_events(
-                client,
-                token,
-                fight.report.report_code,
-                "DamageDone",
-                start_abs,
-                end_abs,
-                include_resources=True,
-            )
-            if boss_actors
-            else []
-        )
-
-    boss_ids = {a["id"] for a in boss_actors}
-    damage_events = [e for e in damage_events if e.get("fight") == fight.wcl_fight_id]
-    healing_events = [e for e in healing_events if e.get("fight") == fight.wcl_fight_id]
-    boss_damage_events = [
-        e
-        for e in boss_damage_events
-        if e.get("fight") == fight.wcl_fight_id and e.get("targetID") in boss_ids
-    ]
-
-    actors = actors_from_player_details(fight.raw_events.player_details)
-    actor_lookup = build_actor_lookup(actors)
-    actor_lookup.update(
-        {a["id"]: {"name": a["name"], "class": "Boss"} for a in boss_actors}
-    )
-    samples, bounding_box = merge_position_samples(
-        damage_events,
-        healing_events,
-        actor_lookup,
-        fight_start_abs,
-        boss_damage_events,
-        fixed_bounding_box=window.bounding_box,
-    )
-
-    return FightPositionCapture(
-        fight_id=fight.id,
-        window_id=window.id,
-        start_ms=start_abs - fight_start_abs,
-        end_ms=end_abs - fight_start_abs,
-        bounding_box=bounding_box,
-        samples=samples,
-    )
 
 
 @router.get(
@@ -685,10 +607,14 @@ async def fight_positions(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    # No eager loading here: the live-fetch fallback below only ever needs report_code and
+    # player_details, not the rest of FightRawEvents/WarcraftLogsReport -- see
+    # _capture_position_window. Fetched as plain columns on a cache miss rather than relationship
+    # loads, so a several-MB damage_taken/healing/casts column is never pulled into Python at all.
     fight = await session.scalar(
-        select(Fight)
-        .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
-        .options(selectinload(Fight.raw_events), selectinload(Fight.report))
+        select(Fight).where(
+            Fight.pull_number == pull_number, Fight.report_id == report_id
+        )
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
@@ -707,7 +633,19 @@ async def fight_positions(
         )
     )
     if capture is None:
-        capture = await _capture_position_window(fight, window)
+        report_code = await session.scalar(
+            select(WarcraftLogsReport.report_code).where(
+                WarcraftLogsReport.id == fight.report_id
+            )
+        )
+        player_details = await session.scalar(
+            select(FightRawEvents.player_details).where(
+                FightRawEvents.fight_id == fight.id
+            )
+        )
+        capture = await _capture_position_window(
+            fight, window, report_code, player_details
+        )
         if capture is not None:
             session.add(capture)
             if window.bounding_box is None:
