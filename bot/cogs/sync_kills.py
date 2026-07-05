@@ -121,8 +121,8 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
     checked, updated = await sync_mounts()
     log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
     if include_talents:
-        node_count = await sync_talent_nodes()
-        log.info("Talent node sync: %d nodes", node_count)
+        node_count, cooldown_count = await sync_talent_nodes()
+        log.info("Talent node sync: %d nodes, %d cooldowns", node_count, cooldown_count)
 
     checked, updated = await sync_boss_example_phases()
     log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)

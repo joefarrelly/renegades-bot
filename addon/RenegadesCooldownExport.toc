@@ -1,6 +1,0 @@
-## Interface: 120007
-## Title: RenegadesCooldownExport
-## Author: Fazz
-## SavedVariables: RenegadesCooldownExportDB
-
-RenegadesCooldownExport.lua

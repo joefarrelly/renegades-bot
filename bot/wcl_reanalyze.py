@@ -13,7 +13,11 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bot.tracked_abilities import CONSISTENCY_KINDS
+from bot.tracked_abilities import (
+    CONSISTENCY_KINDS,
+    lookup_exported_ability_id,
+    lookup_exported_icon,
+)
 from bot.wcl_analysis import (
     actors_from_player_details,
     analyze_fight,
@@ -32,6 +36,11 @@ async def lookup_ability(
     """Ability id/icon for `name` from our own ingested Casts events, if it's ever been cast
     in a logged pull. Global across every report we've ingested, not just one -- so a
     tracked ability added before anyone had used it gets picked up here the first time they do.
+
+    Falls back to AbilityCooldownExport (populated by the RenegadesExport addon upload and the
+    nightly Blizzard talent-cooldown sync, see bot.wcl_talents.sync_talent_nodes) when it's
+    never been cast in a log yet, so a Wowhead link -- and, if the talent sync found one, an
+    icon -- resolve immediately instead of waiting for one.
     """
     row = (
         await session.execute(
@@ -46,7 +55,11 @@ async def lookup_ability(
             {"name": name},
         )
     ).first()
-    return (row.ability_id, row.icon) if row else (None, None)
+    if row:
+        return row.ability_id, row.icon
+    return await lookup_exported_ability_id(session, name), await lookup_exported_icon(
+        session, name
+    )
 
 
 async def reanalyze_all_fights() -> tuple[int, int]:
