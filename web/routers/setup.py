@@ -34,6 +34,7 @@ from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.models import (
     Boss,
     BossFlaggedAbility,
+    BossMapImage,
     BossPositionWindow,
     Expansion,
     FightPositionCapture,
@@ -304,7 +305,9 @@ async def edit_boss_form(
         select(Boss)
         .where(Boss.id == boss_id)
         .options(
-            selectinload(Boss.flagged_abilities), selectinload(Boss.position_windows)
+            selectinload(Boss.flagged_abilities),
+            selectinload(Boss.position_windows),
+            selectinload(Boss.map_images),
         )
     )
     return templates.TemplateResponse(
@@ -518,6 +521,7 @@ async def create_position_window(
     start_offset_seconds: int = Form(0),
     end_phase_id: int = Form(...),
     end_offset_seconds: int = Form(0),
+    map_image_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
@@ -531,6 +535,7 @@ async def create_position_window(
             start_offset_ms=start_offset_seconds * 1000,
             end_phase_id=end_phase_id,
             end_offset_ms=end_offset_seconds * 1000,
+            map_image_id=map_image_id,
         )
     )
     await session.commit()
@@ -545,6 +550,7 @@ async def edit_position_window(
     start_offset_seconds: int = Form(0),
     end_phase_id: int = Form(...),
     end_offset_seconds: int = Form(0),
+    map_image_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     window = await session.get(BossPositionWindow, window_id)
@@ -555,6 +561,14 @@ async def edit_position_window(
     window.start_offset_ms = start_offset_seconds * 1000
     window.end_phase_id = end_phase_id
     window.end_offset_ms = end_offset_seconds * 1000
+    if map_image_id != window.map_image_id:
+        # A different (or removed) image has different dimensions/framing than whatever the old
+        # zoom/offset was tuned for -- reset to the full image rather than silently applying a
+        # stale view.
+        window.zoom = 1.0
+        window.offset_x_pct = 50
+        window.offset_y_pct = 50
+    window.map_image_id = map_image_id
     # Cached captures were fetched using the old phase/offset config -- delete them so the next
     # view re-fetches from WCL using the edited config instead of serving stale samples.
     await session.execute(
@@ -564,32 +578,72 @@ async def edit_position_window(
     return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
 
 
-@router.post("/position-windows/{window_id}/image")
-async def upload_position_window_image(
-    window_id: int,
+@router.post("/bosses/{boss_id}/map-images")
+async def upload_boss_map_image(
+    boss_id: int,
     image: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     """Stores an officer-supplied background image (e.g. a zone map exported from the game
-    client) for this window's playback view. A plain (non-ajax) form submission, same as
-    import_cooldowns, since file uploads can't go through the data-fetch pattern's
-    URLSearchParams(FormData) body.
+    client) available to any of this boss's position windows. A plain (non-ajax) form
+    submission, same as import_cooldowns, since file uploads can't go through the data-fetch
+    pattern's URLSearchParams(FormData) body.
     """
-    window = await session.get(BossPositionWindow, window_id)
-    if window is None:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
         return RedirectResponse(url="/setup/", status_code=303)
     contents = await image.read()
-    window.map_image = contents
-    window.map_image_content_type = image.content_type
     with Image.open(BytesIO(contents)) as pil_image:
-        window.map_image_width, window.map_image_height = pil_image.size
-    # A new image has different dimensions/framing than whatever the old zoom/offset was tuned
-    # for -- reset to the full image rather than silently applying a stale view.
-    window.zoom = 1.0
-    window.offset_x_pct = 50
-    window.offset_y_pct = 50
+        width, height = pil_image.size
+    session.add(
+        BossMapImage(
+            boss_id=boss_id,
+            image=contents,
+            content_type=image.content_type,
+            width=width,
+            height=height,
+            filename=image.filename or "uploaded image",
+        )
+    )
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.post("/map-images/{image_id}/delete")
+async def delete_boss_map_image(
+    image_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    image = await session.get(BossMapImage, image_id)
+    if image is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    in_use = await session.scalar(
+        select(BossPositionWindow.id).where(BossPositionWindow.map_image_id == image_id)
+    )
+    if in_use is not None:
+        return RedirectResponse(
+            url=_err(
+                f"/setup/bosses/{image.boss_id}/edit",
+                "Can't delete an image still selected by a position window -- "
+                "change those windows to another image (or None) first.",
+            ),
+            status_code=303,
+        )
+    boss_id = image.boss_id
+    await session.delete(image)
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.get("/map-images/{image_id}")
+async def boss_map_image(
+    image_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    image = await session.get(BossMapImage, image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="No such map image")
+    return Response(content=image.image, media_type=image.content_type)
 
 
 @router.post("/position-windows/{window_id}/view")
@@ -635,31 +689,6 @@ async def recalibrate_position_window(
     )
     await session.commit()
     return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
-
-
-@router.post("/position-windows/{window_id}/image/delete")
-async def delete_position_window_image(
-    window_id: int,
-    session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
-    window = await session.get(BossPositionWindow, window_id)
-    if window is None:
-        return RedirectResponse(url="/setup/", status_code=303)
-    window.map_image = None
-    window.map_image_content_type = None
-    await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
-
-
-@router.get("/position-windows/{window_id}/image")
-async def position_window_image(
-    window_id: int,
-    session: AsyncSession = Depends(get_session),
-) -> Response:
-    window = await session.get(BossPositionWindow, window_id)
-    if window is None or window.map_image is None:
-        raise HTTPException(status_code=404, detail="No map image set for this window")
-    return Response(content=window.map_image, media_type=window.map_image_content_type)
 
 
 @router.post("/position-windows/{window_id}/delete")

@@ -77,9 +77,41 @@ class Boss(Base):
     position_windows: Mapped[list["BossPositionWindow"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan"
     )
+    map_images: Mapped[list["BossMapImage"]] = relationship(
+        back_populates="boss", cascade="all, delete-orphan", order_by="BossMapImage.id"
+    )
 
     def __repr__(self) -> str:
         return f"<Boss {self.name}>"
+
+
+class BossMapImage(Base):
+    """An officer-uploaded background image (e.g. a zone map exported via a tool like wow.export,
+    or an in-game screenshot) available for use by any of this boss's `BossPositionWindow`s.
+    Uploaded once per boss and then selected (not re-uploaded) per window, so multiple windows
+    can share the same image while each keeps its own independent zoom/offset framing. Stored in
+    Postgres rather than on disk since this repo has no persistent upload volume.
+    """
+
+    __tablename__ = "boss_map_images"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id", ondelete="CASCADE"))
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+    content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Native pixel dimensions, read via Pillow on upload -- needed by BossPositionWindow.crop_box
+    # to keep the cropped region a true square in real pixels regardless of the source image's
+    # own aspect ratio.
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    # Original uploaded filename, shown next to the thumbnail in the image picker so officers can
+    # tell multiple images for the same boss apart.
+    filename: Mapped[str] = mapped_column(String(255))
+
+    boss: Mapped["Boss"] = relationship(back_populates="map_images")
+
+    def __repr__(self) -> str:
+        return f"<BossMapImage {self.filename}>"
 
 
 class BossFlaggedAbility(Base):
@@ -137,20 +169,15 @@ class BossPositionWindow(Base):
     start_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
     end_phase_id: Mapped[int] = mapped_column(Integer)
     end_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
-    # Officer-supplied background image for the playback view (e.g. a zone map exported from the
-    # game client via a tool like wow.export, or an in-game screenshot) -- WCL exposes no map
-    # imagery via its API, only a bare {id, name} per map. Stored in Postgres rather than on disk
-    # since this repo has no persistent upload volume (docker-compose only bind-mounts the repo
-    # itself); everything else this app stores lives in the DB for the same reason.
-    map_image: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    map_image_content_type: Mapped[str | None] = mapped_column(
-        String(100), nullable=True
+    # Which of this boss's BossMapImage rows (if any) to use as the playback background. Images
+    # are uploaded once per boss and selected here rather than uploaded per window, so multiple
+    # windows can share one image while each keeps its own zoom/offset framing below. Plain FK
+    # (default RESTRICT) so deleting an in-use BossMapImage is rejected at the DB level too --
+    # web/routers/setup.py checks for this first to give a clean error instead of a raw
+    # IntegrityError.
+    map_image_id: Mapped[int | None] = mapped_column(
+        ForeignKey("boss_map_images.id"), nullable=True
     )
-    # Native pixel dimensions of map_image, read via Pillow on upload -- needed to keep the
-    # cropped region a true square in real pixels (see zoom/offset below), since the source
-    # image is rarely square itself (e.g. a 1002x668 zone map).
-    map_image_width: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    map_image_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # What portion of map_image to display, expressed as zoom (1.0 = the crop's edge touches the
     # image's shorter native dimension) and the crop box's center as a percentage of the image's
     # own width/height. Deliberately NOT independent width/height percentages (the previous
@@ -174,16 +201,17 @@ class BossPositionWindow(Base):
     bounding_box: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     boss: Mapped["Boss"] = relationship(back_populates="position_windows")
+    map_image: Mapped["BossMapImage | None"] = relationship()
 
     def crop_box(self) -> dict[str, float]:
         """Derives {x_pct, y_pct, width_pct, height_pct} (percentages of map_image's own
         width/height) from zoom/offset_x_pct/offset_y_pct, always sizing the crop to a true
         square in real pixels regardless of the source image's aspect ratio -- see the field
-        comments above for why. Only meaningful once map_image_width/height are set.
+        comments above for why. Only meaningful once map_image is set.
         """
-        crop_size_px = min(self.map_image_width, self.map_image_height) / self.zoom
-        width_pct = crop_size_px / self.map_image_width * 100
-        height_pct = crop_size_px / self.map_image_height * 100
+        crop_size_px = min(self.map_image.width, self.map_image.height) / self.zoom
+        width_pct = crop_size_px / self.map_image.width * 100
+        height_pct = crop_size_px / self.map_image.height * 100
         x_pct = self.offset_x_pct - width_pct / 2
         y_pct = self.offset_y_pct - height_pct / 2
         return {

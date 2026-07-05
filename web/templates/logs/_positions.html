@@ -4,14 +4,15 @@
 <div class="position-playback" data-samples="{{ samples_json }}" data-start-ms="{{ capture.start_ms }}"
   data-duration-ms="{{ capture.end_ms - capture.start_ms }}" data-window-id="{{ window.id }}"
   data-zoom="{{ window.zoom }}" data-offset-x="{{ window.offset_x_pct }}" data-offset-y="{{ window.offset_y_pct }}"
-  data-image-width="{{ window.map_image_width }}" data-image-height="{{ window.map_image_height }}">
+  data-image-width="{{ window.map_image.width if window.map_image_id }}"
+  data-image-height="{{ window.map_image.height if window.map_image_id }}">
   <svg viewBox="0 0 100 100" preserveAspectRatio="none"
     class="w-full max-w-xl aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
-    {% if window.map_image %}
+    {% if window.map_image_id %}
     {% set crop = window.crop_box() %}
     {% set scale_x = 100 / crop.width_pct %}
     {% set scale_y = 100 / crop.height_pct %}
-    <image class="position-map-image" href="/setup/position-windows/{{ window.id }}/image"
+    <image class="position-map-image" href="/setup/map-images/{{ window.map_image_id }}"
       x="{{ -crop.x_pct * scale_x }}" y="{{ -crop.y_pct * scale_y }}"
       width="{{ 100 * scale_x }}" height="{{ 100 * scale_y }}"
       preserveAspectRatio="none"></image>
@@ -24,11 +25,11 @@
     <button type="button" class="position-play bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors">Play</button>
     <input type="range" min="0" max="1000" value="0" class="position-scrub flex-1">
     <span class="position-scrub-label text-xs font-mono text-gray-400 w-16 text-right">0:00</span>
-    {% if window.map_image %}
+    {% if window.map_image_id %}
     <button type="button" class="position-calibrate bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors">Calibrate map</button>
     {% endif %}
   </div>
-  {% if window.map_image %}
+  {% if window.map_image_id %}
   <div class="position-calibrate-controls hidden flex-wrap items-center gap-3 mt-2 max-w-xl">
     <p class="w-full text-xs text-gray-400">Drag the map to reposition, scroll to zoom (coarse), or type exact values below (fine). Then lock it in.</p>
     <div class="flex items-center gap-1">
