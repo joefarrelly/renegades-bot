@@ -19,7 +19,7 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -163,7 +163,7 @@ async def tiers_index(
     expansion = await session.scalar(
         select(Expansion)
         .where(Expansion.id == expansion_id)
-        .options(selectinload(Expansion.tiers))
+        .options(selectinload(Expansion.tiers).selectinload(Tier.bosses))
     )
     return templates.TemplateResponse(
         "setup/tiers.html",
@@ -182,30 +182,22 @@ async def create_tier(
     name: str = Form(...),
     slug: str = Form(...),
     season: str = Form(...),
-    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
+    max_order = await session.scalar(
+        select(func.max(Tier.order)).where(Tier.expansion_id == expansion_id)
+    )
     session.add(
         Tier(
-            expansion_id=expansion_id, name=name, slug=slug, season=season, order=order
+            expansion_id=expansion_id,
+            name=name,
+            slug=slug,
+            season=season,
+            order=(max_order or 0) + 1,
         )
     )
     await session.commit()
     return RedirectResponse(url=f"/setup/expansions/{expansion_id}", status_code=303)
-
-
-@router.get("/tiers/{tier_id}/edit", response_class=HTMLResponse)
-async def edit_tier_form(
-    request: Request,
-    tier_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    tier = await session.get(Tier, tier_id)
-    return templates.TemplateResponse(
-        "setup/tier_form.html",
-        {"request": request, "user": user, "tier": tier},
-    )
 
 
 @router.post("/tiers/{tier_id}/edit")
@@ -214,7 +206,6 @@ async def update_tier(
     name: str = Form(...),
     slug: str = Form(...),
     season: str = Form(...),
-    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     tier = await session.get(Tier, tier_id)
@@ -222,10 +213,10 @@ async def update_tier(
         tier.name = name
         tier.slug = slug
         tier.season = season
-        tier.order = order
         await session.commit()
         return RedirectResponse(
-            url=f"/setup/expansions/{tier.expansion_id}", status_code=303
+            url=f"/setup/expansions/{tier.expansion_id}#tier-{tier.id}",
+            status_code=303,
         )
     return RedirectResponse(url="/setup/", status_code=303)
 
@@ -256,33 +247,21 @@ async def delete_tier(
     return RedirectResponse(url="/setup/", status_code=303)
 
 
-# ── Bosses ────────────────────────────────────────────────────────────────────
-
-
-@router.get("/tiers/{tier_id}", response_class=HTMLResponse)
-async def bosses_index(
+@router.post("/tiers/reorder")
+async def reorder_tiers(
     request: Request,
-    tier_id: int,
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    tier = await session.scalar(
-        select(Tier)
-        .where(Tier.id == tier_id)
-        .options(
-            selectinload(Tier.bosses),
-            selectinload(Tier.expansion),
-        )
-    )
-    return templates.TemplateResponse(
-        "setup/bosses.html",
-        {
-            "request": request,
-            "user": user,
-            "tier": tier,
-            "msg": request.query_params.get("msg"),
-        },
-    )
+) -> JSONResponse:
+    data = await request.json()
+    for index, tier_id in enumerate(data.get("tier_ids", [])):
+        tier = await session.get(Tier, int(tier_id))
+        if tier:
+            tier.order = index
+    await session.commit()
+    return JSONResponse({"ok": True})
+
+
+# ── Bosses ────────────────────────────────────────────────────────────────────
 
 
 @router.post("/bosses")
@@ -294,7 +273,12 @@ async def create_boss(
 ) -> RedirectResponse:
     session.add(Boss(tier_id=tier_id, name=name, order=order))
     await session.commit()
-    return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+    expansion_id = await session.scalar(
+        select(Tier.expansion_id).where(Tier.id == tier_id)
+    )
+    return RedirectResponse(
+        url=f"/setup/expansions/{expansion_id}#tier-{tier_id}", status_code=303
+    )
 
 
 @router.get("/bosses/{boss_id}/edit", response_class=HTMLResponse)
@@ -311,6 +295,7 @@ async def edit_boss_form(
             selectinload(Boss.flagged_abilities),
             selectinload(Boss.position_windows),
             selectinload(Boss.map_images),
+            selectinload(Boss.tier).selectinload(Tier.expansion),
         )
     )
     return templates.TemplateResponse(
@@ -336,7 +321,13 @@ async def update_boss(
         boss.name = name
         boss.order = order
         await session.commit()
-        return RedirectResponse(url=f"/setup/tiers/{boss.tier_id}", status_code=303)
+        expansion_id = await session.scalar(
+            select(Tier.expansion_id).where(Tier.id == boss.tier_id)
+        )
+        return RedirectResponse(
+            url=f"/setup/expansions/{expansion_id}#tier-{boss.tier_id}",
+            status_code=303,
+        )
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -348,6 +339,9 @@ async def delete_boss(
     boss = await session.get(Boss, boss_id)
     if boss:
         tier_id = boss.tier_id
+        expansion_id = await session.scalar(
+            select(Tier.expansion_id).where(Tier.id == tier_id)
+        )
         try:
             await session.delete(boss)
             await session.commit()
@@ -355,12 +349,14 @@ async def delete_boss(
             await session.rollback()
             return RedirectResponse(
                 url=_err(
-                    f"/setup/tiers/{tier_id}",
+                    f"/setup/expansions/{expansion_id}#tier-{tier_id}",
                     "Cannot delete: boss has kill records",
                 ),
                 status_code=303,
             )
-        return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+        return RedirectResponse(
+            url=f"/setup/expansions/{expansion_id}#tier-{tier_id}", status_code=303
+        )
     return RedirectResponse(url="/setup/", status_code=303)
 
 
