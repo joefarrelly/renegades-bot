@@ -17,7 +17,7 @@
 {# ── Expansions ── #}
 <div class="flex items-center justify-between mb-3">
   <h2 class="text-lg font-semibold text-gray-200">Expansions & Raids</h2>
-  <a href="/setup/import/" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+  <a href="/setup/import/" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Import from Blizzard →
   </a>
 </div>
@@ -36,7 +36,7 @@
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
@@ -48,10 +48,11 @@
   </div>
   <div class="flex items-center gap-4">
     <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Raids →</a>
-    <a href="/setup/expansions/{{ expansion.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <a href="/setup/expansions/{{ expansion.id }}/edit"
+      class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
     <form method="post" action="/setup/expansions/{{ expansion.id }}/delete">
       <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
-        class="text-sm text-red-400 hover:text-red-300">Delete</button>
+        class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
     </form>
   </div>
 </div>
@@ -98,7 +99,7 @@
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
@@ -153,10 +154,11 @@
     <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/mounts/{{ mount.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <a href="/setup/mounts/{{ mount.id }}/edit"
+      class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
     <form method="post" action="/setup/mounts/{{ mount.id }}/delete">
       <button type="button" onclick="openConfirm('Delete {{ mount.name }}?', () => this.closest('form').requestSubmit())"
-        class="text-sm text-red-400 hover:text-red-300">Delete</button>
+        class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
     </form>
   </div>
 </div>
@@ -201,7 +203,7 @@
       </select>
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
@@ -264,10 +266,10 @@
         <span class="text-gray-500 text-xs shrink-0">{{ kind_labels.get(consumable.kind, consumable.kind) }}</span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
-        <button type="button" class="text-xs text-gray-400 hover:text-white" onclick="toggleEdit('tracked-row-{{ consumable.id }}')">Edit</button>
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ consumable.id }}')">Edit</button>
         <form method="post" action="/setup/tracked-abilities/{{ consumable.id }}/delete" data-fetch class="flex items-center">
           <button type="button" onclick="openConfirm('Delete {{ consumable.name }}?', () => this.closest('form').requestSubmit())"
-            class="text-xs text-red-400 hover:text-red-300">Delete</button>
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
         </form>
       </div>
     </div>
@@ -286,8 +288,8 @@
         </select>
       </div>
       <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
-      <button type="button" class="text-sm text-gray-400 hover:text-white px-2 py-1.5"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
         onclick="toggleEdit('tracked-row-{{ consumable.id }}')">Cancel</button>
     </form>
   </div>
@@ -308,7 +310,7 @@
     <input name="file" type="file" accept=".lua" required
       class="text-sm text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-sm hover:file:bg-gray-600">
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Import</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Import</button>
   </form>
 </div>
 
@@ -350,7 +352,7 @@
         </select>
       </div>
       <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add selected</button>
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add selected</button>
     </div>
   </form>
 
@@ -387,7 +389,7 @@
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
@@ -485,10 +487,10 @@
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds ~ 's' if cd.cooldown_seconds else 'no cooldown set' }}</span>
-        <button type="button" class="text-xs text-gray-400 hover:text-white" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
         <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/delete" data-fetch class="flex items-center">
           <button type="button" onclick="openConfirm('Delete {{ cd.name }}?', () => this.closest('form').requestSubmit())"
-            class="text-xs text-red-400 hover:text-red-300">Delete</button>
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
         </form>
       </div>
     </div>
@@ -524,8 +526,8 @@
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
       </div>
       <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
-      <button type="button" class="text-sm text-gray-400 hover:text-white px-2 py-1.5"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
         onclick="toggleEdit('tracked-row-{{ cd.id }}')">Cancel</button>
     </form>
   </div>

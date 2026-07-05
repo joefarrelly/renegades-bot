@@ -2,10 +2,7 @@
 <p class="text-gray-400 text-sm">The boss didn't reach the "{{ window.label }}" phase in this pull.</p>
 {% else %}
 <div class="position-playback w-full" data-samples="{{ samples_json }}" data-start-ms="{{ capture.start_ms }}"
-  data-duration-ms="{{ capture.end_ms - capture.start_ms }}" data-window-id="{{ window.id }}"
-  data-zoom="{{ window.zoom }}" data-offset-x="{{ window.offset_x_pct }}" data-offset-y="{{ window.offset_y_pct }}"
-  data-image-width="{{ window.map_image.width if window.map_image_id }}"
-  data-image-height="{{ window.map_image.height if window.map_image_id }}">
+  data-duration-ms="{{ capture.end_ms - capture.start_ms }}">
   <svg viewBox="0 0 100 100" preserveAspectRatio="none"
     class="w-full aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
     {% if window.map_image_id %}
@@ -22,32 +19,9 @@
     {% endif %}
   </svg>
   <div class="flex items-center gap-3 mt-3">
-    <button type="button" class="position-play bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors w-16 text-center shrink-0">Play</button>
+    <button type="button" class="position-play bg-green-700 hover:bg-green-600 text-white text-sm px-3 py-1.5 rounded transition-colors w-16 text-center shrink-0">Play</button>
     <input type="range" min="0" max="1000" value="0" class="position-scrub flex-1">
     <span class="position-scrub-label text-xs font-mono text-gray-400 w-16 text-right">0:00</span>
-    {% if window.map_image_id %}
-    <button type="button" class="position-calibrate bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors">Calibrate map</button>
-    {% endif %}
   </div>
-  {% if window.map_image_id %}
-  <div class="position-calibrate-controls hidden flex-wrap items-center gap-3 mt-2">
-    <p class="w-full text-xs text-gray-400">Drag the map to reposition, scroll to zoom (coarse), or type exact values below (fine). Then lock it in.</p>
-    <div class="flex items-center gap-1">
-      <label class="text-xs text-gray-400">Zoom</label>
-      <input type="number" step="0.01" min="1" class="position-calibrate-zoom w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
-    </div>
-    <div class="flex items-center gap-1">
-      <label class="text-xs text-gray-400">Offset X %</label>
-      <input type="number" step="0.1" min="0" max="100" class="position-calibrate-offset-x w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
-    </div>
-    <div class="flex items-center gap-1">
-      <label class="text-xs text-gray-400">Offset Y %</label>
-      <input type="number" step="0.1" min="0" max="100" class="position-calibrate-offset-y w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
-    </div>
-    <button type="button" class="position-calibrate-cancel text-sm text-gray-400 hover:text-white px-3 py-1.5">Cancel</button>
-    <button type="button" class="position-calibrate-lock bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Lock in</button>
-    <span class="position-calibrate-msg text-xs text-gray-400"></span>
-  </div>
-  {% endif %}
 </div>
 {% endif %}

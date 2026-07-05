@@ -1,3 +1,4 @@
+import json
 from base64 import b64encode
 from io import BytesIO
 from urllib.parse import quote
@@ -37,10 +38,12 @@ from shared.models import (
     BossMapImage,
     BossPositionWindow,
     Expansion,
+    Fight,
     FightPositionCapture,
     Mount,
     Tier,
     TrackedAbility,
+    WarcraftLogsReport,
 )
 from web.config import settings
 from web.deps import get_session, require_officer
@@ -678,6 +681,61 @@ async def boss_map_image(
     if image is None:
         raise HTTPException(status_code=404, detail="No such map image")
     return Response(content=image.image, media_type=image.content_type)
+
+
+@router.get(
+    "/position-windows/{window_id}/calibration-sample", response_class=HTMLResponse
+)
+async def position_window_calibration_sample(
+    request: Request,
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    """Renders the drag/zoom calibration control for a BossPositionWindow against the most
+    recently ingested pull that reached it, so officers can line up the map image here in
+    /setup/ against real dots without needing to find and open that pull in /logs/ first.
+    """
+    window = await session.scalar(
+        select(BossPositionWindow)
+        .where(BossPositionWindow.id == window_id)
+        .options(selectinload(BossPositionWindow.map_image))
+    )
+    if window is None:
+        raise HTTPException(status_code=404, detail="Position window not found")
+
+    capture = None
+    example_pull = None
+    if window.map_image_id is not None:
+        row = (
+            await session.execute(
+                select(
+                    FightPositionCapture, Fight.pull_number, WarcraftLogsReport.title
+                )
+                .join(Fight, Fight.id == FightPositionCapture.fight_id)
+                .join(WarcraftLogsReport, WarcraftLogsReport.id == Fight.report_id)
+                .where(FightPositionCapture.window_id == window_id)
+                .order_by(
+                    WarcraftLogsReport.start_time.desc(), Fight.pull_number.desc()
+                )
+                .limit(1)
+            )
+        ).first()
+        if row is not None:
+            capture, pull_number, report_title = row
+            example_pull = {"pull_number": pull_number, "report_title": report_title}
+
+    return templates.TemplateResponse(
+        "setup/_position_calibration.html",
+        {
+            "request": request,
+            "user": user,
+            "window": window,
+            "capture": capture,
+            "example_pull": example_pull,
+            "samples_json": json.dumps(capture.samples) if capture else None,
+        },
+    )
 
 
 @router.post("/position-windows/{window_id}/view")
