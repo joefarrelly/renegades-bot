@@ -68,8 +68,57 @@
   {% endif %}
 </select>
 {% endmacro %}
+{% macro map_image_picker(name, boss, selected_id=none) %}
+<div class="flex flex-wrap gap-2">
+  <label class="cursor-pointer">
+    <input type="radio" name="{{ name }}" value="" class="peer sr-only" {{ 'checked' if selected_id is none }}>
+    <span class="flex items-center justify-center w-16 h-16 rounded border-2 border-gray-700 peer-checked:border-yellow-400 text-xs text-gray-400 bg-gray-900">None</span>
+  </label>
+  {% for image in boss.map_images %}
+  <label class="cursor-pointer" title="{{ image.filename }}">
+    <input type="radio" name="{{ name }}" value="{{ image.id }}" class="peer sr-only" {{ 'checked' if image.id == selected_id }}>
+    <img src="/setup/map-images/{{ image.id }}" alt="{{ image.filename }}"
+      class="w-16 h-16 object-cover rounded border-2 border-gray-700 peer-checked:border-yellow-400">
+  </label>
+  {% endfor %}
+</div>
+{% endmacro %}
 {% macro position_windows_section(boss) %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">Map Images</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Background images available to this boss's position windows below. Upload once here, then
+    select which image (if any) each window should use -- multiple windows can share the same
+    image while keeping their own zoom/offset.
+  </p>
+  {% if boss.map_images %}
+  <div class="flex flex-wrap gap-3 mb-4">
+    {% for image in boss.map_images %}
+    <div class="flex flex-col items-center gap-1">
+      <img src="/setup/map-images/{{ image.id }}" alt="{{ image.filename }}" title="{{ image.filename }}"
+        class="w-20 h-20 object-cover rounded border border-gray-700">
+      <form method="post" action="/setup/map-images/{{ image.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Delete {{ image.filename }}?', () => this.closest('form').requestSubmit())"
+          class="text-xs text-gray-400 hover:text-red-400">Delete</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm mb-4">No map images uploaded for this boss yet.</p>
+  {% endif %}
+  <form method="post" action="/setup/bosses/{{ boss.id }}/map-images" enctype="multipart/form-data"
+    class="flex items-center gap-2">
+    <input type="file" name="image" accept="image/*" required
+      class="text-xs text-gray-400 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-xs">
+    <button type="submit"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1.5 rounded border border-gray-600">
+      Upload map image
+    </button>
+  </form>
+</div>
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mt-6">
   <h2 class="text-lg font-semibold text-gray-200 mb-2">Position Windows</h2>
   <p class="text-sm text-gray-500 mb-4">
     Specific moments of a pull (e.g. "Intermission", "Pre-Knockback") to replay player positions
@@ -101,6 +150,10 @@
       <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
       <input name="end_offset_seconds" type="number" value="0" step="1" placeholder="-5"
         class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Map image</label>
+      {{ map_image_picker('map_image_id', boss) }}
     </div>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
@@ -150,36 +203,17 @@
           <input name="end_offset_seconds" type="number" step="1" value="{{ (window.end_offset_ms / 1000) | round | int }}"
             class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
         </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Map image</label>
+          {{ map_image_picker('map_image_id', boss, window.map_image_id) }}
+        </div>
         <button type="submit"
           class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
         <button type="button" onclick="toggleWindowEdit({{ window.id }})"
           class="text-gray-400 hover:text-white text-sm px-4 py-1.5">Cancel</button>
       </form>
 
-      <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700">
-        {% if window.map_image %}
-        <img src="/setup/position-windows/{{ window.id }}/image" alt="Map background"
-          class="w-20 h-20 object-cover rounded border border-gray-700">
-        {% endif %}
-        <form method="post" action="/setup/position-windows/{{ window.id }}/image" enctype="multipart/form-data"
-          class="flex items-center gap-2">
-          <input type="file" name="image" accept="image/*" required
-            class="text-xs text-gray-400 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-xs">
-          <button type="submit"
-            class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1.5 rounded border border-gray-600">
-            {{ 'Replace map image' if window.map_image else 'Upload map image' }}
-          </button>
-        </form>
-        {% if window.map_image %}
-        <form method="post" action="/setup/position-windows/{{ window.id }}/image/delete" data-fetch>
-          <button type="button"
-            onclick="openConfirm('Remove the map image for {{ window.label }}?', () => this.closest('form').requestSubmit())"
-            class="text-xs text-gray-400 hover:text-red-400">Remove</button>
-        </form>
-        {% endif %}
-      </div>
-
-      {% if window.map_image %}
+      {% if window.map_image_id %}
       <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700 text-xs">
         <span class="text-gray-400 flex-1">
           Dot coordinates: {{ 'calibrated from a real pull' if window.bounding_box else 'not calibrated yet -- set on first view in /logs/' }}.

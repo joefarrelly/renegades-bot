@@ -692,7 +692,11 @@ async def fight_positions(
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
-    window = await session.get(BossPositionWindow, window_id)
+    window = await session.scalar(
+        select(BossPositionWindow)
+        .where(BossPositionWindow.id == window_id)
+        .options(selectinload(BossPositionWindow.map_image))
+    )
     if window is None:
         raise HTTPException(status_code=404, detail="Position window not found")
 
