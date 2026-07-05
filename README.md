@@ -11,7 +11,7 @@ Discord bot + web admin for the Renegades WoW raiding guild.
 - `/mount_status <boss>`: show mount want/have summary and kills needed
 
 **Web admin**: officer-only panel at [renegades.wowapp.uk](https://renegades.wowapp.uk), login via Google OAuth
-- `/logs/`: Warcraft Logs pull review, ingested automatically during raid nights. Overview tab: deaths, defensive cooldown/consumable status, raid cooldown/potion usage, and hits on officer-flagged avoidable-damage abilities. Player tab: pick a raider to see their whole-fight ability-usage timeline. Officers flag per-boss avoidable-damage abilities and heal-absorb debuffs from each boss's edit page in `/setup/`; `/logs/<report>/latest` for a stable page to refresh mid-raid
+- `/logs/`: Warcraft Logs pull review, ingested automatically during raid nights. Overview tab: deaths, defensive cooldown/consumable status, raid cooldown/potion usage, and hits on officer-flagged avoidable-damage abilities. Player tab: pick a raider to see their whole-fight ability-usage timeline. Positions tab: scrubbable/playable replay of every player and boss's position during an officer-defined moment of the pull (e.g. an intermission), optionally overlaid on an uploaded map image. Officers flag per-boss avoidable-damage abilities, heal-absorb debuffs, and position windows from each boss's edit page in `/setup/`; `/logs/<report>/latest` for a stable page to refresh mid-raid
 - `/logs/bosses`: per-boss ability-usage consistency across every ingested pull, every raider overlaid on one zoomable timeline (toggle by ability, grouped by cooldown type), plus a per-raider/per-ability summary table (pulls attended, uses, median time, spread)
 
 ## Running locally

@@ -1,20 +1,24 @@
 from base64 import b64encode
+from io import BytesIO
 from urllib.parse import quote
 
 import httpx
+from PIL import Image
 from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
     File,
     Form,
+    HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
 )
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,7 +34,9 @@ from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.models import (
     Boss,
     BossFlaggedAbility,
+    BossPositionWindow,
     Expansion,
+    FightPositionCapture,
     Mount,
     Tier,
     TrackedAbility,
@@ -297,7 +303,9 @@ async def edit_boss_form(
     boss = await session.scalar(
         select(Boss)
         .where(Boss.id == boss_id)
-        .options(selectinload(Boss.flagged_abilities))
+        .options(
+            selectinload(Boss.flagged_abilities), selectinload(Boss.position_windows)
+        )
     )
     return templates.TemplateResponse(
         "setup/boss_form.html",
@@ -494,6 +502,183 @@ async def delete_flagged_ability(
     if ability:
         boss_id = ability.boss_id
         await session.delete(ability)
+        await session.commit()
+        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Boss Position Windows (for the /logs/ position-playback view) ────────────
+
+
+@router.post("/bosses/{boss_id}/position-windows")
+async def create_position_window(
+    boss_id: int,
+    label: str = Form(...),
+    start_phase_id: int = Form(...),
+    start_offset_seconds: int = Form(0),
+    end_phase_id: int = Form(...),
+    end_offset_seconds: int = Form(0),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    session.add(
+        BossPositionWindow(
+            boss_id=boss_id,
+            label=label,
+            start_phase_id=start_phase_id,
+            start_offset_ms=start_offset_seconds * 1000,
+            end_phase_id=end_phase_id,
+            end_offset_ms=end_offset_seconds * 1000,
+        )
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.post("/position-windows/{window_id}/edit")
+async def edit_position_window(
+    window_id: int,
+    label: str = Form(...),
+    start_phase_id: int = Form(...),
+    start_offset_seconds: int = Form(0),
+    end_phase_id: int = Form(...),
+    end_offset_seconds: int = Form(0),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.label = label
+    window.start_phase_id = start_phase_id
+    window.start_offset_ms = start_offset_seconds * 1000
+    window.end_phase_id = end_phase_id
+    window.end_offset_ms = end_offset_seconds * 1000
+    # Cached captures were fetched using the old phase/offset config -- delete them so the next
+    # view re-fetches from WCL using the edited config instead of serving stale samples.
+    await session.execute(
+        delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post("/position-windows/{window_id}/image")
+async def upload_position_window_image(
+    window_id: int,
+    image: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Stores an officer-supplied background image (e.g. a zone map exported from the game
+    client) for this window's playback view. A plain (non-ajax) form submission, same as
+    import_cooldowns, since file uploads can't go through the data-fetch pattern's
+    URLSearchParams(FormData) body.
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    contents = await image.read()
+    window.map_image = contents
+    window.map_image_content_type = image.content_type
+    with Image.open(BytesIO(contents)) as pil_image:
+        window.map_image_width, window.map_image_height = pil_image.size
+    # A new image has different dimensions/framing than whatever the old zoom/offset was tuned
+    # for -- reset to the full image rather than silently applying a stale view.
+    window.zoom = 1.0
+    window.offset_x_pct = 50
+    window.offset_y_pct = 50
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post("/position-windows/{window_id}/view")
+async def update_position_window_view(
+    window_id: int,
+    zoom: float = Form(...),
+    offset_x_pct: float = Form(...),
+    offset_y_pct: float = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Adjusts the pan/zoom of an already-uploaded map image, so officers can upload a raw,
+    uncropped export as-is and dial in alignment against the dots on the playback view (via drag
+    to pan / scroll to zoom in /logs/, or manually here) rather than pre-cropping the file in an
+    external editor. Always keeps the displayed region a true square in the image's real pixels
+    (see BossPositionWindow.crop_box) so it's never stretched/distorted.
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.zoom = max(zoom, 1.0)
+    window.offset_x_pct = min(max(offset_x_pct, 0), 100)
+    window.offset_y_pct = min(max(offset_y_pct, 0), 100)
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post("/position-windows/{window_id}/recalibrate")
+async def recalibrate_position_window(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Clears this window's fixed coordinate bounding box, so the next pull viewed re-derives
+    one from its own observed movement and becomes the new fixed reference for every pull after
+    that -- for when the pull that originally set it turns out to have been unrepresentative
+    (e.g. players stayed unusually clustered that pull).
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.bounding_box = None
+    await session.execute(
+        delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post("/position-windows/{window_id}/image/delete")
+async def delete_position_window_image(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.map_image = None
+    window.map_image_content_type = None
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.get("/position-windows/{window_id}/image")
+async def position_window_image(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None or window.map_image is None:
+        raise HTTPException(status_code=404, detail="No map image set for this window")
+    return Response(content=window.map_image, media_type=window.map_image_content_type)
+
+
+@router.post("/position-windows/{window_id}/delete")
+async def delete_position_window(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    window = await session.get(BossPositionWindow, window_id)
+    if window:
+        boss_id = window.boss_id
+        # Cached captures were fetched using this window's phase/offset config -- deleting them
+        # here (rather than relying only on the FK's ON DELETE CASCADE) means a same-named
+        # window re-added later doesn't accidentally serve another config's stale samples.
+        await session.execute(
+            delete(FightPositionCapture).where(
+                FightPositionCapture.window_id == window_id
+            )
+        )
+        await session.delete(window)
         await session.commit()
         return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
     return RedirectResponse(url="/setup/", status_code=303)

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
 )
@@ -60,10 +61,20 @@ class Boss(Base):
     tier_id: Mapped[int] = mapped_column(ForeignKey("tiers.id"))
     name: Mapped[str] = mapped_column(String(100))
     order: Mapped[int] = mapped_column(Integer)
+    # Cached `[{id, seconds}]` phase-transition list from this boss's most recently ingested
+    # pull, for populating the phase dropdowns on the Position Windows settings form without a
+    # live WCL call per page view. Refreshed nightly (see bot/wcl_phases.py:sync_boss_example_phases,
+    # wired into bot/cogs/sync_kills.py's 1am UTC loop) rather than fetched on demand, so it picks
+    # up phase-timing changes from boss nerfs/tuning automatically and the settings page doesn't
+    # depend on a client-side fetch that breaks after an ajax page swap.
+    example_phases: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     tier: Mapped["Tier"] = relationship(back_populates="bosses")
     raider_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="boss")
     flagged_abilities: Mapped[list["BossFlaggedAbility"]] = relationship(
+        back_populates="boss", cascade="all, delete-orphan"
+    )
+    position_windows: Mapped[list["BossPositionWindow"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan"
     )
 
@@ -103,6 +114,122 @@ class BossFlaggedAbility(Base):
 
     def __repr__(self) -> str:
         return f"<BossFlaggedAbility {self.name} ({self.kind})>"
+
+
+class BossPositionWindow(Base):
+    """An officer-configured window of a pull (e.g. "Intermission", "Pre-Knockback") for the
+    position-playback view in /logs/, officer-managed via /setup/.
+
+    Resolved per pull against that pull's own WCL `phaseTransitions` (fetched live, not stored --
+    see FightPositionCapture), so a window survives fights of varying length without needing an
+    absolute timestamp. `start_phase_id`/`end_phase_id` match the `id` field WCL assigns to each
+    phase transition (stable across pulls of the same encounter, since phase structure is fixed
+    by encounter design); `*_offset_ms` shifts the resolved boundary earlier (negative) or later
+    (positive) relative to that phase's start, e.g. "15 seconds before phase 4 starts".
+    """
+
+    __tablename__ = "boss_position_windows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
+    label: Mapped[str] = mapped_column(String(100))
+    start_phase_id: Mapped[int] = mapped_column(Integer)
+    start_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
+    end_phase_id: Mapped[int] = mapped_column(Integer)
+    end_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # Officer-supplied background image for the playback view (e.g. a zone map exported from the
+    # game client via a tool like wow.export, or an in-game screenshot) -- WCL exposes no map
+    # imagery via its API, only a bare {id, name} per map. Stored in Postgres rather than on disk
+    # since this repo has no persistent upload volume (docker-compose only bind-mounts the repo
+    # itself); everything else this app stores lives in the DB for the same reason.
+    map_image: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    map_image_content_type: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+    # Native pixel dimensions of map_image, read via Pillow on upload -- needed to keep the
+    # cropped region a true square in real pixels (see zoom/offset below), since the source
+    # image is rarely square itself (e.g. a 1002x668 zone map).
+    map_image_width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    map_image_height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # What portion of map_image to display, expressed as zoom (1.0 = the crop's edge touches the
+    # image's shorter native dimension) and the crop box's center as a percentage of the image's
+    # own width/height. Deliberately NOT independent width/height percentages (the previous
+    # design) -- that let the cropped region be a non-square rectangle, which then got stretched
+    # (preserveAspectRatio="none") to fill the always-square playback SVG, distorting the image.
+    # Computing crop width/height from zoom + the image's real aspect ratio guarantees the
+    # cropped region is always a true square in pixels, so stretching it into the square viewBox
+    # is a uniform scale with zero distortion. Officers adjust only zoom and x/y offset (drag to
+    # pan, scroll to zoom) via the "Calibrate map" control in /logs/.
+    zoom: Mapped[float] = mapped_column(Float, default=1.0)
+    offset_x_pct: Mapped[float] = mapped_column(Float, default=50)
+    offset_y_pct: Mapped[float] = mapped_column(Float, default=50)
+    # Fixed {minX, minY, maxX, maxY} (WCL's raw coordinate units) used to normalize every pull's
+    # player/boss x/y into 0-100 percentages. Calibrated once, from whichever pull is captured
+    # first, then reused for every later pull of this window rather than recomputed per pull --
+    # an auto-fit-to-observed-movement box changes the effective zoom pull to pull (whichever
+    # pull's players happened to range further apart looks more zoomed out), which fights against
+    # a fixed officer-uploaded map image sitting behind the dots. Cleared (and cached
+    # FightPositionCapture rows deleted) via the "Recalibrate" action if the first pull that set
+    # it turns out to have been unrepresentative (e.g. players stayed unusually clustered).
+    bounding_box: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    boss: Mapped["Boss"] = relationship(back_populates="position_windows")
+
+    def crop_box(self) -> dict[str, float]:
+        """Derives {x_pct, y_pct, width_pct, height_pct} (percentages of map_image's own
+        width/height) from zoom/offset_x_pct/offset_y_pct, always sizing the crop to a true
+        square in real pixels regardless of the source image's aspect ratio -- see the field
+        comments above for why. Only meaningful once map_image_width/height are set.
+        """
+        crop_size_px = min(self.map_image_width, self.map_image_height) / self.zoom
+        width_pct = crop_size_px / self.map_image_width * 100
+        height_pct = crop_size_px / self.map_image_height * 100
+        x_pct = self.offset_x_pct - width_pct / 2
+        y_pct = self.offset_y_pct - height_pct / 2
+        return {
+            "x_pct": x_pct,
+            "y_pct": y_pct,
+            "width_pct": width_pct,
+            "height_pct": height_pct,
+        }
+
+    def __repr__(self) -> str:
+        return f"<BossPositionWindow {self.label}>"
+
+
+class FightPositionCapture(Base):
+    """Cached player x/y position samples for one (Fight, BossPositionWindow) pair, fetched live
+    from Warcraft Logs the first time an officer opens that window's playback view for a pull
+    (see web/routers/logs.py) -- not fetched during raid-night ingestion, since most pulls are
+    never replayed and the ingestion poller (bot/cogs/logs.py) is deliberately kept minimal.
+
+    `bounding_box` is `{minX, minY, maxX, maxY}` (WCL's raw coordinate units, same as each
+    sample's x/y) derived from this window's own samples, not WCL's whole-fight extent -- a short
+    window only covers part of the room the rest of the fight visits, so normalizing against the
+    full-fight bounding box left the action looking off-center. Always square (see
+    bot/wcl_positions.py:merge_position_samples) to match the playback view's square SVG
+    container, so an officer-uploaded map image cropped square around the boss room lines up
+    without distortion. `samples` is a flat, time-sorted list
+    of `{timestamp_ms, player, class, x, y, hp_pct}` for every player who had a position-bearing
+    DamageTaken/Healing event in the resolved window; the playback view interpolates between a
+    player's nearest samples rather than this table storing a fixed-rate series.
+    """
+
+    __tablename__ = "fight_position_captures"
+    __table_args__ = (UniqueConstraint("fight_id", "window_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"))
+    window_id: Mapped[int] = mapped_column(
+        ForeignKey("boss_position_windows.id", ondelete="CASCADE")
+    )
+    start_ms: Mapped[int] = mapped_column(Integer)
+    end_ms: Mapped[int] = mapped_column(Integer)
+    bounding_box: Mapped[dict] = mapped_column(JSON)
+    samples: Mapped[list] = mapped_column(JSON)
+
+    def __repr__(self) -> str:
+        return f"<FightPositionCapture fight={self.fight_id} window={self.window_id}>"
 
 
 class Mount(Base):
@@ -241,6 +368,11 @@ class BoeItem(Base):
         if self.sale_amount is None:
             return None
         return self.sale_amount // 5  # 20%
+
+    def guild_cut(self) -> int | None:
+        if self.sale_amount is None:
+            return None
+        return self.sale_amount - self.player_cut()  # 80%
 
     def item_label(self) -> str:
         if self.armour_type == "misc":
