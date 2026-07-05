@@ -47,7 +47,8 @@
     <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Raids →</a>
+    <a href="/setup/expansions/{{ expansion.id }}"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Raids →</a>
     <a href="/setup/expansions/{{ expansion.id }}/edit"
       class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
     <form method="post" action="/setup/expansions/{{ expansion.id }}/delete">
