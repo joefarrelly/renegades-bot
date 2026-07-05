@@ -1,6 +1,8 @@
+import json
 import statistics
 from collections import defaultdict
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -19,10 +21,19 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     character_ability_timeline,
 )
+from bot.wcl_client import (
+    fetch_fight_boss_actors,
+    fetch_fight_phase_data,
+    fetch_report_events,
+    get_token,
+)
+from bot.wcl_positions import merge_position_samples, resolve_window_ms
 from shared.models import (
     Boss,
+    BossPositionWindow,
     Fight,
     FightAbilityUsage,
+    FightPositionCapture,
     FightRawEvents,
     WarcraftLogsReport,
 )
@@ -275,6 +286,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "avoidable_hits": [],
             "character_data": {},
             "potion_usage": [],
+            "position_windows": [],
         }
 
     actors = actors_from_player_details(raw.player_details)
@@ -295,9 +307,12 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     boss = await session.scalar(
         select(Boss)
         .where(func.lower(Boss.name) == fight.boss_name.lower())
-        .options(selectinload(Boss.flagged_abilities))
+        .options(
+            selectinload(Boss.flagged_abilities), selectinload(Boss.position_windows)
+        )
     )
     flagged = boss.flagged_abilities if boss else []
+    position_windows = boss.position_windows if boss else []
     avoidable_names = {a.name for a in flagged if a.kind == "avoidable_damage"}
     heal_absorb_names = {a.name for a in flagged if a.kind == "heal_absorb"}
     avoidable_hits = avoidable_damage_hits(
@@ -354,6 +369,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "avoidable_hits": avoidable_hits,
         "character_data": character_data,
         "potion_usage": potion_usage,
+        "position_windows": position_windows,
     }
 
 
@@ -548,5 +564,159 @@ async def fight_detail(
             "fight": fight,
             "latest_pull_number": latest_pull_number,
             **(await _fight_view_context(fight, session)),
+        },
+    )
+
+
+async def _capture_position_window(
+    fight: Fight, window: BossPositionWindow
+) -> FightPositionCapture | None:
+    """Fetches and caches player position samples for one (fight, window) pair from the live
+    WCL API, called lazily the first time an officer opens this window's playback for this pull
+    (see fight_positions below) -- returns None if the pull never reached the configured phase.
+
+    Calls bot.wcl_client directly rather than going through the bot process: web already imports
+    other bot.* modules (bot.tracked_abilities, bot.wcl_reanalyze) and both containers share the
+    same .env, so the WCL credentials are already available here.
+
+    Passes window.bounding_box through to merge_position_samples so an already-calibrated window
+    normalizes against the same fixed coordinate frame on every pull; the caller is responsible
+    for persisting window.bounding_box the first time it comes back set (see fight_positions).
+    """
+    token = await get_token()
+    async with httpx.AsyncClient() as client:
+        phase_data = await fetch_fight_phase_data(
+            client, token, fight.report.report_code, fight.wcl_fight_id
+        )
+        if phase_data is None or not phase_data["phaseTransitions"]:
+            return None
+        resolved = resolve_window_ms(
+            phase_data["phaseTransitions"],
+            window.start_phase_id,
+            window.start_offset_ms,
+            window.end_phase_id,
+            window.end_offset_ms,
+        )
+        if resolved is None:
+            return None
+        start_abs, end_abs = resolved
+        # WCL's first phase transition always starts at the fight's own startTime (confirmed
+        # against the live API), so it doubles as the fight-start reference needed to store
+        # samples relative-to-fight-start, matching every other stored timestamp in this app.
+        fight_start_abs = phase_data["phaseTransitions"][0]["startTime"]
+
+        damage_events = await fetch_report_events(
+            client,
+            token,
+            fight.report.report_code,
+            "DamageTaken",
+            start_abs,
+            end_abs,
+            include_resources=True,
+        )
+        healing_events = await fetch_report_events(
+            client,
+            token,
+            fight.report.report_code,
+            "Healing",
+            start_abs,
+            end_abs,
+            include_resources=True,
+        )
+        boss_actors = await fetch_fight_boss_actors(
+            client, token, fight.report.report_code, fight.wcl_fight_id
+        )
+        boss_damage_events = (
+            await fetch_report_events(
+                client,
+                token,
+                fight.report.report_code,
+                "DamageDone",
+                start_abs,
+                end_abs,
+                include_resources=True,
+            )
+            if boss_actors
+            else []
+        )
+
+    boss_ids = {a["id"] for a in boss_actors}
+    damage_events = [e for e in damage_events if e.get("fight") == fight.wcl_fight_id]
+    healing_events = [e for e in healing_events if e.get("fight") == fight.wcl_fight_id]
+    boss_damage_events = [
+        e
+        for e in boss_damage_events
+        if e.get("fight") == fight.wcl_fight_id and e.get("targetID") in boss_ids
+    ]
+
+    actors = actors_from_player_details(fight.raw_events.player_details)
+    actor_lookup = build_actor_lookup(actors)
+    actor_lookup.update(
+        {a["id"]: {"name": a["name"], "class": "Boss"} for a in boss_actors}
+    )
+    samples, bounding_box = merge_position_samples(
+        damage_events,
+        healing_events,
+        actor_lookup,
+        fight_start_abs,
+        boss_damage_events,
+        fixed_bounding_box=window.bounding_box,
+    )
+
+    return FightPositionCapture(
+        fight_id=fight.id,
+        window_id=window.id,
+        start_ms=start_abs - fight_start_abs,
+        end_ms=end_abs - fight_start_abs,
+        bounding_box=bounding_box,
+        samples=samples,
+    )
+
+
+@router.get(
+    "/{report_id}/fights/{pull_number}/positions/{window_id}",
+    response_class=HTMLResponse,
+)
+async def fight_positions(
+    request: Request,
+    report_id: int,
+    pull_number: int,
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    fight = await session.scalar(
+        select(Fight)
+        .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
+        .options(selectinload(Fight.raw_events), selectinload(Fight.report))
+    )
+    if fight is None:
+        raise HTTPException(status_code=404, detail="Fight not found")
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        raise HTTPException(status_code=404, detail="Position window not found")
+
+    capture = await session.scalar(
+        select(FightPositionCapture).where(
+            FightPositionCapture.fight_id == fight.id,
+            FightPositionCapture.window_id == window_id,
+        )
+    )
+    if capture is None:
+        capture = await _capture_position_window(fight, window)
+        if capture is not None:
+            session.add(capture)
+            if window.bounding_box is None:
+                window.bounding_box = capture.bounding_box
+            await session.commit()
+
+    return templates.TemplateResponse(
+        "logs/_positions.html",
+        {
+            "request": request,
+            "user": user,
+            "window": window,
+            "capture": capture,
+            "samples_json": json.dumps(capture.samples) if capture else None,
         },
     )

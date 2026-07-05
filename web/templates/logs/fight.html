@@ -172,6 +172,9 @@
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="fight-tabs">
   <button type="button" data-tab="overview" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Overview</button>
   <button type="button" data-tab="player" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Player</button>
+  {% if position_windows %}
+  <button type="button" data-tab="positions" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Positions</button>
+  {% endif %}
 </div>
 
 <div id="panel-overview" class="fight-panel">
@@ -313,6 +316,25 @@
   {% endif %}
 </div>
 
+{% if position_windows %}
+<div id="panel-positions" class="fight-panel hidden">
+  {% if position_windows | length > 1 %}
+  <div class="flex flex-wrap gap-1.5 mb-4">
+    {% for w in position_windows %}
+    <button type="button" data-window-badge="{{ w.id }}"
+      class="window-badge text-xs font-medium px-2.5 py-1 rounded-full border transition-colors {{ 'border-white text-white bg-white/10' if loop.first else 'border-transparent text-gray-400' }}">
+      {{ w.label }}
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div id="positions-content" data-report-id="{{ fight.report_id }}" data-pull-number="{{ fight.pull_number }}"
+    data-default-window-id="{{ position_windows[0].id }}">
+    <p class="text-gray-400 text-sm">Loading position replay&hellip;</p>
+  </div>
+</div>
+{% endif %}
+
 {% endblock %}
 {% block scripts %}
 <script>startPullPoller({{ fight.report_id }}, {{ latest_pull_number }});</script>
@@ -338,6 +360,347 @@
   });
 
   selectFightTab(location.hash.slice(1) || 'overview');
+
+  const CLASS_COLORS = {
+    {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
+  };
+
+  function initPositionPlayback(container) {
+    const samples = JSON.parse(container.dataset.samples);
+    const startMs = Number(container.dataset.startMs);
+    const durationMs = Number(container.dataset.durationMs);
+    const svg = container.querySelector('.position-svg');
+    const scrub = container.querySelector('.position-scrub');
+    const label = container.querySelector('.position-scrub-label');
+    const playBtn = container.querySelector('.position-play');
+
+    const samplesByPlayer = {};
+    for (const s of samples) {
+      (samplesByPlayer[s.player] ??= []).push(s);
+    }
+
+    const BOSS_COLOR = '#000000';
+    const BOSS_SIZE = 3;
+
+    const dots = {};
+    const nameLabels = {};
+    for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
+      const isBoss = playerSamples[0].class === 'Boss';
+      const color = isBoss ? BOSS_COLOR : (CLASS_COLORS[playerSamples[0].class] || '#ffffff');
+      const marker = document.createElementNS(
+        'http://www.w3.org/2000/svg', isBoss ? 'rect' : 'circle'
+      );
+      if (isBoss) {
+        marker.setAttribute('width', BOSS_SIZE);
+        marker.setAttribute('height', BOSS_SIZE);
+      } else {
+        marker.setAttribute('r', '1.5');
+      }
+      marker.setAttribute('fill', color);
+      marker.setAttribute('stroke', isBoss ? '#ffffff' : '#111827');
+      marker.setAttribute('stroke-width', '0.3');
+
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      text.setAttribute('font-size', '2.2');
+      text.setAttribute('fill', color);
+      text.setAttribute('dx', isBoss ? BOSS_SIZE / 2 + 0.8 : 2);
+      text.setAttribute('dy', '0.8');
+      text.setAttribute('paint-order', 'stroke');
+      text.setAttribute('stroke', isBoss ? '#ffffff' : '#111827');
+      text.setAttribute('stroke-width', '0.4');
+      text.textContent = player;
+
+      function highlight(on) {
+        if (isBoss) {
+          const oldSize = Number(marker.getAttribute('width')) || BOSS_SIZE;
+          const size = on ? BOSS_SIZE * 1.4 : BOSS_SIZE;
+          const centerX = Number(marker.getAttribute('x') || 0) + oldSize / 2;
+          const centerY = Number(marker.getAttribute('y') || 0) + oldSize / 2;
+          marker.setAttribute('width', size);
+          marker.setAttribute('height', size);
+          marker.setAttribute('x', centerX - size / 2);
+          marker.setAttribute('y', centerY - size / 2);
+        } else {
+          marker.setAttribute('r', on ? '2.2' : '1.5');
+        }
+        marker.setAttribute('stroke', isBoss ? '#ffffff' : (on ? '#ffffff' : '#111827'));
+        marker.setAttribute('stroke-width', on ? '0.5' : '0.3');
+        text.setAttribute('font-size', on ? '3.2' : '2.2');
+        text.setAttribute('font-weight', on ? 'bold' : 'normal');
+      }
+      marker.addEventListener('mouseenter', () => highlight(true));
+      marker.addEventListener('mouseleave', () => highlight(false));
+      text.addEventListener('mouseenter', () => highlight(true));
+      text.addEventListener('mouseleave', () => highlight(false));
+
+      svg.appendChild(marker);
+      svg.appendChild(text);
+      dots[player] = { el: marker, isBoss };
+      nameLabels[player] = text;
+    }
+
+    function positionAt(playerSamples, ms) {
+      if (ms <= playerSamples[0].timestamp_ms) return playerSamples[0];
+      const last = playerSamples[playerSamples.length - 1];
+      if (ms >= last.timestamp_ms) return last;
+      for (let i = 0; i < playerSamples.length - 1; i++) {
+        const a = playerSamples[i];
+        const b = playerSamples[i + 1];
+        if (ms >= a.timestamp_ms && ms <= b.timestamp_ms) {
+          const span = b.timestamp_ms - a.timestamp_ms;
+          const t = span === 0 ? 0 : (ms - a.timestamp_ms) / span;
+          return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        }
+      }
+      return last;
+    }
+
+    function render() {
+      const ms = startMs + (scrub.value / 1000) * durationMs;
+      for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
+        const pos = positionAt(playerSamples, ms);
+        const { el, isBoss } = dots[player];
+        if (isBoss) {
+          const size = Number(el.getAttribute('width'));
+          el.setAttribute('x', pos.x - size / 2);
+          el.setAttribute('y', pos.y - size / 2);
+        } else {
+          el.setAttribute('cx', pos.x);
+          el.setAttribute('cy', pos.y);
+        }
+        nameLabels[player].setAttribute('x', pos.x);
+        nameLabels[player].setAttribute('y', pos.y);
+      }
+      const fightSeconds = Math.round(ms / 1000);
+      label.textContent = `${Math.floor(fightSeconds / 60)}:${String(fightSeconds % 60).padStart(2, '0')}`;
+    }
+
+    let playing = false;
+    let rafId = null;
+    let playStartTime = null;
+    let playStartValue = 0;
+
+    function stopPlaying() {
+      playing = false;
+      playBtn.textContent = 'Play';
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+
+    function tick(now) {
+      if (!playing) return;
+      const elapsed = now - playStartTime;
+      const value = playStartValue + (elapsed / durationMs) * 1000;
+      if (value >= 1000) {
+        scrub.value = 1000;
+        render();
+        stopPlaying();
+        return;
+      }
+      scrub.value = value;
+      render();
+      rafId = requestAnimationFrame(tick);
+    }
+
+    playBtn.addEventListener('click', () => {
+      if (playing) {
+        stopPlaying();
+        return;
+      }
+      if (Number(scrub.value) >= 1000) scrub.value = 0;
+      playing = true;
+      playBtn.textContent = 'Pause';
+      playStartTime = performance.now();
+      playStartValue = Number(scrub.value);
+      rafId = requestAnimationFrame(tick);
+    });
+
+    scrub.addEventListener('input', () => {
+      stopPlaying();
+      render();
+    });
+    render();
+    initCalibration(container, svg);
+  }
+
+  function initCalibration(container, svg) {
+    const calibrateBtn = container.querySelector('.position-calibrate');
+    const image = container.querySelector('.position-map-image');
+    if (!calibrateBtn || !image) return;
+    const controls = container.querySelector('.position-calibrate-controls');
+    const cancelBtn = container.querySelector('.position-calibrate-cancel');
+    const lockBtn = container.querySelector('.position-calibrate-lock');
+    const msg = container.querySelector('.position-calibrate-msg');
+    const zoomInput = container.querySelector('.position-calibrate-zoom');
+    const offsetXInput = container.querySelector('.position-calibrate-offset-x');
+    const offsetYInput = container.querySelector('.position-calibrate-offset-y');
+    const windowId = container.dataset.windowId;
+    const imageWidth = Number(container.dataset.imageWidth);
+    const imageHeight = Number(container.dataset.imageHeight);
+
+    // Mirrors BossPositionWindow.crop_box() -- always a true square of the image's real pixels,
+    // so stretching it into the square viewBox is a uniform scale, never a distortion.
+    function cropBox(zoom, offsetXPct, offsetYPct) {
+      const cropSizePx = Math.min(imageWidth, imageHeight) / zoom;
+      const widthPct = (cropSizePx / imageWidth) * 100;
+      const heightPct = (cropSizePx / imageHeight) * 100;
+      return {
+        xPct: offsetXPct - widthPct / 2,
+        yPct: offsetYPct - heightPct / 2,
+        widthPct,
+        heightPct,
+      };
+    }
+
+    let view = {
+      zoom: Number(container.dataset.zoom),
+      offsetX: Number(container.dataset.offsetX),
+      offsetY: Number(container.dataset.offsetY),
+    };
+    const initialView = { ...view };
+    let calibrating = false;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    function applyImageTransform() {
+      const crop = cropBox(view.zoom, view.offsetX, view.offsetY);
+      const scaleX = 100 / crop.widthPct;
+      const scaleY = 100 / crop.heightPct;
+      image.setAttribute('x', -crop.xPct * scaleX);
+      image.setAttribute('y', -crop.yPct * scaleY);
+      image.setAttribute('width', 100 * scaleX);
+      image.setAttribute('height', 100 * scaleY);
+      zoomInput.value = view.zoom.toFixed(3);
+      offsetXInput.value = view.offsetX.toFixed(1);
+      offsetYInput.value = view.offsetY.toFixed(1);
+    }
+
+    function applyFromInputs() {
+      view.zoom = Math.max(1, Number(zoomInput.value) || 1);
+      view.offsetX = Math.min(Math.max(Number(offsetXInput.value) || 0, 0), 100);
+      view.offsetY = Math.min(Math.max(Number(offsetYInput.value) || 0, 0), 100);
+      applyImageTransform();
+    }
+
+    zoomInput.addEventListener('change', applyFromInputs);
+    offsetXInput.addEventListener('change', applyFromInputs);
+    offsetYInput.addEventListener('change', applyFromInputs);
+
+    function toViewBoxUnits(clientDx, clientDy) {
+      const rect = svg.getBoundingClientRect();
+      return [(clientDx / rect.width) * 100, (clientDy / rect.height) * 100];
+    }
+
+    calibrateBtn.addEventListener('click', () => {
+      calibrating = true;
+      controls.classList.remove('hidden');
+      controls.classList.add('flex');
+      image.style.cursor = 'grab';
+      applyImageTransform();
+    });
+
+    cancelBtn.addEventListener('click', () => {
+      calibrating = false;
+      view = { ...initialView };
+      applyImageTransform();
+      controls.classList.add('hidden');
+      controls.classList.remove('flex');
+      msg.textContent = '';
+    });
+
+    image.addEventListener('pointerdown', (e) => {
+      if (!calibrating) return;
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      image.setPointerCapture(e.pointerId);
+      image.style.cursor = 'grabbing';
+    });
+
+    image.addEventListener('pointermove', (e) => {
+      if (!calibrating || !dragging) return;
+      const crop = cropBox(view.zoom, view.offsetX, view.offsetY);
+      const [dx, dy] = toViewBoxUnits(e.clientX - lastX, e.clientY - lastY);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      view.offsetX -= dx * (crop.widthPct / 100);
+      view.offsetY -= dy * (crop.heightPct / 100);
+      view.offsetX = Math.min(Math.max(view.offsetX, 0), 100);
+      view.offsetY = Math.min(Math.max(view.offsetY, 0), 100);
+      applyImageTransform();
+    });
+
+    image.addEventListener('pointerup', (e) => {
+      dragging = false;
+      image.style.cursor = 'grab';
+      image.releasePointerCapture(e.pointerId);
+    });
+
+    image.addEventListener('wheel', (e) => {
+      if (!calibrating) return;
+      e.preventDefault();
+      const zoomStep = 1.1;
+      view.zoom = Math.max(1, e.deltaY < 0 ? view.zoom * zoomStep : view.zoom / zoomStep);
+      applyImageTransform();
+    }, { passive: false });
+
+    lockBtn.addEventListener('click', () => {
+      msg.textContent = 'Saving…';
+      fetch(`/setup/position-windows/${windowId}/view`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          zoom: view.zoom,
+          offset_x_pct: view.offsetX,
+          offset_y_pct: view.offsetY,
+        }),
+      }).then(res => {
+        msg.textContent = res.ok ? 'Saved.' : 'Failed to save.';
+        if (res.ok) Object.assign(initialView, view);
+      }).catch(() => { msg.textContent = 'Failed to save.'; });
+    });
+  }
+
+  function loadPositionWindow(windowId) {
+    const contentEl = document.getElementById('positions-content');
+    contentEl.innerHTML = '<p class="text-gray-400 text-sm">Loading position replay&hellip;</p>';
+    const url = `/logs/${contentEl.dataset.reportId}/fights/${contentEl.dataset.pullNumber}/positions/${windowId}`;
+    fetch(url)
+      .then(res => res.text())
+      .then(html => {
+        contentEl.innerHTML = html;
+        const playback = contentEl.querySelector('.position-playback');
+        if (playback) initPositionPlayback(playback);
+      });
+  }
+
+  document.querySelectorAll('.window-badge').forEach(badge => {
+    badge.addEventListener('click', () => {
+      document.querySelectorAll('.window-badge').forEach(b => {
+        const selected = b === badge;
+        b.classList.toggle('border-white', selected);
+        b.classList.toggle('text-white', selected);
+        b.classList.toggle('bg-white/10', selected);
+        b.classList.toggle('border-transparent', !selected);
+        b.classList.toggle('text-gray-400', !selected);
+      });
+      loadPositionWindow(badge.dataset.windowBadge);
+    });
+  });
+
+  {% if position_windows %}
+  let positionsLoaded = false;
+  document.querySelector('.fight-tab[data-tab="positions"]').addEventListener('click', () => {
+    if (positionsLoaded) return;
+    positionsLoaded = true;
+    loadPositionWindow(document.getElementById('positions-content').dataset.defaultWindowId);
+  });
+  if (location.hash.slice(1) === 'positions') {
+    positionsLoaded = true;
+    loadPositionWindow(document.getElementById('positions-content').dataset.defaultWindowId);
+  }
+  {% endif %}
 
   document.querySelectorAll('.player-badge').forEach(badge => {
     badge.addEventListener('click', () => {

@@ -154,6 +154,83 @@ async def fetch_report_fights(
     return data["reportData"]["report"]
 
 
+async def fetch_fight_phase_data(
+    client: httpx.AsyncClient, token: str, code: str, wcl_fight_id: int
+) -> dict[str, Any] | None:
+    """Return one fight's phase-transition timestamps, for resolving a BossPositionWindow's
+    configured phase indices into actual timestamps.
+
+    A single-fight, single-purpose query (not part of fetch_report_fights' bulk fetch) since it's
+    only called on-demand when an officer opens a pull's position-playback view, not at ingest.
+    """
+    query = """
+    query ($code: String!, $fightIDs: [Int]!) {
+      reportData {
+        report(code: $code) {
+          fights(fightIDs: $fightIDs) {
+            phaseTransitions {
+              id
+              startTime
+            }
+          }
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client, token, query, {"code": code, "fightIDs": [wcl_fight_id]}
+    )
+    fights = data["reportData"]["report"]["fights"]
+    return fights[0] if fights else None
+
+
+async def fetch_fight_boss_actors(
+    client: httpx.AsyncClient, token: str, code: str, wcl_fight_id: int
+) -> list[dict[str, Any]]:
+    """Return the actual boss unit(s) for one fight, for plotting the boss's own position
+    alongside players in the position-playback view.
+
+    Matched via subType == "Boss" on this fight's own enemyNPCs, not by name against
+    Fight.boss_name -- confirmed against a live report that a fight's encounter/boss-slot name
+    (e.g. "Midnight Falls") doesn't necessarily match the actual in-combat unit name(s) (e.g.
+    "Termination Matrix"/"L'ura"), and some encounters have multiple boss-tagged units at once.
+    A single-fight, single-purpose query, same rationale as fetch_fight_phase_data.
+    """
+    query = """
+    query ($code: String!, $fightIDs: [Int]!) {
+      reportData {
+        report(code: $code) {
+          masterData {
+            actors {
+              id
+              name
+              subType
+            }
+          }
+          fights(fightIDs: $fightIDs) {
+            enemyNPCs {
+              id
+            }
+          }
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client, token, query, {"code": code, "fightIDs": [wcl_fight_id]}
+    )
+    report = data["reportData"]["report"]
+    fights = report["fights"]
+    if not fights:
+        return []
+    enemy_ids = {npc["id"] for npc in fights[0]["enemyNPCs"]}
+    return [
+        {"id": a["id"], "name": a["name"]}
+        for a in report["masterData"]["actors"]
+        if a["id"] in enemy_ids and a.get("subType") == "Boss"
+    ]
+
+
 async def fetch_player_details(
     client: httpx.AsyncClient, token: str, code: str, start_time: float, end_time: float
 ) -> dict[str, Any]:

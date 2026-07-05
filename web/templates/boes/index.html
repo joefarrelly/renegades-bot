@@ -18,6 +18,7 @@
         <th class="pb-2 pr-4 font-medium">Looted</th>
         <th class="pb-2 pr-4 font-medium">Sale</th>
         <th class="pb-2 pr-4 font-medium">Cut (20%)</th>
+        <th class="pb-2 pr-4 font-medium">Guild Cut (80%)</th>
         <th class="pb-2 pr-4 font-medium">Status</th>
         <th class="pb-2 font-medium">Actions</th>
       </tr>
@@ -43,7 +44,9 @@
         {% if boe.sold_at %}
         <td class="py-3 pr-4 text-yellow-300 whitespace-nowrap">{{ '{:,}'.format(boe.sale_amount) }}g</td>
         <td class="py-3 pr-4 text-green-400 whitespace-nowrap">{{ '{:,}'.format(boe.player_cut()) }}g</td>
+        <td class="py-3 pr-4 text-blue-400 whitespace-nowrap">{{ '{:,}'.format(boe.guild_cut()) }}g</td>
         {% else %}
+        <td class="py-3 pr-4 text-gray-600">-</td>
         <td class="py-3 pr-4 text-gray-600">-</td>
         <td class="py-3 pr-4 text-gray-600">-</td>
         {% endif %}

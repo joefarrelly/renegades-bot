@@ -1,17 +1,24 @@
+import logging
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bot.cogs.mounts import sync_mounts
+from bot.cogs.sync_kills import sync_kills
+from bot.wcl_phases import sync_boss_example_phases
+from bot.wcl_reanalyze import spawn_reanalyze_subprocess
+from bot.wcl_talents import sync_talent_nodes
 from shared.models import OfficerEmail
 from web.config import settings
 from web.deps import get_session, require_super_admin
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
+log = logging.getLogger(__name__)
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -61,4 +68,28 @@ async def remove_officer(
         raise HTTPException(status_code=404, detail="Not found")
     await session.delete(officer)
     await session.commit()
+    return RedirectResponse("/admin/", status_code=303)
+
+
+@router.post("/run-nightly-sync")
+async def run_nightly_sync_now(
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_super_admin),
+) -> RedirectResponse:
+    """Runs the same steps as the scheduled 1am UTC loop (bot/cogs/sync_kills.py) on demand,
+    instead of waiting for it -- e.g. to pick up a boss nerf/tuning pass into the cached
+    Position Window phase dropdowns right away. Awaits every I/O-bound step directly (same as
+    the "Sync from Blizzard" button in /kills/) but spawns fight reanalysis as a subprocess
+    rather than calling reanalyze_all_fights() in-process, since that step is CPU-bound with no
+    `await` in its per-fight loop and would otherwise block the web server for the whole pass.
+    """
+    checked, added = await sync_kills()
+    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
+    checked, updated = await sync_mounts()
+    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
+    node_count = await sync_talent_nodes()
+    log.info("Talent node sync: %d nodes", node_count)
+    checked, updated = await sync_boss_example_phases()
+    log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
+    background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse("/admin/", status_code=303)

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from bot.blizzard import get_token
 from bot.cogs.mounts import sync_mounts
 from bot.config import settings
+from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import reanalyze_all_fights
 from bot.wcl_talents import sync_talent_nodes
 from shared.database import AsyncSessionLocal
@@ -106,6 +107,32 @@ async def sync_kills() -> tuple[int, int]:
     return len(raiders), kills_added
 
 
+async def run_nightly_sync(include_talents: bool = False) -> None:
+    """Runs every step of the nightly sync in sequence: Blizzard kills/mounts, talent nodes
+    (only weekly from the scheduled loop, but always when include_talents=True), cached boss
+    phase data, and fight reanalysis. Safe to call outside the scheduled loop (see the "Run
+    nightly sync now" admin trigger in web/routers/admin.py) since it only awaits I/O-bound
+    steps directly -- reanalyze_all_fights() is CPU-bound with no `await` in its per-fight loop,
+    so this is only called directly from the bot process, never from a web request handler (see
+    bot.wcl_reanalyze.spawn_reanalyze_subprocess for the web-safe equivalent).
+    """
+    checked, added = await sync_kills()
+    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
+    checked, updated = await sync_mounts()
+    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
+    if include_talents:
+        node_count = await sync_talent_nodes()
+        log.info("Talent node sync: %d nodes", node_count)
+
+    checked, updated = await sync_boss_example_phases()
+    log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
+
+    # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
+    # since the last run and backfills them onto already-ingested pulls.
+    updated, skipped = await reanalyze_all_fights()
+    log.info("Fight reanalysis: %d updated, %d skipped", updated, skipped)
+
+
 class SyncKills(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -117,23 +144,11 @@ class SyncKills(commands.Cog):
     @tasks.loop(time=datetime.time(hour=1, minute=0, tzinfo=datetime.timezone.utc))
     async def sync_loop(self) -> None:
         log.info("Starting daily sync...")
-        checked, added = await sync_kills()
-        log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
-        checked, updated = await sync_mounts()
-        log.info(
-            "Mount sync: %d raiders checked, %d statuses updated", checked, updated
-        )
-        if (
+        include_talents = (
             datetime.datetime.now(tz=datetime.timezone.utc).weekday()
             == TALENT_SYNC_WEEKDAY
-        ):
-            node_count = await sync_talent_nodes()
-            log.info("Talent node sync: %d nodes", node_count)
-
-        # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
-        # since the last run and backfills them onto already-ingested pulls.
-        updated, skipped = await reanalyze_all_fights()
-        log.info("Fight reanalysis: %d updated, %d skipped", updated, skipped)
+        )
+        await run_nightly_sync(include_talents=include_talents)
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:

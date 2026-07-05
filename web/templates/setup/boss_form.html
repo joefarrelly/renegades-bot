@@ -57,6 +57,178 @@
   {% endif %}
 </div>
 {% endmacro %}
+{% macro phase_select(name, boss, selected_id=none) %}
+<select name="{{ name }}" required class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+  <option value="" disabled {{ 'selected' if selected_id is none }}>Select a phase</option>
+  {% for p in boss.example_phases or [] %}
+  <option value="{{ p.id }}" {{ 'selected' if p.id == selected_id }}>Phase {{ p.id }} (starts {{ p.seconds // 60 }}:{{ '{:02d}'.format(p.seconds % 60) }})</option>
+  {% endfor %}
+  {% if selected_id is not none and boss.example_phases and selected_id not in (boss.example_phases | map(attribute='id') | list) %}
+  <option value="{{ selected_id }}" selected>Phase {{ selected_id }}</option>
+  {% endif %}
+</select>
+{% endmacro %}
+{% macro position_windows_section(boss) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">Position Windows</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Specific moments of a pull (e.g. "Intermission", "Pre-Knockback") to replay player positions
+    for in /logs/. Phase structure is fixed by the encounter, so phases from any one ingested
+    pull apply to every pull of this boss. Phases are cached nightly (see /admin/ to refresh now).
+    {% if not boss.example_phases %}None cached yet for this boss.{% endif %}
+  </p>
+
+  <form method="post" action="/setup/bosses/{{ boss.id }}/position-windows" class="flex flex-wrap gap-3 items-end mb-5" data-fetch>
+    <div class="w-40">
+      <label class="block text-xs text-gray-400 mb-1">Label</label>
+      <input name="label" required placeholder="Intermission"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div class="w-44">
+      <label class="block text-xs text-gray-400 mb-1">Start phase</label>
+      {{ phase_select('start_phase_id', boss) }}
+    </div>
+    <div class="w-32">
+      <label class="block text-xs text-gray-400 mb-1">Start offset (s)</label>
+      <input name="start_offset_seconds" type="number" value="0" step="1" placeholder="-5"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div class="w-44">
+      <label class="block text-xs text-gray-400 mb-1">End phase</label>
+      {{ phase_select('end_phase_id', boss) }}
+    </div>
+    <div class="w-32">
+      <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
+      <input name="end_offset_seconds" type="number" value="0" step="1" placeholder="-5"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+  </form>
+
+  {% if boss.position_windows %}
+  <div class="flex flex-col gap-2">
+    {% for window in boss.position_windows %}
+    <div id="window-row-{{ window.id }}" class="flex items-center gap-3 bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm">
+      <span class="text-white font-medium flex-1">{{ window.label }}</span>
+      <span class="text-gray-400">
+        phase {{ window.start_phase_id }}{% if window.start_offset_ms %} ({{ (window.start_offset_ms / 1000) | round | int }}s){% endif %}
+        &rarr;
+        phase {{ window.end_phase_id }}{% if window.end_offset_ms %} ({{ (window.end_offset_ms / 1000) | round | int }}s){% endif %}
+      </span>
+      <button type="button" onclick="toggleWindowEdit({{ window.id }})"
+        class="text-gray-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-gray-700 transition-colors">Edit</button>
+      <form method="post" action="/setup/position-windows/{{ window.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Delete the {{ window.label }} position window?', () => this.closest('form').requestSubmit())"
+          class="w-5 h-5 flex items-center justify-center rounded-full text-gray-400 hover:text-red-400 hover:bg-gray-700 transition-colors">&times;</button>
+      </form>
+    </div>
+    <div id="window-edit-{{ window.id }}" class="hidden bg-gray-800 border border-gray-700 rounded px-3 py-3">
+      <form method="post" action="/setup/position-windows/{{ window.id }}/edit"
+        class="flex flex-wrap gap-3 items-end" data-fetch>
+        <div class="w-40">
+          <label class="block text-xs text-gray-400 mb-1">Label</label>
+          <input name="label" required value="{{ window.label }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div class="w-44">
+          <label class="block text-xs text-gray-400 mb-1">Start phase</label>
+          {{ phase_select('start_phase_id', boss, window.start_phase_id) }}
+        </div>
+        <div class="w-32">
+          <label class="block text-xs text-gray-400 mb-1">Start offset (s)</label>
+          <input name="start_offset_seconds" type="number" step="1" value="{{ (window.start_offset_ms / 1000) | round | int }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div class="w-44">
+          <label class="block text-xs text-gray-400 mb-1">End phase</label>
+          {{ phase_select('end_phase_id', boss, window.end_phase_id) }}
+        </div>
+        <div class="w-32">
+          <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
+          <input name="end_offset_seconds" type="number" step="1" value="{{ (window.end_offset_ms / 1000) | round | int }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
+        <button type="button" onclick="toggleWindowEdit({{ window.id }})"
+          class="text-gray-400 hover:text-white text-sm px-4 py-1.5">Cancel</button>
+      </form>
+
+      <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700">
+        {% if window.map_image %}
+        <img src="/setup/position-windows/{{ window.id }}/image" alt="Map background"
+          class="w-20 h-20 object-cover rounded border border-gray-700">
+        {% endif %}
+        <form method="post" action="/setup/position-windows/{{ window.id }}/image" enctype="multipart/form-data"
+          class="flex items-center gap-2">
+          <input type="file" name="image" accept="image/*" required
+            class="text-xs text-gray-400 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-xs">
+          <button type="submit"
+            class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1.5 rounded border border-gray-600">
+            {{ 'Replace map image' if window.map_image else 'Upload map image' }}
+          </button>
+        </form>
+        {% if window.map_image %}
+        <form method="post" action="/setup/position-windows/{{ window.id }}/image/delete" data-fetch>
+          <button type="button"
+            onclick="openConfirm('Remove the map image for {{ window.label }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-gray-400 hover:text-red-400">Remove</button>
+        </form>
+        {% endif %}
+      </div>
+
+      {% if window.map_image %}
+      <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700 text-xs">
+        <span class="text-gray-400 flex-1">
+          Dot coordinates: {{ 'calibrated from a real pull' if window.bounding_box else 'not calibrated yet -- set on first view in /logs/' }}.
+          Easiest way to line up the map: open this window's Positions tab in /logs/ and use the
+          "Calibrate map" button there to drag/zoom it against the real dots.
+        </span>
+        {% if window.bounding_box %}
+        <form method="post" action="/setup/position-windows/{{ window.id }}/recalibrate" data-fetch>
+          <button type="button"
+            onclick="openConfirm('Recalibrate {{ window.label }}? The next pull you view will set a new fixed reference.', () => this.closest('form').requestSubmit())"
+            class="text-gray-400 hover:text-red-400">Recalibrate</button>
+        </form>
+        {% endif %}
+      </div>
+      <form method="post" action="/setup/position-windows/{{ window.id }}/view"
+        class="flex flex-wrap gap-3 items-end mt-3 pt-3 border-t border-gray-700" data-fetch>
+        <p class="w-full text-xs text-gray-500">
+          Or set the map pan/zoom manually here. The displayed region always stays a true square
+          of the image (never stretched), so only zoom and the x/y center are adjustable.
+        </p>
+        <div class="w-24">
+          <label class="block text-xs text-gray-400 mb-1">Zoom</label>
+          <input name="zoom" type="number" step="0.05" min="1" value="{{ window.zoom }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div class="w-24">
+          <label class="block text-xs text-gray-400 mb-1">Offset X %</label>
+          <input name="offset_x_pct" type="number" step="0.1" min="0" max="100" value="{{ window.offset_x_pct }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div class="w-24">
+          <label class="block text-xs text-gray-400 mb-1">Offset Y %</label>
+          <input name="offset_y_pct" type="number" step="0.1" min="0" max="100" value="{{ window.offset_y_pct }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <button type="submit"
+          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1.5 rounded border border-gray-600">
+          Update view
+        </button>
+      </form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm">No position windows configured for this boss.</p>
+  {% endif %}
+</div>
+{% endmacro %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Edit Boss</h1>
 
@@ -104,6 +276,10 @@
   '/setup/bosses/' ~ boss.id ~ '/heal-absorb-debuffs',
   boss.flagged_abilities | selectattr('kind', 'equalto', 'heal_absorb') | list
 ) }}
+</div>
+
+<div class="mt-6">
+{{ position_windows_section(boss) }}
 </div>
 
 <script>
@@ -155,5 +331,10 @@
 
   initFlaggedSearch('avoidable');
   initFlaggedSearch('healabsorb');
+
+  function toggleWindowEdit(windowId) {
+    document.getElementById('window-row-' + windowId).classList.toggle('hidden');
+    document.getElementById('window-edit-' + windowId).classList.toggle('hidden');
+  }
 </script>
 {% endblock %}

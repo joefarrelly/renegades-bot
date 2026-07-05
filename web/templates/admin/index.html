@@ -33,4 +33,18 @@
     </button>
   </form>
 </div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
+  <h2 class="text-lg font-semibold text-white mb-1">Nightly Sync</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Runs Blizzard kill/mount sync, talent node sync, the cached boss phase list used by Position
+    Windows, and fight reanalysis: the same steps that run automatically at 1am UTC.
+  </p>
+  <form method="post" action="/admin/run-nightly-sync" data-fetch>
+    <button type="submit" data-loading="Running&hellip;"
+      class="bg-blue-800 hover:bg-blue-700 text-white text-sm px-3 py-1.5 rounded transition-colors">
+      Run nightly sync now
+    </button>
+  </form>
+</div>
 {% endblock %}
