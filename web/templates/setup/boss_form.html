@@ -171,6 +171,10 @@
       </span>
       <button type="button" onclick="toggleWindowEdit({{ window.id }})"
         class="text-gray-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-gray-700 transition-colors">Edit</button>
+      <form method="post" action="/setup/position-windows/{{ window.id }}/duplicate" data-fetch>
+        <button type="submit"
+          class="text-gray-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-gray-700 transition-colors">Duplicate</button>
+      </form>
       <form method="post" action="/setup/position-windows/{{ window.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Delete the {{ window.label }} position window?', () => this.closest('form').requestSubmit())"

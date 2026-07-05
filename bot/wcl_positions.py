@@ -5,6 +5,16 @@ position-playback view in /logs/ (see web/routers/logs.py).
 
 from typing import Any
 
+import httpx
+
+from bot.wcl_analysis import actors_from_player_details, build_actor_lookup
+from bot.wcl_client import (
+    fetch_fight_boss_actors,
+    fetch_fight_phase_data,
+    fetch_report_events,
+)
+from shared.models import BossPositionWindow, FightPositionCapture
+
 
 def resolve_window_ms(
     phase_transitions: list[dict[str, Any]],
@@ -130,3 +140,118 @@ def merge_position_samples(
         )
     samples.sort(key=lambda s: s["timestamp_ms"])
     return samples, bounding_box
+
+
+async def capture_position_window(
+    client: httpx.AsyncClient,
+    token: str,
+    report_code: str,
+    wcl_fight_id: int,
+    fight_id: int,
+    player_details: dict | list,
+    window: BossPositionWindow,
+    phase_transitions: list[dict[str, Any]] | None = None,
+) -> FightPositionCapture | None:
+    """Fetches one (fight, window) pair's player/boss position samples from the live WCL API.
+
+    Called from bot/cogs/logs.py right after a pull is ingested, for every BossPositionWindow
+    configured on that boss, so /logs/ never makes a live WCL call just from an officer opening
+    a pull's Positions tab. Also called on-demand from web/routers/logs.py as a fallback for
+    pulls ingested before this existed, or a window added after its pull already happened.
+    Returns None if the pull never reached the configured phase (wipe before that point, or an
+    encounter with no phases).
+
+    phase_transitions only depends on the fight, not the window -- ingestion already has it for
+    free from fetch_report_fights' bulk per-report query and passes it straight through here, so
+    a boss with multiple windows doesn't refetch the same phase data once per window. Only
+    fetched here (via fetch_fight_phase_data) when the caller doesn't already have it, i.e. the
+    web fallback path above.
+    """
+    if phase_transitions is None:
+        phase_data = await fetch_fight_phase_data(
+            client, token, report_code, wcl_fight_id
+        )
+        phase_transitions = phase_data["phaseTransitions"] if phase_data else None
+    if not phase_transitions:
+        return None
+    resolved = resolve_window_ms(
+        phase_transitions,
+        window.start_phase_id,
+        window.start_offset_ms,
+        window.end_phase_id,
+        window.end_offset_ms,
+    )
+    if resolved is None:
+        return None
+    start_abs, end_abs = resolved
+    # WCL's first phase transition always starts at the fight's own startTime (confirmed
+    # against the live API), so it doubles as the fight-start reference needed to store
+    # samples relative-to-fight-start, matching every other stored timestamp in this app.
+    fight_start_abs = phase_transitions[0]["startTime"]
+
+    damage_events = await fetch_report_events(
+        client,
+        token,
+        report_code,
+        "DamageTaken",
+        start_abs,
+        end_abs,
+        include_resources=True,
+    )
+    healing_events = await fetch_report_events(
+        client,
+        token,
+        report_code,
+        "Healing",
+        start_abs,
+        end_abs,
+        include_resources=True,
+    )
+    boss_actors = await fetch_fight_boss_actors(
+        client, token, report_code, wcl_fight_id
+    )
+    boss_damage_events = (
+        await fetch_report_events(
+            client,
+            token,
+            report_code,
+            "DamageDone",
+            start_abs,
+            end_abs,
+            include_resources=True,
+        )
+        if boss_actors
+        else []
+    )
+
+    boss_ids = {a["id"] for a in boss_actors}
+    damage_events = [e for e in damage_events if e.get("fight") == wcl_fight_id]
+    healing_events = [e for e in healing_events if e.get("fight") == wcl_fight_id]
+    boss_damage_events = [
+        e
+        for e in boss_damage_events
+        if e.get("fight") == wcl_fight_id and e.get("targetID") in boss_ids
+    ]
+
+    actors = actors_from_player_details(player_details)
+    actor_lookup = build_actor_lookup(actors)
+    actor_lookup.update(
+        {a["id"]: {"name": a["name"], "class": "Boss"} for a in boss_actors}
+    )
+    samples, bounding_box = merge_position_samples(
+        damage_events,
+        healing_events,
+        actor_lookup,
+        fight_start_abs,
+        boss_damage_events,
+        fixed_bounding_box=window.bounding_box,
+    )
+
+    return FightPositionCapture(
+        fight_id=fight_id,
+        window_id=window.id,
+        start_ms=start_abs - fight_start_abs,
+        end_ms=end_abs - fight_start_abs,
+        bounding_box=bounding_box,
+        samples=samples,
+    )

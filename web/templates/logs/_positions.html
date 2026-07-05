@@ -1,13 +1,13 @@
 {% if capture is none %}
 <p class="text-gray-400 text-sm">The boss didn't reach the "{{ window.label }}" phase in this pull.</p>
 {% else %}
-<div class="position-playback" data-samples="{{ samples_json }}" data-start-ms="{{ capture.start_ms }}"
+<div class="position-playback w-full" data-samples="{{ samples_json }}" data-start-ms="{{ capture.start_ms }}"
   data-duration-ms="{{ capture.end_ms - capture.start_ms }}" data-window-id="{{ window.id }}"
   data-zoom="{{ window.zoom }}" data-offset-x="{{ window.offset_x_pct }}" data-offset-y="{{ window.offset_y_pct }}"
   data-image-width="{{ window.map_image.width if window.map_image_id }}"
   data-image-height="{{ window.map_image.height if window.map_image_id }}">
   <svg viewBox="0 0 100 100" preserveAspectRatio="none"
-    class="w-full max-w-xl aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
+    class="w-full aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
     {% if window.map_image_id %}
     {% set crop = window.crop_box() %}
     {% set scale_x = 100 / crop.width_pct %}
@@ -21,8 +21,8 @@
     <line x1="50" y1="0" x2="50" y2="100" stroke="#374151" stroke-width="0.3" stroke-dasharray="1.5,1.5"></line>
     {% endif %}
   </svg>
-  <div class="flex items-center gap-3 mt-3 max-w-xl">
-    <button type="button" class="position-play bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors">Play</button>
+  <div class="flex items-center gap-3 mt-3">
+    <button type="button" class="position-play bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors w-16 text-center shrink-0">Play</button>
     <input type="range" min="0" max="1000" value="0" class="position-scrub flex-1">
     <span class="position-scrub-label text-xs font-mono text-gray-400 w-16 text-right">0:00</span>
     {% if window.map_image_id %}
@@ -30,7 +30,7 @@
     {% endif %}
   </div>
   {% if window.map_image_id %}
-  <div class="position-calibrate-controls hidden flex-wrap items-center gap-3 mt-2 max-w-xl">
+  <div class="position-calibrate-controls hidden flex-wrap items-center gap-3 mt-2">
     <p class="w-full text-xs text-gray-400">Drag the map to reposition, scroll to zoom (coarse), or type exact values below (fine). Then lock it in.</p>
     <div class="flex items-center gap-1">
       <label class="text-xs text-gray-400">Zoom</label>

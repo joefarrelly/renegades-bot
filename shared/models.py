@@ -74,8 +74,13 @@ class Boss(Base):
     flagged_abilities: Mapped[list["BossFlaggedAbility"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan"
     )
+    # Ordered by phase position rather than creation order, so /logs/'s Positions tab always
+    # lays windows out in the order they occur within a pull, regardless of the order an officer
+    # added them in /setup/.
     position_windows: Mapped[list["BossPositionWindow"]] = relationship(
-        back_populates="boss", cascade="all, delete-orphan"
+        back_populates="boss",
+        cascade="all, delete-orphan",
+        order_by="BossPositionWindow.start_phase_id, BossPositionWindow.start_offset_ms",
     )
     map_images: Mapped[list["BossMapImage"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan", order_by="BossMapImage.id"
@@ -226,10 +231,12 @@ class BossPositionWindow(Base):
 
 
 class FightPositionCapture(Base):
-    """Cached player x/y position samples for one (Fight, BossPositionWindow) pair, fetched live
-    from Warcraft Logs the first time an officer opens that window's playback view for a pull
-    (see web/routers/logs.py) -- not fetched during raid-night ingestion, since most pulls are
-    never replayed and the ingestion poller (bot/cogs/logs.py) is deliberately kept minimal.
+    """Cached player x/y position samples for one (Fight, BossPositionWindow) pair, captured from
+    Warcraft Logs right after the pull is ingested (see bot/cogs/logs.py, bot/wcl_positions.py:
+    capture_position_window) for every BossPositionWindow configured on that boss, so /logs/
+    never makes a live WCL call just from an officer opening a pull's Positions tab. Also
+    captured on-demand from web/routers/logs.py as a fallback for pulls ingested before this
+    existed, or a window added after its pull already happened.
 
     `bounding_box` is `{minX, minY, maxX, maxY}` (WCL's raw coordinate units, same as each
     sample's x/y) derived from this window's own samples, not WCL's whole-fight extent -- a short
