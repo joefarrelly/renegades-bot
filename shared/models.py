@@ -578,19 +578,40 @@ class TrackedAbility(Base):
 
 
 class AbilityCooldownExport(Base):
-    """Every ability/cooldown pair from the most recent RenegadesCooldownExport addon upload
-    (see addon/README.md), keyed by name regardless of whether it's currently a TrackedAbility.
+    """Every ability/cooldown pair from the most recent RenegadesExport addon upload
+    (see addon/RenegadesExport/README.md), regardless of whether it's currently a
+    TrackedAbility.
+
+    Keyed by `ability_id` (the WoW spellID) rather than name -- two abilities across different
+    specs of the same class can share a display name (e.g. Feral's and Guardian's both-named
+    "Berserk" are different spells with different spellIDs), and keying by name alone would
+    silently discard whichever spec's entry wasn't uploaded most recently, since spellID is
+    always unique but name isn't. `class_name`/`spec_name` are captured for context only (which
+    class/spec produced this row) -- TrackedAbility itself has no spec dimension, so this
+    doesn't disambiguate same-name-same-class-different-spec entries when backfilling a
+    TrackedAbility's cooldown_seconds/ability_id by name (see lookup_exported_cooldown,
+    lookup_exported_ability_id).
 
     Storing the whole export (not just matches against already-tracked abilities) means an
     officer can browse/bulk-add or single-add a new TrackedAbility later and have its
     cooldown_seconds auto-filled from here, instead of needing to re-upload the export or type
-    the cooldown in from memory.
+    the cooldown in from memory. `ability_id` also lets a new TrackedAbility's Wowhead link
+    resolve immediately, instead of waiting for someone to actually cast it in an ingested log
+    (see bot.wcl_reanalyze.lookup_ability). `icon` is only ever populated by the Blizzard talent
+    sync (bot.wcl_talents._fetch_spell_icons, via Blizzard's per-spell media endpoint) -- the
+    addon can't read WCL's icon-name string client-side, so addon-sourced rows leave it unset
+    (see store_cooldown_export, which preserves an existing icon rather than clobbering it with
+    None when the addon re-uploads a row the talent sync already found one for).
     """
 
     __tablename__ = "ability_cooldown_exports"
 
-    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    ability_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
     cooldown_seconds: Mapped[int] = mapped_column(Integer)
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    class_name: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    spec_name: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     def __repr__(self) -> str:
         return f"<AbilityCooldownExport {self.name} ({self.cooldown_seconds}s)>"

@@ -1,0 +1,6 @@
+## Interface: 120007
+## Title: RenegadesExport
+## Author: Fazz
+## SavedVariables: RenegadesExportDB
+
+RenegadesExport.lua

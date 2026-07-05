@@ -26,7 +26,8 @@ from sqlalchemy.orm import selectinload
 
 from bot.tracked_abilities import (
     WOW_CLASSES,
-    browse_class_casts,
+    backfill_tracked_abilities,
+    browse_class_abilities,
     lookup_exported_cooldown,
     parse_cooldown_export,
     store_cooldown_export,
@@ -921,7 +922,10 @@ async def search_tracked_abilities(
     result = await session.execute(
         text(
             """
-            SELECT DISTINCT elem->>'ability_name' AS name, elem->>'ability_icon' AS icon
+            SELECT DISTINCT
+                elem->>'ability_name' AS name,
+                elem->>'ability_icon' AS icon,
+                (elem->>'abilityGameID')::int AS ability_id
             FROM fight_raw_events, jsonb_array_elements(casts::jsonb) AS elem
             WHERE elem->>'ability_name' ILIKE :q
             ORDER BY name
@@ -930,7 +934,12 @@ async def search_tracked_abilities(
         ),
         {"q": f"%{q}%"},
     )
-    return JSONResponse([{"name": row.name, "icon": row.icon} for row in result])
+    return JSONResponse(
+        [
+            {"name": row.name, "icon": row.icon, "ability_id": row.ability_id}
+            for row in result
+        ]
+    )
 
 
 @router.get("/tracked-abilities/class-casts")
@@ -939,15 +948,17 @@ async def class_casts(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> JSONResponse:
-    """Every ability actually cast by `wow_class` in our ingested logs that isn't already
-    tracked for that class -- lets an officer browse and categorize instead of guessing names.
+    """Every ability known for `wow_class` that isn't already tracked for that class -- either
+    actually cast in our ingested logs, or known from AbilityCooldownExport (addon/Blizzard
+    talent data) but not logged yet -- so an officer can browse and categorize instead of
+    guessing names (see bot.tracked_abilities.browse_class_abilities).
     """
     existing_names = set(
         await session.scalars(
             select(TrackedAbility.name).where(TrackedAbility.wow_class == wow_class)
         )
     )
-    results = await browse_class_casts(session, wow_class, existing_names)
+    results = await browse_class_abilities(session, wow_class, existing_names)
     return JSONResponse(results)
 
 
@@ -1005,36 +1016,34 @@ async def import_cooldowns(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    """Stores every name/cooldown pair from an uploaded WoW addon SavedVariables file (see
-    bot/tracked_abilities.py:parse_cooldown_export) in AbilityCooldownExport, regardless of
-    whether that ability is tracked yet -- real base cooldowns are read from the game client
-    this way instead of typed in from memory. Also immediately backfills cooldown_seconds on
-    any already-tracked ability that matches by name; abilities added later auto-fill from the
-    stored export (see lookup_exported_cooldown), so the export doesn't need re-uploading.
+    """Stores every spellID/name/cooldown/class/spec entry from an uploaded WoW addon
+    SavedVariables file (see bot/tracked_abilities.py:parse_cooldown_export) in
+    AbilityCooldownExport, regardless of whether that ability is tracked yet -- real base
+    cooldowns are read from the game client this way instead of typed in from memory. Also
+    immediately backfills cooldown_seconds and ability_id on any already-tracked ability that
+    matches by name (see backfill_tracked_abilities); abilities added later auto-fill from the
+    stored export (see lookup_exported_cooldown, bot.wcl_reanalyze.lookup_ability), so the
+    export doesn't need re-uploading. The same AbilityCooldownExport table and backfill also
+    gets populated automatically for every class/spec by the nightly Blizzard talent-cooldown
+    sync (bot.wcl_talents.sync_talent_nodes) -- this upload is mainly useful now as a supplement
+    for base/innate abilities that aren't part of the modern talent tree.
     """
     # This is a plain (non-ajax) form submission since file uploads can't go through the
     # data-fetch pattern's URLSearchParams(FormData) body -- append #logs so the redirect lands
     # back on the tab this action was taken from, instead of resetting to the default tab.
     contents = (await file.read()).decode("utf-8", errors="replace")
-    cooldowns_by_name = parse_cooldown_export(contents)
-    if not cooldowns_by_name:
+    abilities_by_id = parse_cooldown_export(contents)
+    if not abilities_by_id:
         return RedirectResponse(
             url=_err("/setup/", "No cooldown entries found in that file") + "#logs",
             status_code=303,
         )
 
-    await store_cooldown_export(session, cooldowns_by_name)
-
-    tracked_abilities = list(await session.scalars(select(TrackedAbility)))
-    updated = []
-    for ability in tracked_abilities:
-        seconds = cooldowns_by_name.get(ability.name)
-        if seconds is not None and seconds != ability.cooldown_seconds:
-            ability.cooldown_seconds = seconds
-            updated.append(ability.name)
+    await store_cooldown_export(session, abilities_by_id)
+    updated = await backfill_tracked_abilities(session)
     await session.commit()
 
-    message = f"Stored {len(cooldowns_by_name)} ability cooldowns from export"
+    message = f"Stored {len(abilities_by_id)} ability cooldowns from export"
     if updated:
         message += f", updated {len(updated)} already-tracked abilities"
         background_tasks.add_task(spawn_reanalyze_subprocess)
