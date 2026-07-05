@@ -25,7 +25,7 @@
         class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 
   {% if abilities %}
@@ -47,7 +47,7 @@
       <form method="post" action="/setup/flagged-abilities/{{ ability.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Stop flagging {{ ability.name }}?', () => this.closest('form').requestSubmit())"
-          class="w-5 h-5 flex items-center justify-center rounded-full text-gray-400 hover:text-red-400 hover:bg-gray-700 transition-colors">&times;</button>
+          class="w-5 h-5 flex items-center justify-center rounded-full text-red-400 hover:text-red-300 hover:bg-red-950 transition-colors">&times;</button>
       </form>
     </div>
     {% endfor %}
@@ -100,7 +100,7 @@
       <form method="post" action="/setup/map-images/{{ image.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Delete {{ image.filename }}?', () => this.closest('form').requestSubmit())"
-          class="text-xs text-gray-400 hover:text-red-400">Delete</button>
+          class="text-xs text-red-400 hover:text-red-300 transition-colors">Delete</button>
       </form>
     </div>
     {% endfor %}
@@ -156,7 +156,7 @@
       {{ map_image_picker('map_image_id', boss) }}
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 
   {% if boss.position_windows %}
@@ -170,15 +170,15 @@
         phase {{ window.end_phase_id }}{% if window.end_offset_ms %} ({{ (window.end_offset_ms / 1000) | round | int }}s){% endif %}
       </span>
       <button type="button" onclick="toggleWindowEdit({{ window.id }})"
-        class="text-gray-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-gray-700 transition-colors">Edit</button>
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">Edit</button>
       <form method="post" action="/setup/position-windows/{{ window.id }}/duplicate" data-fetch>
         <button type="submit"
-          class="text-gray-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-gray-700 transition-colors">Duplicate</button>
+          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">Duplicate</button>
       </form>
       <form method="post" action="/setup/position-windows/{{ window.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Delete the {{ window.label }} position window?', () => this.closest('form').requestSubmit())"
-          class="w-5 h-5 flex items-center justify-center rounded-full text-gray-400 hover:text-red-400 hover:bg-gray-700 transition-colors">&times;</button>
+          class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
       </form>
     </div>
     <div id="window-edit-{{ window.id }}" class="hidden bg-gray-800 border border-gray-700 rounded px-3 py-3">
@@ -212,52 +212,27 @@
           {{ map_image_picker('map_image_id', boss, window.map_image_id) }}
         </div>
         <button type="submit"
-          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
         <button type="button" onclick="toggleWindowEdit({{ window.id }})"
-          class="text-gray-400 hover:text-white text-sm px-4 py-1.5">Cancel</button>
+          class="text-gray-300 hover:text-white text-sm px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
       </form>
 
       {% if window.map_image_id %}
       <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700 text-xs">
         <span class="text-gray-400 flex-1">
-          Dot coordinates: {{ 'calibrated from a real pull' if window.bounding_box else 'not calibrated yet -- set on first view in /logs/' }}.
-          Easiest way to line up the map: open this window's Positions tab in /logs/ and use the
-          "Calibrate map" button there to drag/zoom it against the real dots.
+          Dot coordinates: {{ 'calibrated from a real pull' if window.bounding_box else 'not calibrated yet -- set on first ingested pull' }}.
         </span>
         {% if window.bounding_box %}
         <form method="post" action="/setup/position-windows/{{ window.id }}/recalibrate" data-fetch>
           <button type="button"
             onclick="openConfirm('Recalibrate {{ window.label }}? The next pull you view will set a new fixed reference.', () => this.closest('form').requestSubmit())"
-            class="text-gray-400 hover:text-red-400">Recalibrate</button>
+            class="text-xs text-red-400 hover:text-red-300 transition-colors">Recalibrate</button>
         </form>
         {% endif %}
       </div>
-      <form method="post" action="/setup/position-windows/{{ window.id }}/view"
-        class="flex flex-wrap gap-3 items-end mt-3 pt-3 border-t border-gray-700" data-fetch>
-        <p class="w-full text-xs text-gray-500">
-          Or set the map pan/zoom manually here. The displayed region always stays a true square
-          of the image (never stretched), so only zoom and the x/y center are adjustable.
-        </p>
-        <div class="w-24">
-          <label class="block text-xs text-gray-400 mb-1">Zoom</label>
-          <input name="zoom" type="number" step="0.05" min="1" value="{{ window.zoom }}"
-            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-        </div>
-        <div class="w-24">
-          <label class="block text-xs text-gray-400 mb-1">Offset X %</label>
-          <input name="offset_x_pct" type="number" step="0.1" min="0" max="100" value="{{ window.offset_x_pct }}"
-            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-        </div>
-        <div class="w-24">
-          <label class="block text-xs text-gray-400 mb-1">Offset Y %</label>
-          <input name="offset_y_pct" type="number" step="0.1" min="0" max="100" value="{{ window.offset_y_pct }}"
-            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-        </div>
-        <button type="submit"
-          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1.5 rounded border border-gray-600">
-          Update view
-        </button>
-      </form>
+      <div class="position-calibration-content mt-3 pt-3 border-t border-gray-700" data-window-id="{{ window.id }}">
+        <p class="text-gray-400 text-sm">Loading calibration&hellip;</p>
+      </div>
       {% endif %}
     </div>
     {% endfor %}
@@ -288,8 +263,9 @@
     </div>
     <div class="flex gap-3">
       <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
-      <a href="/setup/tiers/{{ boss.tier_id }}" class="text-sm text-gray-400 hover:text-white py-1.5">Cancel</a>
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <a href="/setup/tiers/{{ boss.tier_id }}"
+        class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</a>
     </div>
   </form>
 </div>
@@ -370,9 +346,255 @@
   initFlaggedSearch('avoidable');
   initFlaggedSearch('healabsorb');
 
+  const loadedCalibrations = new Set();
   function toggleWindowEdit(windowId) {
     document.getElementById('window-row-' + windowId).classList.toggle('hidden');
-    document.getElementById('window-edit-' + windowId).classList.toggle('hidden');
+    const editEl = document.getElementById('window-edit-' + windowId);
+    editEl.classList.toggle('hidden');
+    if (editEl.classList.contains('hidden') || loadedCalibrations.has(windowId)) return;
+    loadedCalibrations.add(windowId);
+    const content = editEl.querySelector('.position-calibration-content');
+    if (!content) return;
+    fetch(`/setup/position-windows/${windowId}/calibration-sample`)
+      .then(res => res.text())
+      .then(html => {
+        content.innerHTML = html;
+        const calibration = content.querySelector('.position-calibration');
+        if (calibration) initPositionCalibration(calibration);
+      });
+  }
+
+  const CLASS_COLORS = {
+    {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
+  };
+
+  function initPositionCalibration(container) {
+    const samples = JSON.parse(container.dataset.samples);
+    const startMs = Number(container.dataset.startMs);
+    const durationMs = Number(container.dataset.durationMs);
+    const windowId = container.dataset.windowId;
+    const imageWidth = Number(container.dataset.imageWidth);
+    const imageHeight = Number(container.dataset.imageHeight);
+    const svg = container.querySelector('.position-svg');
+    const image = container.querySelector('.position-map-image');
+    const scrub = container.querySelector('.position-scrub');
+    const label = container.querySelector('.position-scrub-label');
+    const playBtn = container.querySelector('.position-play');
+    const zoomInput = container.querySelector('.position-calibrate-zoom');
+    const offsetXInput = container.querySelector('.position-calibrate-offset-x');
+    const offsetYInput = container.querySelector('.position-calibrate-offset-y');
+    const saveBtn = container.querySelector('.position-calibrate-lock');
+    const msg = container.querySelector('.position-calibrate-msg');
+
+    const samplesByPlayer = {};
+    for (const s of samples) {
+      (samplesByPlayer[s.player] ??= []).push(s);
+    }
+
+    const BOSS_COLOR = '#000000';
+    const BOSS_SIZE = 3;
+    const dots = {};
+
+    for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
+      const isBoss = playerSamples[0].class === 'Boss';
+      const color = isBoss ? BOSS_COLOR : (CLASS_COLORS[playerSamples[0].class] || '#ffffff');
+      const marker = document.createElementNS(
+        'http://www.w3.org/2000/svg', isBoss ? 'rect' : 'circle'
+      );
+      if (isBoss) {
+        marker.setAttribute('width', BOSS_SIZE);
+        marker.setAttribute('height', BOSS_SIZE);
+      } else {
+        marker.setAttribute('r', '1.5');
+      }
+      marker.setAttribute('fill', color);
+      marker.setAttribute('stroke', isBoss ? '#ffffff' : '#111827');
+      marker.setAttribute('stroke-width', '0.3');
+      svg.appendChild(marker);
+      dots[player] = { el: marker, isBoss };
+    }
+
+    function positionAt(playerSamples, ms) {
+      if (ms <= playerSamples[0].timestamp_ms) return playerSamples[0];
+      const last = playerSamples[playerSamples.length - 1];
+      if (ms >= last.timestamp_ms) return last;
+      for (let i = 0; i < playerSamples.length - 1; i++) {
+        const a = playerSamples[i];
+        const b = playerSamples[i + 1];
+        if (ms >= a.timestamp_ms && ms <= b.timestamp_ms) {
+          const span = b.timestamp_ms - a.timestamp_ms;
+          const t = span === 0 ? 0 : (ms - a.timestamp_ms) / span;
+          return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        }
+      }
+      return last;
+    }
+
+    function render() {
+      const ms = startMs + (scrub.value / 1000) * durationMs;
+      for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
+        const pos = positionAt(playerSamples, ms);
+        const { el, isBoss } = dots[player];
+        if (isBoss) {
+          const size = Number(el.getAttribute('width'));
+          el.setAttribute('x', pos.x - size / 2);
+          el.setAttribute('y', pos.y - size / 2);
+        } else {
+          el.setAttribute('cx', pos.x);
+          el.setAttribute('cy', pos.y);
+        }
+      }
+      const fightSeconds = Math.round(ms / 1000);
+      label.textContent = `${Math.floor(fightSeconds / 60)}:${String(fightSeconds % 60).padStart(2, '0')}`;
+    }
+
+    let playing = false;
+    let rafId = null;
+    let playStartTime = null;
+    let playStartValue = 0;
+
+    function stopPlaying() {
+      playing = false;
+      playBtn.textContent = 'Play';
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+
+    function tick(now) {
+      if (!playing) return;
+      const elapsed = now - playStartTime;
+      const value = playStartValue + (elapsed / durationMs) * 1000;
+      if (value >= 1000) {
+        scrub.value = 1000;
+        render();
+        stopPlaying();
+        return;
+      }
+      scrub.value = value;
+      render();
+      rafId = requestAnimationFrame(tick);
+    }
+
+    playBtn.addEventListener('click', () => {
+      if (playing) {
+        stopPlaying();
+        return;
+      }
+      if (Number(scrub.value) >= 1000) scrub.value = 0;
+      playing = true;
+      playBtn.textContent = 'Pause';
+      playStartTime = performance.now();
+      playStartValue = Number(scrub.value);
+      rafId = requestAnimationFrame(tick);
+    });
+
+    scrub.addEventListener('input', () => {
+      stopPlaying();
+      render();
+    });
+    render();
+
+    // Mirrors BossPositionWindow.crop_box() -- always a true square of the image's real pixels,
+    // so stretching it into the square viewBox is a uniform scale, never a distortion.
+    function cropBox(zoom, offsetXPct, offsetYPct) {
+      const cropSizePx = Math.min(imageWidth, imageHeight) / zoom;
+      const widthPct = (cropSizePx / imageWidth) * 100;
+      const heightPct = (cropSizePx / imageHeight) * 100;
+      return {
+        xPct: offsetXPct - widthPct / 2,
+        yPct: offsetYPct - heightPct / 2,
+        widthPct,
+        heightPct,
+      };
+    }
+
+    let view = {
+      zoom: Number(container.dataset.zoom),
+      offsetX: Number(container.dataset.offsetX),
+      offsetY: Number(container.dataset.offsetY),
+    };
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    function applyImageTransform() {
+      const crop = cropBox(view.zoom, view.offsetX, view.offsetY);
+      const scaleX = 100 / crop.widthPct;
+      const scaleY = 100 / crop.heightPct;
+      image.setAttribute('x', -crop.xPct * scaleX);
+      image.setAttribute('y', -crop.yPct * scaleY);
+      image.setAttribute('width', 100 * scaleX);
+      image.setAttribute('height', 100 * scaleY);
+      zoomInput.value = view.zoom.toFixed(3);
+      offsetXInput.value = view.offsetX.toFixed(1);
+      offsetYInput.value = view.offsetY.toFixed(1);
+    }
+    applyImageTransform();
+
+    function applyFromInputs() {
+      view.zoom = Math.max(1, Number(zoomInput.value) || 1);
+      view.offsetX = Math.min(Math.max(Number(offsetXInput.value) || 0, 0), 100);
+      view.offsetY = Math.min(Math.max(Number(offsetYInput.value) || 0, 0), 100);
+      applyImageTransform();
+    }
+
+    zoomInput.addEventListener('change', applyFromInputs);
+    offsetXInput.addEventListener('change', applyFromInputs);
+    offsetYInput.addEventListener('change', applyFromInputs);
+
+    function toViewBoxUnits(clientDx, clientDy) {
+      const rect = svg.getBoundingClientRect();
+      return [(clientDx / rect.width) * 100, (clientDy / rect.height) * 100];
+    }
+
+    image.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      image.setPointerCapture(e.pointerId);
+      image.style.cursor = 'grabbing';
+    });
+
+    image.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const crop = cropBox(view.zoom, view.offsetX, view.offsetY);
+      const [dx, dy] = toViewBoxUnits(e.clientX - lastX, e.clientY - lastY);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      view.offsetX -= dx * (crop.widthPct / 100);
+      view.offsetY -= dy * (crop.heightPct / 100);
+      view.offsetX = Math.min(Math.max(view.offsetX, 0), 100);
+      view.offsetY = Math.min(Math.max(view.offsetY, 0), 100);
+      applyImageTransform();
+    });
+
+    image.addEventListener('pointerup', (e) => {
+      dragging = false;
+      image.style.cursor = 'grab';
+      image.releasePointerCapture(e.pointerId);
+    });
+
+    image.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const zoomStep = 1.1;
+      view.zoom = Math.max(1, e.deltaY < 0 ? view.zoom * zoomStep : view.zoom / zoomStep);
+      applyImageTransform();
+    }, { passive: false });
+
+    saveBtn.addEventListener('click', () => {
+      msg.textContent = 'Saving…';
+      fetch(`/setup/position-windows/${windowId}/view`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          zoom: view.zoom,
+          offset_x_pct: view.offsetX,
+          offset_y_pct: view.offsetY,
+        }),
+      }).then(res => {
+        msg.textContent = res.ok ? 'Saved.' : 'Failed to save.';
+      }).catch(() => { msg.textContent = 'Failed to save.'; });
+    });
   }
 </script>
 {% endblock %}

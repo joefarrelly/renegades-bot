@@ -3,7 +3,7 @@
 {% block content %}
 <div class="flex items-center justify-between mb-2">
   <h1 class="text-2xl font-bold text-yellow-400">Logs</h1>
-  <a href="/logs/bosses" class="text-sm text-gray-300 hover:text-white border border-gray-700 rounded px-3 py-1.5 hover:bg-gray-800 transition-colors">
+  <a href="/logs/bosses" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Bosses &rarr;
   </a>
 </div>
@@ -30,7 +30,7 @@
       <form method="post" action="/logs/{{ report.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Delete this log ({{ report.title }})?', () => this.closest('form').requestSubmit())"
-          class="text-gray-600 hover:text-red-400 text-xs transition-colors">Delete</button>
+          class="text-red-400 hover:text-red-300 text-xs border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
       </form>
       {% endif %}
     </div>

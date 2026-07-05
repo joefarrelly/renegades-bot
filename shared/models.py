@@ -191,7 +191,8 @@ class BossPositionWindow(Base):
     # Computing crop width/height from zoom + the image's real aspect ratio guarantees the
     # cropped region is always a true square in pixels, so stretching it into the square viewBox
     # is a uniform scale with zero distortion. Officers adjust only zoom and x/y offset (drag to
-    # pan, scroll to zoom) via the "Calibrate map" control in /logs/.
+    # pan, scroll to zoom) via the calibration control in /setup/, against the most recently
+    # ingested pull that reached this window.
     zoom: Mapped[float] = mapped_column(Float, default=1.0)
     offset_x_pct: Mapped[float] = mapped_column(Float, default=50)
     offset_y_pct: Mapped[float] = mapped_column(Float, default=50)

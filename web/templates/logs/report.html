@@ -7,14 +7,14 @@
   <form method="post" action="/logs/{{ report.id }}/delete" data-fetch>
     <button type="button"
       onclick="openConfirm('Delete this log ({{ report.title }})?', () => this.closest('form').requestSubmit())"
-      class="text-xs text-gray-600 hover:text-red-400 transition-colors">Delete log</button>
+      class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete log</button>
   </form>
   {% endif %}
 </div>
 <div class="flex items-center justify-between mb-1">
   <h1 class="text-2xl font-bold text-yellow-400">{{ report.title }}</h1>
   {% if fights %}
-  <a href="/logs/{{ report.id }}/latest" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+  <a href="/logs/{{ report.id }}/latest" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Latest pull →
   </a>
   {% endif %}
