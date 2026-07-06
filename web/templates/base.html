@@ -145,23 +145,33 @@
       }, 15000);
     }
 
+    const formsInFlight = new WeakSet();
+
     document.addEventListener('submit', async (e) => {
       const form = e.target;
       if (!('fetch' in form.dataset)) return;
       e.preventDefault();
+      // Guards against a rushed double-submit (e.g. clicking Import again before a slow
+      // request finishes) racing the same request twice against the backend.
+      if (formsInFlight.has(form)) return;
+      formsInFlight.add(form);
 
+      // Captured before disabling controls below -- disabled fields are omitted from FormData.
+      const body = new URLSearchParams(new FormData(form));
+
+      const controls = [...form.elements];
+      controls.forEach(el => { el.disabled = true; });
       const btn = form.querySelector('[type="submit"]');
       const loadingText = btn?.dataset.loading;
       const originalText = btn?.textContent;
       if (btn && loadingText) {
         btn.textContent = loadingText;
-        btn.disabled = true;
       }
 
       try {
         const res = await fetch(form.action, {
           method: 'POST',
-          body: new URLSearchParams(new FormData(form)),
+          body,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         });
         if (!res.ok) {
@@ -188,9 +198,10 @@
           });
         }
       } finally {
+        formsInFlight.delete(form);
+        controls.forEach(el => { el.disabled = false; });
         if (btn && loadingText) {
           btn.textContent = originalText;
-          btn.disabled = false;
         }
       }
     });
