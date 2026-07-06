@@ -25,8 +25,15 @@ jobs:
         run: |
           ssh "$USER@$HOST" '
             cd ~/apps/renegades-bot && git pull &&
-            cd ~/apps && docker compose up -d --build renegades-bot-web renegades-bot-bot &&
+            cd ~/apps &&
+            DEPLOY_START=$(date -u +%Y-%m-%dT%H:%M:%S) &&
+            docker compose up -d --build renegades-bot-web renegades-bot-bot &&
             mkdir -p ~/apps/deploy-times &&
             date -u +%Y-%m-%dT%H:%M:%SZ > ~/apps/deploy-times/renegades-bot-web &&
-            date -u +%Y-%m-%dT%H:%M:%SZ > ~/apps/deploy-times/renegades-bot-bot
-          '
+            date -u +%Y-%m-%dT%H:%M:%SZ > ~/apps/deploy-times/renegades-bot-bot &&
+            sleep 8 &&
+            echo "### Migration output" &&
+            echo "\`\`\`" &&
+            docker compose logs --no-log-prefix --since "$DEPLOY_START" renegades-bot-web | { grep -i alembic || echo "no migration output captured"; } &&
+            echo "\`\`\`"
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
