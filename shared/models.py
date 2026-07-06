@@ -632,6 +632,42 @@ class TalentNode(Base):
     ability_name: Mapped[str] = mapped_column(String(100))
 
 
+class WowAuditRaid(Base):
+    """A raid day pulled from wowaudit (https://wowaudit.com/api), synced on demand via the
+    "Sync from wowaudit" button in /wowaudit/ rather than fetched live on every page view.
+
+    `signups`/`encounters` are stored as the raw JSON wowaudit returns for `GET /v1/raids/{id}`
+    (per-character status/role/comment; per-boss enabled flag plus a `selections` list of which
+    characters are picked for that specific boss) rather than modeled relationally -- this data
+    is display-only for now and wowaudit remains the source of truth, so there's nothing to join
+    against locally yet. See `web/routers/wowaudit.py:_selection_grid` for how the per-boss
+    lineup table is built from `encounters[].selections`.
+    """
+
+    __tablename__ = "wowaudit_raids"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wowaudit_id: Mapped[int] = mapped_column(Integer, unique=True)
+    date: Mapped[str] = mapped_column(String(10))
+    start_time: Mapped[str] = mapped_column(String(5))
+    end_time: Mapped[str] = mapped_column(String(5))
+    instance: Mapped[str] = mapped_column(String(100))
+    difficulty: Mapped[str] = mapped_column(String(20))
+    signups: Mapped[list] = mapped_column(JSON)
+    encounters: Mapped[list] = mapped_column(JSON)
+    # Officer-set override of boss display order for this specific raid night, set via the
+    # reorder arrows in /wowaudit/{id} -- falls back to Boss.order from /setup/ when unset,
+    # since a raid night's actual pull order can differ from the tier's usual order (e.g.
+    # skipping a boss on farm, or doing a progression attempt first). Stored as lowercase
+    # encounter names (matching wowaudit's encounter names case-insensitively), not boss ids,
+    # since there's no FK to our own Boss table (see class docstring).
+    boss_order: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<WowAuditRaid {self.date} {self.instance}>"
+
+
 class RaiderKill(Base):
     """Records that a raider has killed a boss on mythic. One row = they've done it."""
 

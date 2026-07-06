@@ -83,6 +83,7 @@
       {{ navlink('/boes/', 'BoEs') }}
       {{ navlink('/roster/', 'Roster') }}
       {{ navlink('/surveys/', 'Surveys') }}
+      {{ navlink('/wowaudit/', 'wowaudit') }}
       {{ navlink('/setup/', 'Setup') }}
       {% if user is defined and user and user.is_super_admin %}
       <a href="/admin/"
@@ -106,7 +107,7 @@
     New pull ingested &mdash; click to reload
   </div>
 
-  <main class="p-6 {% block main_class %}max-w-7xl{% endblock %} mx-auto">
+  <main class="p-6 {% block main_class %}max-w-[1600px]{% endblock %} mx-auto">
     {% block content %}{% endblock %}
   </main>
 

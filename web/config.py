@@ -14,6 +14,7 @@ class WebSettings(BaseSettings):
     bnet_client_secret: str
     bnet_region: str = "eu"
     bnet_officer_max_rank: int = 2
+    wowaudit_api_key: str
 
 
 settings = WebSettings()
