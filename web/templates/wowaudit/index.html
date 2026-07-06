@@ -58,7 +58,7 @@
             </td>
             <td class="py-1 pr-3 text-gray-400">{{ row.role }}</td>
             {% for selected in row.selected %}
-            <td class="px-1.5 py-1 text-center {% if selected %}text-green-400{% else %}text-gray-700{% endif %}">
+            <td class="px-1.5 py-1 text-center {% if selected %}text-green-400{% else %}text-red-500{% endif %}">
               {{ '✓' if selected else '×' }}
             </td>
             {% endfor %}
