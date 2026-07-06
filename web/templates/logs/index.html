@@ -7,7 +7,14 @@
     Bosses &rarr;
   </a>
 </div>
-<p class="text-sm text-gray-400 mb-6">Ingested automatically from Warcraft Logs during raid nights.</p>
+<p class="text-sm text-gray-400 mb-4">Ingested automatically from Warcraft Logs during raid nights.</p>
+
+<form method="post" action="/logs/import" data-fetch class="flex items-center gap-2 mb-6">
+  <input type="text" name="report_url" required placeholder="Warcraft Logs report URL or code"
+    class="flex-1 max-w-md bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white placeholder-gray-500">
+  <button type="submit" data-loading="Importing…"
+    class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Import report</button>
+</form>
 
 {% if not reports %}
 <p class="text-gray-400">No reports ingested yet.</p>
