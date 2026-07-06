@@ -20,8 +20,61 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}RenegadesBot{% endblock %}</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // We render our own icons/links for wowhead.com/spell=<id> links (see fight.html); this
+    // widget only adds the hover tooltip on top of them, not its usual icon/color/rename.
+    var whTooltips = { colorLinks: false, iconizeLinks: false, renameLinks: false };
+  </script>
+  <script src="https://wow.zamimg.com/widgets/power.js"></script>
+  <style>
+    /* Reskin Wowhead's tooltip widget (dark navy/blue by default) to match the app's
+       gray-950/yellow-400 theme. Class names come from the widget's own rendered DOM
+       (.wowhead-tooltip, .whtt-*, .q) -- !important is required since the widget sets
+       some of these inline per render. */
+    .wowhead-tooltip {
+      background: #111827 !important; /* gray-900 */
+      border: 1px solid #ca8a04 !important; /* yellow-600 */
+      border-radius: 0.5rem !important;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6) !important;
+      padding: 0.25rem 0.4rem !important;
+      /* Experimental nudge: the widget anchors to the hovered link's bounding box rather
+         than the cursor, landing noticeably up-and-right of it on our fixed-width timeline
+         labels. Margin still applies to position:absolute elements after their top/left is
+         set, so this pulls it back toward the link without fighting the inline styles. */
+      margin-left: -160px !important;
+    }
+    .wowhead-tooltip table,
+    .wowhead-tooltip tr,
+    .wowhead-tooltip td,
+    .wowhead-tooltip th {
+      background: none !important;
+      background-image: none !important;
+      border: none !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+    }
+    .whtt-name,
+    .whtt-name b {
+      color: #facc15 !important; /* yellow-400 */
+    }
+    .wowhead-tooltip-powered {
+      display: none !important;
+    }
+    .whtt-tooltip-icon {
+      display: none !important;
+    }
+  </style>
 </head>
 <body class="bg-gray-950 text-gray-100 min-h-screen">
+
+  {% if request.session.get('impersonate_email') %}
+  <div class="bg-yellow-900 border-b border-yellow-700 px-6 py-2 flex items-center justify-between text-sm text-yellow-200">
+    <span>Viewing as {{ request.session.get('impersonate_email') }}</span>
+    <form method="post" action="/admin/stop-impersonating">
+      <button type="submit" class="bg-yellow-700 hover:bg-yellow-600 text-white text-xs font-medium px-3 py-1 rounded transition-colors">Exit simulation</button>
+    </form>
+  </div>
+  {% endif %}
 
   <nav class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
     <div class="flex items-center gap-6">
@@ -34,10 +87,14 @@
         </a>
       {% endmacro %}
       {{ navlink('/kills/', 'Kills') }}
+      {% if user is defined and user and user.is_super_admin %}
+      {{ navlink('/logs/', 'Logs') }}
+      {% endif %}
       {{ navlink('/mounts/', 'Mounts') }}
       {{ navlink('/boes/', 'BoEs') }}
       {{ navlink('/roster/', 'Roster') }}
-      {{ navlink('/applications/', 'Surveys') }}
+      {{ navlink('/surveys/', 'Surveys') }}
+      {{ navlink('/wowaudit/', 'wowaudit') }}
       {{ navlink('/setup/', 'Setup') }}
       {% if user is defined and user and user.is_super_admin %}
       <a href="/admin/"
@@ -57,11 +114,37 @@
     {% endif %}
   </nav>
 
-  <main class="p-6 {% block main_class %}max-w-7xl{% endblock %} mx-auto">
+  <div id="pull-banner" class="hidden bg-yellow-600 text-gray-950 text-sm font-medium text-center py-2 cursor-pointer hover:bg-yellow-500">
+    New pull ingested &mdash; click to reload
+  </div>
+
+  <main class="p-6 {% block main_class %}max-w-[1600px]{% endblock %} mx-auto">
     {% block content %}{% endblock %}
   </main>
 
   <script>
+    // Polls /logs/<report_id>/latest-pull-id every 15s while viewing a report or pull page,
+    // showing a banner (rather than a full reload) so an officer mid-read isn't interrupted.
+    function startPullPoller(reportId, currentPullNumber) {
+      const intervalId = setInterval(async () => {
+        try {
+          const res = await fetch(`/logs/${reportId}/latest-pull-id`);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.pull_number && data.pull_number > currentPullNumber) {
+            clearInterval(intervalId);
+            const banner = document.getElementById('pull-banner');
+            banner.classList.remove('hidden');
+            banner.addEventListener('click', () => {
+              window.location.href = `/logs/${reportId}/latest`;
+            });
+          }
+        } catch {
+          // Network blip -- just try again on the next tick.
+        }
+      }, 15000);
+    }
+
     document.addEventListener('submit', async (e) => {
       const form = e.target;
       if (!('fetch' in form.dataset)) return;
@@ -81,11 +164,25 @@
           body: new URLSearchParams(new FormData(form)),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          console.error(`Form submit to ${form.action} failed: ${res.status} ${res.statusText}`);
+          return;
+        }
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const newMain = doc.querySelector('main');
-        if (newMain) document.querySelector('main').innerHTML = newMain.innerHTML;
+        if (newMain) {
+          const main = document.querySelector('main');
+          main.innerHTML = newMain.innerHTML;
+          // <script> tags inserted via innerHTML don't execute -- replace each with a fresh
+          // element so any page-specific script (tab switchers, search widgets, ...) reruns.
+          main.querySelectorAll('script').forEach(oldScript => {
+            const newScript = document.createElement('script');
+            if (oldScript.src) newScript.src = oldScript.src;
+            newScript.textContent = oldScript.textContent;
+            oldScript.replaceWith(newScript);
+          });
+        }
       } finally {
         if (btn && loadingText) {
           btn.textContent = originalText;
@@ -100,8 +197,8 @@
   <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-sm shadow-xl">
     <p id="confirm-message" class="text-gray-200 mb-6"></p>
     <div class="flex justify-end gap-3">
-      <button onclick="closeConfirm()" class="px-4 py-2 text-sm text-gray-400 hover:text-white">Cancel</button>
-      <button id="confirm-ok" class="px-4 py-2 text-sm bg-red-700 hover:bg-red-600 text-white rounded">Delete</button>
+      <button onclick="closeConfirm()" class="px-4 py-2 text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 rounded transition-colors">Cancel</button>
+      <button id="confirm-ok" class="px-4 py-2 text-sm font-medium bg-red-700 hover:bg-red-600 text-white rounded transition-colors">Delete</button>
     </div>
   </div>
 </div>
@@ -129,6 +226,8 @@
     if (e.target === e.currentTarget) closeConfirm();
   });
 </script>
+
+{% block scripts %}{% endblock %}
 
 </body>
 </html>

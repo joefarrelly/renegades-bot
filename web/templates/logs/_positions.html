@@ -1,0 +1,27 @@
+{% if capture is none %}
+<p class="text-gray-400 text-sm">The boss didn't reach the "{{ window.label }}" phase in this pull.</p>
+{% else %}
+<div class="position-playback w-full" data-samples="{{ samples_json }}" data-start-ms="{{ capture.start_ms }}"
+  data-duration-ms="{{ capture.end_ms - capture.start_ms }}">
+  <svg viewBox="0 0 100 100" preserveAspectRatio="none"
+    class="w-full aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
+    {% if window.map_image_id %}
+    {% set crop = window.crop_box() %}
+    {% set scale_x = 100 / crop.width_pct %}
+    {% set scale_y = 100 / crop.height_pct %}
+    <image class="position-map-image" href="/setup/map-images/{{ window.map_image_id }}"
+      x="{{ -crop.x_pct * scale_x }}" y="{{ -crop.y_pct * scale_y }}"
+      width="{{ 100 * scale_x }}" height="{{ 100 * scale_y }}"
+      preserveAspectRatio="none"></image>
+    {% else %}
+    <line x1="0" y1="50" x2="100" y2="50" stroke="#374151" stroke-width="0.3" stroke-dasharray="1.5,1.5"></line>
+    <line x1="50" y1="0" x2="50" y2="100" stroke="#374151" stroke-width="0.3" stroke-dasharray="1.5,1.5"></line>
+    {% endif %}
+  </svg>
+  <div class="flex items-center gap-3 mt-3">
+    <button type="button" class="position-play bg-green-700 hover:bg-green-600 text-white text-sm px-3 py-1.5 rounded transition-colors w-16 text-center shrink-0">Play</button>
+    <input type="range" min="0" max="1000" value="0" class="position-scrub flex-1">
+    <span class="position-scrub-label text-xs font-mono text-gray-400 w-16 text-right">0:00</span>
+  </div>
+</div>
+{% endif %}

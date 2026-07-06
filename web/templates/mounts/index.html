@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Mounts — RenegadesBot{% endblock %}
+{% block title %}Mounts | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-2">
   <h1 class="text-2xl font-bold text-yellow-400">Mount Tracker</h1>
   <form method="post" action="/mounts/sync" data-fetch>
     <button type="submit" data-loading="Syncing…"
-      class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
       Sync from Blizzard
     </button>
   </form>
@@ -51,7 +51,7 @@
         </form>
       </span>
       {% else %}
-      <span class="text-gray-600">—</span>
+      <span class="text-gray-600">-</span>
       {% endfor %}
     </div>
     <div>
@@ -68,7 +68,7 @@
         </form>
       </span>
       {% else %}
-      <span class="text-gray-600">—</span>
+      <span class="text-gray-600">-</span>
       {% endfor %}
     </div>
     <div>
@@ -79,7 +79,7 @@
         {{ s.raider.character_name }}
       </span>
       {% else %}
-      <span class="text-gray-600">—</span>
+      <span class="text-gray-600">-</span>
       {% endfor %}
     </div>
   </div>
@@ -99,7 +99,7 @@
       <option value="pass">Don't care</option>
     </select>
     <button type="submit"
-      class="bg-blue-800 hover:bg-blue-700 text-white text-sm px-3 py-1 rounded transition-colors whitespace-nowrap">
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors whitespace-nowrap">
       Add
     </button>
   </form>

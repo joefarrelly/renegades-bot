@@ -1,0 +1,533 @@
+"""Ingests Warcraft Logs reports for post-raid death/cooldown analysis.
+
+No slash command: ingestion is fully automatic, polling only during the guild's raid windows
+so the bot isn't hitting the WCL API the rest of the week. Edit RAID_DAYS/RAID_START/RAID_END
+by hand when the raid schedule changes for a new season.
+"""
+
+import logging
+from collections import defaultdict
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import httpx
+from discord.ext import commands, tasks
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import selectinload
+
+from bot.config import settings
+from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight, distinct_ability_names
+from bot.wcl_client import (
+    ReportArchivedError,
+    fetch_player_details,
+    fetch_recent_reports,
+    fetch_report_events,
+    fetch_report_fights,
+    get_token,
+)
+from bot.wcl_positions import capture_position_window
+from bot.tracked_abilities import defensive_buffs_filter_expression
+from bot.wcl_talents import load_talent_node_names, player_talents_from_details
+from shared.database import AsyncSessionLocal
+from shared.models import (
+    Boss,
+    Fight,
+    FightRawEvents,
+    TrackedAbility,
+    WarcraftLogsReport,
+)
+
+log = logging.getLogger(__name__)
+
+LONDON = ZoneInfo("Europe/London")
+# Monday only matters at the start of a season; left enabled year-round since an idle poll on a
+# non-raid Monday just finds nothing and costs one cheap API call.
+RAID_DAYS = {0, 2, 3}  # Monday, Wednesday, Thursday
+RAID_START = time(
+    19, 0
+)  # 30 min before pulls start, since logging is usually on before raid
+RAID_END = time(23, 30)
+POST_RAID_BUFFER = timedelta(hours=1)  # catch the log finishing upload after raid ends
+
+# Confirmed against this guild's zone via reportData.report.zone.difficulties; consistent with
+# WCL's standard retail raid difficulty IDs.
+DIFFICULTY_NAMES = {1: "LFR", 3: "Normal", 4: "Heroic", 5: "Mythic"}
+
+
+def _is_raid_polling_time(now: datetime) -> bool:
+    for day_offset in (0, 1):
+        candidate_date = (now - timedelta(days=day_offset)).date()
+        if candidate_date.weekday() not in RAID_DAYS:
+            continue
+        window_start = datetime.combine(candidate_date, RAID_START, tzinfo=LONDON)
+        window_end = (
+            datetime.combine(candidate_date, RAID_END, tzinfo=LONDON) + POST_RAID_BUFFER
+        )
+        if window_start <= now <= window_end:
+            return True
+    return False
+
+
+def _relative_to_fight_start(events: list[dict], fight_start: int) -> list[dict]:
+    """WCL event timestamps are relative to report start; normalize to relative-to-fight-start."""
+    return [{**e, "timestamp": e["timestamp"] - fight_start} for e in events]
+
+
+def _group_by_fight(events: list[dict]) -> dict[int, list[dict]]:
+    grouped: dict[int, list[dict]] = defaultdict(list)
+    for event in events:
+        grouped[event["fight"]].append(event)
+    return grouped
+
+
+def _annotate_ability_names(
+    events: list[dict], ability_lookup: dict[int, dict[str, str | None]]
+) -> list[dict]:
+    """Resolve abilityGameID/killingAbilityGameID to names/icons via the report's ability list."""
+    annotated = []
+    for event in events:
+        event = dict(event)
+        if "abilityGameID" in event:
+            ability = ability_lookup.get(event["abilityGameID"], {})
+            event["ability_name"] = ability.get("name")
+            event["ability_icon"] = ability.get("icon")
+        if "killingAbilityGameID" in event:
+            killing_ability = ability_lookup.get(event["killingAbilityGameID"], {})
+            event["killing_ability_name"] = killing_ability.get("name")
+            event["killing_ability_icon"] = killing_ability.get("icon")
+        annotated.append(event)
+    return annotated
+
+
+async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) -> None:
+    """Ingest a report, or pick up any fights finished since the last ingest.
+
+    On raid nights the report exists on WCL from the moment live logging starts, with fights
+    appended as each pull ends — so this can't be a one-shot "skip if report_code exists"
+    ingest, or a poll partway through raid would permanently miss the rest of the night. Safe
+    to call repeatedly: only newly-finished fights (by wcl_fight_id) are ever fetched/inserted.
+
+    A report the super admin has deleted via the web UI is marked `ignored` rather than removed
+    outright, so it's not re-ingested by a later poll that still finds it within the lookback
+    window; checked before spending a WCL API call on it.
+    """
+    async with AsyncSessionLocal() as session:
+        if await session.scalar(
+            select(WarcraftLogsReport.ignored).where(
+                WarcraftLogsReport.report_code == code
+            )
+        ):
+            return
+
+    report = await fetch_report_fights(client, token, code)
+    if report is None:
+        return
+
+    # A brand-new live report can have masterData not yet populated (null rather than an
+    # empty list) on the poll that first discovers it, same underlying cause as title/zone
+    # not being classified yet -- treat as empty and pick it up fully on the next poll.
+    actors = report["masterData"]["actors"] or []
+    ability_lookup = {
+        a["gameID"]: {"name": a["name"], "icon": a.get("icon")}
+        for a in report["masterData"]["abilities"] or []
+    }
+    report_end_dt = datetime.fromtimestamp(report["endTime"] / 1000, tz=timezone.utc)
+
+    async with AsyncSessionLocal() as session:
+        db_report = await session.scalar(
+            select(WarcraftLogsReport).where(WarcraftLogsReport.report_code == code)
+        )
+        if db_report is None:
+            db_report = WarcraftLogsReport(
+                report_code=code,
+                title=report["title"],
+                start_time=datetime.fromtimestamp(
+                    report["startTime"] / 1000, tz=timezone.utc
+                ),
+                end_time=report_end_dt,
+                imported_at=datetime.now(tz=timezone.utc),
+            )
+            session.add(db_report)
+            await session.flush()
+            existing_fight_ids: set[int] = set()
+        else:
+            db_report.end_time = report_end_dt
+            existing_fights = list(
+                await session.scalars(
+                    select(Fight)
+                    .where(Fight.report_id == db_report.id)
+                    .order_by(Fight.pull_number)
+                )
+            )
+
+            # A live pull can carry a real (non-zero) encounterID at the moment we first poll
+            # it, then get reclassified as filler by WCL once the report is finalized — this is
+            # the boss-reset case, where a pull starts and is instantly reset. Re-check
+            # previously-stored fights against the current fights list on every poll and drop
+            # any WCL now considers filler, renumbering pull_number so the rest stay contiguous.
+            current_by_id = {f["id"]: f for f in report["fights"]}
+            stale = [
+                f
+                for f in existing_fights
+                if not current_by_id.get(f.wcl_fight_id, {}).get("encounterID")
+            ]
+            if stale:
+                stale_ids = {f.id for f in stale}
+                await session.execute(
+                    delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
+                )
+                await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
+                existing_fights = [f for f in existing_fights if f.id not in stale_ids]
+                for i, f in enumerate(existing_fights, start=1):
+                    f.pull_number = i
+                await session.flush()
+
+            existing_fight_ids = {f.wcl_fight_id for f in existing_fights}
+
+        # A live report has no zone yet on the poll that first discovers it; WCL only
+        # classifies title/zone once logging is underway, so re-check on every poll rather
+        # than only capturing these at creation.
+        db_report.title = report["title"]
+        db_report.zone_name = report["zone"]["name"] if report.get("zone") else None
+        db_report.owner_name = report["owner"]["name"] if report.get("owner") else None
+
+        # encounterID == 0 marks filler/trash segments (travel, non-boss pulls between
+        # encounters) rather than an actual boss pull — never store those as fights.
+        new_fights = [
+            f
+            for f in report["fights"]
+            if f["id"] not in existing_fight_ids and f.get("encounterID")
+        ]
+        if not new_fights:
+            await session.commit()
+            return
+
+        # Only fetch events covering the newly finished fights, not the whole report again —
+        # matters a lot on raid night, where this runs every 15 minutes for hours.
+        events_start = min(f["startTime"] for f in new_fights)
+        tracked_ability_rows = list(await session.scalars(select(TrackedAbility)))
+        tracked_abilities = [
+            {
+                "name": r.name,
+                "wow_class": r.wow_class,
+                "kind": r.kind,
+                "cooldown_seconds": r.cooldown_seconds,
+                "ability_id": r.ability_id,
+                "icon": r.icon,
+            }
+            for r in tracked_ability_rows
+        ]
+        tracked_by_name = {a["name"]: a for a in tracked_abilities}
+        tracked_rows_by_name = {r.name: r for r in tracked_ability_rows}
+        try:
+            deaths_by_fight = _group_by_fight(
+                await fetch_report_events(
+                    client, token, code, "Deaths", events_start, report["endTime"]
+                )
+            )
+            damage_by_fight = _group_by_fight(
+                await fetch_report_events(
+                    client,
+                    token,
+                    code,
+                    "DamageTaken",
+                    events_start,
+                    report["endTime"],
+                    include_resources=True,
+                )
+            )
+            casts_by_fight = _group_by_fight(
+                await fetch_report_events(
+                    client, token, code, "Casts", events_start, report["endTime"]
+                )
+            )
+            buffs_by_fight = _group_by_fight(
+                await fetch_report_events(
+                    client,
+                    token,
+                    code,
+                    "Buffs",
+                    events_start,
+                    report["endTime"],
+                    filter_expression=defensive_buffs_filter_expression(
+                        tracked_abilities
+                    ),
+                )
+            )
+            # hostilityType="Friendlies" scopes to debuffs applied to players (rather than
+            # players' own debuffs on the boss) -- confirmed ~10k events/report against the
+            # live API, small enough to fetch unfiltered by ability name (unlike Buffs, there's
+            # no fixed small vocabulary to filter by here). Further filtered below to
+            # NPC-sourced entries only, dropping self-inflicted player debuffs (e.g. talent
+            # procs) that aren't boss mechanics.
+            debuffs_raw = await fetch_report_events(
+                client,
+                token,
+                code,
+                "Debuffs",
+                events_start,
+                report["endTime"],
+                hostility_type="Friendlies",
+            )
+        except ReportArchivedError:
+            log.warning(
+                "Skipping archived report %s (needs subscriber /user API access)", code
+            )
+            return
+
+        talent_node_names = await load_talent_node_names()
+        talent_gated_names = set(talent_node_names.values())
+        actor_name_by_id = {a["id"]: a["name"] for a in actors}
+        # WCL actor type "Pet" covers player-owned pets/totems/summons -- only "NPC" is an
+        # actual boss/add, confirmed against the live API (a naive `!= "Player"` filter
+        # incorrectly let pet-attributed self-debuffs like Bloodlust's Temporal Displacement
+        # through as if they were boss mechanics).
+        npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
+        debuffs_by_fight = _group_by_fight(
+            [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
+        )
+
+        boss_windows_cache: dict[str, list] = {}
+
+        async def _windows_for_boss(boss_name: str) -> list:
+            # Fight.boss_name is a plain string captured from WCL, with no FK to Boss --
+            # matched case-insensitively, same convention as web/routers/logs.py.
+            key = boss_name.lower()
+            if key not in boss_windows_cache:
+                boss = await session.scalar(
+                    select(Boss)
+                    .where(func.lower(Boss.name) == key)
+                    .options(selectinload(Boss.position_windows))
+                )
+                boss_windows_cache[key] = boss.position_windows if boss else []
+            return boss_windows_cache[key]
+
+        pull_number = len(existing_fight_ids) + 1
+        for fight in new_fights:
+            fight_start = fight["startTime"]
+            fight_end = fight["endTime"]
+            raw_fight_deaths = deaths_by_fight.get(fight["id"], [])
+            deaths = _annotate_ability_names(
+                _relative_to_fight_start(raw_fight_deaths, fight_start), ability_lookup
+            )
+            damage_taken = _annotate_ability_names(
+                _relative_to_fight_start(
+                    damage_by_fight.get(fight["id"], []), fight_start
+                ),
+                ability_lookup,
+            )
+            casts = _annotate_ability_names(
+                _relative_to_fight_start(
+                    casts_by_fight.get(fight["id"], []), fight_start
+                ),
+                ability_lookup,
+            )
+            # Self-heal any tracked ability's icon from this fight's own casts the first time
+            # it's actually cast, so later pulls where nobody uses it still show an icon (a
+            # per-fight ability_icon_lookup only sees that fight's own events). Mutates the
+            # dicts already referenced by `tracked_abilities` in place, so it also takes effect
+            # immediately for the rest of this ingestion pass, not just future polls.
+            for cast in casts:
+                name = cast.get("ability_name")
+                icon = cast.get("ability_icon")
+                entry = tracked_by_name.get(name)
+                if entry and icon and entry["icon"] is None:
+                    entry["ability_id"] = cast.get("abilityGameID")
+                    entry["icon"] = icon
+                    row = tracked_rows_by_name[name]
+                    row.ability_id = cast.get("abilityGameID")
+                    row.icon = icon
+            buffs = _annotate_ability_names(
+                _relative_to_fight_start(
+                    buffs_by_fight.get(fight["id"], []), fight_start
+                ),
+                ability_lookup,
+            )
+            debuffs = _annotate_ability_names(
+                _relative_to_fight_start(
+                    debuffs_by_fight.get(fight["id"], []), fight_start
+                ),
+                ability_lookup,
+            )
+            # Fetched per-fight rather than batched with the other event types above: an
+            # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
+            # API), and even filtering by "everyone who died anywhere in the report" barely
+            # helps on a multi-wipe raid night since most of the roster dies eventually.
+            # Scoping to just this fight's dying players and their death windows keeps it
+            # bounded to what the timeline can actually use.
+            healing = []
+            died_names = {
+                actor_name_by_id[d["targetID"]]
+                for d in raw_fight_deaths
+                if d["targetID"] in actor_name_by_id
+            }
+            if died_names:
+                heal_window_start = (
+                    min(d["timestamp"] for d in raw_fight_deaths) - DEATH_WINDOW_MS
+                )
+                heal_window_end = max(d["timestamp"] for d in raw_fight_deaths)
+                names_expr = ", ".join(f'"{n}"' for n in sorted(died_names))
+                healing = _annotate_ability_names(
+                    _relative_to_fight_start(
+                        await fetch_report_events(
+                            client,
+                            token,
+                            code,
+                            "Healing",
+                            heal_window_start,
+                            heal_window_end,
+                            include_resources=True,
+                            filter_expression=f"target.name in ({names_expr})",
+                        ),
+                        fight_start,
+                    ),
+                    ability_lookup,
+                )
+            # Per-fight, not per-report: gear/talents can change between pulls during
+            # progression (reforges, gem/enchant swaps, talent respecs) — cheap enough
+            # (~3 points flat) to capture accurately rather than assume a static loadout.
+            player_details = await fetch_player_details(
+                client, token, code, fight_start, fight_end
+            )
+            player_talents = player_talents_from_details(
+                player_details, talent_node_names
+            )
+            analysis = analyze_fight(
+                actors,
+                deaths,
+                damage_taken,
+                casts,
+                buffs,
+                talent_gated_names,
+                player_talents,
+                healing,
+                tracked_abilities,
+            )
+            new_fight = Fight(
+                report_id=db_report.id,
+                wcl_fight_id=fight["id"],
+                # WCL includes filler entries (e.g. unfinished trash pulls) with no name/
+                # difficulty/kill status; fall back to sane defaults rather than erroring.
+                boss_name=fight.get("name") or "Unknown",
+                difficulty=DIFFICULTY_NAMES.get(
+                    fight["difficulty"], str(fight["difficulty"])
+                )
+                if fight.get("difficulty") is not None
+                else "",
+                pull_number=pull_number,
+                kill=bool(fight.get("kill")),
+                duration_ms=fight_end - fight_start,
+                fight_percentage=fight.get("fightPercentage"),
+                analysis=analysis,
+            )
+            session.add(new_fight)
+            await session.flush()
+            session.add(
+                FightRawEvents(
+                    fight_id=new_fight.id,
+                    deaths=deaths,
+                    damage_taken=damage_taken,
+                    casts=casts,
+                    buffs=buffs,
+                    healing=healing,
+                    player_details=player_details,
+                    damage_ability_names=distinct_ability_names(damage_taken),
+                    debuff_ability_names=distinct_ability_names(debuffs),
+                    debuffs=debuffs,
+                )
+            )
+
+            # Captured now rather than lazily on first /logs/ view, so opening a pull's
+            # Positions tab never makes a live WCL call -- same "compute after the pull, not on
+            # navigation" pattern as everything else on Fight/FightRawEvents. phaseTransitions
+            # comes from the bulk fetch_report_fights call already made above, so a boss with
+            # multiple windows doesn't refetch it once per window.
+            phase_transitions = fight.get("phaseTransitions") or []
+            for window in await _windows_for_boss(new_fight.boss_name):
+                capture = await capture_position_window(
+                    client,
+                    token,
+                    code,
+                    fight["id"],
+                    new_fight.id,
+                    player_details,
+                    window,
+                    phase_transitions=phase_transitions,
+                )
+                if capture is not None:
+                    session.add(capture)
+                    if window.bounding_box is None:
+                        window.bounding_box = capture.bounding_box
+
+            pull_number += 1
+
+        await session.commit()
+
+    log.info(
+        "Ingested %d new fight(s) from report %s (%s)",
+        len(new_fights),
+        code,
+        report["title"],
+    )
+
+
+async def ingest_report(code: str) -> None:
+    """Ingest a single report by code. Safe to call directly for manual/one-off ingestion."""
+    token = await get_token()
+    async with httpx.AsyncClient(timeout=60) as client:
+        await _ingest_report_data(client, token, code)
+
+
+async def poll_new_reports() -> None:
+    """Find and ingest reports from the last day.
+
+    Deliberately uses a fixed lookback rather than a cursor derived from our own stored
+    end_time: a report grows throughout raid night, so its (fixed) startTime would fall
+    further and further behind our last-seen end_time as fights are appended, and a
+    cursor built from end_time would silently stop matching it. Listing reports is cheap
+    (metadata only, no event cost), so a generous fixed window costs nothing extra —
+    _ingest_report_data already skips reports/fights it has already seen.
+    """
+    token = await get_token()
+    async with httpx.AsyncClient(timeout=60) as client:
+        since_ms = int(
+            (datetime.now(tz=timezone.utc) - timedelta(days=1)).timestamp() * 1000
+        )
+        reports = await fetch_recent_reports(
+            client, token, settings.warcraftlogs_guild_id, since_ms
+        )
+        for report in reports:
+            await _ingest_report_data(client, token, report["code"])
+
+
+class Logs(commands.Cog):
+    def __init__(self, bot: commands.Bot) -> None:
+        self.bot = bot
+        self._poll.start()
+
+    def cog_unload(self) -> None:
+        self._poll.cancel()
+
+    @tasks.loop(seconds=10)
+    async def _poll(self) -> None:
+        if not settings.wcl_ingestion_enabled:
+            return
+        now = datetime.now(tz=LONDON)
+        if not _is_raid_polling_time(now):
+            return
+        try:
+            await poll_new_reports()
+        except Exception:
+            # An unhandled exception here stops discord.ext.tasks' loop permanently, silently
+            # ending ingestion for the rest of the raid night -- confirmed against a live
+            # incident (a WCL masterData quirk crashed the loop mid-raid). Log and keep polling
+            # rather than let one bad report take down the whole night.
+            log.exception("Warcraft Logs poll failed")
+
+    @_poll.before_loop
+    async def _before_poll(self) -> None:
+        await self.bot.wait_until_ready()
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(Logs(bot))

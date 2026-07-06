@@ -1,25 +1,612 @@
 {% extends "base.html" %}
 {% block title %}Edit Boss{% endblock %}
-{% block content %}
-<h1 class="text-2xl font-bold text-yellow-400 mb-6">Edit Boss</h1>
+{% macro flagged_section(id_prefix, title, description, placeholder, search_url, create_url, abilities) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 flex-1 min-w-0 w-full">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">{{ title }}</h2>
+  <p class="text-sm text-gray-500 mb-4">{{ description }}</p>
 
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-md">
-  <form method="post" action="/setup/bosses/{{ boss.id }}/edit" class="space-y-4">
+  <div class="flex gap-2 items-end mb-3 max-w-lg">
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Search our logs (leave blank to browse every ability)</label>
+      <input id="{{ id_prefix }}-search" type="text" placeholder="{{ placeholder }}"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button id="{{ id_prefix }}-search-btn" type="button" data-search-url="{{ search_url }}"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Search
+    </button>
+  </div>
+  <div id="{{ id_prefix }}-search-results" class="mb-4 flex flex-wrap gap-2 hidden"></div>
+
+  <form method="post" action="{{ create_url }}" class="flex flex-wrap gap-3 items-end mb-5 max-w-lg" data-fetch>
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input id="{{ id_prefix }}-name" name="name" required placeholder="Exact WCL ability name"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+
+  {% if abilities %}
+  <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Flagged ({{ abilities | length }})</p>
+  <div class="flex flex-wrap gap-2">
+    {% for ability in abilities %}
+    <div class="flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded-full pl-3 pr-1.5 py-1">
+      {% if ability.icon %}
+      <img src="https://wow.zamimg.com/images/wow/icons/small/{{ ability.icon }}" class="w-4 h-4 rounded shrink-0">
+      {% else %}
+      <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
+      {% endif %}
+      {% if ability.ability_id %}
+      <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener"
+        class="text-white text-sm hover:underline">{{ ability.name }}</a>
+      {% else %}
+      <span class="text-white text-sm">{{ ability.name }}</span>
+      {% endif %}
+      <form method="post" action="/setup/flagged-abilities/{{ ability.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Stop flagging {{ ability.name }}?', () => this.closest('form').requestSubmit())"
+          class="w-5 h-5 flex items-center justify-center rounded-full text-red-400 hover:text-red-300 hover:bg-red-950 transition-colors">&times;</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm">None flagged for this boss.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+{% macro phase_select(name, boss, selected_id=none) %}
+<select name="{{ name }}" required class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+  <option value="" disabled {{ 'selected' if selected_id is none }}>Select a phase</option>
+  {% for p in boss.example_phases or [] %}
+  <option value="{{ p.id }}" {{ 'selected' if p.id == selected_id }}>Phase {{ p.id }} (starts {{ p.seconds // 60 }}:{{ '{:02d}'.format(p.seconds % 60) }})</option>
+  {% endfor %}
+  {% if selected_id is not none and boss.example_phases and selected_id not in (boss.example_phases | map(attribute='id') | list) %}
+  <option value="{{ selected_id }}" selected>Phase {{ selected_id }}</option>
+  {% endif %}
+</select>
+{% endmacro %}
+{% macro map_image_picker(name, boss, selected_id=none) %}
+<div class="flex flex-wrap gap-2">
+  <label class="cursor-pointer">
+    <input type="radio" name="{{ name }}" value="" class="peer sr-only" {{ 'checked' if selected_id is none }}>
+    <span class="flex items-center justify-center w-16 h-16 rounded border-2 border-gray-700 peer-checked:border-yellow-400 text-xs text-gray-400 bg-gray-900">None</span>
+  </label>
+  {% for image in boss.map_images %}
+  <label class="cursor-pointer" title="{{ image.filename }}">
+    <input type="radio" name="{{ name }}" value="{{ image.id }}" class="peer sr-only" {{ 'checked' if image.id == selected_id }}>
+    <img src="/setup/map-images/{{ image.id }}" alt="{{ image.filename }}"
+      class="w-16 h-16 object-cover rounded border-2 border-gray-700 peer-checked:border-yellow-400">
+  </label>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro position_windows_section(boss) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">Map Images</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Background images available to this boss's position windows below. Upload once here, then
+    select which image (if any) each window should use -- multiple windows can share the same
+    image while keeping their own zoom/offset.
+  </p>
+  {% if boss.map_images %}
+  <div class="flex flex-wrap gap-3 mb-4">
+    {% for image in boss.map_images %}
+    <div class="flex flex-col items-center gap-1">
+      <img src="/setup/map-images/{{ image.id }}" alt="{{ image.filename }}" title="{{ image.filename }}"
+        class="w-20 h-20 object-cover rounded border border-gray-700">
+      <form method="post" action="/setup/map-images/{{ image.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Delete {{ image.filename }}?', () => this.closest('form').requestSubmit())"
+          class="text-xs text-red-400 hover:text-red-300 transition-colors">Delete</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm mb-4">No map images uploaded for this boss yet.</p>
+  {% endif %}
+  <form method="post" action="/setup/bosses/{{ boss.id }}/map-images" enctype="multipart/form-data"
+    class="flex items-center gap-2">
+    <input type="file" name="image" accept="image/*" required
+      class="text-xs text-gray-400 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-xs">
+    <button type="submit"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1.5 rounded border border-gray-600">
+      Upload map image
+    </button>
+  </form>
+</div>
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mt-6">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">Position Windows</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Specific moments of a pull (e.g. "Intermission", "Pre-Knockback") to replay player positions
+    for in /logs/. Phase structure is fixed by the encounter, so phases from any one ingested
+    pull apply to every pull of this boss. Phases are cached nightly (see /admin/ to refresh now).
+    {% if not boss.example_phases %}None cached yet for this boss.{% endif %}
+  </p>
+
+  <form method="post" action="/setup/bosses/{{ boss.id }}/position-windows" class="flex flex-wrap gap-3 items-end mb-5" data-fetch>
+    <div class="w-40">
+      <label class="block text-xs text-gray-400 mb-1">Label</label>
+      <input name="label" required placeholder="Intermission"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div class="w-44">
+      <label class="block text-xs text-gray-400 mb-1">Start phase</label>
+      {{ phase_select('start_phase_id', boss) }}
+    </div>
+    <div class="w-32">
+      <label class="block text-xs text-gray-400 mb-1">Start offset (s)</label>
+      <input name="start_offset_seconds" type="number" value="0" step="1" placeholder="-5"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div class="w-44">
+      <label class="block text-xs text-gray-400 mb-1">End phase</label>
+      {{ phase_select('end_phase_id', boss) }}
+    </div>
+    <div class="w-32">
+      <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
+      <input name="end_offset_seconds" type="number" value="0" step="1" placeholder="-5"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
     <div>
+      <label class="block text-xs text-gray-400 mb-1">Map image</label>
+      {{ map_image_picker('map_image_id', boss) }}
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+
+  {% if boss.position_windows %}
+  <div class="flex flex-col gap-2">
+    {% for window in boss.position_windows %}
+    <div id="window-row-{{ window.id }}" class="flex items-center gap-3 bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm">
+      <span class="text-white font-medium flex-1">{{ window.label }}</span>
+      <span class="text-gray-400">
+        phase {{ window.start_phase_id }}{% if window.start_offset_ms %} ({{ (window.start_offset_ms / 1000) | round | int }}s){% endif %}
+        &rarr;
+        phase {{ window.end_phase_id }}{% if window.end_offset_ms %} ({{ (window.end_offset_ms / 1000) | round | int }}s){% endif %}
+      </span>
+      <button type="button" onclick="toggleWindowEdit({{ window.id }})"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">Edit</button>
+      <form method="post" action="/setup/position-windows/{{ window.id }}/duplicate" data-fetch>
+        <button type="submit"
+          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">Duplicate</button>
+      </form>
+      <form method="post" action="/setup/position-windows/{{ window.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Delete the {{ window.label }} position window?', () => this.closest('form').requestSubmit())"
+          class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+      </form>
+    </div>
+    <div id="window-edit-{{ window.id }}" class="hidden bg-gray-800 border border-gray-700 rounded px-3 py-3">
+      <form method="post" action="/setup/position-windows/{{ window.id }}/edit"
+        class="flex flex-wrap gap-3 items-end" data-fetch>
+        <div class="w-40">
+          <label class="block text-xs text-gray-400 mb-1">Label</label>
+          <input name="label" required value="{{ window.label }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div class="w-44">
+          <label class="block text-xs text-gray-400 mb-1">Start phase</label>
+          {{ phase_select('start_phase_id', boss, window.start_phase_id) }}
+        </div>
+        <div class="w-32">
+          <label class="block text-xs text-gray-400 mb-1">Start offset (s)</label>
+          <input name="start_offset_seconds" type="number" step="1" value="{{ (window.start_offset_ms / 1000) | round | int }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div class="w-44">
+          <label class="block text-xs text-gray-400 mb-1">End phase</label>
+          {{ phase_select('end_phase_id', boss, window.end_phase_id) }}
+        </div>
+        <div class="w-32">
+          <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
+          <input name="end_offset_seconds" type="number" step="1" value="{{ (window.end_offset_ms / 1000) | round | int }}"
+            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Map image</label>
+          {{ map_image_picker('map_image_id', boss, window.map_image_id) }}
+        </div>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+        <button type="button" onclick="toggleWindowEdit({{ window.id }})"
+          class="text-gray-300 hover:text-white text-sm px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+      </form>
+
+      {% if window.map_image_id %}
+      <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700 text-xs">
+        <span class="text-gray-400 flex-1">
+          Dot coordinates: {{ 'calibrated from a real pull' if window.bounding_box else 'not calibrated yet -- set on first ingested pull' }}.
+        </span>
+        {% if window.bounding_box %}
+        <form method="post" action="/setup/position-windows/{{ window.id }}/recalibrate" data-fetch>
+          <button type="button"
+            onclick="openConfirm('Recalibrate {{ window.label }}? The next pull you view will set a new fixed reference.', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 transition-colors">Recalibrate</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="position-calibration-content mt-3 pt-3 border-t border-gray-700" data-window-id="{{ window.id }}">
+        <p class="text-gray-400 text-sm">Loading calibration&hellip;</p>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm">No position windows configured for this boss.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+{% block content %}
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/setup/" class="text-gray-400 hover:text-white">Expansions</a>
+  <span class="text-gray-600">›</span>
+  <a href="/setup/expansions/{{ boss.tier.expansion_id }}" class="text-gray-400 hover:text-white">{{ boss.tier.expansion.name }}</a>
+  <span class="text-gray-600">›</span>
+  <a href="/setup/expansions/{{ boss.tier.expansion_id }}#tier-{{ boss.tier_id }}" class="text-gray-400 hover:text-white">{{ boss.tier.name }}</a>
+  <span class="text-gray-600">›</span>
+  <span class="text-white font-semibold text-base">{{ boss.name }}</span>
+</div>
+
+{% if msg %}
+<div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
+{% endif %}
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
+  <form method="post" action="/setup/bosses/{{ boss.id }}/edit" class="flex flex-wrap gap-4 items-end">
+    <div class="flex-1 min-w-[12rem]">
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input name="name" value="{{ boss.name }}" required
         class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
-    <div>
+    <div class="w-32">
       <label class="block text-xs text-gray-400 mb-1">Order</label>
       <input name="order" type="number" min="1" value="{{ boss.order }}" required
         class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
-    <div class="flex gap-3 pt-1">
+    <div class="flex gap-3">
       <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Save</button>
-      <a href="/setup/tiers/{{ boss.tier_id }}" class="text-sm text-gray-400 hover:text-white py-1.5">Cancel</a>
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <a href="/setup/expansions/{{ boss.tier.expansion_id }}#tier-{{ boss.tier_id }}"
+        class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</a>
     </div>
   </form>
 </div>
+
+{% if user.is_super_admin %}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+{{ flagged_section(
+  'avoidable',
+  'Avoidable Abilities',
+  "Abilities raiders should never be hit by on this boss. Search abilities that have already appeared in this boss's ingested logs rather than typing the exact WCL spelling.",
+  'Fixate',
+  '/setup/bosses/' ~ boss.id ~ '/avoidable-abilities/search',
+  '/setup/bosses/' ~ boss.id ~ '/avoidable-abilities',
+  boss.flagged_abilities | selectattr('kind', 'equalto', 'avoidable_damage') | list
+) }}
+
+{{ flagged_section(
+  'healabsorb',
+  'Heal Absorb Debuffs',
+  "Boss-applied debuffs that block incoming healing. Flagging one here shows it next to a raider's healthstone/healing-potion usage in /logs/ so officers can tell it was popped while the shield was still up.",
+  'Light Burn',
+  '/setup/bosses/' ~ boss.id ~ '/heal-absorb-debuffs/search',
+  '/setup/bosses/' ~ boss.id ~ '/heal-absorb-debuffs',
+  boss.flagged_abilities | selectattr('kind', 'equalto', 'heal_absorb') | list
+) }}
+</div>
+
+<div class="mt-6">
+{{ position_windows_section(boss) }}
+</div>
+{% endif %}
+
+{% if user.is_super_admin %}
+<script>
+  function initFlaggedSearch(idPrefix) {
+    const btn = document.getElementById(idPrefix + '-search-btn');
+    const searchUrl = btn.dataset.searchUrl;
+    const input = document.getElementById(idPrefix + '-search');
+    const resultsEl = document.getElementById(idPrefix + '-search-results');
+
+    btn.addEventListener('click', async () => {
+      const q = input.value.trim();
+      btn.textContent = 'Searching…';
+      btn.disabled = true;
+      resultsEl.classList.add('hidden');
+      resultsEl.innerHTML = '';
+      try {
+        const res = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}`);
+        const results = await res.json();
+        if (results.length === 0) {
+          resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities found in this boss\'s ingested logs.</p>';
+        } else {
+          resultsEl.innerHTML = results.map(r =>
+            `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener" data-name="${r.name}"
+              class="flagged-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
+              ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
+              <span class="text-white">${r.name}</span>
+            </a>`
+          ).join('');
+          resultsEl.querySelectorAll('.flagged-result').forEach(link => {
+            link.addEventListener('click', (e) => {
+              e.preventDefault();
+              document.getElementById(idPrefix + '-name').value = link.dataset.name;
+              resultsEl.classList.add('hidden');
+              input.value = '';
+            });
+          });
+        }
+        resultsEl.classList.remove('hidden');
+      } finally {
+        btn.textContent = 'Search';
+        btn.disabled = false;
+      }
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); btn.click(); }
+    });
+  }
+
+  initFlaggedSearch('avoidable');
+  initFlaggedSearch('healabsorb');
+
+  const loadedCalibrations = new Set();
+  function toggleWindowEdit(windowId) {
+    document.getElementById('window-row-' + windowId).classList.toggle('hidden');
+    const editEl = document.getElementById('window-edit-' + windowId);
+    editEl.classList.toggle('hidden');
+    if (editEl.classList.contains('hidden') || loadedCalibrations.has(windowId)) return;
+    loadedCalibrations.add(windowId);
+    const content = editEl.querySelector('.position-calibration-content');
+    if (!content) return;
+    fetch(`/setup/position-windows/${windowId}/calibration-sample`)
+      .then(res => res.text())
+      .then(html => {
+        content.innerHTML = html;
+        const calibration = content.querySelector('.position-calibration');
+        if (calibration) initPositionCalibration(calibration);
+      });
+  }
+
+  const CLASS_COLORS = {
+    {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
+  };
+
+  function initPositionCalibration(container) {
+    const samples = JSON.parse(container.dataset.samples);
+    const startMs = Number(container.dataset.startMs);
+    const durationMs = Number(container.dataset.durationMs);
+    const windowId = container.dataset.windowId;
+    const imageWidth = Number(container.dataset.imageWidth);
+    const imageHeight = Number(container.dataset.imageHeight);
+    const svg = container.querySelector('.position-svg');
+    const image = container.querySelector('.position-map-image');
+    const scrub = container.querySelector('.position-scrub');
+    const label = container.querySelector('.position-scrub-label');
+    const playBtn = container.querySelector('.position-play');
+    const zoomInput = container.querySelector('.position-calibrate-zoom');
+    const offsetXInput = container.querySelector('.position-calibrate-offset-x');
+    const offsetYInput = container.querySelector('.position-calibrate-offset-y');
+    const saveBtn = container.querySelector('.position-calibrate-lock');
+    const msg = container.querySelector('.position-calibrate-msg');
+
+    const samplesByPlayer = {};
+    for (const s of samples) {
+      (samplesByPlayer[s.player] ??= []).push(s);
+    }
+
+    const BOSS_COLOR = '#000000';
+    const BOSS_SIZE = 3;
+    const dots = {};
+
+    for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
+      const isBoss = playerSamples[0].class === 'Boss';
+      const color = isBoss ? BOSS_COLOR : (CLASS_COLORS[playerSamples[0].class] || '#ffffff');
+      const marker = document.createElementNS(
+        'http://www.w3.org/2000/svg', isBoss ? 'rect' : 'circle'
+      );
+      if (isBoss) {
+        marker.setAttribute('width', BOSS_SIZE);
+        marker.setAttribute('height', BOSS_SIZE);
+      } else {
+        marker.setAttribute('r', '1.5');
+      }
+      marker.setAttribute('fill', color);
+      marker.setAttribute('stroke', isBoss ? '#ffffff' : '#111827');
+      marker.setAttribute('stroke-width', '0.3');
+      svg.appendChild(marker);
+      dots[player] = { el: marker, isBoss };
+    }
+
+    function positionAt(playerSamples, ms) {
+      if (ms <= playerSamples[0].timestamp_ms) return playerSamples[0];
+      const last = playerSamples[playerSamples.length - 1];
+      if (ms >= last.timestamp_ms) return last;
+      for (let i = 0; i < playerSamples.length - 1; i++) {
+        const a = playerSamples[i];
+        const b = playerSamples[i + 1];
+        if (ms >= a.timestamp_ms && ms <= b.timestamp_ms) {
+          const span = b.timestamp_ms - a.timestamp_ms;
+          const t = span === 0 ? 0 : (ms - a.timestamp_ms) / span;
+          return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+        }
+      }
+      return last;
+    }
+
+    function render() {
+      const ms = startMs + (scrub.value / 1000) * durationMs;
+      for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
+        const pos = positionAt(playerSamples, ms);
+        const { el, isBoss } = dots[player];
+        if (isBoss) {
+          const size = Number(el.getAttribute('width'));
+          el.setAttribute('x', pos.x - size / 2);
+          el.setAttribute('y', pos.y - size / 2);
+        } else {
+          el.setAttribute('cx', pos.x);
+          el.setAttribute('cy', pos.y);
+        }
+      }
+      const fightSeconds = Math.round(ms / 1000);
+      label.textContent = `${Math.floor(fightSeconds / 60)}:${String(fightSeconds % 60).padStart(2, '0')}`;
+    }
+
+    let playing = false;
+    let rafId = null;
+    let playStartTime = null;
+    let playStartValue = 0;
+
+    function stopPlaying() {
+      playing = false;
+      playBtn.textContent = 'Play';
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+
+    function tick(now) {
+      if (!playing) return;
+      const elapsed = now - playStartTime;
+      const value = playStartValue + (elapsed / durationMs) * 1000;
+      if (value >= 1000) {
+        scrub.value = 1000;
+        render();
+        stopPlaying();
+        return;
+      }
+      scrub.value = value;
+      render();
+      rafId = requestAnimationFrame(tick);
+    }
+
+    playBtn.addEventListener('click', () => {
+      if (playing) {
+        stopPlaying();
+        return;
+      }
+      if (Number(scrub.value) >= 1000) scrub.value = 0;
+      playing = true;
+      playBtn.textContent = 'Pause';
+      playStartTime = performance.now();
+      playStartValue = Number(scrub.value);
+      rafId = requestAnimationFrame(tick);
+    });
+
+    scrub.addEventListener('input', () => {
+      stopPlaying();
+      render();
+    });
+    render();
+
+    // Mirrors BossPositionWindow.crop_box() -- always a true square of the image's real pixels,
+    // so stretching it into the square viewBox is a uniform scale, never a distortion.
+    function cropBox(zoom, offsetXPct, offsetYPct) {
+      const cropSizePx = Math.min(imageWidth, imageHeight) / zoom;
+      const widthPct = (cropSizePx / imageWidth) * 100;
+      const heightPct = (cropSizePx / imageHeight) * 100;
+      return {
+        xPct: offsetXPct - widthPct / 2,
+        yPct: offsetYPct - heightPct / 2,
+        widthPct,
+        heightPct,
+      };
+    }
+
+    let view = {
+      zoom: Number(container.dataset.zoom),
+      offsetX: Number(container.dataset.offsetX),
+      offsetY: Number(container.dataset.offsetY),
+    };
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    function applyImageTransform() {
+      const crop = cropBox(view.zoom, view.offsetX, view.offsetY);
+      const scaleX = 100 / crop.widthPct;
+      const scaleY = 100 / crop.heightPct;
+      image.setAttribute('x', -crop.xPct * scaleX);
+      image.setAttribute('y', -crop.yPct * scaleY);
+      image.setAttribute('width', 100 * scaleX);
+      image.setAttribute('height', 100 * scaleY);
+      zoomInput.value = view.zoom.toFixed(3);
+      offsetXInput.value = view.offsetX.toFixed(1);
+      offsetYInput.value = view.offsetY.toFixed(1);
+    }
+    applyImageTransform();
+
+    function applyFromInputs() {
+      view.zoom = Math.max(1, Number(zoomInput.value) || 1);
+      view.offsetX = Math.min(Math.max(Number(offsetXInput.value) || 0, 0), 100);
+      view.offsetY = Math.min(Math.max(Number(offsetYInput.value) || 0, 0), 100);
+      applyImageTransform();
+    }
+
+    zoomInput.addEventListener('change', applyFromInputs);
+    offsetXInput.addEventListener('change', applyFromInputs);
+    offsetYInput.addEventListener('change', applyFromInputs);
+
+    function toViewBoxUnits(clientDx, clientDy) {
+      const rect = svg.getBoundingClientRect();
+      return [(clientDx / rect.width) * 100, (clientDy / rect.height) * 100];
+    }
+
+    image.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      image.setPointerCapture(e.pointerId);
+      image.style.cursor = 'grabbing';
+    });
+
+    image.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const crop = cropBox(view.zoom, view.offsetX, view.offsetY);
+      const [dx, dy] = toViewBoxUnits(e.clientX - lastX, e.clientY - lastY);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      view.offsetX -= dx * (crop.widthPct / 100);
+      view.offsetY -= dy * (crop.heightPct / 100);
+      view.offsetX = Math.min(Math.max(view.offsetX, 0), 100);
+      view.offsetY = Math.min(Math.max(view.offsetY, 0), 100);
+      applyImageTransform();
+    });
+
+    image.addEventListener('pointerup', (e) => {
+      dragging = false;
+      image.style.cursor = 'grab';
+      image.releasePointerCapture(e.pointerId);
+    });
+
+    image.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const zoomStep = 1.1;
+      view.zoom = Math.max(1, e.deltaY < 0 ? view.zoom * zoomStep : view.zoom / zoomStep);
+      applyImageTransform();
+    }, { passive: false });
+
+    saveBtn.addEventListener('click', () => {
+      msg.textContent = 'Saving…';
+      fetch(`/setup/position-windows/${windowId}/view`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          zoom: view.zoom,
+          offset_x_pct: view.offsetX,
+          offset_y_pct: view.offsetY,
+        }),
+      }).then(res => {
+        msg.textContent = res.ok ? 'Saved.' : 'Failed to save.';
+      }).catch(() => { msg.textContent = 'Failed to save.'; });
+    });
+  }
+</script>
+{% endif %}
 {% endblock %}

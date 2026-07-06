@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Setup — Raids{% endblock %}
+{% block title %}Setup | Raids{% endblock %}
 {% block content %}
-<div class="flex items-center gap-3 mb-6">
-  <a href="/setup/" class="text-gray-400 hover:text-white text-sm">← Expansions</a>
-  <h1 class="text-2xl font-bold text-yellow-400">{{ expansion.name }} — Raids</h1>
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/setup/" class="text-gray-400 hover:text-white">Expansions</a>
+  <span class="text-gray-600">›</span>
+  <span class="text-white font-semibold text-base">{{ expansion.name }}</span>
 </div>
 
 {% if msg %}
@@ -29,33 +30,254 @@
       <input name="season" required placeholder="Season 1"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
     </div>
-    <div>
-      <label class="block text-xs text-gray-400 mb-1">Order</label>
-      <input name="order" type="number" value="0"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-16">
-    </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
-{% for tier in expansion.tiers | sort(attribute='season') %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
-  <div>
-    <span class="text-gray-500 text-sm mr-2">#{{ tier.order }}</span>
-    <span class="font-semibold text-white">{{ tier.name }}</span>
-    <span class="text-gray-500 text-sm ml-2">{{ tier.season }}</span>
+<div id="tiers-list" data-expansion-id="{{ expansion.id }}">
+{% for tier in expansion.tiers | sort(attribute='order') %}
+<div class="tier-row bg-gray-900 border border-gray-800 rounded-lg mb-3" id="tier-{{ tier.id }}" data-tier-id="{{ tier.id }}">
+  <div class="px-5 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3 flex-1 min-w-0">
+      <span class="drag-handle cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-300 shrink-0" title="Drag to reorder">
+        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+          <path d="M7 4a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm6-12a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2z"></path>
+        </svg>
+      </span>
+      <button type="button" class="tier-toggle flex items-center gap-3 text-left flex-1 min-w-0" data-tier="{{ tier.id }}">
+        <svg class="tier-chevron w-4 h-4 text-gray-400 shrink-0 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+        </svg>
+        <span>
+          <span class="font-semibold text-white">{{ tier.name }}</span>
+          <span class="text-gray-500 text-sm ml-2">{{ tier.season }}</span>
+          <span class="text-gray-600 text-xs ml-2">{{ tier.bosses | length }} boss{{ 'es' if tier.bosses | length != 1 else '' }}</span>
+        </span>
+      </button>
+    </div>
+    <div class="flex items-center gap-4 shrink-0">
+      <button type="button" class="tier-edit-btn text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
+        data-tier-id="{{ tier.id }}" data-tier-name="{{ tier.name }}" data-tier-slug="{{ tier.slug }}" data-tier-season="{{ tier.season }}">Edit</button>
+      <form method="post" action="/setup/tiers/{{ tier.id }}/delete">
+        <button type="button" onclick="openConfirm('Delete {{ tier.name }}?', () => this.closest('form').requestSubmit())"
+          class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
+      </form>
+    </div>
   </div>
-  <div class="flex items-center gap-4">
-    <a href="/setup/tiers/{{ tier.id }}" class="text-sm text-blue-400 hover:text-blue-300">Bosses →</a>
-    <a href="/setup/tiers/{{ tier.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
-    <form method="post" action="/setup/tiers/{{ tier.id }}/delete">
-      <button type="button" onclick="openConfirm('Delete {{ tier.name }}?', () => this.closest('form').requestSubmit())"
-        class="text-sm text-red-400 hover:text-red-300">Delete</button>
-    </form>
+
+  <div class="tier-bosses hidden border-t border-gray-800 px-5 py-4">
+    {% for boss in tier.bosses | sort(attribute='order') %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 mb-2 flex items-center justify-between">
+      <span class="font-semibold text-white text-sm">{{ boss.order }}. {{ boss.name }}</span>
+      <div class="flex items-center gap-3">
+        <a href="/setup/bosses/{{ boss.id }}/edit"
+          class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
+        <form method="post" action="/setup/bosses/{{ boss.id }}/delete">
+          <button type="button" onclick="openConfirm('Delete {{ boss.name }}?', () => this.closest('form').requestSubmit())"
+            class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    {% else %}
+    <p class="text-gray-500 text-sm mb-2">No bosses yet.</p>
+    {% endfor %}
+
+    <button type="button" class="add-boss-btn w-full text-sm text-gray-400 hover:text-white border border-dashed border-gray-700 hover:border-gray-500 rounded-lg py-2 transition-colors"
+      data-tier-id="{{ tier.id }}" data-next-order="{{ (tier.bosses | length) + 1 }}">+ Add Boss</button>
   </div>
 </div>
 {% else %}
 <p class="text-gray-500">No raids yet.</p>
 {% endfor %}
+</div>
+
+<!-- Add Boss modal -->
+<div id="add-boss-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Boss</h2>
+    <form id="add-boss-form" method="post" action="/setup/bosses" data-fetch class="space-y-4">
+      <input type="hidden" id="add-boss-tier-id" name="tier_id">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Name</label>
+        <input id="add-boss-name" name="name" required placeholder="Ansurek"
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Order</label>
+        <input id="add-boss-order" name="order" type="number" min="1" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" class="close-add-boss-modal text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Edit Raid modal -->
+<div id="tier-edit-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <h2 class="text-lg font-semibold text-gray-200 mb-4">Edit Raid</h2>
+    <form id="tier-edit-form" method="post" data-fetch class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Name</label>
+        <input id="tier-edit-name" name="name" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Slug</label>
+        <input id="tier-edit-slug" name="slug" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Season</label>
+        <input id="tier-edit-season" name="season" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" class="close-tier-edit-modal text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  // Runs inside an IIFE since ajax data-fetch swaps re-execute every <script> in <main> (see
+  // base.html) -- a bare top-level function/const here would throw "redeclaration" on the next
+  // swap.
+  (() => {
+  function setTierOpen(tierId, open) {
+    const wrapper = document.getElementById('tier-' + tierId);
+    if (!wrapper) return;
+    wrapper.querySelector('.tier-bosses').classList.toggle('hidden', !open);
+    wrapper.querySelector('.tier-chevron').classList.toggle('rotate-90', open);
+  }
+
+  document.querySelectorAll('.tier-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const wrapper = document.getElementById('tier-' + btn.dataset.tier);
+      const isOpen = !wrapper.querySelector('.tier-bosses').classList.contains('hidden');
+      setTierOpen(btn.dataset.tier, !isOpen);
+    });
+  });
+
+  const targetTierId = location.hash.startsWith('#tier-') ? location.hash.slice(6) : null;
+  if (targetTierId) setTierOpen(targetTierId, true);
+
+  // Reopen the tier being edited after its modal form saves. The save is an ajax data-fetch
+  // (see base.html) that swaps <main> entirely rather than navigating, so location.hash never
+  // changes -- sessionStorage carries the tier id across that swap instead.
+  const reopenTierId = sessionStorage.getItem('setupReopenTier');
+  if (reopenTierId) {
+    sessionStorage.removeItem('setupReopenTier');
+    setTierOpen(reopenTierId, true);
+  }
+
+  function openTierEdit(tierId, name, slug, season) {
+    document.getElementById('tier-edit-form').action = `/setup/tiers/${tierId}/edit`;
+    document.getElementById('tier-edit-name').value = name;
+    document.getElementById('tier-edit-slug').value = slug;
+    document.getElementById('tier-edit-season').value = season;
+    document.getElementById('tier-edit-modal').dataset.tierId = tierId;
+    document.getElementById('tier-edit-modal').classList.remove('hidden');
+  }
+
+  function closeTierEdit() {
+    document.getElementById('tier-edit-modal').classList.add('hidden');
+  }
+
+  // Values come through data-* attributes rather than an inline onclick with interpolated JS
+  // string literals -- a raid name containing a quote character would otherwise break out of
+  // the handler's string/attribute delimiters (confirmed: tojson's double-quoted output broke
+  // out of the onclick="..." attribute immediately, regardless of content).
+  document.querySelectorAll('.tier-edit-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const d = btn.dataset;
+      openTierEdit(d.tierId, d.tierName, d.tierSlug, d.tierSeason);
+    });
+  });
+
+  document.querySelector('.close-tier-edit-modal')?.addEventListener('click', closeTierEdit);
+
+  document.getElementById('tier-edit-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeTierEdit();
+  });
+
+  document.getElementById('tier-edit-form').addEventListener('submit', () => {
+    sessionStorage.setItem('setupReopenTier', document.getElementById('tier-edit-modal').dataset.tierId);
+  });
+
+  function openAddBoss(tierId, nextOrder) {
+    document.getElementById('add-boss-tier-id').value = tierId;
+    document.getElementById('add-boss-name').value = '';
+    document.getElementById('add-boss-order').value = nextOrder;
+    document.getElementById('add-boss-modal').dataset.tierId = tierId;
+    document.getElementById('add-boss-modal').classList.remove('hidden');
+  }
+
+  function closeAddBoss() {
+    document.getElementById('add-boss-modal').classList.add('hidden');
+  }
+
+  document.querySelectorAll('.add-boss-btn').forEach(btn => {
+    btn.addEventListener('click', () => openAddBoss(btn.dataset.tierId, btn.dataset.nextOrder));
+  });
+
+  document.querySelector('.close-add-boss-modal')?.addEventListener('click', closeAddBoss);
+
+  document.getElementById('add-boss-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeAddBoss();
+  });
+
+  document.getElementById('add-boss-form').addEventListener('submit', () => {
+    sessionStorage.setItem('setupReopenTier', document.getElementById('add-boss-modal').dataset.tierId);
+  });
+
+  // Drag-to-reorder: only the grip handle arms dragging (mousedown sets draggable=true on the
+  // row), so dragging never fires from clicks on the toggle/Edit/Delete controls inside the row.
+  // Events are delegated on the container rather than bound per-row, and the reorder is
+  // persisted on 'dragend' (which always fires once a drag starts, unlike 'drop', which the
+  // spec only fires if *both* dragenter and dragover had their default prevented -- binding
+  // dragover per-row missed dragenter, so 'drop' silently never fired and nothing was saved).
+  const list = document.getElementById('tiers-list');
+  if (!list) return;
+  let draggingRow = null;
+
+  list.querySelectorAll('.tier-row').forEach(row => {
+    const handle = row.querySelector('.drag-handle');
+    handle.addEventListener('mousedown', () => { row.draggable = true; });
+
+    row.addEventListener('dragstart', (e) => {
+      draggingRow = row;
+      e.dataTransfer.effectAllowed = 'move';
+    });
+
+    row.addEventListener('dragend', async () => {
+      row.draggable = false;
+      draggingRow = null;
+      const tierIds = Array.from(list.querySelectorAll('.tier-row')).map(r => r.dataset.tierId);
+      await fetch('/setup/tiers/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier_ids: tierIds }),
+      });
+    });
+  });
+
+  list.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (!draggingRow) return;
+    const target = e.target.closest('.tier-row');
+    if (!target || target === draggingRow) return;
+    const rect = target.getBoundingClientRect();
+    const before = (e.clientY - rect.top) < rect.height / 2;
+    target.parentNode.insertBefore(draggingRow, before ? target : target.nextSibling);
+  });
+  })();
+</script>
 {% endblock %}

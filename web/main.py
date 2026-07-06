@@ -5,19 +5,33 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from web.config import settings
-from web.routers import admin, applications, auth, boes, kills, mounts, roster, setup
+from web.deps import get_effective_user
+from web.routers import (
+    admin,
+    auth,
+    boes,
+    kills,
+    logs,
+    mounts,
+    roster,
+    setup,
+    surveys,
+    wowaudit,
+)
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 
 app.include_router(auth.router)
 app.include_router(admin.router)
-app.include_router(applications.router)
+app.include_router(surveys.router)
 app.include_router(boes.router)
 app.include_router(kills.router)
+app.include_router(logs.router)
 app.include_router(mounts.router)
 app.include_router(roster.router)
 app.include_router(setup.router)
+app.include_router(wowaudit.router)
 
 templates = Jinja2Templates(directory="web/templates")
 
@@ -38,7 +52,7 @@ async def forbidden(request: Request, exc: HTTPException) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
 async def index(request: Request) -> RedirectResponse | HTMLResponse:
-    user = request.session.get("user")
+    user = get_effective_user(request)
     if not user:
         return RedirectResponse(url="/login")
     return templates.TemplateResponse("index.html", {"request": request, "user": user})

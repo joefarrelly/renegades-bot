@@ -1,0 +1,335 @@
+"""Warcraft Logs v2 API client (OAuth client-credentials + GraphQL)."""
+
+from base64 import b64encode
+from typing import Any
+
+import httpx
+
+from bot.config import settings
+
+TOKEN_URL = "https://www.warcraftlogs.com/oauth/token"
+GRAPHQL_URL = "https://www.warcraftlogs.com/api/v2/client"
+
+
+class ReportArchivedError(RuntimeError):
+    """Report content is archived and only accessible via the subscriber /user API."""
+
+
+async def get_token() -> str:
+    credentials = b64encode(
+        f"{settings.warcraftlogs_client_id}:{settings.warcraftlogs_client_secret}".encode()
+    ).decode()
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(
+            TOKEN_URL,
+            headers={"Authorization": f"Basic {credentials}"},
+            data={"grant_type": "client_credentials"},
+        )
+        resp.raise_for_status()
+        return resp.json()["access_token"]
+
+
+async def graphql(
+    client: httpx.AsyncClient, token: str, query: str, variables: dict[str, Any]
+) -> dict[str, Any]:
+    resp = await client.post(
+        GRAPHQL_URL,
+        headers={"Authorization": f"Bearer {token}"},
+        json={"query": query, "variables": variables},
+    )
+    resp.raise_for_status()
+    body = resp.json()
+    if "errors" in body:
+        message = str(body["errors"])
+        if "archived" in message.lower():
+            raise ReportArchivedError(message)
+        raise RuntimeError(f"Warcraft Logs GraphQL error: {body['errors']}")
+    return body["data"]
+
+
+async def fetch_rate_limit(client: httpx.AsyncClient, token: str) -> dict[str, Any]:
+    query = """
+    query {
+      rateLimitData {
+        limitPerHour
+        pointsSpentThisHour
+        pointsResetIn
+      }
+    }
+    """
+    data = await graphql(client, token, query, {})
+    return data["rateLimitData"]
+
+
+async def fetch_recent_reports(
+    client: httpx.AsyncClient, token: str, guild_id: int, since_ms: int
+) -> list[dict[str, Any]]:
+    """Return the newest page of reports for the guild starting after since_ms.
+
+    Only used by the ongoing raid-window poller, which never expects more than a page's worth
+    of new reports; use fetch_reports_page directly if you need to paginate (e.g. backfilling).
+    """
+    page = await fetch_reports_page(client, token, guild_id, since_ms, page=1)
+    return page["data"]
+
+
+async def fetch_reports_page(
+    client: httpx.AsyncClient, token: str, guild_id: int, since_ms: int, page: int
+) -> dict[str, Any]:
+    """Return one page of reports for the guild starting after since_ms (epoch milliseconds)."""
+    query = """
+    query ($guildID: Int!, $startTime: Float!, $page: Int!) {
+      reportData {
+        reports(guildID: $guildID, startTime: $startTime, page: $page, limit: 25) {
+          data {
+            code
+            title
+            startTime
+            endTime
+            zone {
+              name
+            }
+          }
+          has_more_pages
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client,
+        token,
+        query,
+        {"guildID": guild_id, "startTime": since_ms, "page": page},
+    )
+    return data["reportData"]["reports"]
+
+
+async def fetch_report_fights(
+    client: httpx.AsyncClient, token: str, code: str
+) -> dict[str, Any] | None:
+    """Return the report's metadata, fights, and actors (all types -- Player/NPC/Pet -- since
+    callers need NPC actor ids to distinguish boss-sourced Debuffs from player pet/totem ones,
+    not just the player roster).
+
+    Each fight carries its own phaseTransitions here so ingestion (bot/cogs/logs.py) can feed
+    them straight into capture_position_window without a separate fetch_fight_phase_data call
+    per fight -- fetch_fight_phase_data remains for callers (the /logs/ on-demand fallback,
+    bot/wcl_phases.py's nightly example-phases sync) that don't already have this bulk fetch
+    in hand.
+    """
+    query = """
+    query ($code: String!) {
+      reportData {
+        report(code: $code) {
+          title
+          startTime
+          endTime
+          zone {
+            name
+          }
+          owner {
+            name
+          }
+          fights {
+            id
+            name
+            encounterID
+            difficulty
+            kill
+            startTime
+            endTime
+            fightPercentage
+            phaseTransitions {
+              id
+              startTime
+            }
+          }
+          masterData {
+            actors {
+              id
+              name
+              type
+              subType
+            }
+            abilities {
+              gameID
+              name
+              icon
+            }
+          }
+        }
+      }
+    }
+    """
+    data = await graphql(client, token, query, {"code": code})
+    return data["reportData"]["report"]
+
+
+async def fetch_fight_phase_data(
+    client: httpx.AsyncClient, token: str, code: str, wcl_fight_id: int
+) -> dict[str, Any] | None:
+    """Return one fight's phase-transition timestamps, for resolving a BossPositionWindow's
+    configured phase indices into actual timestamps.
+
+    A single-fight, single-purpose query (not part of fetch_report_fights' bulk fetch) since it's
+    only called on-demand when an officer opens a pull's position-playback view, not at ingest.
+    """
+    query = """
+    query ($code: String!, $fightIDs: [Int]!) {
+      reportData {
+        report(code: $code) {
+          fights(fightIDs: $fightIDs) {
+            phaseTransitions {
+              id
+              startTime
+            }
+          }
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client, token, query, {"code": code, "fightIDs": [wcl_fight_id]}
+    )
+    fights = data["reportData"]["report"]["fights"]
+    return fights[0] if fights else None
+
+
+async def fetch_fight_boss_actors(
+    client: httpx.AsyncClient, token: str, code: str, wcl_fight_id: int
+) -> list[dict[str, Any]]:
+    """Return the actual boss unit(s) for one fight, for plotting the boss's own position
+    alongside players in the position-playback view.
+
+    Matched via subType == "Boss" on this fight's own enemyNPCs, not by name against
+    Fight.boss_name -- confirmed against a live report that a fight's encounter/boss-slot name
+    (e.g. "Midnight Falls") doesn't necessarily match the actual in-combat unit name(s) (e.g.
+    "Termination Matrix"/"L'ura"), and some encounters have multiple boss-tagged units at once.
+    A single-fight, single-purpose query, same rationale as fetch_fight_phase_data.
+    """
+    query = """
+    query ($code: String!, $fightIDs: [Int]!) {
+      reportData {
+        report(code: $code) {
+          masterData {
+            actors {
+              id
+              name
+              subType
+            }
+          }
+          fights(fightIDs: $fightIDs) {
+            enemyNPCs {
+              id
+            }
+          }
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client, token, query, {"code": code, "fightIDs": [wcl_fight_id]}
+    )
+    report = data["reportData"]["report"]
+    fights = report["fights"]
+    if not fights:
+        return []
+    enemy_ids = {npc["id"] for npc in fights[0]["enemyNPCs"]}
+    return [
+        {"id": a["id"], "name": a["name"]}
+        for a in report["masterData"]["actors"]
+        if a["id"] in enemy_ids and a.get("subType") == "Boss"
+    ]
+
+
+async def fetch_player_details(
+    client: httpx.AsyncClient, token: str, code: str, start_time: float, end_time: float
+) -> dict[str, Any]:
+    """Return per-role player rosters for a time window, with gear/talents/spec.
+
+    Costs ~3 points flat regardless of the time window (dominated by combatant data size, not
+    range) — cheap enough to call per-fight so loadout changes between pulls are captured
+    accurately, confirmed against the live API.
+    """
+    query = """
+    query ($code: String!, $startTime: Float!, $endTime: Float!) {
+      reportData {
+        report(code: $code) {
+          playerDetails(startTime: $startTime, endTime: $endTime, includeCombatantInfo: true)
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client,
+        token,
+        query,
+        {"code": code, "startTime": start_time, "endTime": end_time},
+    )
+    return data["reportData"]["report"]["playerDetails"]["data"]["playerDetails"]
+
+
+async def fetch_report_events(
+    client: httpx.AsyncClient,
+    token: str,
+    code: str,
+    data_type: str,
+    start_time: float,
+    end_time: float,
+    filter_expression: str | None = None,
+    include_resources: bool = False,
+    hostility_type: str | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch all events of a given dataType across the whole report, paginating via
+    nextPageTimestamp. Each event carries a `fight` field, so callers group by fight
+    themselves rather than querying per-fight — one query per dataType per report is far
+    cheaper than one per fight (confirmed against the live API: ~60 calls/report either way
+    it's split, but per-fight multiplies fixed per-call overhead by fight count for no benefit).
+
+    filter_expression uses WCL's query-string syntax (e.g. ability.name in ("A", "B")) — pass
+    one for high-volume dataTypes like Buffs (a full raid's buff churn is 1M+ events; scoping
+    to a handful of known ability names cuts that to a few dozen, confirmed against the live API).
+
+    include_resources adds `hitPoints`/`maxHitPoints` (and other resource-bar fields) to each
+    event, but only on events where WCL happened to sample the target's resources (roughly once
+    per second per actor, confirmed against the live API) — not every damage event carries them.
+
+    hostility_type ("Friendlies" | "Enemies") scopes by which side the event's *target* is on --
+    e.g. "Friendlies" for Debuffs returns boss-applied debuffs on players (~10k/report, confirmed
+    against the live API), a much smaller and more relevant set than unfiltered Buffs.
+    """
+    query = """
+    query ($code: String!, $dataType: EventDataType!, $startTime: Float!, $endTime: Float!, $filterExpression: String, $includeResources: Boolean, $hostilityType: HostilityType) {
+      reportData {
+        report(code: $code) {
+          events(dataType: $dataType, startTime: $startTime, endTime: $endTime, filterExpression: $filterExpression, includeResources: $includeResources, hostilityType: $hostilityType) {
+            data
+            nextPageTimestamp
+          }
+        }
+      }
+    }
+    """
+    events: list[dict[str, Any]] = []
+    cursor = start_time
+    while cursor is not None:
+        data = await graphql(
+            client,
+            token,
+            query,
+            {
+                "code": code,
+                "dataType": data_type,
+                "startTime": cursor,
+                "endTime": end_time,
+                "filterExpression": filter_expression,
+                "includeResources": include_resources,
+                "hostilityType": hostility_type,
+            },
+        )
+        page = data["reportData"]["report"]["events"]
+        # WCL returns `data: null` (rather than an empty list) for some empty pages, confirmed
+        # against the live API on a report with no matching events for the requested window.
+        events.extend(page["data"] or [])
+        cursor = page["nextPageTimestamp"]
+    return events

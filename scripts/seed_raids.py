@@ -189,7 +189,7 @@ async def seed(expansion_name: str | None) -> None:
         await session.commit()
 
     print("\nDone. Set the season (e.g. 'Season 1') on each raid via /setup/")
-    print("Mounts are standalone — add them separately via /setup/")
+    print("Mounts are standalone; add them separately via /setup/")
 
 
 if __name__ == "__main__":

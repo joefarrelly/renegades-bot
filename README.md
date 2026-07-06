@@ -5,12 +5,16 @@ Discord bot + web admin for the Renegades WoW raiding guild.
 ## Features
 
 **Bot (slash commands)**
-- `/sync_roster` — pull Battle.net guild roster and auto-link Discord accounts
-- `/roster` — show linked raiders
-- `/mount_poll <boss>` — post a mount want/pass poll after a kill
-- `/mount_status <boss>` — show mount want/have summary and kills needed
+- `/sync_roster`: pull Battle.net guild roster and auto-link Discord accounts
+- `/roster`: show linked raiders
+- `/mount_poll <boss>`: post a mount want/pass poll after a kill
+- `/mount_status <boss>`: show mount want/have summary and kills needed
 
-**Web admin** — officer-only panel at [renegades.wowapp.uk](https://renegades.wowapp.uk), login via Google OAuth
+**Web admin**: officer-only panel at [renegades.wowapp.uk](https://renegades.wowapp.uk), login via Google OAuth
+- `/logs/`: Warcraft Logs pull review, ingested automatically during raid nights. Currently unreleased to other officers, super-admin only while in development. Overview tab: deaths, defensive cooldown/consumable status, raid cooldown/potion usage, and hits on officer-flagged avoidable-damage abilities. Player tab: pick a raider to see their whole-fight ability-usage timeline. Positions tab: scrubbable/playable replay of every player and boss's position during an officer-defined moment of the pull (e.g. an intermission), optionally overlaid on an uploaded map image. Officers flag per-boss avoidable-damage abilities, heal-absorb debuffs, and position windows from each boss's edit page in `/setup/` (same super-admin-only gating); `/logs/<report>/latest` for a stable page to refresh mid-raid
+- `/logs/bosses`: per-boss ability-usage consistency across every ingested pull, every raider overlaid on one zoomable timeline (toggle by ability, grouped by cooldown type), plus a per-raider/per-ability summary table (pulls attended, uses, median time, spread)
+- `/admin/`: super-admin only. Officer email management, and "View As" to browse the site as any other officer (with a persistent "Exit simulation" banner) for verifying permission gating without a second Google account
+- `/wowaudit/`: pulls the next 2 upcoming raid nights from wowaudit on demand ("Sync from wowaudit"), showing signups and a per-boss selection table. Detailed view per raid: an in-game-style 4x5 raid frame per boss plus a bench list, reorderable per raid night, with a swap list showing who's in/out between each boss
 
 ## Running locally
 
@@ -28,12 +32,12 @@ Web admin: http://localhost:5010
 
 ## Branch structure
 
-- `dev` — active development; all feature branches target here
-- `main` — production; triggers deploy on push
+- `dev`: active development; all feature branches target here
+- `main`: production; triggers deploy on push
 
 ## Tech
 
-- **Bot** — discord.py 2.x, async SQLAlchemy
-- **Web** — FastAPI + Jinja2 + Tailwind CDN, Google OAuth
-- **DB** — PostgreSQL, migrations via Alembic
-- **Infra** — Docker, deployed to VPS via GitHub Actions
+- **Bot**: discord.py 2.x, async SQLAlchemy
+- **Web**: FastAPI + Jinja2 + Tailwind CDN, Google OAuth
+- **DB**: PostgreSQL, migrations via Alembic
+- **Infra**: Docker, deployed to VPS via GitHub Actions

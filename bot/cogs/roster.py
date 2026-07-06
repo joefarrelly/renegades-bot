@@ -84,7 +84,7 @@ def _parse_member(member: dict) -> dict | None:
 
 
 def _ascii_lower(name: str) -> str:
-    """Strip diacritics and lowercase — used to match channel names to characters."""
+    """Strip diacritics and lowercase; used to match channel names to characters."""
     return unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode().lower()
 
 
@@ -145,7 +145,7 @@ class Roster(commands.Cog):
             f"Linked **{linked}** Discord accounts via channel names."
         )
         if skipped:
-            msg += f"\nSkipped **{skipped}** channel{'s' if skipped != 1 else ''} — Discord ID already locked to a different character."
+            msg += f"\nSkipped **{skipped}** channel{'s' if skipped != 1 else ''}; Discord ID already locked to a different character."
         await interaction.followup.send(msg, ephemeral=True)
 
     async def _link_via_channels(self, guild: discord.Guild) -> tuple[int, int]:
@@ -183,7 +183,7 @@ class Roster(commands.Cog):
                 if raider is None:
                     continue
 
-                # Use channel.overwrites rather than channel.members — overwrites are
+                # Use channel.overwrites rather than channel.members; overwrites are
                 # always available regardless of whether the bot can see the channel,
                 # and give us the explicit per-user grants without needing the cache.
                 candidates = [
@@ -248,7 +248,7 @@ class Roster(commands.Cog):
             await session.commit()
 
         await interaction.response.send_message(
-            f"Linked **{raider.character_name}** to {member.mention} (locked — won't be cleared by /sync_roster).",
+            f"Linked **{raider.character_name}** to {member.mention} (locked; won't be cleared by /sync_roster).",
             ephemeral=True,
         )
 
@@ -310,11 +310,11 @@ class Roster(commands.Cog):
                 "Officer" if r.bnet_rank <= settings.bnet_officer_max_rank else "Raider"
             )
             lines.append(
-                f"**{r.character_name}** ({r.wow_class}) — {rank_label} — <@{r.discord_id}>"
+                f"**{r.character_name}** ({r.wow_class}) - {rank_label} - <@{r.discord_id}>"
             )
 
         embed = discord.Embed(
-            title=f"Renegades Roster — linked ({len(raiders)})",
+            title=f"Renegades Roster: linked ({len(raiders)})",
             description="\n".join(lines),
             color=discord.Color.gold(),
         )

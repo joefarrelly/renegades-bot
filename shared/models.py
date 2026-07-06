@@ -2,11 +2,14 @@ import math
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
 )
@@ -58,12 +61,211 @@ class Boss(Base):
     tier_id: Mapped[int] = mapped_column(ForeignKey("tiers.id"))
     name: Mapped[str] = mapped_column(String(100))
     order: Mapped[int] = mapped_column(Integer)
+    # Cached `[{id, seconds}]` phase-transition list from this boss's most recently ingested
+    # pull, for populating the phase dropdowns on the Position Windows settings form without a
+    # live WCL call per page view. Refreshed nightly (see bot/wcl_phases.py:sync_boss_example_phases,
+    # wired into bot/cogs/sync_kills.py's 1am UTC loop) rather than fetched on demand, so it picks
+    # up phase-timing changes from boss nerfs/tuning automatically and the settings page doesn't
+    # depend on a client-side fetch that breaks after an ajax page swap.
+    example_phases: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     tier: Mapped["Tier"] = relationship(back_populates="bosses")
     raider_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="boss")
+    flagged_abilities: Mapped[list["BossFlaggedAbility"]] = relationship(
+        back_populates="boss", cascade="all, delete-orphan"
+    )
+    # Ordered by phase position rather than creation order, so /logs/'s Positions tab always
+    # lays windows out in the order they occur within a pull, regardless of the order an officer
+    # added them in /setup/.
+    position_windows: Mapped[list["BossPositionWindow"]] = relationship(
+        back_populates="boss",
+        cascade="all, delete-orphan",
+        order_by="BossPositionWindow.start_phase_id, BossPositionWindow.start_offset_ms",
+    )
+    map_images: Mapped[list["BossMapImage"]] = relationship(
+        back_populates="boss", cascade="all, delete-orphan", order_by="BossMapImage.id"
+    )
 
     def __repr__(self) -> str:
         return f"<Boss {self.name}>"
+
+
+class BossMapImage(Base):
+    """An officer-uploaded background image (e.g. a zone map exported via a tool like wow.export,
+    or an in-game screenshot) available for use by any of this boss's `BossPositionWindow`s.
+    Uploaded once per boss and then selected (not re-uploaded) per window, so multiple windows
+    can share the same image while each keeps its own independent zoom/offset framing. Stored in
+    Postgres rather than on disk since this repo has no persistent upload volume.
+    """
+
+    __tablename__ = "boss_map_images"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id", ondelete="CASCADE"))
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+    content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Native pixel dimensions, read via Pillow on upload -- needed by BossPositionWindow.crop_box
+    # to keep the cropped region a true square in real pixels regardless of the source image's
+    # own aspect ratio.
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    # Original uploaded filename, shown next to the thumbnail in the image picker so officers can
+    # tell multiple images for the same boss apart.
+    filename: Mapped[str] = mapped_column(String(255))
+
+    boss: Mapped["Boss"] = relationship(back_populates="map_images")
+
+    def __repr__(self) -> str:
+        return f"<BossMapImage {self.filename}>"
+
+
+class BossFlaggedAbility(Base):
+    """An ability officers have flagged as meaningful on a given boss, officer-managed via
+    /setup/.
+
+    Matched against `Fight.boss_name` by lowercase string comparison, not a foreign key --
+    `Fight.boss_name` is captured verbatim from Warcraft Logs at ingest time and has no FK to
+    `Boss`.
+
+    kind:
+      - "avoidable_damage": raiders should never be hit by this -- matched against our own
+        ingested `DamageTaken` events (see `FightRawEvents.damage_ability_names`).
+      - "heal_absorb": a boss-applied debuff that blocks incoming healing -- matched against our
+        own ingested `Debuffs` events (see `FightRawEvents.debuff_ability_names`). Shown next to
+        healthstone/healing-potion usage in `/logs/` so officers can see it was used while a
+        heal-absorb shield was still up. Not auto-detected: WCL doesn't tag which debuffs are
+        heal-absorb effects, so officers flag them per boss the same way as avoidable abilities.
+    """
+
+    __tablename__ = "boss_flagged_abilities"
+    __table_args__ = (UniqueConstraint("boss_id", "name", "kind"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20), default="avoidable_damage")
+    ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    boss: Mapped["Boss"] = relationship(back_populates="flagged_abilities")
+
+    def __repr__(self) -> str:
+        return f"<BossFlaggedAbility {self.name} ({self.kind})>"
+
+
+class BossPositionWindow(Base):
+    """An officer-configured window of a pull (e.g. "Intermission", "Pre-Knockback") for the
+    position-playback view in /logs/, officer-managed via /setup/.
+
+    Resolved per pull against that pull's own WCL `phaseTransitions` (fetched live, not stored --
+    see FightPositionCapture), so a window survives fights of varying length without needing an
+    absolute timestamp. `start_phase_id`/`end_phase_id` match the `id` field WCL assigns to each
+    phase transition (stable across pulls of the same encounter, since phase structure is fixed
+    by encounter design); `*_offset_ms` shifts the resolved boundary earlier (negative) or later
+    (positive) relative to that phase's start, e.g. "15 seconds before phase 4 starts".
+    """
+
+    __tablename__ = "boss_position_windows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
+    label: Mapped[str] = mapped_column(String(100))
+    start_phase_id: Mapped[int] = mapped_column(Integer)
+    start_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
+    end_phase_id: Mapped[int] = mapped_column(Integer)
+    end_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # Which of this boss's BossMapImage rows (if any) to use as the playback background. Images
+    # are uploaded once per boss and selected here rather than uploaded per window, so multiple
+    # windows can share one image while each keeps its own zoom/offset framing below. Plain FK
+    # (default RESTRICT) so deleting an in-use BossMapImage is rejected at the DB level too --
+    # web/routers/setup.py checks for this first to give a clean error instead of a raw
+    # IntegrityError.
+    map_image_id: Mapped[int | None] = mapped_column(
+        ForeignKey("boss_map_images.id"), nullable=True
+    )
+    # What portion of map_image to display, expressed as zoom (1.0 = the crop's edge touches the
+    # image's shorter native dimension) and the crop box's center as a percentage of the image's
+    # own width/height. Deliberately NOT independent width/height percentages (the previous
+    # design) -- that let the cropped region be a non-square rectangle, which then got stretched
+    # (preserveAspectRatio="none") to fill the always-square playback SVG, distorting the image.
+    # Computing crop width/height from zoom + the image's real aspect ratio guarantees the
+    # cropped region is always a true square in pixels, so stretching it into the square viewBox
+    # is a uniform scale with zero distortion. Officers adjust only zoom and x/y offset (drag to
+    # pan, scroll to zoom) via the calibration control in /setup/, against the most recently
+    # ingested pull that reached this window.
+    zoom: Mapped[float] = mapped_column(Float, default=1.0)
+    offset_x_pct: Mapped[float] = mapped_column(Float, default=50)
+    offset_y_pct: Mapped[float] = mapped_column(Float, default=50)
+    # Fixed {minX, minY, maxX, maxY} (WCL's raw coordinate units) used to normalize every pull's
+    # player/boss x/y into 0-100 percentages. Calibrated once, from whichever pull is captured
+    # first, then reused for every later pull of this window rather than recomputed per pull --
+    # an auto-fit-to-observed-movement box changes the effective zoom pull to pull (whichever
+    # pull's players happened to range further apart looks more zoomed out), which fights against
+    # a fixed officer-uploaded map image sitting behind the dots. Cleared (and cached
+    # FightPositionCapture rows deleted) via the "Recalibrate" action if the first pull that set
+    # it turns out to have been unrepresentative (e.g. players stayed unusually clustered).
+    bounding_box: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    boss: Mapped["Boss"] = relationship(back_populates="position_windows")
+    map_image: Mapped["BossMapImage | None"] = relationship()
+
+    def crop_box(self) -> dict[str, float]:
+        """Derives {x_pct, y_pct, width_pct, height_pct} (percentages of map_image's own
+        width/height) from zoom/offset_x_pct/offset_y_pct, always sizing the crop to a true
+        square in real pixels regardless of the source image's aspect ratio -- see the field
+        comments above for why. Only meaningful once map_image is set.
+        """
+        crop_size_px = min(self.map_image.width, self.map_image.height) / self.zoom
+        width_pct = crop_size_px / self.map_image.width * 100
+        height_pct = crop_size_px / self.map_image.height * 100
+        x_pct = self.offset_x_pct - width_pct / 2
+        y_pct = self.offset_y_pct - height_pct / 2
+        return {
+            "x_pct": x_pct,
+            "y_pct": y_pct,
+            "width_pct": width_pct,
+            "height_pct": height_pct,
+        }
+
+    def __repr__(self) -> str:
+        return f"<BossPositionWindow {self.label}>"
+
+
+class FightPositionCapture(Base):
+    """Cached player x/y position samples for one (Fight, BossPositionWindow) pair, captured from
+    Warcraft Logs right after the pull is ingested (see bot/cogs/logs.py, bot/wcl_positions.py:
+    capture_position_window) for every BossPositionWindow configured on that boss, so /logs/
+    never makes a live WCL call just from an officer opening a pull's Positions tab. Also
+    captured on-demand from web/routers/logs.py as a fallback for pulls ingested before this
+    existed, or a window added after its pull already happened.
+
+    `bounding_box` is `{minX, minY, maxX, maxY}` (WCL's raw coordinate units, same as each
+    sample's x/y) derived from this window's own samples, not WCL's whole-fight extent -- a short
+    window only covers part of the room the rest of the fight visits, so normalizing against the
+    full-fight bounding box left the action looking off-center. Always square (see
+    bot/wcl_positions.py:merge_position_samples) to match the playback view's square SVG
+    container, so an officer-uploaded map image cropped square around the boss room lines up
+    without distortion. `samples` is a flat, time-sorted list
+    of `{timestamp_ms, player, class, x, y, hp_pct}` for every player who had a position-bearing
+    DamageTaken/Healing event in the resolved window; the playback view interpolates between a
+    player's nearest samples rather than this table storing a fixed-rate series.
+    """
+
+    __tablename__ = "fight_position_captures"
+    __table_args__ = (UniqueConstraint("fight_id", "window_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"))
+    window_id: Mapped[int] = mapped_column(
+        ForeignKey("boss_position_windows.id", ondelete="CASCADE")
+    )
+    start_ms: Mapped[int] = mapped_column(Integer)
+    end_ms: Mapped[int] = mapped_column(Integer)
+    bounding_box: Mapped[dict] = mapped_column(JSON)
+    samples: Mapped[list] = mapped_column(JSON)
+
+    def __repr__(self) -> str:
+        return f"<FightPositionCapture fight={self.fight_id} window={self.window_id}>"
 
 
 class Mount(Base):
@@ -114,7 +316,7 @@ class Raider(Base):
 
 
 class MountStatus(Base):
-    """One row per (raider, mount) pair — created on first interaction."""
+    """One row per (raider, mount) pair; created on first interaction."""
 
     __tablename__ = "mount_statuses"
     __table_args__ = (UniqueConstraint("raider_id", "mount_id"),)
@@ -203,10 +405,267 @@ class BoeItem(Base):
             return None
         return self.sale_amount // 5  # 20%
 
+    def guild_cut(self) -> int | None:
+        if self.sale_amount is None:
+            return None
+        return self.sale_amount - self.player_cut()  # 80%
+
     def item_label(self) -> str:
         if self.armour_type == "misc":
             return f"{self.difficulty} {self.slot} BoE"
         return f"{self.difficulty} {self.armour_type} {self.slot} BoE"
+
+
+class WarcraftLogsReport(Base):
+    """A Warcraft Logs report ingested for post-raid analysis."""
+
+    __tablename__ = "warcraftlogs_reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_code: Mapped[str] = mapped_column(String(20), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    zone_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    owner_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ignored: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+
+    fights: Mapped[list["Fight"]] = relationship(back_populates="report")
+
+    def __repr__(self) -> str:
+        return f"<WarcraftLogsReport {self.report_code} {self.title}>"
+
+
+class Fight(Base):
+    """One pull within a Warcraft Logs report, with computed death/cooldown analysis."""
+
+    __tablename__ = "fights"
+    __table_args__ = (UniqueConstraint("report_id", "wcl_fight_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("warcraftlogs_reports.id"))
+    wcl_fight_id: Mapped[int] = mapped_column(Integer)
+    boss_name: Mapped[str] = mapped_column(String(100))
+    difficulty: Mapped[str] = mapped_column(String(20))
+    pull_number: Mapped[int] = mapped_column(Integer)
+    kill: Mapped[bool] = mapped_column(Boolean)
+    duration_ms: Mapped[int] = mapped_column(Integer)
+    # WCL's "how far into the fight" metric, remaining-percentage oriented (0 = kill, matches
+    # the raid-parlance convention of "we got it to 6%"). Preferred over bossPercentage for
+    # multi-stage/healing-boss encounters, where boss HP alone can be misleading mid-fight.
+    fight_percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    analysis: Mapped[dict] = mapped_column(JSON)
+
+    report: Mapped["WarcraftLogsReport"] = relationship(back_populates="fights")
+    raw_events: Mapped["FightRawEvents"] = relationship(
+        back_populates="fight", uselist=False
+    )
+    ability_usage: Mapped["FightAbilityUsage | None"] = relationship(
+        back_populates="fight", uselist=False
+    )
+
+    def __repr__(self) -> str:
+        return f"<Fight {self.boss_name} pull {self.pull_number}>"
+
+
+class FightRawEvents(Base):
+    """Raw, ability-name-annotated WCL events for one fight.
+
+    Kept separate from Fight so analysis logic (Fight.analysis) can be recomputed locally from
+    this data whenever the algorithm changes, without re-querying the WCL API — the API calls
+    are the expensive/rate-limited part, not the analysis itself.
+    """
+
+    __tablename__ = "fight_raw_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
+    deaths: Mapped[list] = mapped_column(JSON)
+    damage_taken: Mapped[list] = mapped_column(JSON)
+    casts: Mapped[list] = mapped_column(JSON)
+    buffs: Mapped[list] = mapped_column(JSON)
+    # Only fetched for fights with deaths, scoped to the dying players' names and death
+    # windows -- unfiltered per-report healing volume is 1M+ events (confirmed against the
+    # live API), same problem Buffs already has, but healing has no small fixed vocabulary
+    # to filter by like ability names do.
+    healing: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    player_details: Mapped[dict] = mapped_column(JSON)
+    # Distinct {name, ability_id, icon} derived from damage_taken/debuffs at ingest time -- a
+    # small cached index so BossFlaggedAbility search doesn't have to unnest every raw event
+    # (see bot/wcl_analysis.py:distinct_ability_names).
+    damage_ability_names: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
+    debuff_ability_names: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
+    # Boss-applied (NPC-sourced) debuffs on players, fight-wide (WCL Debuffs dataType,
+    # hostilityType=Friendlies) -- used to check whether an officer-flagged heal-absorb debuff
+    # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
+    # healing potion.
+    debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+
+    fight: Mapped["Fight"] = relationship(back_populates="raw_events")
+
+
+class FightAbilityUsage(Base):
+    """Lean, precomputed ability-usage timing for one fight, across every actor (not just
+    raiders who died) -- feeds the per-boss consistency view (`/logs/bosses/...`), which needs
+    to page through every pull of a boss at once. Kept separate from `Fight.analysis` (which is
+    dominated by verbose per-death hit-by-hit timelines this view doesn't need, confirmed to
+    average ~400KB/fight) so that view stays cheap regardless of how many pulls a boss has.
+
+    Populated as a side effect of `bot/wcl_reanalyze.py:reanalyze_all_fights()` -- the same
+    nightly (1am UTC) and TrackedAbility-CRUD-triggered pass that already recomputes
+    `Fight.analysis` from `FightRawEvents.casts`, so no separate job or trigger is needed.
+    """
+
+    __tablename__ = "fight_ability_usage"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
+    # [{player, class, name, kind, ability_id, icon, timestamp_ms}, ...] -- see
+    # bot/wcl_analysis.py:fight_ability_usage.
+    usage: Mapped[list] = mapped_column(JSON)
+
+    fight: Mapped["Fight"] = relationship(back_populates="ability_usage")
+
+
+class TrackedAbility(Base):
+    """Every ability tracked in Warcraft Logs pull analysis: per-class defensive/external/raid
+    cooldowns as well as universal healthstone/healing/combat potions. Officer-managed via
+    /setup/ (Logs tab) since both cooldown line-ups and potion names change every tier/expansion
+    and shouldn't require a code deploy.
+
+    `wow_class` is null for universal entries (healthstone/healing_potion/combat_potion), which
+    anyone can use regardless of class. `cooldown_seconds` is null for single-use consumables
+    (healthstone/healing potion share Blizzard's "Potion" category cooldown -- effectively one
+    use per pull -- so they're tracked as single-use rather than a real elapsed-time cooldown).
+
+    Matched by ability name against WCL cast events rather than spell ID, since ability names
+    are stable across talent/scaling changes and WCL already resolves them for us. `ability_id`/
+    `icon` are captured once from our own ingested Casts events the first time anyone actually
+    casts it (global across every report, not just one pull) -- self-heals on the next
+    reanalyze once cast, since a per-fight lookup alone would miss any pull nobody used it in.
+
+    kind:
+      - "defensive": self-cast, reduces damage taken or prevents death
+      - "external": cast on someone else (defensive cooldowns healers/tanks give raiders)
+      - "raid": raid-wide damage mitigation cooldown (Anti-Magic Zone, Aura Mastery, ...)
+      - "healing": raid-wide healing cooldown (Tranquility, Divine Hymn, ...)
+      - "dps": raid-wide or personal damage cooldown
+      - "interrupt": interrupts a boss cast (Kick, Pummel, ...)
+      - "dispel": removes a boss debuff (Dispel Magic, Soothe, ...)
+      - "healthstone" / "healing_potion" / "combat_potion": universal consumables
+    """
+
+    __tablename__ = "tracked_abilities"
+    __table_args__ = (UniqueConstraint("name", "wow_class"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    wow_class: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    cooldown_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<TrackedAbility {self.name} ({self.wow_class or 'any'}/{self.kind})>"
+
+
+class AbilityCooldownExport(Base):
+    """Every ability/cooldown pair from the most recent RenegadesExport addon upload
+    (see addon/RenegadesExport/README.md), regardless of whether it's currently a
+    TrackedAbility.
+
+    Keyed by `ability_id` (the WoW spellID) rather than name -- two abilities across different
+    specs of the same class can share a display name (e.g. Feral's and Guardian's both-named
+    "Berserk" are different spells with different spellIDs), and keying by name alone would
+    silently discard whichever spec's entry wasn't uploaded most recently, since spellID is
+    always unique but name isn't. `class_name`/`spec_name` are captured for context only (which
+    class/spec produced this row) -- TrackedAbility itself has no spec dimension, so this
+    doesn't disambiguate same-name-same-class-different-spec entries when backfilling a
+    TrackedAbility's cooldown_seconds/ability_id by name (see lookup_exported_cooldown,
+    lookup_exported_ability_id).
+
+    Storing the whole export (not just matches against already-tracked abilities) means an
+    officer can browse/bulk-add or single-add a new TrackedAbility later and have its
+    cooldown_seconds auto-filled from here, instead of needing to re-upload the export or type
+    the cooldown in from memory. `ability_id` also lets a new TrackedAbility's Wowhead link
+    resolve immediately, instead of waiting for someone to actually cast it in an ingested log
+    (see bot.wcl_reanalyze.lookup_ability). `icon` is only ever populated by the Blizzard talent
+    sync (bot.wcl_talents._fetch_spell_icons, via Blizzard's per-spell media endpoint) -- the
+    addon can't read WCL's icon-name string client-side, so addon-sourced rows leave it unset
+    (see store_cooldown_export, which preserves an existing icon rather than clobbering it with
+    None when the addon re-uploads a row the talent sync already found one for).
+    """
+
+    __tablename__ = "ability_cooldown_exports"
+
+    ability_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    cooldown_seconds: Mapped[int] = mapped_column(Integer)
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    class_name: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    spec_name: Mapped[str | None] = mapped_column(String(30), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<AbilityCooldownExport {self.name} ({self.cooldown_seconds}s)>"
+
+
+class TalentNode(Base):
+    """Blizzard talent tree node id -> ability name, refreshed weekly from the Game Data API.
+
+    Node ids are unique across all specs (confirmed against the live API), so this is a single
+    flat table rather than one per spec. Used to check whether a WCL combatantInfo.talentTree
+    entry (which carries the same node id) corresponds to a defensive/external cooldown we track,
+    so "available but unused" only flags cooldowns the player was actually talented into.
+    """
+
+    __tablename__ = "talent_nodes"
+
+    node_id: Mapped[int] = mapped_column(primary_key=True)
+    ability_name: Mapped[str] = mapped_column(String(100))
+
+
+class WowAuditRaid(Base):
+    """A raid day pulled from wowaudit (https://wowaudit.com/api), synced on demand via the
+    "Sync from wowaudit" button in /wowaudit/ rather than fetched live on every page view.
+
+    `signups`/`encounters` are stored as the raw JSON wowaudit returns for `GET /v1/raids/{id}`
+    (per-character status/role/comment; per-boss enabled flag plus a `selections` list of which
+    characters are picked for that specific boss) rather than modeled relationally -- this data
+    is display-only for now and wowaudit remains the source of truth, so there's nothing to join
+    against locally yet. See `web/routers/wowaudit.py:_selection_grid` for how the per-boss
+    lineup table is built from `encounters[].selections`.
+    """
+
+    __tablename__ = "wowaudit_raids"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wowaudit_id: Mapped[int] = mapped_column(Integer, unique=True)
+    date: Mapped[str] = mapped_column(String(10))
+    start_time: Mapped[str] = mapped_column(String(5))
+    end_time: Mapped[str] = mapped_column(String(5))
+    instance: Mapped[str] = mapped_column(String(100))
+    difficulty: Mapped[str] = mapped_column(String(20))
+    signups: Mapped[list] = mapped_column(JSON)
+    encounters: Mapped[list] = mapped_column(JSON)
+    # Officer-set override of boss display order for this specific raid night, set via the
+    # reorder arrows in /wowaudit/{id} -- falls back to Boss.order from /setup/ when unset,
+    # since a raid night's actual pull order can differ from the tier's usual order (e.g.
+    # skipping a boss on farm, or doing a progression attempt first). Stored as lowercase
+    # encounter names (matching wowaudit's encounter names case-insensitively), not boss ids,
+    # since there's no FK to our own Boss table (see class docstring).
+    boss_order: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<WowAuditRaid {self.date} {self.instance}>"
 
 
 class RaiderKill(Base):

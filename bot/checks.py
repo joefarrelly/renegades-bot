@@ -10,7 +10,7 @@ def is_officer() -> app_commands.check:
     async def predicate(interaction: discord.Interaction) -> bool:
         officer_ids = settings.officer_role_id_set()
         if not officer_ids:
-            # No roles configured — fall back to manage_guild permission
+            # No roles configured; fall back to manage_guild permission
             return interaction.user.guild_permissions.manage_guild
         return any(r.id in officer_ids for r in interaction.user.roles)
 

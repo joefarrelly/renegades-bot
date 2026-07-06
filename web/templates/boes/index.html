@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}BoEs — RenegadesBot{% endblock %}
+{% block title %}BoEs | RenegadesBot{% endblock %}
 {% block content %}
 
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">BoE Tracker</h1>
@@ -18,6 +18,7 @@
         <th class="pb-2 pr-4 font-medium">Looted</th>
         <th class="pb-2 pr-4 font-medium">Sale</th>
         <th class="pb-2 pr-4 font-medium">Cut (20%)</th>
+        <th class="pb-2 pr-4 font-medium">Guild Cut (80%)</th>
         <th class="pb-2 pr-4 font-medium">Status</th>
         <th class="pb-2 font-medium">Actions</th>
       </tr>
@@ -43,9 +44,11 @@
         {% if boe.sold_at %}
         <td class="py-3 pr-4 text-yellow-300 whitespace-nowrap">{{ '{:,}'.format(boe.sale_amount) }}g</td>
         <td class="py-3 pr-4 text-green-400 whitespace-nowrap">{{ '{:,}'.format(boe.player_cut()) }}g</td>
+        <td class="py-3 pr-4 text-blue-400 whitespace-nowrap">{{ '{:,}'.format(boe.guild_cut()) }}g</td>
         {% else %}
-        <td class="py-3 pr-4 text-gray-600">—</td>
-        <td class="py-3 pr-4 text-gray-600">—</td>
+        <td class="py-3 pr-4 text-gray-600">-</td>
+        <td class="py-3 pr-4 text-gray-600">-</td>
+        <td class="py-3 pr-4 text-gray-600">-</td>
         {% endif %}
 
         <td class="py-3 pr-4 whitespace-nowrap">
@@ -83,7 +86,7 @@
             <form method="post" action="/boes/{{ boe.id }}/delete" data-fetch>
               <button type="button"
                 onclick="openConfirm('Delete this BoE entry?', () => this.closest('form').requestSubmit())"
-                class="text-gray-600 hover:text-red-400 text-xs transition-colors">
+                class="text-red-400 hover:text-red-300 text-xs border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">
                 Delete
               </button>
             </form>

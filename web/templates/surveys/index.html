@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Season Surveys — RenegadesBot{% endblock %}
-{% block main_class %}max-w-7xl{% endblock %}
+{% block title %}Season Surveys | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-6">
   <div>
@@ -49,9 +48,9 @@
           </span>
         </td>
         <td class="px-4 py-3 text-gray-300 whitespace-nowrap">{{ survey.role }}</td>
-        <td class="px-4 py-3 text-gray-400 max-w-[10rem] truncate">{{ survey.off_specs or '—' }}</td>
-        <td class="px-4 py-3 text-gray-400 max-w-[10rem] truncate">{{ survey.alts or '—' }}</td>
-        <td class="px-4 py-3 text-gray-400 max-w-xs truncate">{{ survey.feedback or '—' }}</td>
+        <td class="px-4 py-3 text-gray-400 max-w-[10rem] truncate">{{ survey.off_specs or '-' }}</td>
+        <td class="px-4 py-3 text-gray-400 max-w-[10rem] truncate">{{ survey.alts or '-' }}</td>
+        <td class="px-4 py-3 text-gray-400 max-w-xs truncate">{{ survey.feedback or '-' }}</td>
         <td class="px-4 py-3 text-gray-600 text-xs whitespace-nowrap">
           {{ survey.submitted_at.strftime('%d %b %Y') }}
         </td>
@@ -66,7 +65,7 @@
             Edit
           </button>
           <button onclick="confirmDelete({{ survey.id }}, '{{ survey.ingame_name }}')"
-            class="text-xs text-gray-500 hover:text-red-400 border border-gray-700 hover:border-red-700 px-2 py-1 rounded">
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">
             Delete
           </button>
         </td>
@@ -266,8 +265,8 @@
       </div>
     </div>
     <div class="flex justify-end gap-2 mt-6">
-      <button onclick="closeEdit()" class="px-4 py-2 text-sm text-gray-400 hover:text-white">Cancel</button>
-      <button id="edit-confirm" class="px-4 py-2 text-sm bg-blue-700 hover:bg-blue-600 text-white rounded">Save</button>
+      <button onclick="closeEdit()" class="px-4 py-2 text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 rounded transition-colors">Cancel</button>
+      <button id="edit-confirm" class="px-4 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors">Save</button>
     </div>
   </div>
 </div>
@@ -280,8 +279,8 @@
       Are you sure you want to delete the response from <strong id="delete-name" class="text-white"></strong>? This cannot be undone.
     </p>
     <div class="flex justify-end gap-2">
-      <button onclick="closeDelete()" class="px-4 py-2 text-sm text-gray-400 hover:text-white">Cancel</button>
-      <button id="delete-confirm" class="px-4 py-2 text-sm bg-red-700 hover:bg-red-600 text-white rounded">Delete</button>
+      <button onclick="closeDelete()" class="px-4 py-2 text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 rounded transition-colors">Cancel</button>
+      <button id="delete-confirm" class="px-4 py-2 text-sm font-medium bg-red-700 hover:bg-red-600 text-white rounded transition-colors">Delete</button>
     </div>
   </div>
 </div>
@@ -318,13 +317,13 @@
       off_specs: Array.from(document.querySelectorAll('#edit-offspecs input[type=checkbox]:checked'))
         .map(cb => cb.value).join(', ') || null,
     };
-    const res = await fetch(`/applications/${_editId}`, {
+    const res = await fetch(`/surveys/${_editId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (res.ok) {
-      const pageRes = await fetch('/applications/');
+      const pageRes = await fetch('/surveys/');
       const html = await pageRes.text();
       const doc = new DOMParser().parseFromString(html, 'text/html');
       document.getElementById('pane-responses').innerHTML =
@@ -354,13 +353,13 @@
 
   document.getElementById('delete-confirm').addEventListener('click', async () => {
     if (!_deleteId) return;
-    const res = await fetch(`/applications/${_deleteId}`, { method: 'DELETE' });
+    const res = await fetch(`/surveys/${_deleteId}`, { method: 'DELETE' });
     if (res.ok) {
       document.querySelector(`button[onclick*="confirmDelete(${_deleteId},"]`)
         ?.closest('tr')?.remove();
       document.getElementById('expand-' + _deleteId)?.remove();
 
-      const pageRes = await fetch('/applications/');
+      const pageRes = await fetch('/surveys/');
       const html = await pageRes.text();
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const newPlanning = doc.getElementById('pane-planning');

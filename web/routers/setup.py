@@ -1,18 +1,53 @@
+import json
 from base64 import b64encode
+from io import BytesIO
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, Form, Query, Request
+from PIL import Image
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from shared.models import Boss, Expansion, Mount, Tier
+from bot.tracked_abilities import (
+    WOW_CLASSES,
+    backfill_tracked_abilities,
+    browse_class_abilities,
+    lookup_exported_cooldown,
+    parse_cooldown_export,
+    store_cooldown_export,
+)
+from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
+from shared.models import (
+    Boss,
+    BossFlaggedAbility,
+    BossMapImage,
+    BossPositionWindow,
+    Expansion,
+    Fight,
+    FightPositionCapture,
+    Mount,
+    Tier,
+    TrackedAbility,
+    WarcraftLogsReport,
+)
 from web.config import settings
-from web.deps import get_session, require_officer
+from web.deps import get_session, require_officer, require_super_admin
 
 router = APIRouter(prefix="/setup", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -33,6 +68,15 @@ async def setup_index(
 ) -> HTMLResponse:
     expansions = list(await session.scalars(select(Expansion).order_by(Expansion.name)))
     mounts = list(await session.scalars(select(Mount).order_by(Mount.name)))
+    tracked_abilities = list(
+        await session.scalars(
+            select(TrackedAbility).order_by(
+                TrackedAbility.wow_class, TrackedAbility.name
+            )
+        )
+    )
+    consumables = [a for a in tracked_abilities if a.wow_class is None]
+    class_cooldowns = [a for a in tracked_abilities if a.wow_class is not None]
     return templates.TemplateResponse(
         "setup/index.html",
         {
@@ -40,6 +84,9 @@ async def setup_index(
             "user": user,
             "expansions": expansions,
             "mounts": mounts,
+            "consumables": consumables,
+            "class_cooldowns": class_cooldowns,
+            "wow_classes": WOW_CLASSES,
             "msg": request.query_params.get("msg"),
         },
     )
@@ -117,7 +164,7 @@ async def tiers_index(
     expansion = await session.scalar(
         select(Expansion)
         .where(Expansion.id == expansion_id)
-        .options(selectinload(Expansion.tiers))
+        .options(selectinload(Expansion.tiers).selectinload(Tier.bosses))
     )
     return templates.TemplateResponse(
         "setup/tiers.html",
@@ -136,30 +183,22 @@ async def create_tier(
     name: str = Form(...),
     slug: str = Form(...),
     season: str = Form(...),
-    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
+    max_order = await session.scalar(
+        select(func.max(Tier.order)).where(Tier.expansion_id == expansion_id)
+    )
     session.add(
         Tier(
-            expansion_id=expansion_id, name=name, slug=slug, season=season, order=order
+            expansion_id=expansion_id,
+            name=name,
+            slug=slug,
+            season=season,
+            order=(max_order or 0) + 1,
         )
     )
     await session.commit()
     return RedirectResponse(url=f"/setup/expansions/{expansion_id}", status_code=303)
-
-
-@router.get("/tiers/{tier_id}/edit", response_class=HTMLResponse)
-async def edit_tier_form(
-    request: Request,
-    tier_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    tier = await session.get(Tier, tier_id)
-    return templates.TemplateResponse(
-        "setup/tier_form.html",
-        {"request": request, "user": user, "tier": tier},
-    )
 
 
 @router.post("/tiers/{tier_id}/edit")
@@ -168,7 +207,6 @@ async def update_tier(
     name: str = Form(...),
     slug: str = Form(...),
     season: str = Form(...),
-    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     tier = await session.get(Tier, tier_id)
@@ -176,10 +214,10 @@ async def update_tier(
         tier.name = name
         tier.slug = slug
         tier.season = season
-        tier.order = order
         await session.commit()
         return RedirectResponse(
-            url=f"/setup/expansions/{tier.expansion_id}", status_code=303
+            url=f"/setup/expansions/{tier.expansion_id}#tier-{tier.id}",
+            status_code=303,
         )
     return RedirectResponse(url="/setup/", status_code=303)
 
@@ -210,33 +248,21 @@ async def delete_tier(
     return RedirectResponse(url="/setup/", status_code=303)
 
 
-# ── Bosses ────────────────────────────────────────────────────────────────────
-
-
-@router.get("/tiers/{tier_id}", response_class=HTMLResponse)
-async def bosses_index(
+@router.post("/tiers/reorder")
+async def reorder_tiers(
     request: Request,
-    tier_id: int,
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    tier = await session.scalar(
-        select(Tier)
-        .where(Tier.id == tier_id)
-        .options(
-            selectinload(Tier.bosses),
-            selectinload(Tier.expansion),
-        )
-    )
-    return templates.TemplateResponse(
-        "setup/bosses.html",
-        {
-            "request": request,
-            "user": user,
-            "tier": tier,
-            "msg": request.query_params.get("msg"),
-        },
-    )
+) -> JSONResponse:
+    data = await request.json()
+    for index, tier_id in enumerate(data.get("tier_ids", [])):
+        tier = await session.get(Tier, int(tier_id))
+        if tier:
+            tier.order = index
+    await session.commit()
+    return JSONResponse({"ok": True})
+
+
+# ── Bosses ────────────────────────────────────────────────────────────────────
 
 
 @router.post("/bosses")
@@ -248,7 +274,12 @@ async def create_boss(
 ) -> RedirectResponse:
     session.add(Boss(tier_id=tier_id, name=name, order=order))
     await session.commit()
-    return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+    expansion_id = await session.scalar(
+        select(Tier.expansion_id).where(Tier.id == tier_id)
+    )
+    return RedirectResponse(
+        url=f"/setup/expansions/{expansion_id}#tier-{tier_id}", status_code=303
+    )
 
 
 @router.get("/bosses/{boss_id}/edit", response_class=HTMLResponse)
@@ -258,10 +289,24 @@ async def edit_boss_form(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    boss = await session.get(Boss, boss_id)
+    boss = await session.scalar(
+        select(Boss)
+        .where(Boss.id == boss_id)
+        .options(
+            selectinload(Boss.flagged_abilities),
+            selectinload(Boss.position_windows),
+            selectinload(Boss.map_images),
+            selectinload(Boss.tier).selectinload(Tier.expansion),
+        )
+    )
     return templates.TemplateResponse(
         "setup/boss_form.html",
-        {"request": request, "user": user, "boss": boss},
+        {
+            "request": request,
+            "user": user,
+            "boss": boss,
+            "msg": request.query_params.get("msg"),
+        },
     )
 
 
@@ -277,7 +322,13 @@ async def update_boss(
         boss.name = name
         boss.order = order
         await session.commit()
-        return RedirectResponse(url=f"/setup/tiers/{boss.tier_id}", status_code=303)
+        expansion_id = await session.scalar(
+            select(Tier.expansion_id).where(Tier.id == boss.tier_id)
+        )
+        return RedirectResponse(
+            url=f"/setup/expansions/{expansion_id}#tier-{boss.tier_id}",
+            status_code=303,
+        )
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -289,6 +340,9 @@ async def delete_boss(
     boss = await session.get(Boss, boss_id)
     if boss:
         tier_id = boss.tier_id
+        expansion_id = await session.scalar(
+            select(Tier.expansion_id).where(Tier.id == tier_id)
+        )
         try:
             await session.delete(boss)
             await session.commit()
@@ -296,12 +350,491 @@ async def delete_boss(
             await session.rollback()
             return RedirectResponse(
                 url=_err(
-                    f"/setup/tiers/{tier_id}",
+                    f"/setup/expansions/{expansion_id}#tier-{tier_id}",
                     "Cannot delete: boss has kill records",
                 ),
                 status_code=303,
             )
-        return RedirectResponse(url=f"/setup/tiers/{tier_id}", status_code=303)
+        return RedirectResponse(
+            url=f"/setup/expansions/{expansion_id}#tier-{tier_id}", status_code=303
+        )
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Boss Flagged Abilities (avoidable damage + heal-absorb debuffs) ──────────
+
+
+async def _search_boss_ability_names(
+    session: AsyncSession, boss_name: str, column: str, q: str
+) -> list[dict]:
+    """Search names in this boss's own ingested `column` cache (dozens of entries), rather
+    than requiring officers to type/guess the exact WCL spelling or unnesting the raw event
+    list directly (tens of thousands of events per pull -- confirmed 13s+ per keystroke on a
+    boss with 234 ingested pulls). An empty `q` browses everything. `column` is always one of
+    the two literals passed by the routes below, never user input, so it's safe to interpolate.
+    """
+    result = await session.execute(
+        text(
+            f"""
+            SELECT DISTINCT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
+                   elem->>'icon' AS icon
+            FROM fight_raw_events fre
+            JOIN fights f ON f.id = fre.fight_id
+            CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+            WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
+            ORDER BY name
+            LIMIT 50
+            """
+        ),
+        {"boss_name": boss_name, "q": f"%{q}%"},
+    )
+    return [
+        {"name": row.name, "ability_id": row.ability_id, "icon": row.icon}
+        for row in result
+    ]
+
+
+async def _lookup_boss_ability(
+    session: AsyncSession, boss_name: str, column: str, name: str
+) -> tuple[int | None, str | None]:
+    """Ability id/icon for `name` from this boss's own ingested `column` cache, mirroring
+    bot/wcl_reanalyze.py:lookup_ability but scoped to this boss rather than global.
+    """
+    row = (
+        await session.execute(
+            text(
+                f"""
+                SELECT (elem->>'ability_id')::int AS ability_id, elem->>'icon' AS icon
+                FROM fight_raw_events fre
+                JOIN fights f ON f.id = fre.fight_id
+                CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+                WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' = :name
+                LIMIT 1
+                """
+            ),
+            {"boss_name": boss_name, "name": name},
+        )
+    ).first()
+    return (row.ability_id, row.icon) if row else (None, None)
+
+
+async def _create_flagged_ability(
+    session: AsyncSession, boss_id: int, name: str, kind: str, column: str
+) -> RedirectResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    ability_id, icon = await _lookup_boss_ability(session, boss.name, column, name)
+    session.add(
+        BossFlaggedAbility(
+            boss_id=boss_id, name=name, kind=kind, ability_id=ability_id, icon=icon
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err(
+                f"/setup/bosses/{boss_id}/edit",
+                f"{name} is already flagged for this boss",
+            ),
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.get("/bosses/{boss_id}/avoidable-abilities/search")
+async def search_avoidable_abilities(
+    boss_id: int,
+    q: str = Query(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> JSONResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return JSONResponse([])
+    return JSONResponse(
+        await _search_boss_ability_names(session, boss.name, "damage_ability_names", q)
+    )
+
+
+@router.post(
+    "/bosses/{boss_id}/avoidable-abilities",
+    dependencies=[Depends(require_super_admin)],
+)
+async def create_avoidable_ability(
+    boss_id: int,
+    name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    return await _create_flagged_ability(
+        session, boss_id, name, "avoidable_damage", "damage_ability_names"
+    )
+
+
+@router.get("/bosses/{boss_id}/heal-absorb-debuffs/search")
+async def search_heal_absorb_debuffs(
+    boss_id: int,
+    q: str = Query(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> JSONResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return JSONResponse([])
+    return JSONResponse(
+        await _search_boss_ability_names(session, boss.name, "debuff_ability_names", q)
+    )
+
+
+@router.post(
+    "/bosses/{boss_id}/heal-absorb-debuffs",
+    dependencies=[Depends(require_super_admin)],
+)
+async def create_heal_absorb_debuff(
+    boss_id: int,
+    name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    return await _create_flagged_ability(
+        session, boss_id, name, "heal_absorb", "debuff_ability_names"
+    )
+
+
+@router.post(
+    "/flagged-abilities/{flagged_ability_id}/delete",
+    dependencies=[Depends(require_super_admin)],
+)
+async def delete_flagged_ability(
+    flagged_ability_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    ability = await session.get(BossFlaggedAbility, flagged_ability_id)
+    if ability:
+        boss_id = ability.boss_id
+        await session.delete(ability)
+        await session.commit()
+        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Boss Position Windows (for the /logs/ position-playback view) ────────────
+
+
+@router.post(
+    "/bosses/{boss_id}/position-windows",
+    dependencies=[Depends(require_super_admin)],
+)
+async def create_position_window(
+    boss_id: int,
+    label: str = Form(...),
+    start_phase_id: int = Form(...),
+    start_offset_seconds: int = Form(0),
+    end_phase_id: int = Form(...),
+    end_offset_seconds: int = Form(0),
+    map_image_id: int | None = Form(None),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    session.add(
+        BossPositionWindow(
+            boss_id=boss_id,
+            label=label,
+            start_phase_id=start_phase_id,
+            start_offset_ms=start_offset_seconds * 1000,
+            end_phase_id=end_phase_id,
+            end_offset_ms=end_offset_seconds * 1000,
+            map_image_id=map_image_id,
+        )
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/position-windows/{window_id}/duplicate",
+    dependencies=[Depends(require_super_admin)],
+)
+async def duplicate_position_window(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Copies an existing window's map image and calibrated zoom/offset into a new window, for
+    bosses with several windows sharing the same background image and framing (e.g. "Line +
+    Spread 1/2/3") -- saves re-doing the drag/zoom calibration in /logs/ from scratch each time.
+    Phase config is copied too as a starting point, since same-mechanic windows are often close;
+    officers rename/adjust both via the normal edit form afterward. bounding_box is deliberately
+    not copied -- it's the coordinate frame observed from a real pull of this specific window and
+    needs its own calibration, even against an identical background image.
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    session.add(
+        BossPositionWindow(
+            boss_id=window.boss_id,
+            label=f"{window.label} copy",
+            start_phase_id=window.start_phase_id,
+            start_offset_ms=window.start_offset_ms,
+            end_phase_id=window.end_phase_id,
+            end_offset_ms=window.end_offset_ms,
+            map_image_id=window.map_image_id,
+            zoom=window.zoom,
+            offset_x_pct=window.offset_x_pct,
+            offset_y_pct=window.offset_y_pct,
+        )
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/position-windows/{window_id}/edit",
+    dependencies=[Depends(require_super_admin)],
+)
+async def edit_position_window(
+    window_id: int,
+    label: str = Form(...),
+    start_phase_id: int = Form(...),
+    start_offset_seconds: int = Form(0),
+    end_phase_id: int = Form(...),
+    end_offset_seconds: int = Form(0),
+    map_image_id: int | None = Form(None),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.label = label
+    window.start_phase_id = start_phase_id
+    window.start_offset_ms = start_offset_seconds * 1000
+    window.end_phase_id = end_phase_id
+    window.end_offset_ms = end_offset_seconds * 1000
+    if map_image_id != window.map_image_id:
+        # A different (or removed) image has different dimensions/framing than whatever the old
+        # zoom/offset was tuned for -- reset to the full image rather than silently applying a
+        # stale view.
+        window.zoom = 1.0
+        window.offset_x_pct = 50
+        window.offset_y_pct = 50
+    window.map_image_id = map_image_id
+    # Cached captures were fetched using the old phase/offset config -- delete them so the next
+    # view re-fetches from WCL using the edited config instead of serving stale samples.
+    await session.execute(
+        delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/bosses/{boss_id}/map-images",
+    dependencies=[Depends(require_super_admin)],
+)
+async def upload_boss_map_image(
+    boss_id: int,
+    image: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Stores an officer-supplied background image (e.g. a zone map exported from the game
+    client) available to any of this boss's position windows. A plain (non-ajax) form
+    submission, same as import_cooldowns, since file uploads can't go through the data-fetch
+    pattern's URLSearchParams(FormData) body.
+    """
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    contents = await image.read()
+    with Image.open(BytesIO(contents)) as pil_image:
+        width, height = pil_image.size
+    session.add(
+        BossMapImage(
+            boss_id=boss_id,
+            image=contents,
+            content_type=image.content_type,
+            width=width,
+            height=height,
+            filename=image.filename or "uploaded image",
+        )
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/map-images/{image_id}/delete",
+    dependencies=[Depends(require_super_admin)],
+)
+async def delete_boss_map_image(
+    image_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    image = await session.get(BossMapImage, image_id)
+    if image is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    in_use = await session.scalar(
+        select(BossPositionWindow.id).where(BossPositionWindow.map_image_id == image_id)
+    )
+    if in_use is not None:
+        return RedirectResponse(
+            url=_err(
+                f"/setup/bosses/{image.boss_id}/edit",
+                "Can't delete an image still selected by a position window -- "
+                "change those windows to another image (or None) first.",
+            ),
+            status_code=303,
+        )
+    boss_id = image.boss_id
+    await session.delete(image)
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.get(
+    "/map-images/{image_id}",
+    dependencies=[Depends(require_super_admin)],
+)
+async def boss_map_image(
+    image_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    image = await session.get(BossMapImage, image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="No such map image")
+    return Response(content=image.image, media_type=image.content_type)
+
+
+@router.get(
+    "/position-windows/{window_id}/calibration-sample", response_class=HTMLResponse
+)
+async def position_window_calibration_sample(
+    request: Request,
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> HTMLResponse:
+    """Renders the drag/zoom calibration control for a BossPositionWindow against the most
+    recently ingested pull that reached it, so officers can line up the map image here in
+    /setup/ against real dots without needing to find and open that pull in /logs/ first.
+    """
+    window = await session.scalar(
+        select(BossPositionWindow)
+        .where(BossPositionWindow.id == window_id)
+        .options(selectinload(BossPositionWindow.map_image))
+    )
+    if window is None:
+        raise HTTPException(status_code=404, detail="Position window not found")
+
+    capture = None
+    example_pull = None
+    if window.map_image_id is not None:
+        row = (
+            await session.execute(
+                select(
+                    FightPositionCapture, Fight.pull_number, WarcraftLogsReport.title
+                )
+                .join(Fight, Fight.id == FightPositionCapture.fight_id)
+                .join(WarcraftLogsReport, WarcraftLogsReport.id == Fight.report_id)
+                .where(FightPositionCapture.window_id == window_id)
+                .order_by(
+                    WarcraftLogsReport.start_time.desc(), Fight.pull_number.desc()
+                )
+                .limit(1)
+            )
+        ).first()
+        if row is not None:
+            capture, pull_number, report_title = row
+            example_pull = {"pull_number": pull_number, "report_title": report_title}
+
+    return templates.TemplateResponse(
+        "setup/_position_calibration.html",
+        {
+            "request": request,
+            "user": user,
+            "window": window,
+            "capture": capture,
+            "example_pull": example_pull,
+            "samples_json": json.dumps(capture.samples) if capture else None,
+        },
+    )
+
+
+@router.post(
+    "/position-windows/{window_id}/view",
+    dependencies=[Depends(require_super_admin)],
+)
+async def update_position_window_view(
+    window_id: int,
+    zoom: float = Form(...),
+    offset_x_pct: float = Form(...),
+    offset_y_pct: float = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Adjusts the pan/zoom of an already-uploaded map image, so officers can upload a raw,
+    uncropped export as-is and dial in alignment against the dots on the playback view (via drag
+    to pan / scroll to zoom in /logs/, or manually here) rather than pre-cropping the file in an
+    external editor. Always keeps the displayed region a true square in the image's real pixels
+    (see BossPositionWindow.crop_box) so it's never stretched/distorted.
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.zoom = max(zoom, 1.0)
+    window.offset_x_pct = min(max(offset_x_pct, 0), 100)
+    window.offset_y_pct = min(max(offset_y_pct, 0), 100)
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/position-windows/{window_id}/recalibrate",
+    dependencies=[Depends(require_super_admin)],
+)
+async def recalibrate_position_window(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Clears this window's fixed coordinate bounding box, so the next pull viewed re-derives
+    one from its own observed movement and becomes the new fixed reference for every pull after
+    that -- for when the pull that originally set it turns out to have been unrepresentative
+    (e.g. players stayed unusually clustered that pull).
+    """
+    window = await session.get(BossPositionWindow, window_id)
+    if window is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    window.bounding_box = None
+    await session.execute(
+        delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
+    )
+    await session.commit()
+    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/position-windows/{window_id}/delete",
+    dependencies=[Depends(require_super_admin)],
+)
+async def delete_position_window(
+    window_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    window = await session.get(BossPositionWindow, window_id)
+    if window:
+        boss_id = window.boss_id
+        # Cached captures were fetched using this window's phase/offset config -- deleting them
+        # here (rather than relying only on the FK's ON DELETE CASCADE) means a same-named
+        # window re-added later doesn't accidentally serve another config's stale samples.
+        await session.execute(
+            delete(FightPositionCapture).where(
+                FightPositionCapture.window_id == window_id
+            )
+        )
+        await session.delete(window)
+        await session.commit()
+        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -407,6 +940,238 @@ async def delete_mount(
                 url=_err("/setup/", "Cannot delete: mount has raider status records"),
                 status_code=303,
             )
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Tracked Abilities (class cooldowns + universal consumables) ──────────────
+
+
+@router.get("/tracked-abilities/search")
+async def search_tracked_abilities(
+    q: str = Query(..., min_length=2),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> JSONResponse:
+    """Search ability names that have actually appeared in our own ingested logs (Casts
+    events), rather than requiring officers to type/guess the exact WCL spelling.
+    """
+    result = await session.execute(
+        text(
+            """
+            SELECT DISTINCT
+                elem->>'ability_name' AS name,
+                elem->>'ability_icon' AS icon,
+                (elem->>'abilityGameID')::int AS ability_id
+            FROM fight_raw_events, jsonb_array_elements(casts::jsonb) AS elem
+            WHERE elem->>'ability_name' ILIKE :q
+            ORDER BY name
+            LIMIT 30
+            """
+        ),
+        {"q": f"%{q}%"},
+    )
+    return JSONResponse(
+        [
+            {"name": row.name, "icon": row.icon, "ability_id": row.ability_id}
+            for row in result
+        ]
+    )
+
+
+@router.get("/tracked-abilities/class-casts")
+async def class_casts(
+    wow_class: str = Query(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> JSONResponse:
+    """Every ability known for `wow_class` that isn't already tracked for that class -- either
+    actually cast in our ingested logs, or known from AbilityCooldownExport (addon/Blizzard
+    talent data) but not logged yet -- so an officer can browse and categorize instead of
+    guessing names (see bot.tracked_abilities.browse_class_abilities).
+    """
+    existing_names = set(
+        await session.scalars(
+            select(TrackedAbility.name).where(TrackedAbility.wow_class == wow_class)
+        )
+    )
+    results = await browse_class_abilities(session, wow_class, existing_names)
+    return JSONResponse(results)
+
+
+@router.post(
+    "/tracked-abilities/bulk",
+    dependencies=[Depends(require_super_admin)],
+)
+async def bulk_create_tracked_abilities(
+    background_tasks: BackgroundTasks,
+    wow_class: str = Form(...),
+    kind: str = Form(...),
+    names: list[str] = Form(...),
+    cooldown_seconds: list[str] = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Adds several class cooldowns at once (one wow_class/kind shared across all of them, but
+    each with its own cooldown), for the "browse casts by class" picker's multi-select -- avoids
+    re-submitting the single-add form one ability at a time when categorizing a whole kit.
+    `names` and `cooldown_seconds` are rendered as paired form fields in the same DOM order on
+    the client, so they line up positionally here; a blank cooldown is left unset, same as a
+    single manual add with the field cleared.
+    """
+    skipped = []
+    for name, cooldown_raw in zip(names, cooldown_seconds):
+        ability_id, icon = await lookup_ability(session, name)
+        cooldown = (
+            int(cooldown_raw)
+            if cooldown_raw.strip()
+            else await lookup_exported_cooldown(session, name)
+        )
+        session.add(
+            TrackedAbility(
+                name=name,
+                wow_class=wow_class,
+                kind=kind,
+                cooldown_seconds=cooldown,
+                ability_id=ability_id,
+                icon=icon,
+            )
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            skipped.append(name)
+    background_tasks.add_task(spawn_reanalyze_subprocess)
+    if skipped:
+        return RedirectResponse(
+            url=_err("/setup/", f"Already tracked, skipped: {', '.join(skipped)}"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post(
+    "/tracked-abilities/import-cooldowns",
+    dependencies=[Depends(require_super_admin)],
+)
+async def import_cooldowns(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Stores every spellID/name/cooldown/class/spec entry from an uploaded WoW addon
+    SavedVariables file (see bot/tracked_abilities.py:parse_cooldown_export) in
+    AbilityCooldownExport, regardless of whether that ability is tracked yet -- real base
+    cooldowns are read from the game client this way instead of typed in from memory. Also
+    immediately backfills cooldown_seconds and ability_id on any already-tracked ability that
+    matches by name (see backfill_tracked_abilities); abilities added later auto-fill from the
+    stored export (see lookup_exported_cooldown, bot.wcl_reanalyze.lookup_ability), so the
+    export doesn't need re-uploading. The same AbilityCooldownExport table and backfill also
+    gets populated automatically for every class/spec by the nightly Blizzard talent-cooldown
+    sync (bot.wcl_talents.sync_talent_nodes) -- this upload is mainly useful now as a supplement
+    for base/innate abilities that aren't part of the modern talent tree.
+    """
+    # This is a plain (non-ajax) form submission since file uploads can't go through the
+    # data-fetch pattern's URLSearchParams(FormData) body -- append #logs so the redirect lands
+    # back on the tab this action was taken from, instead of resetting to the default tab.
+    contents = (await file.read()).decode("utf-8", errors="replace")
+    abilities_by_id = parse_cooldown_export(contents)
+    if not abilities_by_id:
+        return RedirectResponse(
+            url=_err("/setup/", "No cooldown entries found in that file") + "#logs",
+            status_code=303,
+        )
+
+    await store_cooldown_export(session, abilities_by_id)
+    updated = await backfill_tracked_abilities(session)
+    await session.commit()
+
+    message = f"Stored {len(abilities_by_id)} ability cooldowns from export"
+    if updated:
+        message += f", updated {len(updated)} already-tracked abilities"
+        background_tasks.add_task(spawn_reanalyze_subprocess)
+    return RedirectResponse(url=_err("/setup/", message) + "#logs", status_code=303)
+
+
+@router.post(
+    "/tracked-abilities",
+    dependencies=[Depends(require_super_admin)],
+)
+async def create_tracked_ability(
+    background_tasks: BackgroundTasks,
+    name: str = Form(...),
+    kind: str = Form(...),
+    wow_class: str = Form(""),
+    cooldown_seconds: int | None = Form(None),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    ability_id, icon = await lookup_ability(session, name)
+    if cooldown_seconds is None:
+        cooldown_seconds = await lookup_exported_cooldown(session, name)
+    session.add(
+        TrackedAbility(
+            name=name,
+            wow_class=wow_class or None,
+            kind=kind,
+            cooldown_seconds=cooldown_seconds,
+            ability_id=ability_id,
+            icon=icon,
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/setup/", f"{name} is already tracked for that class"),
+            status_code=303,
+        )
+    # Re-applies the new ability to already-ingested pulls (no WCL API calls), not just future
+    # ingests -- otherwise an officer adding one wouldn't see it on any pull logged before today.
+    background_tasks.add_task(spawn_reanalyze_subprocess)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post(
+    "/tracked-abilities/{tracked_ability_id}/edit",
+    dependencies=[Depends(require_super_admin)],
+)
+async def update_tracked_ability(
+    background_tasks: BackgroundTasks,
+    tracked_ability_id: int,
+    name: str = Form(...),
+    kind: str = Form(...),
+    wow_class: str = Form(""),
+    cooldown_seconds: int | None = Form(None),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    tracked_ability = await session.get(TrackedAbility, tracked_ability_id)
+    if tracked_ability:
+        tracked_ability.name = name
+        tracked_ability.kind = kind
+        tracked_ability.wow_class = wow_class or None
+        tracked_ability.cooldown_seconds = cooldown_seconds
+        tracked_ability.ability_id, tracked_ability.icon = await lookup_ability(
+            session, name
+        )
+        await session.commit()
+        background_tasks.add_task(spawn_reanalyze_subprocess)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post(
+    "/tracked-abilities/{tracked_ability_id}/delete",
+    dependencies=[Depends(require_super_admin)],
+)
+async def delete_tracked_ability(
+    background_tasks: BackgroundTasks,
+    tracked_ability_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    tracked_ability = await session.get(TrackedAbility, tracked_ability_id)
+    if tracked_ability:
+        await session.delete(tracked_ability)
+        await session.commit()
+        background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/setup/", status_code=303)
 
 

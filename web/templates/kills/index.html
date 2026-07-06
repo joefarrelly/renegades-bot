@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Kill Tracker — RenegadesBot{% endblock %}
+{% block title %}Kill Tracker | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-2">
   <h1 class="text-2xl font-bold text-yellow-400">Kill Tracker</h1>
@@ -7,7 +7,7 @@
   <form method="post" action="/kills/sync" data-fetch>
     <input type="hidden" name="season" value="{{ current_season }}">
     <button type="submit" data-loading="Syncing…"
-      class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
       Sync from Blizzard
     </button>
   </form>

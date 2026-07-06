@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Setup — RenegadesBot{% endblock %}
+{% block title %}Setup | RenegadesBot{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup</h1>
 
@@ -7,10 +7,19 @@
 <div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
 {% endif %}
 
+<div class="flex gap-1 border-b border-gray-800 mb-6" id="setup-tabs">
+  <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Expansions & Raids</button>
+  <button type="button" data-tab="mounts" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
+  {% if user.is_super_admin %}
+  <button type="button" data-tab="logs" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Logs</button>
+  {% endif %}
+</div>
+
+<div id="panel-raids" class="setup-panel">
 {# ── Expansions ── #}
 <div class="flex items-center justify-between mb-3">
   <h2 class="text-lg font-semibold text-gray-200">Expansions & Raids</h2>
-  <a href="/setup/import/" class="bg-gray-800 hover:bg-gray-700 text-gray-300 text-sm px-4 py-1.5 rounded border border-gray-700 transition-colors">
+  <a href="/setup/import/" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Import from Blizzard →
   </a>
 </div>
@@ -29,7 +38,7 @@
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
@@ -40,20 +49,24 @@
     <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/expansions/{{ expansion.id }}" class="text-sm text-blue-400 hover:text-blue-300">Raids →</a>
-    <a href="/setup/expansions/{{ expansion.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <a href="/setup/expansions/{{ expansion.id }}"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Raids →</a>
+    <a href="/setup/expansions/{{ expansion.id }}/edit"
+      class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
     <form method="post" action="/setup/expansions/{{ expansion.id }}/delete">
       <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
-        class="text-sm text-red-400 hover:text-red-300">Delete</button>
+        class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
     </form>
   </div>
 </div>
 {% else %}
 <p class="text-gray-500 mb-8">No expansions yet.</p>
 {% endfor %}
+</div>
 
+<div id="panel-mounts" class="setup-panel hidden">
 {# ── Mounts ── #}
-<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Mounts</h2>
+<h2 class="text-lg font-semibold text-gray-200 mb-3">Mounts</h2>
 <p class="text-sm text-gray-500 mb-4">Standalone mounts used for polls. Not tied to specific bosses.</p>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
@@ -89,7 +102,7 @@
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
     </div>
     <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded">Add</button>
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
 
@@ -144,15 +157,446 @@
     <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/mounts/{{ mount.id }}/edit" class="text-sm text-gray-400 hover:text-white">Edit</a>
+    <a href="/setup/mounts/{{ mount.id }}/edit"
+      class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
     <form method="post" action="/setup/mounts/{{ mount.id }}/delete">
       <button type="button" onclick="openConfirm('Delete {{ mount.name }}?', () => this.closest('form').requestSubmit())"
-        class="text-sm text-red-400 hover:text-red-300">Delete</button>
+        class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
     </form>
   </div>
 </div>
 {% else %}
 <p class="text-gray-500">No mounts yet.</p>
 {% endfor %}
+</div>
+
+{% if user.is_super_admin %}
+<div id="panel-logs" class="setup-panel hidden">
+{# ── Logs Consumables ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3">Logs Consumables</h2>
+<p class="text-sm text-gray-500 mb-4">Healthstones and healing/combat potions tracked in Warcraft Logs pull review. Names change every tier, so search abilities that have already appeared in our ingested logs rather than typing the exact WCL spelling.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Consumable</h3>
+
+  <div class="flex gap-2 items-end mb-3">
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Search our logs</label>
+      <input id="consumable-search" type="text" placeholder="Healthstone"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button id="consumable-search-btn" type="button"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Search
+    </button>
+  </div>
+  <div id="consumable-search-results" class="mb-3 hidden"></div>
+
+  <form method="post" action="/setup/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input id="consumable-name" name="name" required placeholder="Exact WCL ability name"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Kind</label>
+      <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        <option value="healthstone">Healthstone</option>
+        <option value="healing_potion">Healing potion</option>
+        <option value="combat_potion">Combat/damage potion</option>
+      </select>
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+<script>
+  document.getElementById('consumable-search-btn').addEventListener('click', async () => {
+    const q = document.getElementById('consumable-search').value.trim();
+    if (q.length < 2) return;
+    const btn = document.getElementById('consumable-search-btn');
+    const resultsEl = document.getElementById('consumable-search-results');
+    btn.textContent = 'Searching…';
+    btn.disabled = true;
+    resultsEl.classList.add('hidden');
+    resultsEl.innerHTML = '';
+    try {
+      const res = await fetch(`/setup/tracked-abilities/search?q=${encodeURIComponent(q)}`);
+      const results = await res.json();
+      if (results.length === 0) {
+        resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities found in ingested logs.</p>';
+      } else {
+        resultsEl.innerHTML = results.map(r =>
+          `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener" data-name="${r.name}"
+            class="consumable-result mr-2 mb-2 inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded px-3 py-1.5 text-sm text-left transition-colors">
+            ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
+            <span class="text-white">${r.name}</span>
+          </a>`
+        ).join('');
+        resultsEl.querySelectorAll('.consumable-result').forEach(link => {
+          link.addEventListener('click', (e) => {
+            e.preventDefault();
+            document.getElementById('consumable-name').value = link.dataset.name;
+            resultsEl.classList.add('hidden');
+            document.getElementById('consumable-search').value = '';
+          });
+        });
+      }
+      resultsEl.classList.remove('hidden');
+    } finally {
+      btn.textContent = 'Search';
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('consumable-search').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); document.getElementById('consumable-search-btn').click(); }
+  });
+</script>
+
+{% set kind_labels = {'healthstone': 'Healthstone', 'healing_potion': 'Healing potion', 'combat_potion': 'Combat potion'} %}
+{% if consumables %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
+  {% for consumable in consumables %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="tracked-row-{{ consumable.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 min-w-0">
+        {% if consumable.icon %}
+        <img src="https://wow.zamimg.com/images/wow/icons/small/{{ consumable.icon }}" class="w-4 h-4 rounded shrink-0">
+        {% else %}
+        <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
+        {% endif %}
+        {% if consumable.ability_id %}
+        <a href="https://www.wowhead.com/spell={{ consumable.ability_id }}" target="_blank" rel="noopener"
+          class="font-semibold text-white text-sm truncate hover:underline">{{ consumable.name }}</a>
+        {% else %}
+        <span class="font-semibold text-white text-sm truncate">{{ consumable.name }}</span>
+        {% endif %}
+        <span class="text-gray-500 text-xs shrink-0">{{ kind_labels.get(consumable.kind, consumable.kind) }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ consumable.id }}')">Edit</button>
+        <form method="post" action="/setup/tracked-abilities/{{ consumable.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete {{ consumable.name }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/setup/tracked-abilities/{{ consumable.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Name</label>
+        <input name="name" value="{{ consumable.name }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Kind</label>
+        <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          <option value="healthstone" {{ 'selected' if consumable.kind == 'healthstone' }}>Healthstone</option>
+          <option value="healing_potion" {{ 'selected' if consumable.kind == 'healing_potion' }}>Healing potion</option>
+          <option value="combat_potion" {{ 'selected' if consumable.kind == 'combat_potion' }}>Combat/damage potion</option>
+        </select>
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('tracked-row-{{ consumable.id }}')">Cancel</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No consumables configured yet.</p>
+{% endif %}
+
+{# ── Class Cooldowns ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Class Cooldowns</h2>
+<p class="text-sm text-gray-500 mb-4">Defensive/external/raid cooldowns tracked per class in pull review. Browse everything a class has actually cast in our logs, or search by name directly.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Import cooldowns from addon export</h3>
+  <p class="text-xs text-gray-500 mb-3">Upload a SavedVariables file exported in-game (see addon/README.md) to store real base cooldowns for every known ability. Immediately updates cooldowns on abilities already tracked below, and auto-fills the cooldown for any ability you track later that matches, so you don't need to add it first.</p>
+  <form method="post" action="/setup/tracked-abilities/import-cooldowns" enctype="multipart/form-data" class="flex flex-wrap gap-3 items-end">
+    <input name="file" type="file" accept=".lua" required
+      class="text-sm text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-sm hover:file:bg-gray-600">
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Import</button>
+  </form>
+</div>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Browse casts by class</h3>
+  <p class="text-xs text-gray-500 mb-3">Tick one or more results and bulk-add them under one kind, or type an exact name below to add it on its own.</p>
+  <div class="flex gap-2 items-end mb-3">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Class</label>
+      <select id="class-browse-select" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        {% for c in wow_classes %}
+        <option value="{{ c }}" style="color: {{ class_colors.get(c, '#ffffff') }}">{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button id="class-browse-btn" type="button"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Browse casts
+    </button>
+  </div>
+  <div id="class-browse-results" class="mb-3 hidden max-h-64 overflow-y-auto"></div>
+
+  <form id="bulk-cooldown-form" method="post" action="/setup/tracked-abilities/bulk"
+    class="hidden mb-4 bg-gray-800/50 border border-gray-700 rounded p-3" data-fetch>
+    <input type="hidden" name="wow_class" id="bulk-cooldown-class">
+    <div id="bulk-selected-rows" class="flex flex-wrap gap-2 mb-3"></div>
+    <div class="flex flex-wrap gap-3 items-end">
+      <span id="bulk-cooldown-count" class="text-sm text-gray-300"></span>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Kind</label>
+        <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          <option value="defensive">Defensive</option>
+          <option value="external">External</option>
+          <option value="raid">Raid cooldown</option>
+          <option value="healing">Healing cooldown</option>
+          <option value="dps">DPS cooldown</option>
+          <option value="interrupt">Interrupt</option>
+          <option value="dispel">Dispel</option>
+        </select>
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add selected</button>
+    </div>
+  </form>
+
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3 mt-4">Add Class Cooldown</h3>
+  <form method="post" action="/setup/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input id="cooldown-name" name="name" required placeholder="Exact WCL ability name"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Class</label>
+      <select id="cooldown-class" name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        {% for c in wow_classes %}
+        <option value="{{ c }}" style="color: {{ class_colors.get(c, '#ffffff') }}">{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Kind</label>
+      <select id="cooldown-kind" name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        <option value="defensive">Defensive</option>
+        <option value="external">External</option>
+        <option value="raid">Raid cooldown</option>
+        <option value="healing">Healing cooldown</option>
+        <option value="dps">DPS cooldown</option>
+        <option value="interrupt">Interrupt</option>
+        <option value="dispel">Dispel</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Cooldown (seconds)</label>
+      <input name="cooldown_seconds" type="number" min="1" required
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+<script>
+  // Runs inside an IIFE, not as bare top-level declarations -- every ajax data-fetch swap on
+  // this page replaces and re-executes every <script> in <main> (see base.html), and top-level
+  // `const`/`let` live in a page-wide lexical scope shared across script tags, so a bare
+  // top-level `const` here would throw "redeclaration" the next time any form on the page
+  // submits, silently killing this whole block.
+  (() => {
+  document.getElementById('class-browse-btn').addEventListener('click', async () => {
+    // Cooldown values typed into the bulk "selected" rows, keyed by ability name, so they
+    // survive re-rendering that list as the user ticks/unticks checkboxes. Scoped to a single
+    // browse (freshly created each click) since that's the only lifetime it needs.
+    const bulkCooldownValues = new Map();
+    const wowClass = document.getElementById('class-browse-select').value;
+    const btn = document.getElementById('class-browse-btn');
+    const resultsEl = document.getElementById('class-browse-results');
+    const bulkForm = document.getElementById('bulk-cooldown-form');
+    const selectedRowsEl = document.getElementById('bulk-selected-rows');
+    btn.textContent = 'Browsing…';
+    btn.disabled = true;
+    resultsEl.classList.add('hidden');
+    resultsEl.innerHTML = '';
+    bulkForm.classList.add('hidden');
+    try {
+      const res = await fetch(`/setup/tracked-abilities/class-casts?wow_class=${encodeURIComponent(wowClass)}`);
+      const results = await res.json();
+      if (results.length === 0) {
+        resultsEl.innerHTML = '<p class="text-sm text-gray-500">No untracked abilities found for this class.</p>';
+      } else {
+        // The whole row is the <label>, so clicking anywhere on it (icon, name, padding)
+        // toggles the checkbox natively -- except the name itself, which is a real Wowhead
+        // link (for the site-wide tooltip widget's hover preview, see base.html) and stops its
+        // own click from bubbling up to the label so hovering it doesn't also fight the
+        // checkbox toggle.
+        resultsEl.innerHTML = results.map(r =>
+          `<label class="class-cast-result mr-2 mb-2 inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded px-3 py-1.5 text-sm cursor-pointer transition-colors">
+            <input type="checkbox" class="class-cast-checkbox" value="${r.name}">
+            ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : '<span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0"></span>'}
+            <a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener" class="text-white hover:underline class-cast-link">${r.name}</a>
+            ${r.source === 'export' ? '<span class="text-[10px] text-gray-500 border border-gray-700 rounded px-1" title="Known from talent data or an addon export, not seen in a log yet">not logged yet</span>' : ''}
+          </label>`
+        ).join('');
+        resultsEl.querySelectorAll('.class-cast-link').forEach(link => {
+          link.addEventListener('click', (e) => e.stopPropagation());
+        });
+
+        const renderSelectedRows = () => {
+          const checked = Array.from(resultsEl.querySelectorAll('.class-cast-checkbox:checked')).map(c => c.value);
+          selectedRowsEl.innerHTML = checked.map(name =>
+            `<div class="flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded px-2 py-1">
+              <input type="hidden" name="names" value="${name}">
+              <span class="text-xs text-white">${name}</span>
+              <input type="number" min="1" name="cooldown_seconds" placeholder="cooldown (s)"
+                value="${bulkCooldownValues.get(name) || ''}"
+                class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-white w-24">
+            </div>`
+          ).join('');
+          selectedRowsEl.querySelectorAll('input[type="number"]').forEach((input, i) => {
+            input.addEventListener('input', () => bulkCooldownValues.set(checked[i], input.value));
+          });
+          document.getElementById('bulk-cooldown-class').value = wowClass;
+          document.getElementById('bulk-cooldown-count').textContent = `${checked.length} selected`;
+          bulkForm.classList.toggle('hidden', checked.length === 0);
+        };
+
+        resultsEl.querySelectorAll('.class-cast-checkbox').forEach(cb => {
+          cb.addEventListener('change', renderSelectedRows);
+        });
+      }
+      resultsEl.classList.remove('hidden');
+    } finally {
+      btn.textContent = 'Browse casts';
+      btn.disabled = false;
+    }
+  });
+  })();
+</script>
+
+{% set kind_labels_cd = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'interrupt': 'Interrupt', 'dispel': 'Dispel'} %}
+{% set ns = namespace(current_class=None, first=True) %}
+{% for cd in class_cooldowns %}
+{% if cd.wow_class != ns.current_class %}
+{% if not ns.first %}
+</div>
+{% endif %}
+{% set ns.current_class = cd.wow_class %}
+{% set ns.first = False %}
+<h3 class="text-sm font-semibold mt-4 mb-2" style="color: {{ class_colors.get(cd.wow_class, '#9ca3af') }}">{{ cd.wow_class }}</h3>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+{% endif %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="tracked-row-{{ cd.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="flex items-center gap-1.5 min-w-0">
+        {% if cd.icon %}
+        <img src="https://wow.zamimg.com/images/wow/icons/small/{{ cd.icon }}" class="w-4 h-4 rounded shrink-0">
+        {% else %}
+        <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
+        {% endif %}
+        {% if cd.ability_id %}
+        <a href="https://www.wowhead.com/spell={{ cd.ability_id }}" target="_blank" rel="noopener"
+          class="font-semibold text-white text-sm truncate hover:underline">{{ cd.name }}</a>
+        {% else %}
+        <span class="font-semibold text-white text-sm truncate">{{ cd.name }}</span>
+        {% endif %}
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds ~ 's' if cd.cooldown_seconds else 'no cooldown set' }}</span>
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
+        <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete {{ cd.name }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Name</label>
+        <input name="name" value="{{ cd.name }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Class</label>
+        <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          {% for c in wow_classes %}
+          <option value="{{ c }}" {{ 'selected' if cd.wow_class == c }} style="color: {{ class_colors.get(c, '#ffffff') }}">{{ c }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Kind</label>
+        <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          <option value="defensive" {{ 'selected' if cd.kind == 'defensive' }}>Defensive</option>
+          <option value="external" {{ 'selected' if cd.kind == 'external' }}>External</option>
+          <option value="raid" {{ 'selected' if cd.kind == 'raid' }}>Raid cooldown</option>
+          <option value="healing" {{ 'selected' if cd.kind == 'healing' }}>Healing cooldown</option>
+          <option value="dps" {{ 'selected' if cd.kind == 'dps' }}>DPS cooldown</option>
+          <option value="interrupt" {{ 'selected' if cd.kind == 'interrupt' }}>Interrupt</option>
+          <option value="dispel" {{ 'selected' if cd.kind == 'dispel' }}>Dispel</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Cooldown (seconds)</label>
+        <input name="cooldown_seconds" type="number" min="1" required value="{{ cd.cooldown_seconds or '' }}"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('tracked-row-{{ cd.id }}')">Cancel</button>
+    </form>
+  </div>
+{% endfor %}
+{% if class_cooldowns %}
+</div>
+{% else %}
+<p class="text-gray-500">No class cooldowns configured yet.</p>
+{% endif %}
+</div>
+{% endif %}
+
+<script>
+  function toggleEdit(rowId) {
+    const row = document.getElementById(rowId);
+    row.querySelector('.view-mode').classList.toggle('hidden');
+    row.querySelector('.edit-mode').classList.toggle('hidden');
+    // Editing needs more horizontal room than a grid cell gives -- span the full row while open.
+    row.classList.toggle('col-span-full');
+  }
+</script>
+
+<script>
+  function selectSetupTab(tab) {
+    const btn = document.querySelector(`.setup-tab[data-tab="${tab}"]`);
+    if (!btn) return;
+    document.querySelectorAll('.setup-tab').forEach(b => {
+      b.classList.remove('border-yellow-400', 'text-white');
+      b.classList.add('border-transparent', 'text-gray-400');
+    });
+    btn.classList.remove('border-transparent', 'text-gray-400');
+    btn.classList.add('border-yellow-400', 'text-white');
+    document.querySelectorAll('.setup-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById('panel-' + tab).classList.remove('hidden');
+  }
+
+  document.querySelectorAll('.setup-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      history.replaceState(null, '', '#' + btn.dataset.tab);
+      selectSetupTab(btn.dataset.tab);
+    });
+  });
+
+  // Placed at the end of the page (after every .setup-panel) rather than gated behind
+  // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
+  // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
+  selectSetupTab(location.hash.slice(1) || 'raids');
+</script>
 
 {% endblock %}
