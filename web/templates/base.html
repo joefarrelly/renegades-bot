@@ -168,8 +168,12 @@
           console.error(`Form submit to ${form.action} failed: ${res.status} ${res.statusText}`);
           return;
         }
+        if (res.url && res.url !== window.location.href) {
+          window.history.replaceState(null, '', res.url);
+        }
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
+        if (doc.title) document.title = doc.title;
         const newMain = doc.querySelector('main');
         if (newMain) {
           const main = document.querySelector('main');

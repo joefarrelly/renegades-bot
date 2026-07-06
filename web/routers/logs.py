@@ -1,15 +1,17 @@
 import json
+import re
 import statistics
 from collections import defaultdict
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from bot.cogs.logs import ingest_report
 from bot.tracked_abilities import CONSISTENCY_KINDS, load_tracked_abilities
 from bot.wcl_analysis import (
     active_debuffs_at,
@@ -58,6 +60,20 @@ CONSISTENCY_GROUP_ORDER = (
     "dps",
     "consumables",
 )
+
+
+_REPORT_CODE_RE = re.compile(r"reports/([A-Za-z0-9]+)")
+
+
+def _extract_report_code(value: str) -> str | None:
+    """Accepts either a full Warcraft Logs report URL or a bare report code."""
+    value = value.strip()
+    match = _REPORT_CODE_RE.search(value)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"[A-Za-z0-9]+", value):
+        return value
+    return None
 
 
 def _mmss(timestamp_ms: int) -> str:
@@ -384,6 +400,37 @@ async def logs_index(
     return templates.TemplateResponse(
         "logs/index.html", {"request": request, "user": user, "reports": reports}
     )
+
+
+@router.post("/import")
+async def import_report(
+    report_url: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> RedirectResponse:
+    """Manually ingests a single report by URL/code through the same path as the raid-night
+    poller (bot.cogs.logs.ingest_report), for pulling a handful of test logs into an
+    environment (e.g. prod) to set up flagged abilities/position windows without waiting for
+    the next raid night.
+    """
+    code = _extract_report_code(report_url)
+    if code is None:
+        raise HTTPException(
+            status_code=400, detail="Could not parse a report code from that URL"
+        )
+    existing = await session.scalar(
+        select(WarcraftLogsReport).where(WarcraftLogsReport.report_code == code)
+    )
+    if existing is not None and existing.ignored:
+        existing.ignored = False
+        await session.commit()
+    await ingest_report(code)
+    report = await session.scalar(
+        select(WarcraftLogsReport).where(WarcraftLogsReport.report_code == code)
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found on Warcraft Logs")
+    return RedirectResponse(f"/logs/{report.id}", status_code=303)
 
 
 @router.get("/bosses", response_class=HTMLResponse)
