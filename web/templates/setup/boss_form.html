@@ -278,6 +278,7 @@
   </form>
 </div>
 
+{% if user.is_super_admin %}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
 {{ flagged_section(
   'avoidable',
@@ -303,7 +304,9 @@
 <div class="mt-6">
 {{ position_windows_section(boss) }}
 </div>
+{% endif %}
 
+{% if user.is_super_admin %}
 <script>
   function initFlaggedSearch(idPrefix) {
     const btn = document.getElementById(idPrefix + '-search-btn');
@@ -605,4 +608,5 @@
     });
   }
 </script>
+{% endif %}
 {% endblock %}

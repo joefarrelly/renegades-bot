@@ -14,9 +14,9 @@ from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
 from shared.models import OfficerEmail
 from web.config import settings
-from web.deps import get_session, require_super_admin
+from web.deps import get_session, require_real_super_admin
 
-router = APIRouter(prefix="/admin", dependencies=[Depends(require_super_admin)])
+router = APIRouter(prefix="/admin", dependencies=[Depends(require_real_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
 log = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 async def admin_index(
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_real_super_admin),
 ) -> HTMLResponse:
     officers = list(
         await session.scalars(select(OfficerEmail).order_by(OfficerEmail.email))
@@ -45,7 +45,7 @@ async def admin_index(
 async def add_officer(
     email: str = Form(...),
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     email = email.strip().lower()
     existing = await session.scalar(
@@ -61,7 +61,7 @@ async def add_officer(
 async def remove_officer(
     officer_id: int,
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     officer = await session.get(OfficerEmail, officer_id)
     if officer is None:
@@ -71,10 +71,41 @@ async def remove_officer(
     return RedirectResponse("/admin/", status_code=303)
 
 
+@router.post("/impersonate")
+async def start_impersonation(
+    request: Request,
+    email: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Simulates browsing the site as another officer, so the super admin can verify what a
+    non-super-admin officer can and can't access (e.g. the /logs/ and Setup Logs tab gating).
+    Not a plain data-fetch form -- a full redirect to / is needed so the header/nav re-renders
+    under the new effective identity.
+    """
+    email = email.strip().lower()
+    officer = await session.scalar(
+        select(OfficerEmail).where(OfficerEmail.email == email)
+    )
+    if officer is None:
+        raise HTTPException(status_code=404, detail="Not an officer")
+    request.session["impersonate_email"] = officer.email
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/stop-impersonating")
+async def stop_impersonation(
+    request: Request,
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    request.session.pop("impersonate_email", None)
+    return RedirectResponse("/admin/", status_code=303)
+
+
 @router.post("/run-nightly-sync")
 async def run_nightly_sync_now(
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     """Runs the same steps as the scheduled 1am UTC loop (bot/cogs/sync_kills.py) on demand,
     instead of waiting for it -- e.g. to pick up a boss nerf/tuning pass into the cached

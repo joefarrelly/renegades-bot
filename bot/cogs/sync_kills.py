@@ -124,8 +124,9 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
         node_count, cooldown_count = await sync_talent_nodes()
         log.info("Talent node sync: %d nodes, %d cooldowns", node_count, cooldown_count)
 
-    checked, updated = await sync_boss_example_phases()
-    log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
+    if settings.wcl_ingestion_enabled:
+        checked, updated = await sync_boss_example_phases()
+        log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
 
     # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
     # since the last run and backfills them onto already-ingested pulls.

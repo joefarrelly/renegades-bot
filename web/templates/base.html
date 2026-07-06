@@ -67,6 +67,15 @@
 </head>
 <body class="bg-gray-950 text-gray-100 min-h-screen">
 
+  {% if request.session.get('impersonate_email') %}
+  <div class="bg-yellow-900 border-b border-yellow-700 px-6 py-2 flex items-center justify-between text-sm text-yellow-200">
+    <span>Viewing as {{ request.session.get('impersonate_email') }}</span>
+    <form method="post" action="/admin/stop-impersonating">
+      <button type="submit" class="bg-yellow-700 hover:bg-yellow-600 text-white text-xs font-medium px-3 py-1 rounded transition-colors">Exit simulation</button>
+    </form>
+  </div>
+  {% endif %}
+
   <nav class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
     <div class="flex items-center gap-6">
       <a href="/" class="text-yellow-400 font-bold text-lg hover:text-yellow-300">⚔️ Renegades</a>
@@ -78,7 +87,9 @@
         </a>
       {% endmacro %}
       {{ navlink('/kills/', 'Kills') }}
+      {% if user is defined and user and user.is_super_admin %}
       {{ navlink('/logs/', 'Logs') }}
+      {% endif %}
       {{ navlink('/mounts/', 'Mounts') }}
       {{ navlink('/boes/', 'BoEs') }}
       {{ navlink('/roster/', 'Roster') }}
