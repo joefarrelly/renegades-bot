@@ -510,6 +510,8 @@ class Logs(commands.Cog):
 
     @tasks.loop(seconds=10)
     async def _poll(self) -> None:
+        if not settings.wcl_ingestion_enabled:
+            return
         now = datetime.now(tz=LONDON)
         if not _is_raid_polling_time(now):
             return

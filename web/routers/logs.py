@@ -34,7 +34,7 @@ from shared.models import (
 )
 from web.deps import get_session, require_officer, require_super_admin
 
-router = APIRouter(prefix="/logs", dependencies=[Depends(require_officer)])
+router = APIRouter(prefix="/logs", dependencies=[Depends(require_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
 
 # A boss can accumulate 200+ ingested pulls over a tier (see FightRawEvents.damage_ability_names

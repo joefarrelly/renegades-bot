@@ -5,6 +5,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from web.config import settings
+from web.deps import get_effective_user
 from web.routers import (
     admin,
     auth,
@@ -51,7 +52,7 @@ async def forbidden(request: Request, exc: HTTPException) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
 async def index(request: Request) -> RedirectResponse | HTMLResponse:
-    user = request.session.get("user")
+    user = get_effective_user(request)
     if not user:
         return RedirectResponse(url="/login")
     return templates.TemplateResponse("index.html", {"request": request, "user": user})

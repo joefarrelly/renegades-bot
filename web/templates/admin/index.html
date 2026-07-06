@@ -35,6 +35,25 @@
   </form>
 </div>
 
+{% if officers %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
+  <h2 class="text-lg font-semibold text-white mb-1">View As</h2>
+  <p class="text-sm text-gray-500 mb-4">Browse the site as another officer to verify what they can and can't access. A banner will let you exit back to your own account.</p>
+  <div class="space-y-2">
+    {% for officer in officers %}
+    <div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2">
+      <span class="text-sm text-gray-200">{{ officer.email }}</span>
+      <form method="post" action="/admin/impersonate">
+        <input type="hidden" name="email" value="{{ officer.email }}">
+        <button type="submit"
+          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1 rounded border border-gray-600 transition-colors">View as</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
   <h2 class="text-lg font-semibold text-white mb-1">Nightly Sync</h2>
   <p class="text-sm text-gray-500 mb-4">
