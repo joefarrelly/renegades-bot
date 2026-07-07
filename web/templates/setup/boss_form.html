@@ -162,15 +162,26 @@
   {% if boss.position_windows %}
   <div class="flex flex-col gap-2">
     {% for window in boss.position_windows %}
-    <div id="window-row-{{ window.id }}" class="flex items-center gap-3 bg-gray-800 border border-gray-700 rounded px-3 py-2 text-sm">
-      <span class="text-white font-medium flex-1">{{ window.label }}</span>
-      <span class="text-gray-400">
-        phase {{ window.start_phase_id }}{% if window.start_offset_ms %} ({{ (window.start_offset_ms / 1000) | round | int }}s){% endif %}
-        &rarr;
-        phase {{ window.end_phase_id }}{% if window.end_offset_ms %} ({{ (window.end_offset_ms / 1000) | round | int }}s){% endif %}
-      </span>
-      <button type="button" onclick="toggleWindowEdit({{ window.id }})"
-        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">Edit</button>
+    <div id="window-row-{{ window.id }}" class="flex items-center gap-3 bg-gray-800 border border-gray-700 hover:border-gray-500 rounded px-3 py-2 text-sm transition-colors">
+      <button type="button" onclick="toggleWindowEdit({{ window.id }})" class="flex items-center gap-3 flex-1 min-w-0 text-left">
+        {% if window.map_image_id %}
+        <img src="/setup/map-images/{{ window.map_image_id }}" alt=""
+          class="w-10 h-10 object-cover rounded border border-gray-700 shrink-0">
+        {% else %}
+        <span class="w-10 h-10 flex items-center justify-center rounded border border-dashed border-gray-700 text-gray-600 text-[10px] text-center shrink-0">No image</span>
+        {% endif %}
+        <div class="flex-1 min-w-0">
+          <div class="text-white font-medium truncate">{{ window.label }}</div>
+          <div class="text-gray-400 text-xs">
+            phase {{ window.start_phase_id }}{% if window.start_offset_ms %} ({{ (window.start_offset_ms / 1000) | round | int }}s){% endif %}
+            &rarr;
+            phase {{ window.end_phase_id }}{% if window.end_offset_ms %} ({{ (window.end_offset_ms / 1000) | round | int }}s){% endif %}
+          </div>
+        </div>
+        <span class="text-xs shrink-0 {{ 'text-green-400' if window.bounding_box else 'text-gray-500' }}">
+          {{ 'Calibrated' if window.bounding_box else 'Not calibrated' }}
+        </span>
+      </button>
       <form method="post" action="/setup/position-windows/{{ window.id }}/duplicate" data-fetch>
         <button type="submit"
           class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">Duplicate</button>
@@ -182,57 +193,60 @@
       </form>
     </div>
     <div id="window-edit-{{ window.id }}" class="hidden bg-gray-800 border border-gray-700 rounded px-3 py-3">
-      <form method="post" action="/setup/position-windows/{{ window.id }}/edit"
-        class="flex flex-wrap gap-3 items-end" data-fetch>
-        <div class="w-40">
-          <label class="block text-xs text-gray-400 mb-1">Label</label>
-          <input name="label" required value="{{ window.label }}"
-            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-        </div>
-        <div class="w-44">
-          <label class="block text-xs text-gray-400 mb-1">Start phase</label>
-          {{ phase_select('start_phase_id', boss, window.start_phase_id) }}
-        </div>
-        <div class="w-32">
-          <label class="block text-xs text-gray-400 mb-1">Start offset (s)</label>
-          <input name="start_offset_seconds" type="number" step="1" value="{{ (window.start_offset_ms / 1000) | round | int }}"
-            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-        </div>
-        <div class="w-44">
-          <label class="block text-xs text-gray-400 mb-1">End phase</label>
-          {{ phase_select('end_phase_id', boss, window.end_phase_id) }}
-        </div>
-        <div class="w-32">
-          <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
-          <input name="end_offset_seconds" type="number" step="1" value="{{ (window.end_offset_ms / 1000) | round | int }}"
-            class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      <!-- Single form -- basic config plus, once a map image (and for the coordinate box, a
+           captured pull) exist, the calibration panel's zoom/offset/bounding-box inputs, which
+           render inside this same <form> via _position_calibration.html and post together in one
+           request to /setup/position-windows/{id}/edit. -->
+      <form method="post" action="/setup/position-windows/{{ window.id }}/edit" class="space-y-4" data-fetch>
+        <div class="flex flex-wrap gap-3 items-end">
+          <div class="w-40">
+            <label class="block text-xs text-gray-400 mb-1">Label</label>
+            <input name="label" required value="{{ window.label }}"
+              class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          </div>
+          <div class="w-44">
+            <label class="block text-xs text-gray-400 mb-1">Start phase</label>
+            {{ phase_select('start_phase_id', boss, window.start_phase_id) }}
+          </div>
+          <div class="w-32">
+            <label class="block text-xs text-gray-400 mb-1">Start offset (s)</label>
+            <input name="start_offset_seconds" type="number" step="1" value="{{ (window.start_offset_ms / 1000) | round | int }}"
+              class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          </div>
+          <div class="w-44">
+            <label class="block text-xs text-gray-400 mb-1">End phase</label>
+            {{ phase_select('end_phase_id', boss, window.end_phase_id) }}
+          </div>
+          <div class="w-32">
+            <label class="block text-xs text-gray-400 mb-1">End offset (s)</label>
+            <input name="end_offset_seconds" type="number" step="1" value="{{ (window.end_offset_ms / 1000) | round | int }}"
+              class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          </div>
         </div>
         <div>
           <label class="block text-xs text-gray-400 mb-1">Map image</label>
           {{ map_image_picker('map_image_id', boss, window.map_image_id) }}
         </div>
-        <button type="submit"
-          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
-        <button type="button" onclick="toggleWindowEdit({{ window.id }})"
-          class="text-gray-300 hover:text-white text-sm px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
-      </form>
-
-      {% if window.map_image_id %}
-      <div class="flex items-center gap-3 mt-3 pt-3 border-t border-gray-700 text-xs">
-        <span class="text-gray-400 flex-1">
-          Dot coordinates: {{ 'calibrated from a real pull' if window.bounding_box else 'not calibrated yet -- set on first ingested pull' }}.
-        </span>
-        {% if window.bounding_box %}
-        <form method="post" action="/setup/position-windows/{{ window.id }}/recalibrate" data-fetch>
-          <button type="button"
-            onclick="openConfirm('Recalibrate {{ window.label }}? The next pull you view will set a new fixed reference.', () => this.closest('form').requestSubmit())"
-            class="text-xs text-red-400 hover:text-red-300 transition-colors">Recalibrate</button>
-        </form>
+        {% if window.map_image_id %}
+        <div class="position-calibration-content pt-3 border-t border-gray-700" data-window-id="{{ window.id }}">
+          <p class="text-gray-400 text-sm">Loading calibration&hellip;</p>
+        </div>
         {% endif %}
-      </div>
-      <div class="position-calibration-content mt-3 pt-3 border-t border-gray-700" data-window-id="{{ window.id }}">
-        <p class="text-gray-400 text-sm">Loading calibration&hellip;</p>
-      </div>
+        <div class="flex gap-3">
+          <button type="submit"
+            class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+          <button type="button" onclick="resetWindowForm({{ window.id }})"
+            class="text-gray-300 hover:text-white text-sm px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Reset</button>
+          <button type="button" onclick="resetWindowForm({{ window.id }}); toggleWindowEdit({{ window.id }})"
+            class="text-gray-300 hover:text-white text-sm px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        </div>
+      </form>
+      {% if window.bounding_box %}
+      <form method="post" action="/setup/position-windows/{{ window.id }}/recalibrate" data-fetch class="mt-3 pt-3 border-t border-gray-700">
+        <button type="button"
+          onclick="openConfirm('Reset the coordinate box for {{ window.label }}? The next pull you view will derive a new one automatically.', () => this.closest('form').requestSubmit())"
+          class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Reset box (auto-derive from next pull)</button>
+      </form>
       {% endif %}
     </div>
     {% endfor %}
@@ -357,12 +371,25 @@
   initFlaggedSearch('avoidable');
   initFlaggedSearch('healabsorb');
 
+  // Clicking a window's row expands its edit panel inline (rather than a modal -- a modal's own
+  // scroll container fought with the calibration image's scroll-to-zoom handler, making the
+  // modal accidentally zoom the map when an officer tried to scroll past it). Only one window's
+  // panel is open at a time: opening another collapses whichever was open, same as an accordion,
+  // so there's never more than one unsaved edit in flight.
   const loadedCalibrations = new Set();
+  let openWindowId = null;
+
   function toggleWindowEdit(windowId) {
-    document.getElementById('window-row-' + windowId).classList.toggle('hidden');
     const editEl = document.getElementById('window-edit-' + windowId);
+    const opening = editEl.classList.contains('hidden');
+
+    if (openWindowId !== null && openWindowId !== windowId) {
+      document.getElementById('window-edit-' + openWindowId).classList.add('hidden');
+    }
     editEl.classList.toggle('hidden');
-    if (editEl.classList.contains('hidden') || loadedCalibrations.has(windowId)) return;
+    openWindowId = opening ? windowId : null;
+
+    if (!opening || loadedCalibrations.has(windowId)) return;
     loadedCalibrations.add(windowId);
     const content = editEl.querySelector('.position-calibration-content');
     if (!content) return;
@@ -375,15 +402,47 @@
       });
   }
 
+  // Resets a window's edit form back to its last-saved (server-rendered) values. Plain fields
+  // (label/phase/offset/map image) have a real HTML `value` attribute, so native form.reset()
+  // handles those; the calibration fields (zoom/offset/bounding box) are populated by JS after a
+  // lazy fetch and have no such attribute, so form.reset() would blank them instead of restoring
+  // them -- initPositionCalibration exposes _resetCalibration on its container to put those back
+  // to the values it started with.
+  function resetWindowForm(windowId) {
+    const editEl = document.getElementById('window-edit-' + windowId);
+    const form = editEl.querySelector('form');
+    form.reset();
+    const calibration = editEl.querySelector('.position-calibration');
+    if (calibration && calibration._resetCalibration) calibration._resetCalibration();
+  }
+
   const CLASS_COLORS = {
     {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
   };
 
+  // Generic paired range+number wiring: keeps both in sync and widens the slider to fit a typed
+  // value outside its current bounds (e.g. pasting an exact number copied from another
+  // environment's calibration), so the number input is always authoritative.
+  function wirePairedSlider(range, value, onChange) {
+    function setFromNumber() {
+      const num = Number(value.value);
+      if (num < Number(range.min)) range.min = num;
+      if (num > Number(range.max)) range.max = num;
+      range.value = num;
+      onChange(num);
+    }
+    range.addEventListener('input', () => {
+      value.value = range.value;
+      onChange(Number(range.value));
+    });
+    value.addEventListener('change', setFromNumber);
+  }
+
   function initPositionCalibration(container) {
     const samples = JSON.parse(container.dataset.samples);
+    const startingBox = JSON.parse(container.dataset.boundingBox);
     const startMs = Number(container.dataset.startMs);
     const durationMs = Number(container.dataset.durationMs);
-    const windowId = container.dataset.windowId;
     const imageWidth = Number(container.dataset.imageWidth);
     const imageHeight = Number(container.dataset.imageHeight);
     const svg = container.querySelector('.position-svg');
@@ -392,14 +451,29 @@
     const label = container.querySelector('.position-scrub-label');
     const playBtn = container.querySelector('.position-play');
     const zoomInput = container.querySelector('.position-calibrate-zoom');
+    const zoomRange = container.querySelector('.position-calibrate-zoom-range');
     const offsetXInput = container.querySelector('.position-calibrate-offset-x');
+    const offsetXRange = container.querySelector('.position-calibrate-offset-x-range');
     const offsetYInput = container.querySelector('.position-calibrate-offset-y');
-    const saveBtn = container.querySelector('.position-calibrate-lock');
-    const msg = container.querySelector('.position-calibrate-msg');
+    const offsetYRange = container.querySelector('.position-calibrate-offset-y-range');
 
+    // Samples arrive already normalized to 0-100% against startingBox (see
+    // bot/wcl_positions.py:merge_position_samples). Inverted back to raw WCL units here so the
+    // manual bounding-box inputs below can re-normalize and redraw live as they're edited,
+    // without a server round-trip -- the inverse of that normalization is an exact affine
+    // transform since startingBox is the box that produced these percentages in the first place.
+    // Both are null when this window has no captured pull yet -- only the map framing (zoom/
+    // offset) below is meaningful in that case.
+    let box = startingBox ? { ...startingBox } : null;
     const samplesByPlayer = {};
-    for (const s of samples) {
-      (samplesByPlayer[s.player] ??= []).push(s);
+    if (startingBox) {
+      const xSpan0 = startingBox.maxX - startingBox.minX;
+      const ySpan0 = startingBox.maxY - startingBox.minY;
+      for (const s of samples) {
+        const rawX = startingBox.minX + (xSpan0 ? (s.x / 100) * xSpan0 : 0);
+        const rawY = startingBox.maxY - (ySpan0 ? (s.y / 100) * ySpan0 : 0);
+        (samplesByPlayer[s.player] ??= []).push({ ...s, rawX, rawY });
+      }
     }
 
     const BOSS_COLOR = '#000000';
@@ -421,8 +495,24 @@
       marker.setAttribute('fill', color);
       marker.setAttribute('stroke', isBoss ? '#ffffff' : '#111827');
       marker.setAttribute('stroke-width', '0.3');
+
+      // Matches the label styling/positioning used by the real playback view in
+      // web/templates/logs/fight.html (class-colored, offset to the side of the dot) for
+      // consistency, minus that view's hover-to-highlight interaction, which isn't useful here.
+      const labelEl = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      labelEl.textContent = player;
+      labelEl.setAttribute('font-size', '2.2');
+      labelEl.setAttribute('fill', color);
+      labelEl.setAttribute('dx', isBoss ? BOSS_SIZE / 2 + 0.8 : 2);
+      labelEl.setAttribute('dy', '0.8');
+      labelEl.setAttribute('paint-order', 'stroke');
+      labelEl.setAttribute('stroke', isBoss ? '#ffffff' : '#111827');
+      labelEl.setAttribute('stroke-width', '0.4');
+      labelEl.setAttribute('pointer-events', 'none');
+
       svg.appendChild(marker);
-      dots[player] = { el: marker, isBoss };
+      svg.appendChild(labelEl);
+      dots[player] = { el: marker, labelEl, isBoss };
     }
 
     function positionAt(playerSamples, ms) {
@@ -435,17 +525,30 @@
         if (ms >= a.timestamp_ms && ms <= b.timestamp_ms) {
           const span = b.timestamp_ms - a.timestamp_ms;
           const t = span === 0 ? 0 : (ms - a.timestamp_ms) / span;
-          return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+          return { rawX: a.rawX + (b.rawX - a.rawX) * t, rawY: a.rawY + (b.rawY - a.rawY) * t };
         }
       }
       return last;
     }
 
+    // Mirrors the normalization in bot/wcl_positions.py:merge_position_samples, re-applied
+    // client-side against the (possibly manually-edited) `box` so dots redraw live.
+    function normalize(rawX, rawY) {
+      const xSpan = box.maxX - box.minX;
+      const ySpan = box.maxY - box.minY;
+      return {
+        x: xSpan ? ((rawX - box.minX) / xSpan) * 100 : 50,
+        y: ySpan ? ((box.maxY - rawY) / ySpan) * 100 : 50,
+      };
+    }
+
     function render() {
+      if (!scrub) return;
       const ms = startMs + (scrub.value / 1000) * durationMs;
       for (const [player, playerSamples] of Object.entries(samplesByPlayer)) {
-        const pos = positionAt(playerSamples, ms);
-        const { el, isBoss } = dots[player];
+        const raw = positionAt(playerSamples, ms);
+        const pos = normalize(raw.rawX, raw.rawY);
+        const { el, labelEl, isBoss } = dots[player];
         if (isBoss) {
           const size = Number(el.getAttribute('width'));
           el.setAttribute('x', pos.x - size / 2);
@@ -454,56 +557,60 @@
           el.setAttribute('cx', pos.x);
           el.setAttribute('cy', pos.y);
         }
+        labelEl.setAttribute('x', pos.x);
+        labelEl.setAttribute('y', pos.y);
       }
       const fightSeconds = Math.round(ms / 1000);
       label.textContent = `${Math.floor(fightSeconds / 60)}:${String(fightSeconds % 60).padStart(2, '0')}`;
     }
 
-    let playing = false;
-    let rafId = null;
-    let playStartTime = null;
-    let playStartValue = 0;
+    if (scrub) {
+      let playing = false;
+      let rafId = null;
+      let playStartTime = null;
+      let playStartValue = 0;
 
-    function stopPlaying() {
-      playing = false;
-      playBtn.textContent = 'Play';
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+      function stopPlaying() {
+        playing = false;
+        playBtn.textContent = 'Play';
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = null;
+      }
 
-    function tick(now) {
-      if (!playing) return;
-      const elapsed = now - playStartTime;
-      const value = playStartValue + (elapsed / durationMs) * 1000;
-      if (value >= 1000) {
-        scrub.value = 1000;
+      function tick(now) {
+        if (!playing) return;
+        const elapsed = now - playStartTime;
+        const value = playStartValue + (elapsed / durationMs) * 1000;
+        if (value >= 1000) {
+          scrub.value = 1000;
+          render();
+          stopPlaying();
+          return;
+        }
+        scrub.value = value;
         render();
-        stopPlaying();
-        return;
+        rafId = requestAnimationFrame(tick);
       }
-      scrub.value = value;
+
+      playBtn.addEventListener('click', () => {
+        if (playing) {
+          stopPlaying();
+          return;
+        }
+        if (Number(scrub.value) >= 1000) scrub.value = 0;
+        playing = true;
+        playBtn.textContent = 'Pause';
+        playStartTime = performance.now();
+        playStartValue = Number(scrub.value);
+        rafId = requestAnimationFrame(tick);
+      });
+
+      scrub.addEventListener('input', () => {
+        stopPlaying();
+        render();
+      });
       render();
-      rafId = requestAnimationFrame(tick);
     }
-
-    playBtn.addEventListener('click', () => {
-      if (playing) {
-        stopPlaying();
-        return;
-      }
-      if (Number(scrub.value) >= 1000) scrub.value = 0;
-      playing = true;
-      playBtn.textContent = 'Pause';
-      playStartTime = performance.now();
-      playStartValue = Number(scrub.value);
-      rafId = requestAnimationFrame(tick);
-    });
-
-    scrub.addEventListener('input', () => {
-      stopPlaying();
-      render();
-    });
-    render();
 
     // Mirrors BossPositionWindow.crop_box() -- always a true square of the image's real pixels,
     // so stretching it into the square viewBox is a uniform scale, never a distortion.
@@ -524,6 +631,7 @@
       offsetX: Number(container.dataset.offsetX),
       offsetY: Number(container.dataset.offsetY),
     };
+    const initialView = { ...view };
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -537,21 +645,26 @@
       image.setAttribute('width', 100 * scaleX);
       image.setAttribute('height', 100 * scaleY);
       zoomInput.value = view.zoom.toFixed(3);
+      zoomRange.value = Math.min(view.zoom, Number(zoomRange.max));
       offsetXInput.value = view.offsetX.toFixed(1);
+      offsetXRange.value = view.offsetX;
       offsetYInput.value = view.offsetY.toFixed(1);
+      offsetYRange.value = view.offsetY;
     }
     applyImageTransform();
 
-    function applyFromInputs() {
-      view.zoom = Math.max(1, Number(zoomInput.value) || 1);
-      view.offsetX = Math.min(Math.max(Number(offsetXInput.value) || 0, 0), 100);
-      view.offsetY = Math.min(Math.max(Number(offsetYInput.value) || 0, 0), 100);
+    wirePairedSlider(zoomRange, zoomInput, (num) => {
+      view.zoom = Math.max(1, num || 1);
       applyImageTransform();
-    }
-
-    zoomInput.addEventListener('change', applyFromInputs);
-    offsetXInput.addEventListener('change', applyFromInputs);
-    offsetYInput.addEventListener('change', applyFromInputs);
+    });
+    wirePairedSlider(offsetXRange, offsetXInput, (num) => {
+      view.offsetX = Math.min(Math.max(num || 0, 0), 100);
+      applyImageTransform();
+    });
+    wirePairedSlider(offsetYRange, offsetYInput, (num) => {
+      view.offsetY = Math.min(Math.max(num || 0, 0), 100);
+      applyImageTransform();
+    });
 
     function toViewBoxUnits(clientDx, clientDy) {
       const rect = svg.getBoundingClientRect();
@@ -592,20 +705,66 @@
       applyImageTransform();
     }, { passive: false });
 
-    saveBtn.addEventListener('click', () => {
-      msg.textContent = 'Saving…';
-      fetch(`/setup/position-windows/${windowId}/view`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          zoom: view.zoom,
-          offset_x_pct: view.offsetX,
-          offset_y_pct: view.offsetY,
-        }),
-      }).then(res => {
-        msg.textContent = res.ok ? 'Saved.' : 'Failed to save.';
-      }).catch(() => { msg.textContent = 'Failed to save.'; });
-    });
+    // spans/bboxAxes are computed once from the pristine startingBox, so the slider range
+    // widths stay consistent across a reset even after box has been edited/widened.
+    let bboxAxes = null;
+    let bboxSpans = null;
+
+    function syncBboxSliders() {
+      if (!bboxAxes) return;
+      for (const [axis, { range, value }] of Object.entries(bboxAxes)) {
+        const padding = bboxSpans[axis] || 1;
+        range.min = box[axis] - padding;
+        range.max = box[axis] + padding;
+        range.value = box[axis];
+        value.value = box[axis];
+      }
+    }
+
+    if (box) {
+      bboxAxes = {
+        minX: {
+          range: container.querySelector('.position-bbox-minx-range'),
+          value: container.querySelector('.position-bbox-minx-value'),
+        },
+        maxX: {
+          range: container.querySelector('.position-bbox-maxx-range'),
+          value: container.querySelector('.position-bbox-maxx-value'),
+        },
+        minY: {
+          range: container.querySelector('.position-bbox-miny-range'),
+          value: container.querySelector('.position-bbox-miny-value'),
+        },
+        maxY: {
+          range: container.querySelector('.position-bbox-maxy-range'),
+          value: container.querySelector('.position-bbox-maxy-value'),
+        },
+      };
+      const xSpan0 = box.maxX - box.minX;
+      const ySpan0 = box.maxY - box.minY;
+      bboxSpans = { minX: xSpan0, maxX: xSpan0, minY: ySpan0, maxY: ySpan0 };
+      syncBboxSliders();
+
+      for (const [axis, { range, value }] of Object.entries(bboxAxes)) {
+        wirePairedSlider(range, value, (num) => {
+          box = { ...box, [axis]: num };
+          render();
+        });
+      }
+    }
+
+    // Restores view/box to the values this panel started with -- used by the Reset button and
+    // by Cancel (see resetWindowForm above). form.reset() alone can't do this since these
+    // fields' values were set by JS, not a rendered HTML `value` attribute.
+    container._resetCalibration = function () {
+      view = { ...initialView };
+      applyImageTransform();
+      if (startingBox) {
+        box = { ...startingBox };
+        syncBboxSliders();
+        render();
+      }
+    };
   }
 </script>
 {% endif %}
