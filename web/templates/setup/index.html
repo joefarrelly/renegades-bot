@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "setup/_tracked_ability_card.html" import render_card %}
 {% block title %}Setup | RenegadesBot{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup</h1>
@@ -341,10 +342,11 @@
       Browse casts
     </button>
   </div>
+  <div id="bulk-cooldown-skip-warning" class="hidden bg-red-900 border border-red-700 text-red-200 rounded px-3 py-2 mb-3 text-sm"></div>
   <div id="class-browse-results" class="mb-3 hidden max-h-64 overflow-y-auto"></div>
 
   <form id="bulk-cooldown-form" method="post" action="/setup/tracked-abilities/bulk"
-    class="hidden mb-4 bg-gray-800/50 border border-gray-700 rounded p-3" data-fetch>
+    class="hidden mb-4 bg-gray-800/50 border border-gray-700 rounded p-3">
     <input type="hidden" name="wow_class" id="bulk-cooldown-class">
     <div id="bulk-selected-rows" class="flex flex-wrap gap-2 mb-3"></div>
     <div class="flex flex-wrap gap-3 items-end">
@@ -361,7 +363,7 @@
           <option value="dispel">Dispel</option>
         </select>
       </div>
-      <button type="submit"
+      <button type="submit" data-loading="Adding…"
         class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add selected</button>
     </div>
   </form>
@@ -410,16 +412,158 @@
   // top-level `const` here would throw "redeclaration" the next time any form on the page
   // submits, silently killing this whole block.
   (() => {
-  document.getElementById('class-browse-btn').addEventListener('click', async () => {
-    // Cooldown values typed into the bulk "selected" rows, keyed by ability name, so they
-    // survive re-rendering that list as the user ticks/unticks checkboxes. Scoped to a single
-    // browse (freshly created each click) since that's the only lifetime it needs.
-    const bulkCooldownValues = new Map();
+  const btn = document.getElementById('class-browse-btn');
+  const resultsEl = document.getElementById('class-browse-results');
+  const bulkForm = document.getElementById('bulk-cooldown-form');
+  const selectedRowsEl = document.getElementById('bulk-selected-rows');
+
+  const CLASS_COLORS = {
+    {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
+  };
+
+  // Inserts a newly bulk-added ability's server-rendered card into the Class Cooldowns grid
+  // below, creating that class's heading/grid if this is its first tracked cooldown, so the
+  // grid stays current without a full-page reload (see the bulk submit handler below). Looks up
+  // #class-cooldowns-list on every call rather than caching it at script-parse time -- that div
+  // sits later in the page than this <script> block, so on a real (non-ajax) page load the
+  // browser runs this script before that div has been parsed into the DOM yet.
+  function insertCooldownCard(wowClass, html) {
+    const cooldownsList = document.getElementById('class-cooldowns-list');
+    let grid = cooldownsList.querySelector(`[data-class-grid="${CSS.escape(wowClass)}"]`);
+    if (!grid) {
+      document.getElementById('no-class-cooldowns-msg')?.remove();
+      const section = document.createElement('div');
+      section.dataset.classSection = wowClass;
+      const heading = document.createElement('h3');
+      heading.className = 'text-sm font-semibold mt-4 mb-2';
+      heading.style.color = CLASS_COLORS[wowClass] || '#9ca3af';
+      heading.textContent = wowClass;
+      grid = document.createElement('div');
+      grid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2';
+      grid.dataset.classGrid = wowClass;
+      section.append(heading, grid);
+      cooldownsList.append(section);
+    }
+    grid.insertAdjacentHTML('beforeend', html);
+  }
+
+  // Removes a class's whole section (heading + grid) once its last card is gone, and restores
+  // the "No class cooldowns configured yet" placeholder if that was the last section overall.
+  function removeSectionIfEmpty(section) {
+    if (!section || section.querySelector('[id^="tracked-row-"]')) return;
+    const cooldownsList = document.getElementById('class-cooldowns-list');
+    section.remove();
+    if (!cooldownsList.querySelector('[data-class-section]')) {
+      cooldownsList.innerHTML = '<p class="text-gray-500" id="no-class-cooldowns-msg">No class cooldowns configured yet.</p>';
+    }
+  }
+
+  // Class-cooldown cards' Edit/Delete forms (see setup/_tracked_ability_card.html) post to
+  // `?fragment=1` instead of using the shared data-fetch pattern (see base.html) -- that swaps
+  // the whole <main>, which would reset the "browse casts by class" picker above (class
+  // selection, open results) exactly like the bulk-add form did before it got the same
+  // treatment. `?fragment=1` tells the server to respond with JSON (the freshly-rendered card,
+  // or nothing for a delete) instead of redirecting, so this can patch just the affected card in
+  // place. Attached once via delegation on `document`, not per-row, since cards are added/removed
+  // dynamically (bulk-add, this same handler) after the initial page render.
+  //
+  // Guarded on `window` -- unlike bulkForm's listener below (attached to a DOM node that gets
+  // discarded on the next main-swap along with its listener), this attaches to `document` itself,
+  // which never gets replaced. This whole <script> re-executes on every unrelated data-fetch
+  // full-page swap elsewhere on this page (consumables/expansions/mounts CRUD still use it), so
+  // without a guard this would re-register and double/triple-fire on every subsequent submit.
+  if (!window.__cooldownFragmentFormsBound) {
+    window.__cooldownFragmentFormsBound = true;
+    document.addEventListener('submit', async (e) => {
+      const form = e.target;
+      if (!form.matches('.cooldown-fragment-form')) return;
+      e.preventDefault();
+      const row = form.closest('[id^="tracked-row-"]');
+      const section = row?.closest('[data-class-section]');
+      const isDelete = form.action.includes('/delete');
+      const body = new URLSearchParams(new FormData(form));
+      const controls = [...form.elements];
+      controls.forEach(el => { el.disabled = true; });
+      try {
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        if (!res.ok) {
+          console.error(`${form.action} failed: ${res.status} ${res.statusText}`);
+          return;
+        }
+        if (isDelete) {
+          row.remove();
+          removeSectionIfEmpty(section);
+        } else {
+          const { wow_class, html } = await res.json();
+          row.remove();
+          removeSectionIfEmpty(section);
+          insertCooldownCard(wow_class, html);
+        }
+      } finally {
+        controls.forEach(el => { el.disabled = false; });
+      }
+    });
+  }
+
+  // Handled here instead of the shared data-fetch pattern (see base.html) -- that swaps the
+  // whole <main>, which would re-render this whole section from scratch and reset the class
+  // selection and browse results back to their defaults. Instead, on success just drop the
+  // just-added abilities from the results list and clear the bulk form, leaving everything else
+  // in place so an officer can keep picking more abilities off the same class's cast list.
+  // Attached once at setup, not inside the browse click handler, since resultsEl/bulkForm are
+  // stable elements whose children get replaced rather than the elements themselves.
+  let bulkSubmitInFlight = false;
+  bulkForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (bulkSubmitInFlight) return;
+    bulkSubmitInFlight = true;
+    const addedNames = Array.from(selectedRowsEl.querySelectorAll('input[name="names"]')).map(i => i.value);
+    const body = new URLSearchParams(new FormData(bulkForm));
+    const controls = [...bulkForm.elements];
+    controls.forEach(el => { el.disabled = true; });
+    const submitBtn = bulkForm.querySelector('[type="submit"]');
+    const originalText = submitBtn.textContent;
+    submitBtn.textContent = submitBtn.dataset.loading;
+    try {
+      const bulkRes = await fetch(bulkForm.action, {
+        method: 'POST',
+        body,
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      });
+      if (!bulkRes.ok) {
+        console.error(`Bulk add to ${bulkForm.action} failed: ${bulkRes.status} ${bulkRes.statusText}`);
+        return;
+      }
+      const { created, skipped } = await bulkRes.json();
+      created.forEach(({ wow_class, html }) => insertCooldownCard(wow_class, html));
+      addedNames.forEach(name => {
+        resultsEl.querySelector(`.class-cast-checkbox[value="${CSS.escape(name)}"]`)?.closest('label')?.remove();
+      });
+      selectedRowsEl.innerHTML = '';
+      bulkForm.classList.add('hidden');
+      const skipWarning = document.getElementById('bulk-cooldown-skip-warning');
+      if (skipped.length > 0) {
+        // Already-tracked abilities the server skipped -- these stay ticked in the results list
+        // above (not removed by the loop above, since they're absent from `created`) so it's
+        // obvious which ones didn't go through.
+        skipWarning.textContent = `Already tracked, skipped: ${skipped.join(', ')}`;
+        skipWarning.classList.remove('hidden');
+      } else {
+        skipWarning.classList.add('hidden');
+      }
+    } finally {
+      bulkSubmitInFlight = false;
+      controls.forEach(el => { el.disabled = false; });
+      submitBtn.textContent = originalText;
+    }
+  });
+
+  btn.addEventListener('click', async () => {
     const wowClass = document.getElementById('class-browse-select').value;
-    const btn = document.getElementById('class-browse-btn');
-    const resultsEl = document.getElementById('class-browse-results');
-    const bulkForm = document.getElementById('bulk-cooldown-form');
-    const selectedRowsEl = document.getElementById('bulk-selected-rows');
     btn.textContent = 'Browsing…';
     btn.disabled = true;
     resultsEl.classList.add('hidden');
@@ -449,19 +593,18 @@
         });
 
         const renderSelectedRows = () => {
+          // No cooldown input here -- most abilities already have a real cooldown from the
+          // Blizzard talent API or an addon export (see lookup_exported_cooldown), auto-filled
+          // server-side when cooldown_seconds is left blank. The rare ability that isn't known
+          // yet gets its cooldown set afterward via Edit on the card itself.
           const checked = Array.from(resultsEl.querySelectorAll('.class-cast-checkbox:checked')).map(c => c.value);
           selectedRowsEl.innerHTML = checked.map(name =>
             `<div class="flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded px-2 py-1">
               <input type="hidden" name="names" value="${name}">
+              <input type="hidden" name="cooldown_seconds" value="">
               <span class="text-xs text-white">${name}</span>
-              <input type="number" min="1" name="cooldown_seconds" placeholder="cooldown (s)"
-                value="${bulkCooldownValues.get(name) || ''}"
-                class="bg-gray-900 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-white w-24">
             </div>`
           ).join('');
-          selectedRowsEl.querySelectorAll('input[type="number"]').forEach((input, i) => {
-            input.addEventListener('input', () => bulkCooldownValues.set(checked[i], input.value));
-          });
           document.getElementById('bulk-cooldown-class').value = wowClass;
           document.getElementById('bulk-cooldown-count').textContent = `${checked.length} selected`;
           bulkForm.classList.toggle('hidden', checked.length === 0);
@@ -481,84 +624,27 @@
 </script>
 
 {% set kind_labels_cd = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'interrupt': 'Interrupt', 'dispel': 'Dispel'} %}
+<div id="class-cooldowns-list">
 {% set ns = namespace(current_class=None, first=True) %}
 {% for cd in class_cooldowns %}
 {% if cd.wow_class != ns.current_class %}
 {% if not ns.first %}
-</div>
+</div></div>
 {% endif %}
 {% set ns.current_class = cd.wow_class %}
 {% set ns.first = False %}
+<div data-class-section="{{ cd.wow_class }}">
 <h3 class="text-sm font-semibold mt-4 mb-2" style="color: {{ class_colors.get(cd.wow_class, '#9ca3af') }}">{{ cd.wow_class }}</h3>
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" data-class-grid="{{ cd.wow_class }}">
 {% endif %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="tracked-row-{{ cd.id }}">
-    <div class="view-mode flex items-center justify-between gap-2">
-      <div class="flex items-center gap-1.5 min-w-0">
-        {% if cd.icon %}
-        <img src="https://wow.zamimg.com/images/wow/icons/small/{{ cd.icon }}" class="w-4 h-4 rounded shrink-0">
-        {% else %}
-        <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
-        {% endif %}
-        {% if cd.ability_id %}
-        <a href="https://www.wowhead.com/spell={{ cd.ability_id }}" target="_blank" rel="noopener"
-          class="font-semibold text-white text-sm truncate hover:underline">{{ cd.name }}</a>
-        {% else %}
-        <span class="font-semibold text-white text-sm truncate">{{ cd.name }}</span>
-        {% endif %}
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds ~ 's' if cd.cooldown_seconds else 'no cooldown set' }}</span>
-        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
-        <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/delete" data-fetch class="flex items-center">
-          <button type="button" onclick="openConfirm('Delete {{ cd.name }}?', () => this.closest('form').requestSubmit())"
-            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
-        </form>
-      </div>
-    </div>
-    <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Name</label>
-        <input name="name" value="{{ cd.name }}" required
-          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Class</label>
-        <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-          {% for c in wow_classes %}
-          <option value="{{ c }}" {{ 'selected' if cd.wow_class == c }} style="color: {{ class_colors.get(c, '#ffffff') }}">{{ c }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Kind</label>
-        <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-          <option value="defensive" {{ 'selected' if cd.kind == 'defensive' }}>Defensive</option>
-          <option value="external" {{ 'selected' if cd.kind == 'external' }}>External</option>
-          <option value="raid" {{ 'selected' if cd.kind == 'raid' }}>Raid cooldown</option>
-          <option value="healing" {{ 'selected' if cd.kind == 'healing' }}>Healing cooldown</option>
-          <option value="dps" {{ 'selected' if cd.kind == 'dps' }}>DPS cooldown</option>
-          <option value="interrupt" {{ 'selected' if cd.kind == 'interrupt' }}>Interrupt</option>
-          <option value="dispel" {{ 'selected' if cd.kind == 'dispel' }}>Dispel</option>
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Cooldown (seconds)</label>
-        <input name="cooldown_seconds" type="number" min="1" required value="{{ cd.cooldown_seconds or '' }}"
-          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
-      </div>
-      <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
-      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
-        onclick="toggleEdit('tracked-row-{{ cd.id }}')">Cancel</button>
-    </form>
-  </div>
+{{ render_card(cd, class_colors, kind_labels_cd, wow_classes) }}
 {% endfor %}
 {% if class_cooldowns %}
-</div>
+</div></div>
 {% else %}
-<p class="text-gray-500">No class cooldowns configured yet.</p>
+<p class="text-gray-500" id="no-class-cooldowns-msg">No class cooldowns configured yet.</p>
 {% endif %}
+</div>
 </div>
 {% endif %}
 

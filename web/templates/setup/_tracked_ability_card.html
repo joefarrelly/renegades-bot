@@ -1,0 +1,63 @@
+{% macro render_card(cd, class_colors, kind_labels_cd, wow_classes) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="tracked-row-{{ cd.id }}">
+  <div class="view-mode flex items-center justify-between gap-2">
+    <div class="flex items-center gap-1.5 min-w-0">
+      {% if cd.icon %}
+      <img src="https://wow.zamimg.com/images/wow/icons/small/{{ cd.icon }}" class="w-4 h-4 rounded shrink-0">
+      {% else %}
+      <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
+      {% endif %}
+      {% if cd.ability_id %}
+      <a href="https://www.wowhead.com/spell={{ cd.ability_id }}" target="_blank" rel="noopener"
+        class="font-semibold text-white text-sm truncate hover:underline">{{ cd.name }}</a>
+      {% else %}
+      <span class="font-semibold text-white text-sm truncate">{{ cd.name }}</span>
+      {% endif %}
+    </div>
+    <div class="flex items-center gap-2 shrink-0">
+      <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds ~ 's' if cd.cooldown_seconds else 'no cooldown set' }}</span>
+      <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
+      <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/delete?fragment=1" class="cooldown-fragment-form flex items-center">
+        <button type="button" onclick="openConfirm('Delete {{ cd.name }}?', () => this.closest('form').requestSubmit())"
+          class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+      </form>
+    </div>
+  </div>
+  <form method="post" action="/setup/tracked-abilities/{{ cd.id }}/edit?fragment=1" class="cooldown-fragment-form edit-mode hidden flex flex-wrap gap-3 items-end mt-3">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input name="name" value="{{ cd.name }}" required
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Class</label>
+      <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        {% for c in wow_classes %}
+        <option value="{{ c }}" {{ 'selected' if cd.wow_class == c }} style="color: {{ class_colors.get(c, '#ffffff') }}">{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Kind</label>
+      <select name="kind" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        <option value="defensive" {{ 'selected' if cd.kind == 'defensive' }}>Defensive</option>
+        <option value="external" {{ 'selected' if cd.kind == 'external' }}>External</option>
+        <option value="raid" {{ 'selected' if cd.kind == 'raid' }}>Raid cooldown</option>
+        <option value="healing" {{ 'selected' if cd.kind == 'healing' }}>Healing cooldown</option>
+        <option value="dps" {{ 'selected' if cd.kind == 'dps' }}>DPS cooldown</option>
+        <option value="interrupt" {{ 'selected' if cd.kind == 'interrupt' }}>Interrupt</option>
+        <option value="dispel" {{ 'selected' if cd.kind == 'dispel' }}>Dispel</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Cooldown (seconds)</label>
+      <input name="cooldown_seconds" type="number" min="1" required value="{{ cd.cooldown_seconds or '' }}"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-24">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+    <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+      onclick="toggleEdit('tracked-row-{{ cd.id }}')">Cancel</button>
+  </form>
+</div>
+{% endmacro %}
