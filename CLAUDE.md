@@ -139,11 +139,13 @@ After importing, drag to reorder tiers in `/setup/` to control display order on 
 
 `bot/cogs/logs.py` polls WCL for new reports every 10s, but **only during raid windows**
 (Mon early-season/Wed/Thu 19:00-23:30 UK time + 1hr buffer — edit `RAID_DAYS`/`RAID_START`/
-`RAID_END` in that file by hand when the schedule changes). The whole poll (and the nightly
-`sync_boss_example_phases` WCL call in `bot/cogs/sync_kills.py`) is also short-circuited by the
-`WCL_INGESTION_ENABLED` env var (default `true`) — set to `false` on whichever instance (usually
-local, while prod is live) shouldn't be hitting the WCL API, so a local dev bot and the prod bot
-never double up polling/ingesting the same guild's reports. Ingestion is incremental: a
+`RAID_END` in that file by hand when the schedule changes). The poll is also short-circuited by
+the `WCL_INGESTION_ENABLED` env var (default `true`) — set to `false` on whichever instance
+(usually local, while prod is live) shouldn't be hitting the WCL API, so a local dev bot and the
+prod bot never double up polling/ingesting the same guild's reports. The nightly
+`sync_boss_example_phases` WCL call in `bot/cogs/sync_kills.py` is not gated by this flag, since
+it's one cheap query per boss rather than a live poll, and prod is normally the instance with
+this flag off. Ingestion is incremental: a
 live-logged report grows fight-by-fight through the night, so every poll re-checks the fight
 list and only fetches/stores newly-finished pulls, never re-ingesting a whole report. Trash/
 filler segments (`encounterID == 0`) are filtered out — only real boss pulls are stored.
@@ -326,5 +328,5 @@ See `.env.example` for all required vars. Key ones:
 - `DISCORD_APPLY_CHANNEL_ID`: channel ID where survey submissions are posted as an officer-visible embed
 - `WARCRAFTLOGS_CLIENT_ID` / `WARCRAFTLOGS_CLIENT_SECRET`: WCL v2 API client-credentials, from https://www.warcraftlogs.com/api/clients/
 - `WARCRAFTLOGS_GUILD_ID`: numeric guild ID from the guild's WCL page URL (`warcraftlogs.com/guild/id/<this>`)
-- `WCL_INGESTION_ENABLED`: default `true`; set `false` to disable the raid-night poll and nightly boss-phase sync so a local instance doesn't double up on WCL API usage against a live prod instance
+- `WCL_INGESTION_ENABLED`: default `true`; set `false` to disable the raid-night poll so a local instance doesn't double up on live report ingestion against a live prod instance. The nightly `Boss.example_phases` cache (`bot/wcl_phases.py:sync_boss_example_phases()`) always runs regardless of this flag -- it's one cheap query per boss, not a live poll, and prod (where this flag is typically `false`) is the instance that actually needs the phase dropdowns populated in `/setup/`
 - `WOWAUDIT_API_KEY`: wowaudit Public API key, from your team's Public API page on wowaudit.com (auth is a single team-scoped key, sent as a raw `Authorization` header value, no `Bearer` prefix)
