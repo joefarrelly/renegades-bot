@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from discord.ext import commands, tasks
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from bot.config import settings
@@ -148,7 +149,15 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 imported_at=datetime.now(tz=timezone.utc),
             )
             session.add(db_report)
-            await session.flush()
+            try:
+                await session.flush()
+            except IntegrityError:
+                # A concurrent call (e.g. a rushed double-submit of the manual import form in
+                # web/routers/logs.py, or an overlapping raid-night poll) already won the race
+                # to insert this report -- bail out and let that call finish the ingestion
+                # rather than duplicating its work or crashing with a raw 500.
+                await session.rollback()
+                return
             existing_fight_ids: set[int] = set()
         else:
             db_report.end_time = report_end_dt
