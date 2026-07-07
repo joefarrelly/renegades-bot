@@ -562,13 +562,12 @@ async def duplicate_position_window(
     window_id: int,
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    """Copies an existing window's map image and calibrated zoom/offset into a new window, for
-    bosses with several windows sharing the same background image and framing (e.g. "Line +
-    Spread 1/2/3") -- saves re-doing the drag/zoom calibration in /logs/ from scratch each time.
-    Phase config is copied too as a starting point, since same-mechanic windows are often close;
-    officers rename/adjust both via the normal edit form afterward. bounding_box is deliberately
-    not copied -- it's the coordinate frame observed from a real pull of this specific window and
-    needs its own calibration, even against an identical background image.
+    """Copies an existing window's map image, calibrated zoom/offset, and bounding_box into a new
+    window, for bosses with several windows sharing the same background image and framing (e.g.
+    "Line + Spread 1/2/3") -- saves re-doing both the drag/zoom calibration and the box entry in
+    /logs/ from scratch each time. Phase config is copied too as a starting point, since
+    same-mechanic windows are often close; officers rename/adjust all of it via the normal edit
+    form afterward, including Recalibrate if the copied box turns out wrong for the new window.
     """
     window = await session.get(BossPositionWindow, window_id)
     if window is None:
@@ -585,6 +584,7 @@ async def duplicate_position_window(
             zoom=window.zoom,
             offset_x_pct=window.offset_x_pct,
             offset_y_pct=window.offset_y_pct,
+            bounding_box=window.bounding_box,
         )
     )
     await session.commit()
