@@ -300,8 +300,11 @@ The admin UI avoids full page reloads. All mutating actions use a `data-fetch` a
 - `data-fetch`: opt a form into the no-reload pattern.
 - `data-loading="…"` on the submit button: text to show while the request is in flight.
 - All of the form's controls (not just the submit button) are disabled for the duration of the request, and a `WeakSet` of in-flight forms ignores a resubmit attempt on a form that's already mid-request — guards against a rushed double-submit (e.g. clicking Import again before a slow request finishes) racing the same request twice against the backend. `FormData` is captured before disabling controls, since disabled fields are omitted from it.
+- A form with `enctype="multipart/form-data"` (file upload) is sent as raw `FormData` with no explicit `Content-Type` header, so the browser sets the multipart boundary itself — `URLSearchParams` would flatten any file field to its filename string and drop the file contents. Non-multipart forms are still sent as `URLSearchParams`.
 
 When adding new mutating actions to the web UI, always use `data-fetch`. Do not add full-page-reload forms.
+
+On a page with client-side (hash-based) tabs like `/setup/`, a mutating form's redirect target must include the tab's hash (e.g. `RedirectResponse(url="/setup/#logs", ...)`) — the ajax handler calls `history.replaceState(null, '', res.url)` to match the redirect, which otherwise wipes the hash and resets the page to its default tab.
 
 ## Confirm dialogs
 
