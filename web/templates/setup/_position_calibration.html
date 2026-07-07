@@ -1,48 +1,83 @@
 {% if not window.map_image_id %}
 <p class="text-gray-400 text-sm">Select a map image above and save before calibrating.</p>
-{% elif capture is none %}
-<p class="text-gray-400 text-sm">No pull has reached the "{{ window.label }}" window yet. Calibration will be
-  available here once one has been ingested.</p>
 {% else %}
 {% set crop = window.crop_box() %}
 {% set scale_x = 100 / crop.width_pct %}
 {% set scale_y = 100 / crop.height_pct %}
-<div class="position-calibration w-full max-w-md" data-samples="{{ samples_json }}"
-  data-start-ms="{{ capture.start_ms }}" data-duration-ms="{{ capture.end_ms - capture.start_ms }}"
-  data-window-id="{{ window.id }}" data-zoom="{{ window.zoom }}" data-offset-x="{{ window.offset_x_pct }}"
+<div class="position-calibration w-full" data-samples="{{ samples_json or '[]' }}"
+  data-bounding-box="{{ bounding_box_json or 'null' }}"
+  data-start-ms="{{ capture.start_ms if capture else 0 }}"
+  data-duration-ms="{{ (capture.end_ms - capture.start_ms) if capture else 0 }}"
+  data-zoom="{{ window.zoom }}" data-offset-x="{{ window.offset_x_pct }}"
   data-offset-y="{{ window.offset_y_pct }}" data-image-width="{{ window.map_image.width }}"
   data-image-height="{{ window.map_image.height }}">
+  {% if capture %}
   <p class="text-xs text-gray-500 mb-2">
     Example pull: {{ example_pull.report_title }}, pull {{ example_pull.pull_number }}. Drag the map to reposition,
-    scroll to zoom (coarse), or type exact values below (fine).
+    scroll to zoom (coarse), or use the sliders/exact values below (fine).
   </p>
-  <svg viewBox="0 0 100 100" preserveAspectRatio="none"
-    class="w-full aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
-    <image class="position-map-image" href="/setup/map-images/{{ window.map_image_id }}"
-      x="{{ -crop.x_pct * scale_x }}" y="{{ -crop.y_pct * scale_y }}"
-      width="{{ 100 * scale_x }}" height="{{ 100 * scale_y }}"
-      preserveAspectRatio="none" style="cursor: grab;"></image>
-  </svg>
-  <div class="flex items-center gap-3 mt-3">
-    <button type="button" class="position-play bg-green-700 hover:bg-green-600 text-white text-sm px-3 py-1.5 rounded transition-colors w-16 text-center shrink-0">Play</button>
-    <input type="range" min="0" max="1000" value="0" class="position-scrub flex-1">
-    <span class="position-scrub-label text-xs font-mono text-gray-400 w-16 text-right">0:00</span>
-  </div>
-  <div class="flex flex-wrap items-center gap-3 mt-2">
-    <div class="flex items-center gap-1">
-      <label class="text-xs text-gray-400">Zoom</label>
-      <input type="number" step="0.01" min="1" class="position-calibrate-zoom w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
+  {% else %}
+  <p class="text-xs text-gray-500 mb-2">
+    No pull has reached the "{{ window.label }}" window yet, so player dots and the coordinate box below aren't
+    available. The map image can still be framed here (drag to reposition, scroll to zoom).
+  </p>
+  {% endif %}
+  <div class="flex flex-col md:flex-row gap-4">
+    <div class="w-full md:w-auto shrink-0">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none"
+        class="w-full max-w-sm aspect-square bg-gray-900 border border-gray-800 rounded-lg position-svg">
+        <image class="position-map-image" href="/setup/map-images/{{ window.map_image_id }}"
+          x="{{ -crop.x_pct * scale_x }}" y="{{ -crop.y_pct * scale_y }}"
+          width="{{ 100 * scale_x }}" height="{{ 100 * scale_y }}"
+          preserveAspectRatio="none" style="cursor: grab;"></image>
+      </svg>
+      {% if capture %}
+      <div class="flex items-center gap-3 mt-3 max-w-sm">
+        <button type="button" class="position-play bg-green-700 hover:bg-green-600 text-white text-sm px-3 py-1.5 rounded transition-colors w-16 text-center shrink-0">Play</button>
+        <input type="range" min="0" max="1000" value="0" class="position-scrub flex-1">
+        <span class="position-scrub-label text-xs font-mono text-gray-400 w-16 text-right">0:00</span>
+      </div>
+      {% endif %}
     </div>
-    <div class="flex items-center gap-1">
-      <label class="text-xs text-gray-400">Offset X %</label>
-      <input type="number" step="0.1" min="0" max="100" class="position-calibrate-offset-x w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
+    <div class="flex-1 min-w-0">
+      <div>
+        <p class="text-xs text-gray-500 mb-2">Map framing</p>
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-400 w-16 shrink-0">Zoom</label>
+            <input type="range" step="0.01" min="1" max="10" class="position-calibrate-zoom-range flex-1">
+            <input type="number" step="0.01" min="1" name="zoom" class="position-calibrate-zoom w-24 shrink-0 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-400 w-16 shrink-0">Offset X %</label>
+            <input type="range" step="0.1" min="0" max="100" class="position-calibrate-offset-x-range flex-1">
+            <input type="number" step="0.1" min="0" max="100" name="offset_x_pct" class="position-calibrate-offset-x w-24 shrink-0 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-400 w-16 shrink-0">Offset Y %</label>
+            <input type="range" step="0.1" min="0" max="100" class="position-calibrate-offset-y-range flex-1">
+            <input type="number" step="0.1" min="0" max="100" name="offset_y_pct" class="position-calibrate-offset-y w-24 shrink-0 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
+          </div>
+        </div>
+      </div>
+      {% if capture %}
+      <div class="mt-3 pt-3 border-t border-gray-700">
+        <p class="text-xs text-gray-500 mb-2">
+          Dot coordinate box (raw WCL units). Drag a slider or type an exact value (e.g. to match
+          another environment's calibration) &mdash; the dots update live.
+        </p>
+        <div class="flex flex-col gap-2">
+          {% for axis, label, fname in [('minx', 'Min X', 'bbox_min_x'), ('maxx', 'Max X', 'bbox_max_x'), ('miny', 'Min Y', 'bbox_min_y'), ('maxy', 'Max Y', 'bbox_max_y')] %}
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-400 w-16 shrink-0">{{ label }}</label>
+            <input type="range" step="any" class="position-bbox-{{ axis }}-range flex-1">
+            <input type="number" step="any" name="{{ fname }}" class="position-bbox-{{ axis }}-value w-28 shrink-0 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </div>
-    <div class="flex items-center gap-1">
-      <label class="text-xs text-gray-400">Offset Y %</label>
-      <input type="number" step="0.1" min="0" max="100" class="position-calibrate-offset-y w-20 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-white">
-    </div>
-    <button type="button" class="position-calibrate-lock bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
-    <span class="position-calibrate-msg text-xs text-gray-400"></span>
   </div>
 </div>
 {% endif %}

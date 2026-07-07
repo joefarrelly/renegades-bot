@@ -35,6 +35,20 @@ def resolve_window_ms(
 
 
 _BOUNDING_BOX_PADDING = 0.08
+_BOUNDING_BOX_TRIM_PCT = 0.02
+
+
+def _trimmed_range(values: list[float]) -> tuple[float, float]:
+    """Returns the 2nd/98th percentile of values rather than true min/max, so one outlier sample
+    (a player kiting off, dying and walking back, briefly disconnecting) doesn't stretch the
+    whole bounding box -- the box is reused as a fixed reference for every future pull of this
+    window (see BossPositionWindow.bounding_box), so a single bad sample in the calibrating pull
+    would otherwise misframe every pull after it.
+    """
+    ordered = sorted(values)
+    lo = ordered[round(_BOUNDING_BOX_TRIM_PCT * (len(ordered) - 1))]
+    hi = ordered[round((1 - _BOUNDING_BOX_TRIM_PCT) * (len(ordered) - 1))]
+    return lo, hi
 
 
 def derive_bounding_box(xs: list[float], ys: list[float]) -> dict[str, float]:
@@ -45,8 +59,8 @@ def derive_bounding_box(xs: list[float], ys: list[float]) -> dict[str, float]:
     make the dot grid's aspect ratio mismatch the container, silently distorting an
     officer-uploaded map image behind it.
     """
-    min_x, max_x = min(xs), max(xs)
-    min_y, max_y = min(ys), max(ys)
+    min_x, max_x = _trimmed_range(xs)
+    min_y, max_y = _trimmed_range(ys)
     x_pad = (max_x - min_x) * _BOUNDING_BOX_PADDING
     y_pad = (max_y - min_y) * _BOUNDING_BOX_PADDING
     min_x, max_x = min_x - x_pad, max_x + x_pad
