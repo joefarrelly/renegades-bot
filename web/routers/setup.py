@@ -899,7 +899,7 @@ async def create_mount(
         )
     )
     await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#mounts", status_code=303)
 
 
 @router.get("/mounts/{mount_id}/edit", response_class=HTMLResponse)
@@ -930,7 +930,7 @@ async def update_mount(
         mount.drops_per_kill = drops_per_kill
         mount.blizzard_mount_id = blizzard_mount_id
         await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#mounts", status_code=303)
 
 
 @router.post("/mounts/{mount_id}/delete")
@@ -946,10 +946,11 @@ async def delete_mount(
         except IntegrityError:
             await session.rollback()
             return RedirectResponse(
-                url=_err("/setup/", "Cannot delete: mount has raider status records"),
+                url=_err("/setup/", "Cannot delete: mount has raider status records")
+                + "#mounts",
                 status_code=303,
             )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#mounts", status_code=303)
 
 
 # ── Tracked Abilities (class cooldowns + universal consumables) ──────────────
@@ -1052,10 +1053,11 @@ async def bulk_create_tracked_abilities(
     background_tasks.add_task(spawn_reanalyze_subprocess)
     if skipped:
         return RedirectResponse(
-            url=_err("/setup/", f"Already tracked, skipped: {', '.join(skipped)}"),
+            url=_err("/setup/", f"Already tracked, skipped: {', '.join(skipped)}")
+            + "#logs",
             status_code=303,
         )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#logs", status_code=303)
 
 
 @router.post(
@@ -1079,9 +1081,9 @@ async def import_cooldowns(
     sync (bot.wcl_talents.sync_talent_nodes) -- this upload is mainly useful now as a supplement
     for base/innate abilities that aren't part of the modern talent tree.
     """
-    # This is a plain (non-ajax) form submission since file uploads can't go through the
-    # data-fetch pattern's URLSearchParams(FormData) body -- append #logs so the redirect lands
-    # back on the tab this action was taken from, instead of resetting to the default tab.
+    # /setup/'s tabs are client-side, keyed off location.hash -- append #logs so the redirect
+    # (which the data-fetch handler in base.html applies via history.replaceState) lands back on
+    # the tab this action was taken from, instead of resetting to the default tab.
     contents = (await file.read()).decode("utf-8", errors="replace")
     abilities_by_id = parse_cooldown_export(contents)
     if not abilities_by_id:
@@ -1131,13 +1133,13 @@ async def create_tracked_ability(
     except IntegrityError:
         await session.rollback()
         return RedirectResponse(
-            url=_err("/setup/", f"{name} is already tracked for that class"),
+            url=_err("/setup/", f"{name} is already tracked for that class") + "#logs",
             status_code=303,
         )
     # Re-applies the new ability to already-ingested pulls (no WCL API calls), not just future
     # ingests -- otherwise an officer adding one wouldn't see it on any pull logged before today.
     background_tasks.add_task(spawn_reanalyze_subprocess)
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#logs", status_code=303)
 
 
 @router.post(
@@ -1164,7 +1166,7 @@ async def update_tracked_ability(
         )
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess)
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#logs", status_code=303)
 
 
 @router.post(
@@ -1181,7 +1183,7 @@ async def delete_tracked_ability(
         await session.delete(tracked_ability)
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess)
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/setup/#logs", status_code=303)
 
 
 # ── Blizzard Import ───────────────────────────────────────────────────────────
