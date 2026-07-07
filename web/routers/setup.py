@@ -603,8 +603,22 @@ async def edit_position_window(
     end_phase_id: int = Form(...),
     end_offset_seconds: int = Form(0),
     map_image_id: int | None = Form(None),
+    zoom: float | None = Form(None),
+    offset_x_pct: float | None = Form(None),
+    offset_y_pct: float | None = Form(None),
+    bbox_min_x: float | None = Form(None),
+    bbox_min_y: float | None = Form(None),
+    bbox_max_x: float | None = Form(None),
+    bbox_max_y: float | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
+    """Saves everything the Position Window modal edits in one submission: basic config (label/
+    phases/offsets/map image) plus, whichever of the calibration panel's fields actually rendered
+    (see _position_calibration.html -- zoom/offset need only a map image, bounding_box also needs
+    an existing captured pull), its zoom/offset (image crop, see BossPositionWindow.crop_box) and
+    bounding_box (dot coordinate frame, see bot/wcl_positions.py:derive_bounding_box). One button,
+    one request, rather than three separate forms/endpoints.
+    """
     window = await session.get(BossPositionWindow, window_id)
     if window is None:
         return RedirectResponse(url="/setup/", status_code=303)
@@ -613,16 +627,29 @@ async def edit_position_window(
     window.start_offset_ms = start_offset_seconds * 1000
     window.end_phase_id = end_phase_id
     window.end_offset_ms = end_offset_seconds * 1000
-    if map_image_id != window.map_image_id:
+    image_changed = map_image_id != window.map_image_id
+    window.map_image_id = map_image_id
+    if zoom is not None and offset_x_pct is not None and offset_y_pct is not None:
+        window.zoom = max(zoom, 1.0)
+        window.offset_x_pct = min(max(offset_x_pct, 0), 100)
+        window.offset_y_pct = min(max(offset_y_pct, 0), 100)
+    elif image_changed:
         # A different (or removed) image has different dimensions/framing than whatever the old
         # zoom/offset was tuned for -- reset to the full image rather than silently applying a
         # stale view.
         window.zoom = 1.0
         window.offset_x_pct = 50
         window.offset_y_pct = 50
-    window.map_image_id = map_image_id
-    # Cached captures were fetched using the old phase/offset config -- delete them so the next
-    # view re-fetches from WCL using the edited config instead of serving stale samples.
+    if None not in (bbox_min_x, bbox_min_y, bbox_max_x, bbox_max_y):
+        window.bounding_box = {
+            "minX": bbox_min_x,
+            "minY": bbox_min_y,
+            "maxX": bbox_max_x,
+            "maxY": bbox_max_y,
+        }
+    # Cached captures were fetched/normalized using the old phase/offset/bounding_box config --
+    # delete them so the next view re-fetches from WCL and re-normalizes using the edited config
+    # instead of serving stale samples.
     await session.execute(
         delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
     )
@@ -758,35 +785,9 @@ async def position_window_calibration_sample(
             "capture": capture,
             "example_pull": example_pull,
             "samples_json": json.dumps(capture.samples) if capture else None,
+            "bounding_box_json": json.dumps(capture.bounding_box) if capture else None,
         },
     )
-
-
-@router.post(
-    "/position-windows/{window_id}/view",
-    dependencies=[Depends(require_super_admin)],
-)
-async def update_position_window_view(
-    window_id: int,
-    zoom: float = Form(...),
-    offset_x_pct: float = Form(...),
-    offset_y_pct: float = Form(...),
-    session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
-    """Adjusts the pan/zoom of an already-uploaded map image, so officers can upload a raw,
-    uncropped export as-is and dial in alignment against the dots on the playback view (via drag
-    to pan / scroll to zoom in /logs/, or manually here) rather than pre-cropping the file in an
-    external editor. Always keeps the displayed region a true square in the image's real pixels
-    (see BossPositionWindow.crop_box) so it's never stretched/distorted.
-    """
-    window = await session.get(BossPositionWindow, window_id)
-    if window is None:
-        return RedirectResponse(url="/setup/", status_code=303)
-    window.zoom = max(zoom, 1.0)
-    window.offset_x_pct = min(max(offset_x_pct, 0), 100)
-    window.offset_y_pct = min(max(offset_y_pct, 0), 100)
-    await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
 
 
 @router.post(
