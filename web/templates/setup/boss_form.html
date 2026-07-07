@@ -463,8 +463,14 @@
     // without a server round-trip -- the inverse of that normalization is an exact affine
     // transform since startingBox is the box that produced these percentages in the first place.
     // Both are null when this window has no captured pull yet -- only the map framing (zoom/
-    // offset) below is meaningful in that case.
-    let box = startingBox ? { ...startingBox } : null;
+    // offset) below is meaningful in that case. Displayed/edited bounding-box values are rounded
+    // to whole numbers -- WCL's raw coordinate units run into the thousands, where sub-1
+    // precision is noise -- while this sample inversion keeps using the unrounded startingBox so
+    // dot positions stay exact.
+    function roundBox(b) {
+      return { minX: Math.round(b.minX), maxX: Math.round(b.maxX), minY: Math.round(b.minY), maxY: Math.round(b.maxY) };
+    }
+    let box = startingBox ? roundBox(startingBox) : null;
     const samplesByPlayer = {};
     if (startingBox) {
       const xSpan0 = startingBox.maxX - startingBox.minX;
@@ -709,6 +715,9 @@
     // widths stay consistent across a reset even after box has been edited/widened.
     let bboxAxes = null;
     let bboxSpans = null;
+    const hasStartingBox = !!startingBox;
+    if (!box) box = { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+    const bboxFieldNames = { minX: 'bbox_min_x', maxX: 'bbox_max_x', minY: 'bbox_min_y', maxY: 'bbox_max_y' };
 
     function syncBboxSliders() {
       if (!bboxAxes) return;
@@ -721,36 +730,66 @@
       }
     }
 
-    if (box) {
-      bboxAxes = {
-        minX: {
-          range: container.querySelector('.position-bbox-minx-range'),
-          value: container.querySelector('.position-bbox-minx-value'),
-        },
-        maxX: {
-          range: container.querySelector('.position-bbox-maxx-range'),
-          value: container.querySelector('.position-bbox-maxx-value'),
-        },
-        minY: {
-          range: container.querySelector('.position-bbox-miny-range'),
-          value: container.querySelector('.position-bbox-miny-value'),
-        },
-        maxY: {
-          range: container.querySelector('.position-bbox-maxy-range'),
-          value: container.querySelector('.position-bbox-maxy-value'),
-        },
-      };
-      const xSpan0 = box.maxX - box.minX;
-      const ySpan0 = box.maxY - box.minY;
-      bboxSpans = { minX: xSpan0, maxX: xSpan0, minY: ySpan0, maxY: ySpan0 };
-      syncBboxSliders();
-
-      for (const [axis, { range, value }] of Object.entries(bboxAxes)) {
-        wirePairedSlider(range, value, (num) => {
-          box = { ...box, [axis]: num };
-          render();
-        });
+    // The four number inputs have no `name` attribute in the rendered HTML (see
+    // _position_calibration.html) so that, when no box has been calibrated yet, leaving them
+    // untouched and saving the rest of the form (e.g. just a label edit) doesn't submit a
+    // degenerate all-zero box. The name is restored -- activating the fields for submission --
+    // the moment any of the four is edited, since a bounding box only makes sense as a complete
+    // set of four; a pre-existing box is activated immediately since resubmitting it unchanged
+    // is safe.
+    function activateBboxInputs() {
+      for (const [axis, { value }] of Object.entries(bboxAxes)) {
+        value.name = bboxFieldNames[axis];
       }
+    }
+
+    function deactivateBboxInputs() {
+      for (const { range, value } of Object.values(bboxAxes)) {
+        range.min = -1000;
+        range.max = 1000;
+        range.value = 0;
+        value.value = '';
+        value.removeAttribute('name');
+      }
+    }
+
+    bboxAxes = {
+      minX: {
+        range: container.querySelector('.position-bbox-minx-range'),
+        value: container.querySelector('.position-bbox-minx-value'),
+      },
+      maxX: {
+        range: container.querySelector('.position-bbox-maxx-range'),
+        value: container.querySelector('.position-bbox-maxx-value'),
+      },
+      minY: {
+        range: container.querySelector('.position-bbox-miny-range'),
+        value: container.querySelector('.position-bbox-miny-value'),
+      },
+      maxY: {
+        range: container.querySelector('.position-bbox-maxy-range'),
+        value: container.querySelector('.position-bbox-maxy-value'),
+      },
+    };
+    const xSpan0 = hasStartingBox ? box.maxX - box.minX : 1000;
+    const ySpan0 = hasStartingBox ? box.maxY - box.minY : 1000;
+    bboxSpans = { minX: xSpan0, maxX: xSpan0, minY: ySpan0, maxY: ySpan0 };
+    if (hasStartingBox) {
+      syncBboxSliders();
+      activateBboxInputs();
+    } else {
+      deactivateBboxInputs();
+    }
+
+    for (const [axis, { range, value }] of Object.entries(bboxAxes)) {
+      wirePairedSlider(range, value, (num) => {
+        const rounded = Math.round(num);
+        activateBboxInputs();
+        box = { ...box, [axis]: rounded };
+        value.value = rounded;
+        range.value = rounded;
+        render();
+      });
     }
 
     // Restores view/box to the values this panel started with -- used by the Reset button and
@@ -759,11 +798,14 @@
     container._resetCalibration = function () {
       view = { ...initialView };
       applyImageTransform();
-      if (startingBox) {
-        box = { ...startingBox };
+      box = hasStartingBox ? roundBox(startingBox) : { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+      if (hasStartingBox) {
         syncBboxSliders();
-        render();
+        activateBboxInputs();
+      } else {
+        deactivateBboxInputs();
       }
+      render();
     };
   }
 </script>
