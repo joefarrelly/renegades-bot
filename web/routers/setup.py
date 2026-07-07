@@ -52,6 +52,36 @@ from web.deps import get_session, require_officer, require_super_admin
 router = APIRouter(prefix="/setup", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
 
+# Mirrors base.html's `class_colors` Jinja global -- duplicated here (not imported from a
+# shared source) because that dict only exists as a Jinja template global, and this is the one
+# spot in Python that needs it to render a tracked-ability card fragment outside a full page
+# render (see bulk_create_tracked_abilities below).
+CLASS_COLORS = {
+    "Warrior": "#C79C6E",
+    "Paladin": "#F58CBA",
+    "Hunter": "#ABD473",
+    "Rogue": "#FFF569",
+    "Priest": "#FFFFFF",
+    "Death Knight": "#C41E3A",
+    "Shaman": "#0070DE",
+    "Mage": "#69CCF0",
+    "Warlock": "#9482C9",
+    "Monk": "#00FF96",
+    "Druid": "#FF7D0A",
+    "Demon Hunter": "#A330C9",
+    "Evoker": "#33937F",
+}
+
+KIND_LABELS_CD = {
+    "defensive": "Defensive",
+    "external": "External",
+    "raid": "Raid cooldown",
+    "healing": "Healing cooldown",
+    "dps": "DPS cooldown",
+    "interrupt": "Interrupt",
+    "dispel": "Dispel",
+}
+
 
 def _err(url: str, msg: str) -> str:
     return f"{url}?msg={quote(msg)}"
@@ -1018,14 +1048,22 @@ async def bulk_create_tracked_abilities(
     names: list[str] = Form(...),
     cooldown_seconds: list[str] = Form(...),
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> JSONResponse:
     """Adds several class cooldowns at once (one wow_class/kind shared across all of them, but
     each with its own cooldown), for the "browse casts by class" picker's multi-select -- avoids
     re-submitting the single-add form one ability at a time when categorizing a whole kit.
     `names` and `cooldown_seconds` are rendered as paired form fields in the same DOM order on
     the client, so they line up positionally here; a blank cooldown is left unset, same as a
     single manual add with the field cleared.
+
+    Returns each created ability's rendered card HTML (from the same
+    `_tracked_ability_card.html` macro `setup/index.html` uses for its initial render) rather
+    than redirecting, so the browse picker's JS can drop new cards straight into the Class
+    Cooldowns grid without a full-page reload -- that reload would otherwise reset the class
+    dropdown and clear whatever else was still being browsed.
     """
+    card_template = templates.get_template("setup/_tracked_ability_card.html")
+    created = []
     skipped = []
     for name, cooldown_raw in zip(names, cooldown_seconds):
         ability_id, icon = await lookup_ability(session, name)
@@ -1034,28 +1072,28 @@ async def bulk_create_tracked_abilities(
             if cooldown_raw.strip()
             else await lookup_exported_cooldown(session, name)
         )
-        session.add(
-            TrackedAbility(
-                name=name,
-                wow_class=wow_class,
-                kind=kind,
-                cooldown_seconds=cooldown,
-                ability_id=ability_id,
-                icon=icon,
-            )
+        ability = TrackedAbility(
+            name=name,
+            wow_class=wow_class,
+            kind=kind,
+            cooldown_seconds=cooldown,
+            ability_id=ability_id,
+            icon=icon,
         )
+        session.add(ability)
         try:
             await session.commit()
         except IntegrityError:
             await session.rollback()
             skipped.append(name)
-    background_tasks.add_task(spawn_reanalyze_subprocess)
-    if skipped:
-        return RedirectResponse(
-            url=_err("/setup/", f"Already tracked, skipped: {', '.join(skipped)}"),
-            status_code=303,
+            continue
+        await session.refresh(ability)
+        html = card_template.module.render_card(
+            ability, CLASS_COLORS, KIND_LABELS_CD, WOW_CLASSES
         )
-    return RedirectResponse(url="/setup/", status_code=303)
+        created.append({"wow_class": wow_class, "html": html})
+    background_tasks.add_task(spawn_reanalyze_subprocess)
+    return JSONResponse({"created": created, "skipped": skipped})
 
 
 @router.post(
@@ -1148,8 +1186,16 @@ async def update_tracked_ability(
     kind: str = Form(...),
     wow_class: str = Form(""),
     cooldown_seconds: int | None = Form(None),
+    fragment: bool = Query(False),
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> Response:
+    """`fragment=1` (only used by the Class Cooldowns grid's per-card edit form, see
+    setup/_tracked_ability_card.html) returns the freshly-rendered card as JSON instead of
+    redirecting, so the browser can patch just that card in place -- a full-page reload would
+    otherwise reset the "browse casts by class" picker above it. The consumables list still uses
+    the plain redirect (full-page swap via the shared data-fetch pattern), since it doesn't have
+    that picker state to preserve.
+    """
     tracked_ability = await session.get(TrackedAbility, tracked_ability_id)
     if tracked_ability:
         tracked_ability.name = name
@@ -1161,6 +1207,14 @@ async def update_tracked_ability(
         )
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess)
+    if fragment:
+        if not tracked_ability:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        card_template = templates.get_template("setup/_tracked_ability_card.html")
+        html = card_template.module.render_card(
+            tracked_ability, CLASS_COLORS, KIND_LABELS_CD, WOW_CLASSES
+        )
+        return JSONResponse({"wow_class": tracked_ability.wow_class, "html": html})
     return RedirectResponse(url="/setup/", status_code=303)
 
 
@@ -1171,13 +1225,17 @@ async def update_tracked_ability(
 async def delete_tracked_ability(
     background_tasks: BackgroundTasks,
     tracked_ability_id: int,
+    fragment: bool = Query(False),
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> Response:
+    """See update_tracked_ability above for what `fragment=1` changes and why."""
     tracked_ability = await session.get(TrackedAbility, tracked_ability_id)
     if tracked_ability:
         await session.delete(tracked_ability)
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess)
+    if fragment:
+        return JSONResponse({"ok": True})
     return RedirectResponse(url="/setup/", status_code=303)
 
 
