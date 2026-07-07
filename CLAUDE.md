@@ -304,7 +304,7 @@ The admin UI avoids full page reloads. All mutating actions use a `data-fetch` a
 
 When adding new mutating actions to the web UI, always use `data-fetch`. Do not add full-page-reload forms.
 
-On a page with client-side (hash-based) tabs like `/setup/`, a mutating form's redirect target must include the tab's hash (e.g. `RedirectResponse(url="/setup/#logs", ...)`) — the ajax handler calls `history.replaceState(null, '', res.url)` to match the redirect, which otherwise wipes the hash and resets the page to its default tab.
+On a page with client-side (hash-based) tabs like `/setup/`, route handlers don't need to (and shouldn't) put the tab's hash on their redirect target — `Response.url` always strips any URL fragment per the Fetch spec, so a `Location: /setup/#logs` header is invisible to the client regardless. The ajax handler in `base.html` instead reapplies the page's current `location.hash` onto the new URL itself (when the redirect lands back on the same pathname) before calling `history.replaceState`, so the active tab survives any mutating action on that page automatically.
 
 ## Confirm dialogs
 
