@@ -606,16 +606,20 @@ async def edit_position_window(
     zoom: float | None = Form(None),
     offset_x_pct: float | None = Form(None),
     offset_y_pct: float | None = Form(None),
-    bbox_min_x: float | None = Form(None),
-    bbox_min_y: float | None = Form(None),
-    bbox_max_x: float | None = Form(None),
-    bbox_max_y: float | None = Form(None),
+    bbox_min_x: str | None = Form(None),
+    bbox_min_y: str | None = Form(None),
+    bbox_max_x: str | None = Form(None),
+    bbox_max_y: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     """Saves everything the Position Window modal edits in one submission: basic config (label/
     phases/offsets/map image) plus, whichever of the calibration panel's fields actually rendered
-    (see _position_calibration.html -- zoom/offset need only a map image, bounding_box also needs
-    an existing captured pull), its zoom/offset (image crop, see BossPositionWindow.crop_box) and
+    (see _position_calibration.html -- zoom/offset need only a map image; bounding_box can be
+    typed in manually even with no captured pull yet, e.g. copied from another environment's
+    calibration, but the four inputs stay nameless in the DOM until the officer edits one, so an
+    untouched box section doesn't overwrite an uncalibrated window with zeros -- hence these
+    arrive as strings that may be "" rather than floats, since FastAPI/pydantic rejects "" for a
+    float field outright), its zoom/offset (image crop, see BossPositionWindow.crop_box) and
     bounding_box (dot coordinate frame, see bot/wcl_positions.py:derive_bounding_box). One button,
     one request, rather than three separate forms/endpoints.
     """
@@ -640,12 +644,14 @@ async def edit_position_window(
         window.zoom = 1.0
         window.offset_x_pct = 50
         window.offset_y_pct = 50
-    if None not in (bbox_min_x, bbox_min_y, bbox_max_x, bbox_max_y):
+    bbox_values = [bbox_min_x, bbox_min_y, bbox_max_x, bbox_max_y]
+    if all(v not in (None, "") for v in bbox_values):
+        min_x, min_y, max_x, max_y = (float(v) for v in bbox_values)
         window.bounding_box = {
-            "minX": bbox_min_x,
-            "minY": bbox_min_y,
-            "maxX": bbox_max_x,
-            "maxY": bbox_max_y,
+            "minX": min_x,
+            "minY": min_y,
+            "maxX": max_x,
+            "maxY": max_y,
         }
     # Cached captures were fetched/normalized using the old phase/offset/bounding_box config --
     # delete them so the next view re-fetches from WCL and re-normalizes using the edited config
@@ -785,7 +791,9 @@ async def position_window_calibration_sample(
             "capture": capture,
             "example_pull": example_pull,
             "samples_json": json.dumps(capture.samples) if capture else None,
-            "bounding_box_json": json.dumps(capture.bounding_box) if capture else None,
+            "bounding_box_json": json.dumps(window.bounding_box)
+            if window.bounding_box
+            else None,
         },
     )
 
