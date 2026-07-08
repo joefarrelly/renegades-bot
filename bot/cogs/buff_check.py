@@ -59,7 +59,7 @@ class BuffCheck(commands.Cog):
     )
     @is_officer()
     async def check_buffs(self, interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
+        await interaction.response.defer()
 
         async with AsyncSessionLocal() as session:
             fight = await _latest_fight(session)
@@ -115,7 +115,7 @@ class BuffCheck(commands.Cog):
             )
         else:
             msg = f"✅ **{boss_name}** pull {pull_number}: all players had the buff."
-        await interaction.followup.send(msg, ephemeral=True)
+        await interaction.followup.send(msg)
 
 
 async def setup(bot: commands.Bot) -> None:
