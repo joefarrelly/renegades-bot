@@ -123,8 +123,10 @@
   </main>
 
   <script>
-    // Polls /logs/<report_id>/latest-pull-id every 15s while viewing a report or pull page,
+    // Polls /logs/<report_id>/latest-pull-id every 4s while viewing a report or pull page,
     // showing a banner (rather than a full reload) so an officer mid-read isn't interrupted.
+    // This is a cheap local MAX(pull_number) query with no WCL API cost, so there's no reason
+    // to poll it as slowly as the WCL ingestion poll itself.
     function startPullPoller(reportId, currentPullNumber) {
       const intervalId = setInterval(async () => {
         try {
@@ -142,7 +144,7 @@
         } catch {
           // Network blip -- just try again on the next tick.
         }
-      }, 15000);
+      }, 4000);
     }
 
     const formsInFlight = new WeakSet();
