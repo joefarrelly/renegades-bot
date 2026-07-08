@@ -3,6 +3,12 @@
 No slash command: ingestion is fully automatic, polling only during the guild's raid windows
 so the bot isn't hitting the WCL API the rest of the week. Edit RAID_DAYS/RAID_START/RAID_END
 by hand when the raid schedule changes for a new season.
+
+Within a raid window the poll interval itself adapts to avoid burning WCL API points on
+ticks that are unlikely to find anything new: slow (PRE_LIVE_POLL_INTERVAL) until a live
+report is detected, fast (LIVE_POLL_INTERVAL) while one's live and no pull has just landed,
+and slow again for a quiet period (POST_PULL_QUIET_INTERVAL) right after a pull is ingested,
+since another pull finishing within a minute of the last is very unlikely.
 """
 
 import logging
@@ -47,12 +53,21 @@ RAID_DAYS = {0, 2, 3}  # Monday, Wednesday, Thursday
 RAID_START = time(
     19, 0
 )  # 30 min before pulls start, since logging is usually on before raid
-RAID_END = time(23, 30)
+RAID_END = time(23, 0)  # raid ends 22:30; never overtimes by more than ~15 min
 POST_RAID_BUFFER = timedelta(hours=1)  # catch the log finishing upload after raid ends
 
 # Confirmed against this guild's zone via reportData.report.zone.difficulties; consistent with
 # WCL's standard retail raid difficulty IDs.
 DIFFICULTY_NAMES = {1: "LFR", 3: "Normal", 4: "Heroic", 5: "Mythic"}
+
+LIVE_REPORT_STALE_AFTER = timedelta(minutes=20)
+
+# Adaptive polling cadence for Logs._poll (see below): fast only while a report is actually
+# live, slow before one's been seen and for a quiet period right after a pull lands, since a
+# next pull finishing within a minute of the last is very unlikely.
+PRE_LIVE_POLL_INTERVAL = timedelta(seconds=60)
+LIVE_POLL_INTERVAL = timedelta(seconds=10)
+POST_PULL_QUIET_INTERVAL = timedelta(seconds=60)
 
 
 def _is_raid_polling_time(now: datetime) -> bool:
@@ -100,7 +115,7 @@ def _annotate_ability_names(
     return annotated
 
 
-async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) -> None:
+async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) -> bool:
     """Ingest a report, or pick up any fights finished since the last ingest.
 
     On raid nights the report exists on WCL from the moment live logging starts, with fights
@@ -111,6 +126,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
     A report the super admin has deleted via the web UI is marked `ignored` rather than removed
     outright, so it's not re-ingested by a later poll that still finds it within the lookback
     window; checked before spending a WCL API call on it.
+
+    Returns whether any new fights were actually ingested, so the poller can slow down right
+    after a pull lands (see `Logs._poll`).
     """
     async with AsyncSessionLocal() as session:
         if await session.scalar(
@@ -118,11 +136,11 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 WarcraftLogsReport.report_code == code
             )
         ):
-            return
+            return False
 
     report = await fetch_report_fights(client, token, code)
     if report is None:
-        return
+        return False
 
     # A brand-new live report can have masterData not yet populated (null rather than an
     # empty list) on the poll that first discovers it, same underlying cause as title/zone
@@ -157,7 +175,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 # to insert this report -- bail out and let that call finish the ingestion
                 # rather than duplicating its work or crashing with a raw 500.
                 await session.rollback()
-                return
+                return False
             existing_fight_ids: set[int] = set()
         else:
             db_report.end_time = report_end_dt
@@ -209,7 +227,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         ]
         if not new_fights:
             await session.commit()
-            return
+            return False
 
         # Only fetch events covering the newly finished fights, not the whole report again —
         # matters a lot on raid night, where this runs every 15 minutes for hours.
@@ -282,7 +300,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             log.warning(
                 "Skipping archived report %s (needs subscriber /user API access)", code
             )
-            return
+            return False
 
         talent_node_names = await load_talent_node_names()
         talent_gated_names = set(talent_node_names.values())
@@ -478,6 +496,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         code,
         report["title"],
     )
+    return True
 
 
 async def ingest_report(code: str) -> None:
@@ -487,7 +506,7 @@ async def ingest_report(code: str) -> None:
         await _ingest_report_data(client, token, code)
 
 
-async def poll_new_reports() -> None:
+async def poll_new_reports() -> tuple[bool, bool]:
     """Find and ingest reports from the last day.
 
     Deliberately uses a fixed lookback rather than a cursor derived from our own stored
@@ -496,6 +515,11 @@ async def poll_new_reports() -> None:
     cursor built from end_time would silently stop matching it. Listing reports is cheap
     (metadata only, no event cost), so a generous fixed window costs nothing extra —
     _ingest_report_data already skips reports/fights it has already seen.
+
+    Returns (report_is_live, new_fights_ingested), so Logs._poll can adapt its interval.
+    A report only counts as "live" if its endTime was updated recently -- otherwise an
+    already-finished report still sitting in the one-day lookback window would keep the
+    poller at the tight in-raid interval all night even after logging has stopped.
     """
     token = await get_token()
     async with httpx.AsyncClient(timeout=60) as client:
@@ -505,13 +529,27 @@ async def poll_new_reports() -> None:
         reports = await fetch_recent_reports(
             client, token, settings.warcraftlogs_guild_id, since_ms
         )
+        now = datetime.now(tz=timezone.utc)
+        report_is_live = any(
+            now - datetime.fromtimestamp(r["endTime"] / 1000, tz=timezone.utc)
+            < LIVE_REPORT_STALE_AFTER
+            for r in reports
+        )
+        new_fights_ingested = False
         for report in reports:
-            await _ingest_report_data(client, token, report["code"])
+            if await _ingest_report_data(client, token, report["code"]):
+                new_fights_ingested = True
+        return report_is_live, new_fights_ingested
 
 
 class Logs(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        # Actual polling cadence is self-throttled via these two fields rather than the
+        # loop's own tick (kept at a fixed 10s below, which costs nothing since most ticks
+        # just check the clock and return) -- see _poll.
+        self._next_poll_at: datetime | None = None
+        self._report_live = False
         self._poll.start()
 
     def cog_unload(self) -> None:
@@ -523,15 +561,31 @@ class Logs(commands.Cog):
             return
         now = datetime.now(tz=LONDON)
         if not _is_raid_polling_time(now):
+            # Reset so the next raid window starts back at the slow pre-live cadence,
+            # rather than resuming wherever last night's window left off.
+            self._next_poll_at = None
+            self._report_live = False
+            return
+        if self._next_poll_at is not None and now < self._next_poll_at:
             return
         try:
-            await poll_new_reports()
+            report_live, new_fights = await poll_new_reports()
         except Exception:
             # An unhandled exception here stops discord.ext.tasks' loop permanently, silently
             # ending ingestion for the rest of the raid night -- confirmed against a live
             # incident (a WCL masterData quirk crashed the loop mid-raid). Log and keep polling
             # rather than let one bad report take down the whole night.
             log.exception("Warcraft Logs poll failed")
+            self._next_poll_at = None
+            return
+        self._report_live = self._report_live or report_live
+        if new_fights:
+            interval = POST_PULL_QUIET_INTERVAL
+        elif self._report_live:
+            interval = LIVE_POLL_INTERVAL
+        else:
+            interval = PRE_LIVE_POLL_INTERVAL
+        self._next_poll_at = now + interval
 
     @_poll.before_loop
     async def _before_poll(self) -> None:
