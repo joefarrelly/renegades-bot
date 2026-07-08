@@ -111,6 +111,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 | `/roster` | Officers | Show linked raiders |
 | `/mount_poll <mount>` | Officers | Post persistent mount want/pass poll (30-day expiry; survives bot restarts) |
 | `/post_season_survey` | Officers | Post end-of-tier survey embed; raiders click to fill in a 2-step class/role/feedback form |
+| `/check_buffs` | Officers | Check every player in the most recently ingested pull picked up a required combat buff (fixed spell ID list in `bot/cogs/buff_check.py`) |
 
 ## Web admin pages
 
