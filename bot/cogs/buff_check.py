@@ -20,8 +20,13 @@ from shared.models import Fight, WarcraftLogsReport
 
 log = logging.getLogger(__name__)
 
-# Spell IDs for the combat buffs every player is expected to pick up at some point in the pull.
-REQUIRED_BUFF_IDS = [1287774, 1287771, 1287772, 1279613]
+# Each entry is an independent requirement: a player must have at least one buff from "ids" at
+# some point in the pull. A single-spell group (e.g. Vantus) just means "must have this exact
+# buff". "label" is used to name the group in the Discord report.
+REQUIRED_BUFF_GROUPS: list[dict] = [
+    {"label": "Folio", "ids": [1287774, 1287771, 1287772, 1279613]},
+    {"label": "Vantus", "ids": [1276682]},
+]
 
 
 async def _latest_fight(session) -> Fight | None:
@@ -82,7 +87,8 @@ class BuffCheck(commands.Cog):
             return
 
         token = await get_token()
-        ids_expr = ", ".join(str(i) for i in REQUIRED_BUFF_IDS)
+        all_ids = [i for group in REQUIRED_BUFF_GROUPS for i in group["ids"]]
+        ids_expr = ", ".join(str(i) for i in all_ids)
         async with httpx.AsyncClient(timeout=60) as client:
             report = await fetch_report_fights(client, token, report_code)
             wcl_fight = next(
@@ -103,16 +109,28 @@ class BuffCheck(commands.Cog):
                 filter_expression=f"ability.id in ({ids_expr})",
             )
 
-        buffed_ids = {e["targetID"] for e in buffs if e["type"] == "applybuff"}
-        missing = sorted(
-            name for actor_id, name in roster.items() if actor_id not in buffed_ids
-        )
+        apply_events = [e for e in buffs if e["type"] == "applybuff"]
+        missing_by_group: list[tuple[str, list[str]]] = []
+        for group in REQUIRED_BUFF_GROUPS:
+            group_buffed_ids = {
+                e["targetID"]
+                for e in apply_events
+                if e.get("abilityGameID") in group["ids"]
+            }
+            missing_ids = roster.keys() - group_buffed_ids
+            if missing_ids:
+                missing_by_group.append(
+                    (
+                        group["label"],
+                        sorted(roster[actor_id] for actor_id in missing_ids),
+                    )
+                )
 
-        if missing:
-            msg = (
-                f"⚠️ **{boss_name}** pull {pull_number}: missing buff for "
-                + ", ".join(missing)
+        if missing_by_group:
+            lines = "\n".join(
+                f"- {label}: {', '.join(names)}" for label, names in missing_by_group
             )
+            msg = f"⚠️ **{boss_name}** pull {pull_number}: missing buffs\n{lines}"
         else:
             msg = f"✅ **{boss_name}** pull {pull_number}: all players had the buff."
         await interaction.followup.send(msg)

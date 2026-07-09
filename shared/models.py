@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -85,6 +86,9 @@ class Boss(Base):
     map_images: Mapped[list["BossMapImage"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan", order_by="BossMapImage.id"
     )
+    assignment_notes: Mapped[list["BossAssignmentNote"]] = relationship(
+        back_populates="boss", cascade="all, delete-orphan"
+    )
 
     def __repr__(self) -> str:
         return f"<Boss {self.name}>"
@@ -151,6 +155,36 @@ class BossFlaggedAbility(Base):
 
     def __repr__(self) -> str:
         return f"<BossFlaggedAbility {self.name} ({self.kind})>"
+
+
+class BossAssignmentNote(Base):
+    """An officer-pasted in-game cooldown-assignment note for one boss+difficulty, shown at the
+    top of the ability-usage consistency view (/logs/bosses/<boss>/<difficulty>) filtered by the
+    same ability chips that control the timeline below.
+
+    `raw_text` is the note verbatim (semicolon-delimited `time`/`ph`/`tag`/`spellid`/`text`
+    records, the standard in-game assignment-string export format), kept so it can be re-edited
+    without reconstructing it from the parsed form. `assignments` is the parsed
+    `[{time, phase, boss_spell_id, player, spell_id, text}, ...]` (see
+    bot/assignment_notes.py:parse_assignment_note), computed once on save rather than on every
+    page view. `spell_id` is a real WoW spell ID and matched directly against
+    TrackedAbility.ability_id -- no fuzzy name matching needed.
+    """
+
+    __tablename__ = "boss_assignment_notes"
+    __table_args__ = (UniqueConstraint("boss_id", "difficulty"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
+    difficulty: Mapped[str] = mapped_column(String(20))
+    raw_text: Mapped[str] = mapped_column(Text)
+    assignments: Mapped[list] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    boss: Mapped["Boss"] = relationship(back_populates="assignment_notes")
+
+    def __repr__(self) -> str:
+        return f"<BossAssignmentNote boss_id={self.boss_id} {self.difficulty}>"
 
 
 class BossPositionWindow(Base):
