@@ -90,7 +90,6 @@ class BuffCheck(commands.Cog):
 
         token = await get_token()
         all_ids = [i for group in REQUIRED_BUFF_GROUPS for i in group["ids"]]
-        ids_expr = ", ".join(str(i) for i in all_ids)
         async with httpx.AsyncClient(timeout=60) as client:
             report = await fetch_report_fights(client, token, report_code)
             wcl_fight = next(
@@ -106,6 +105,10 @@ class BuffCheck(commands.Cog):
             # started, unlike `events`, which only returns an applybuff if one happened to fire
             # inside this exact window. Per-player breakdown requires one call per roster member
             # (targetID) -- omitting it collapses every buffed player into one combined timeline.
+            # No filterExpression here -- confirmed against the live API that combining
+            # filterExpression with targetID on this query silently returns zero auras even when
+            # the aura is genuinely present, so the ability-id filter is applied client-side
+            # below instead.
             tables = await asyncio.gather(
                 *(
                     fetch_report_table(
@@ -116,16 +119,16 @@ class BuffCheck(commands.Cog):
                         [wcl_fight_id],
                         target_id=player_id,
                         hostility_type="Friendlies",
-                        filter_expression=f"ability.id in ({ids_expr})",
                     )
                     for player_id in roster
                 )
             )
 
+        wanted_ids = set(all_ids)
         buffed_by_ability: dict[int, set[int]] = defaultdict(set)
         for player_id, table in zip(roster, tables, strict=True):
             for aura in table.get("auras") or []:
-                if aura.get("bands"):
+                if aura["guid"] in wanted_ids and aura.get("bands"):
                     buffed_by_ability[aura["guid"]].add(player_id)
 
         missing_by_group: list[tuple[str, list[str]]] = []
