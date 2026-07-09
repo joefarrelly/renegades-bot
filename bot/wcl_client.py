@@ -242,6 +242,54 @@ async def fetch_fight_boss_actors(
     ]
 
 
+async def fetch_report_table(
+    client: httpx.AsyncClient,
+    token: str,
+    code: str,
+    data_type: str,
+    fight_ids: list[int],
+    target_id: int | None = None,
+    hostility_type: str | None = None,
+    filter_expression: str | None = None,
+) -> dict[str, Any]:
+    """Return the report's `table` JSON (e.g. per-target buff uptime) for one or more fights.
+
+    Unlike `events`, a `table` aura entry's `bands` (`[{startTime, endTime}]`) reflect actual
+    uptime within the queried window even if the buff was applied before it started -- confirmed
+    against the live API, an aura already active when the window opens still produces a band
+    clipped to the window start, with no "applybuff" event required inside the range. This makes
+    it the right tool for "was X active during this pull" as opposed to `events`, which only
+    answers "did an apply/remove event happen during this pull".
+
+    Per-target breakdown requires passing target_id and querying once per target -- confirmed
+    against the live API that omitting it collapses bands across every actor holding the buff
+    into one combined timeline, with no per-actor field to split it back out.
+    """
+    query = """
+    query ($code: String!, $dataType: TableDataType!, $fightIDs: [Int]!, $targetID: Int, $hostilityType: HostilityType, $filterExpression: String) {
+      reportData {
+        report(code: $code) {
+          table(dataType: $dataType, viewBy: Target, fightIDs: $fightIDs, targetID: $targetID, hostilityType: $hostilityType, filterExpression: $filterExpression)
+        }
+      }
+    }
+    """
+    data = await graphql(
+        client,
+        token,
+        query,
+        {
+            "code": code,
+            "dataType": data_type,
+            "fightIDs": fight_ids,
+            "targetID": target_id,
+            "hostilityType": hostility_type,
+            "filterExpression": filter_expression,
+        },
+    )
+    return data["reportData"]["report"]["table"]["data"]
+
+
 async def fetch_player_details(
     client: httpx.AsyncClient, token: str, code: str, start_time: float, end_time: float
 ) -> dict[str, Any]:
