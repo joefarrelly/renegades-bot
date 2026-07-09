@@ -4,7 +4,9 @@ Manual for now (run after a pull finishes ingesting); may become an automatic ch
 first pull or two of a live report later on.
 """
 
+import asyncio
 import logging
+from collections import defaultdict
 
 import discord
 import httpx
@@ -14,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from bot.checks import is_officer
-from bot.wcl_client import fetch_report_events, fetch_report_fights, get_token
+from bot.wcl_client import fetch_report_fights, fetch_report_table, get_token
 from shared.database import AsyncSessionLocal
 from shared.models import Fight, WarcraftLogsReport
 
@@ -99,24 +101,38 @@ class BuffCheck(commands.Cog):
                     "Could not find this pull on Warcraft Logs.", ephemeral=True
                 )
                 return
-            buffs = await fetch_report_events(
-                client,
-                token,
-                report_code,
-                "Buffs",
-                wcl_fight["startTime"],
-                wcl_fight["endTime"],
-                filter_expression=f"ability.id in ({ids_expr})",
+            # `table` (not `events`) is queried scoped to just this pull: an aura's `bands`
+            # reflect real uptime within the window even if it was applied before the pull
+            # started, unlike `events`, which only returns an applybuff if one happened to fire
+            # inside this exact window. Per-player breakdown requires one call per roster member
+            # (targetID) -- omitting it collapses every buffed player into one combined timeline.
+            tables = await asyncio.gather(
+                *(
+                    fetch_report_table(
+                        client,
+                        token,
+                        report_code,
+                        "Buffs",
+                        [wcl_fight_id],
+                        target_id=player_id,
+                        hostility_type="Friendlies",
+                        filter_expression=f"ability.id in ({ids_expr})",
+                    )
+                    for player_id in roster
+                )
             )
 
-        apply_events = [e for e in buffs if e["type"] == "applybuff"]
+        buffed_by_ability: dict[int, set[int]] = defaultdict(set)
+        for player_id, table in zip(roster, tables, strict=True):
+            for aura in table.get("auras") or []:
+                if aura.get("bands"):
+                    buffed_by_ability[aura["guid"]].add(player_id)
+
         missing_by_group: list[tuple[str, list[str]]] = []
         for group in REQUIRED_BUFF_GROUPS:
-            group_buffed_ids = {
-                e["targetID"]
-                for e in apply_events
-                if e.get("abilityGameID") in group["ids"]
-            }
+            group_buffed_ids: set[int] = set()
+            for ability_id in group["ids"]:
+                group_buffed_ids |= buffed_by_ability[ability_id]
             missing_ids = roster.keys() - group_buffed_ids
             if missing_ids:
                 missing_by_group.append(
