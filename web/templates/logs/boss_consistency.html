@@ -108,12 +108,14 @@
      to the page viewport properly -- nesting it inside timeline-scroll (overflow-x-auto) was
      tried and silently broke stickiness, since a CSS overflow quirk (an ancestor with overflow-x
      non-visible forces its overflow-y to a used value of "auto") makes timeline-scroll itself
-     the sticky containing block instead of the page. Reserves a fixed height tall enough for the
-     tooltip to pop into, so overflow-hidden (both axes -- deliberately not just overflow-x,
-     which would trigger that same visible/auto quirk here and re-clip the tooltip) never
-     actually clips real content. Placed above the axis (not below) so pushing the axis down by
-     this box's height is a one-line offset rather than needing this box to react to the axis. #}
-  <div id="assignment-plan-sticky" class="sticky top-0 z-30 h-14 bg-gray-900 border-b border-gray-800 overflow-hidden">
+     the sticky containing block instead of the page. Tooltips pop out to the side (left/right of
+     the icon, flipped near the right edge) rather than above/below, so this box only needs to be
+     as tall as the icon row itself -- overflow-hidden (both axes -- deliberately not just
+     overflow-x, which would trigger that same visible/auto quirk here) never actually clips real
+     content since nothing needs vertical room to pop into anymore. Placed above the axis (not
+     below) so pushing the axis down by this box's height is a one-line offset rather than needing
+     this box to react to the axis. #}
+  <div id="assignment-plan-sticky" class="sticky top-0 z-30 h-8 bg-gray-900 border-b border-gray-800 overflow-hidden">
     <div id="assignment-plan-content" class="px-3 py-1.5" style="width: 100%; min-width: 100%;">
       <div class="flex items-center gap-2">
         <span class="w-16 shrink-0 text-xs text-yellow-500 font-medium">Plan</span>
@@ -126,7 +128,7 @@
             {% else %}
             <span class="block w-2 h-2 rounded-full ring-2 ring-yellow-500 bg-gray-400"></span>
             {% endif %}
-            <span class="tooltip hidden group-hover/tip:flex absolute top-full left-1/2 -translate-x-1/2 mt-1 items-center gap-1 whitespace-nowrap
+            <span class="tooltip hidden group-hover/tip:flex absolute top-1/2 -translate-y-1/2 {{ 'right-full mr-1.5' if icon.pct > 50 else 'left-full ml-1.5' }} items-center gap-1 whitespace-nowrap
               text-xs px-2 py-0.5 rounded bg-gray-950 border border-gray-700 shadow-lg">
               <span class="font-medium" style="color: {{ class_colors.get(icon.class, '#ffffff') }}">{{ icon.player }}</span>
               <span class="text-gray-400">- {{ icon.ability_name }} at {{ icon.mmss }}</span>
@@ -172,7 +174,7 @@
       </div>
       {% endif %}
       <div class="flex items-center gap-2 py-2">
-        <span class="w-16 shrink-0 sticky left-0 bg-gray-900 z-20 flex items-center gap-1 text-xs text-gray-400">
+        <span class="w-16 shrink-0 sticky left-0 bg-gray-900 z-10 flex items-center gap-1 text-xs text-gray-400">
           <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ 'bg-green-500' if pull.kill else 'bg-red-500' }}"></span>
           P{{ pull.pull_number }}
         </span>
@@ -186,7 +188,7 @@
             {% else %}
             <span class="block w-2 h-2 rounded-full ring-2 ring-gray-950 bg-gray-400"></span>
             {% endif %}
-            <span class="tooltip hidden group-hover/tip:flex absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 items-center gap-1 whitespace-nowrap
+            <span class="tooltip hidden group-hover/tip:flex absolute top-1/2 -translate-y-1/2 {{ 'right-full mr-1.5' if use.pct > 50 else 'left-full ml-1.5' }} items-center gap-1 whitespace-nowrap
               text-xs px-2 py-1 rounded bg-gray-950 border border-gray-700 shadow-lg">
               <span class="font-medium" style="color: {{ class_colors.get(use.class, '#ffffff') }}">{{ use.player }}</span>
               <span class="text-gray-400">- {{ use.ability }} at {{ (use.timestamp_ms // 60000) }}:{{ '%02d' | format((use.timestamp_ms // 1000) % 60) }}</span>
