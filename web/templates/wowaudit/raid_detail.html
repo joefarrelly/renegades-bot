@@ -65,7 +65,30 @@
       <div class="rounded px-2 py-1.5 text-sm font-semibold text-gray-950 truncate"
         style="background-color: {{ class_colors.get(character.class, '#6b7280') }}"
         title="{{ character.name }} ({{ character.role }})">
-        {% if character.role == 'Tank' %}🛡️{% elif character.role == 'Heal' %}✚{% endif %}
+        {% if character.role == 'Tank' %}
+        <svg class="inline-block w-3.5 h-3.5 align-[-2px]" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">
+          <path d="M466.5 83.7l-192-80a48.15 48.15 0 00-36.9 0l-192 80C27.7 91.1 16 108.6 16 128c0 198.5 114.5 335.7 221.5 380.3 11.8 4.9 25.1 4.9 36.9 0C381.5 463.7 496 326.5 496 128c0-19.4-11.7-36.9-29.5-44.3z"/>
+        </svg>
+        {% elif character.role == 'Heal' %}
+        <svg class="inline-block w-3.5 h-3.5 align-[-2px]" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <rect x="6" y="0" width="4" height="16"/>
+          <rect x="0" y="6" width="16" height="4"/>
+        </svg>
+        {% elif character.role == 'Melee' %}
+        <svg class="inline-block w-3.5 h-3.5 align-[-2px]" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <g transform="rotate(45 8 8)">
+            <rect x="7" y="0" width="2" height="10"/>
+            <rect x="4" y="9" width="8" height="1.5"/>
+            <rect x="6.5" y="10.5" width="3" height="4"/>
+          </g>
+        </svg>
+        {% elif character.role == 'Ranged' %}
+        <svg class="inline-block w-3.5 h-3.5 align-[-2px]" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <path d="M4 1 A9 9 0 0 1 4 15"/>
+          <line x1="4" y1="1" x2="4" y2="15"/>
+          <line x1="1" y1="8" x2="15" y2="8"/>
+        </svg>
+        {% endif %}
         {{ character.name }}
       </div>
       {% else %}
