@@ -2,6 +2,8 @@ import json
 import re
 import statistics
 from collections import defaultdict
+from datetime import datetime, timezone
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -11,6 +13,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from bot.assignment_notes import parse_assignment_note
 from bot.cogs.logs import ingest_report
 from bot.tracked_abilities import CONSISTENCY_KINDS, load_tracked_abilities
 from bot.wcl_analysis import (
@@ -27,6 +30,7 @@ from bot.wcl_client import get_token
 from bot.wcl_positions import capture_position_window
 from shared.models import (
     Boss,
+    BossAssignmentNote,
     BossPositionWindow,
     Fight,
     FightAbilityUsage,
@@ -60,6 +64,10 @@ CONSISTENCY_GROUP_ORDER = (
     "dps",
     "consumables",
 )
+
+
+def _err(url: str, msg: str) -> str:
+    return f"{url}?msg={quote(msg)}"
 
 
 _REPORT_CODE_RE = re.compile(r"reports/([A-Za-z0-9]+)")
@@ -159,6 +167,93 @@ def _consistency_stats(pulls: list[dict], abilities: list[dict]) -> list[dict]:
         )
     stats.sort(key=lambda s: (s["player"], s["ability"]))
     return stats
+
+
+async def _get_boss_by_name(session: AsyncSession, boss_name: str) -> Boss | None:
+    """Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
+    matched case-insensitively as a best effort, same as _fight_view_context below.
+    """
+    return await session.scalar(
+        select(Boss).where(func.lower(Boss.name) == boss_name.lower())
+    )
+
+
+async def _assignment_note_context(
+    session: AsyncSession,
+    boss_name: str,
+    difficulty: str,
+    abilities: list[dict],
+    max_duration_ms: int,
+    player_class_by_name: dict[str, str],
+) -> dict:
+    """Places a boss+difficulty's parsed BossAssignmentNote entries (see
+    bot/assignment_notes.py) as icons on the same pct-based time axis the pull rows below use, by
+    matching each entry's `spell_id` against `TrackedAbility.ability_id` (no fuzzy name matching
+    needed since the note's spell IDs are real WoW spell IDs) and converting its phase-relative
+    `time` to an absolute pull time via `Boss.example_phases` (the same phase-offset cache the
+    Position Windows form uses). Entries that don't resolve to both a tracked ability and a known
+    phase offset are counted but not shown (surfaced as a hint); freeform `text` entries are
+    parsed and stored but not displayed yet. `player_class_by_name` (built from the pull
+    attendee rosters already loaded by the caller) colors each icon's tooltip name the same way
+    the real usage icons below it are colored, when the assigned player has attended a pull.
+    """
+    empty = {
+        "assignment_note": None,
+        "assignment_icons": [],
+        "assignment_unmatched_count": 0,
+    }
+    boss = await _get_boss_by_name(session, boss_name)
+    if boss is None:
+        return empty
+
+    note = await session.scalar(
+        select(BossAssignmentNote).where(
+            BossAssignmentNote.boss_id == boss.id,
+            BossAssignmentNote.difficulty == difficulty,
+        )
+    )
+    if note is None:
+        return empty
+
+    ability_by_id = {a["ability_id"]: a for a in abilities if a["ability_id"]}
+    # A phase id can recur (e.g. an intermission that loops back to phase 1), so keep the
+    # *first* occurrence -- "phase 1" in an assignment note means the first time that phase is
+    # entered, not a later repeat of it.
+    phase_offset_seconds: dict[int, int] = {}
+    for p in boss.example_phases or []:
+        phase_offset_seconds.setdefault(p["id"], p["seconds"])
+
+    assignment_icons = []
+    unmatched_count = 0
+    for entry in note.assignments:
+        spell_id = entry.get("spell_id")
+        if spell_id is None:
+            continue
+        ability = ability_by_id.get(spell_id)
+        phase_start = phase_offset_seconds.get(entry["phase"])
+        if ability is None or phase_start is None or not max_duration_ms:
+            unmatched_count += 1
+            continue
+        absolute_ms = (phase_start + entry["time"]) * 1000
+        assignment_icons.append(
+            {
+                "ability_name": ability["name"],
+                "icon": ability["icon"],
+                "player": entry["player"],
+                "class": player_class_by_name.get(entry["player"]),
+                "mmss": _mmss(absolute_ms),
+                "pct": max(
+                    0.0, min(100.0, round(100 * absolute_ms / max_duration_ms, 2))
+                ),
+            }
+        )
+    assignment_icons.sort(key=lambda i: i["pct"])
+
+    return {
+        "assignment_note": {"raw_text": note.raw_text, "updated_at": note.updated_at},
+        "assignment_icons": assignment_icons,
+        "assignment_unmatched_count": unmatched_count,
+    }
 
 
 async def _boss_consistency_context(
@@ -272,6 +367,14 @@ async def _boss_consistency_context(
         for group_key in CONSISTENCY_GROUP_ORDER
     ]
 
+    player_class_by_name: dict[str, str] = {}
+    for pull in pulls:
+        player_class_by_name.update(pull["attendees"])
+
+    assignment_context = await _assignment_note_context(
+        session, boss_name, difficulty, abilities, max_duration_ms, player_class_by_name
+    )
+
     return {
         "pulls_included": len(fight_rows),
         "nights_included": len(report_ids),
@@ -279,6 +382,7 @@ async def _boss_consistency_context(
         "axis_ticks": _consistency_axis_ticks(max_duration_ms),
         "gridlines": _consistency_gridlines(max_duration_ms),
         "ability_groups": ability_groups,
+        **assignment_context,
         "pulls": pulls,
         "stats": _consistency_stats(pulls, abilities),
     }
@@ -485,8 +589,72 @@ async def boss_consistency(
             "user": user,
             "boss_name": boss_name,
             "difficulty": difficulty,
+            "msg": request.query_params.get("msg"),
             **context,
         },
+    )
+
+
+@router.post("/bosses/{boss_name}/{difficulty}/assignment-note")
+async def save_assignment_note(
+    boss_name: str,
+    difficulty: str,
+    raw_text: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> RedirectResponse:
+    boss = await _get_boss_by_name(session, boss_name)
+    if boss is None:
+        raise HTTPException(status_code=404, detail="Boss not found")
+    back_url = f"/logs/bosses/{quote(boss_name)}/{quote(difficulty)}"
+    try:
+        assignments = parse_assignment_note(raw_text)
+    except ValueError as exc:
+        return RedirectResponse(url=_err(back_url, str(exc)), status_code=303)
+
+    note = await session.scalar(
+        select(BossAssignmentNote).where(
+            BossAssignmentNote.boss_id == boss.id,
+            BossAssignmentNote.difficulty == difficulty,
+        )
+    )
+    now = datetime.now(tz=timezone.utc)
+    if note is None:
+        session.add(
+            BossAssignmentNote(
+                boss_id=boss.id,
+                difficulty=difficulty,
+                raw_text=raw_text,
+                assignments=assignments,
+                updated_at=now,
+            )
+        )
+    else:
+        note.raw_text = raw_text
+        note.assignments = assignments
+        note.updated_at = now
+    await session.commit()
+    return RedirectResponse(url=back_url, status_code=303)
+
+
+@router.post("/bosses/{boss_name}/{difficulty}/assignment-note/delete")
+async def delete_assignment_note(
+    boss_name: str,
+    difficulty: str,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> RedirectResponse:
+    boss = await _get_boss_by_name(session, boss_name)
+    if boss is not None:
+        await session.execute(
+            delete(BossAssignmentNote).where(
+                BossAssignmentNote.boss_id == boss.id,
+                BossAssignmentNote.difficulty == difficulty,
+            )
+        )
+        await session.commit()
+    return RedirectResponse(
+        url=f"/logs/bosses/{quote(boss_name)}/{quote(difficulty)}", status_code=303
     )
 
 
