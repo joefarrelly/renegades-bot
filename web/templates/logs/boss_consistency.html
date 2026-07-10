@@ -10,9 +10,10 @@
   <span class="text-sm text-gray-400">{{ difficulty }}</span>
 </div>
 <p class="text-sm text-gray-400 mb-6">
-  {{ pulls_included }} pull{{ 's' if pulls_included != 1 else '' }} across {{ nights_included }} raid night{{ 's' if nights_included != 1 else '' }}, most recent first, every raider overlaid.
+  {{ pulls_included }} pull{{ 's' if pulls_included != 1 else '' }} across {{ nights_included }} raid night{{ 's' if nights_included != 1 else '' }}, most recent first.
   Tick an ability below to plot it; the darker portion of each bar is time after the pull ended.
   If an assignment note is added, its planned uses show as a yellow-ringed "Plan" row above the pulls.
+  Switch to "By player" to isolate one raider's own usage instead of every raider overlaid.
 </p>
 
 {% if msg %}
@@ -23,23 +24,79 @@
 <p class="text-gray-400 text-sm">No trackable abilities configured.</p>
 {% else %}
 
-<div class="space-y-3 mb-6" id="ability-legend">
+{% macro ability_groups_markup(scope) %}
+<div class="space-y-2" data-legend-scope="{{ scope }}">
   {% for group in ability_groups %}
-  <div>
-    <div class="flex items-center gap-2 mb-1.5">
+  <div class="ability-group border border-gray-800 rounded-lg">
+    <div class="group-header flex items-center gap-2 px-3 py-2 cursor-pointer select-none">
+      <svg class="group-chevron w-3 h-3 text-gray-500 shrink-0 transition-transform -rotate-90" viewBox="0 0 20 20" fill="currentColor">
+        <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 10.94l3.71-3.71a.75.75 0 111.06 1.06l-4.24 4.24a.75.75 0 01-1.06 0L5.21 8.29a.75.75 0 01.02-1.08z" clip-rule="evenodd" />
+      </svg>
       <span class="text-xs font-semibold text-gray-400 uppercase tracking-wide">{{ kind_labels.get(group.kind, group.kind) }}</span>
       {% if group.abilities %}
-      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-kind="{{ group.kind }}" data-select="all">All</button>
+      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="{{ scope }}" data-kind="{{ group.kind }}" data-select="all">All</button>
       <span class="text-gray-700">/</span>
-      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-kind="{{ group.kind }}" data-select="none">None</button>
+      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="{{ scope }}" data-kind="{{ group.kind }}" data-select="none">None</button>
+      <span class="group-indicator text-xs text-gray-600 ml-1"></span>
       {% endif %}
     </div>
-    {% if not group.abilities %}
-    <p class="text-xs text-gray-600">None configured yet -- add one in /setup/.</p>
-    {% else %}
+    <div class="group-body hidden px-3 pb-2.5">
+      {% if not group.abilities %}
+      <p class="text-xs text-gray-600">None configured yet -- add one in /setup/.</p>
+      {% else %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for ability in group.abilities %}
+        <span data-ability-chip="{{ ability.name }}" data-kind="{{ group.kind }}" data-scope="{{ scope }}"
+          class="ability-chip flex items-center gap-1 text-xs font-medium pl-1.5 pr-2.5 py-1 rounded-full border border-gray-700 text-gray-400 transition-colors">
+          {% if ability.icon %}
+          <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener" class="shrink-0">
+            <img src="https://wow.zamimg.com/images/wow/icons/small/{{ ability.icon }}" class="w-4 h-4 rounded" alt="">
+          </a>
+          {% endif %}
+          <button type="button" data-ability-name="{{ ability.name }}" class="ability-toggle">
+            {{ ability.name }}
+          </button>
+        </span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+<div class="flex items-center gap-2 mb-3">
+  <button type="button" class="consistency-tab-btn active text-sm font-medium px-3 py-1.5 rounded border border-gray-700 bg-gray-800 text-white transition-colors" data-tab="all">All raiders</button>
+  <button type="button" class="consistency-tab-btn text-sm font-medium px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white transition-colors" data-tab="player">By player</button>
+</div>
+
+<div id="tab-panel-all" class="mb-6">
+  {{ ability_groups_markup('all') }}
+</div>
+
+<div id="tab-panel-player" class="hidden mb-6">
+  <div class="flex flex-wrap gap-1.5 mb-3" id="player-picker">
+    {% for p in roster_players %}
+    <button type="button" data-player-select="{{ p.name }}" data-player-class="{{ p['class'] }}"
+      class="player-chip text-xs font-medium px-2.5 py-1 rounded-full border border-gray-700 transition-colors"
+      style="color: {{ class_colors.get(p['class'], '#ffffff') }}">
+      {{ p.name }}
+    </button>
+    {% endfor %}
+  </div>
+  <p id="player-picker-hint" class="text-xs text-gray-600 mb-3">Select a player above to see their own cooldown/consumable usage, then tick which abilities to plot.</p>
+  <div id="player-ability-groups" class="hidden border border-gray-800 rounded-lg px-3 py-2.5">
+    <div class="flex items-center gap-2 mb-1.5">
+      <span class="text-xs font-semibold text-gray-400 uppercase tracking-wide">Abilities</span>
+      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="player" data-select="all">All</button>
+      <span class="text-gray-700">/</span>
+      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="player" data-select="none">None</button>
+      <span class="group-indicator text-xs text-gray-600 ml-1" id="player-ability-indicator"></span>
+    </div>
     <div class="flex flex-wrap gap-1.5">
-      {% for ability in group.abilities %}
-      <span data-ability-chip="{{ ability.name }}" data-kind="{{ group.kind }}"
+      {% for ability in abilities_flat %}
+      <span data-ability-chip="{{ ability.name }}" data-scope="player" data-wow-class="{{ ability.wow_class or '' }}"
         class="ability-chip flex items-center gap-1 text-xs font-medium pl-1.5 pr-2.5 py-1 rounded-full border border-gray-700 text-gray-400 transition-colors">
         {% if ability.icon %}
         <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener" class="shrink-0">
@@ -52,9 +109,7 @@
       </span>
       {% endfor %}
     </div>
-    {% endif %}
   </div>
-  {% endfor %}
 </div>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg mb-8">
@@ -122,7 +177,7 @@
         <div class="relative flex-1 h-4">
           {% for icon in assignment_icons %}
           <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50"
-            data-ability="{{ icon.ability_name }}" style="left: {{ icon.pct }}%">
+            data-ability="{{ icon.ability_name }}" data-player="{{ icon.player }}" style="left: {{ icon.pct }}%">
             {% if icon.icon %}
             <img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon.icon }}" class="w-3.5 h-3.5 rounded-full ring-2 ring-yellow-500" alt="">
             {% else %}
@@ -182,7 +237,7 @@
           <div class="absolute inset-y-0 left-0 rounded-sm bg-gray-800" style="width: {{ pull.alive_pct }}%"></div>
           {% for use in pull.uses %}
           <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50"
-            data-ability="{{ use.ability }}" style="left: {{ use.pct }}%">
+            data-ability="{{ use.ability }}" data-player="{{ use.player }}" style="left: {{ use.pct }}%">
             {% if use.icon %}
             <img src="https://wow.zamimg.com/images/wow/icons/small/{{ use.icon }}" class="w-3.5 h-3.5 rounded-full ring-2 ring-gray-950" alt="">
             {% else %}
@@ -248,15 +303,85 @@
   // top-level `const` here would throw "redeclaration" the next time any form on the page
   // submits, silently killing this whole block (including the ability-chip filter).
   (() => {
-  function setChipActive(chip, active) {
+  // state.tab: which top-level tab is active ('all' overlays every raider, 'player' isolates
+  // one). Each tab has its own independent set of ticked ability chips (distinguished by
+  // data-scope, since both legends render the full ability_groups list and share ability names)
+  // so switching tabs never clobbers the other tab's selections.
+  const state = { tab: 'all', player: null };
+
+  function updateGroupIndicator(chip) {
+    const group = chip.closest('.ability-group');
+    if (!group) return;
+    const indicator = group.querySelector('.group-indicator');
+    if (!indicator) return;
+    const chips = group.querySelectorAll('.ability-chip');
+    const activeCount = group.querySelectorAll('.ability-chip.active').length;
+    indicator.textContent = `${activeCount} of ${chips.length} selected`;
+  }
+
+  // Player-tab chips aren't nested inside an .ability-group (flat list, filtered by class rather
+  // than grouped by kind) -- counted against only the chips currently visible for the selected
+  // player's class, not the whole roster's worth of abilities.
+  function updatePlayerIndicator() {
+    const indicator = document.getElementById('player-ability-indicator');
+    if (!indicator) return;
+    const visible = document.querySelectorAll('.ability-chip[data-scope="player"]:not(.hidden)');
+    const active = document.querySelectorAll('.ability-chip[data-scope="player"]:not(.hidden).active').length;
+    indicator.textContent = `${active} of ${visible.length} selected`;
+  }
+
+  function activeAbilitySet(scope) {
+    return new Set(
+      Array.from(document.querySelectorAll(`.ability-chip[data-scope="${scope}"].active`))
+        .map(chip => chip.dataset.abilityChip)
+    );
+  }
+
+  // Full re-derive of every dot's visibility from current tab/player/chip state -- only run on
+  // tab switch or player selection (rare), so an O(all uses) scan is cheap enough.
+  function refreshVisibility() {
+    if (state.tab === 'all') {
+      const active = activeAbilitySet('all');
+      document.querySelectorAll('.ability-use[data-ability]').forEach(use => {
+        use.classList.toggle('hidden', !active.has(use.dataset.ability));
+      });
+    } else {
+      const active = state.player ? activeAbilitySet('player') : new Set();
+      document.querySelectorAll('.ability-use[data-ability]').forEach(use => {
+        use.classList.toggle('hidden', !(active.has(use.dataset.ability) && use.dataset.player === state.player));
+      });
+    }
+  }
+
+  // skipVisibility: when a caller is about to tick/untick several chips at once (kind-select
+  // All/None, or picking a player), doing a full `.ability-use[data-ability=...]` scan per chip
+  // multiplies into dozens of full-document passes -- confirmed this (not the earlier duplicate
+  // refreshVisibility() call) was the real source of the second-or-two lag when selecting a
+  // player auto-ticks ~10 chips. Batch callers pass skipVisibility and run one refreshVisibility()
+  // themselves after the whole batch is applied.
+  function setChipActive(chip, active, skipVisibility) {
     chip.classList.toggle('active', active);
     chip.classList.toggle('border-gray-700', !active);
     chip.classList.toggle('text-gray-400', !active);
     chip.classList.toggle('border-white', active);
     chip.classList.toggle('text-white', active);
+    if (chip.dataset.scope === 'player') {
+      updatePlayerIndicator();
+    } else {
+      updateGroupIndicator(chip);
+    }
+    if (skipVisibility) return;
+    const scope = chip.dataset.scope;
     const abilityName = chip.dataset.abilityChip;
+    // A chip only affects visible dots when its scope matches the active tab -- a chip in the
+    // other tab's (hidden) legend still updates its own indicator above, but recomputing dot
+    // visibility for it is deferred to refreshVisibility() on the next tab switch.
+    if (scope !== state.tab) return;
     document.querySelectorAll(`.ability-use[data-ability="${CSS.escape(abilityName)}"]`).forEach(use => {
-      use.classList.toggle('hidden', !active);
+      const visible = scope === 'all'
+        ? active
+        : active && state.player && use.dataset.player === state.player;
+      use.classList.toggle('hidden', !visible);
     });
   }
 
@@ -268,13 +393,114 @@
   });
 
   document.querySelectorAll('.kind-select').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const active = btn.dataset.select === 'all';
-      document.querySelectorAll(`.ability-chip[data-kind="${CSS.escape(btn.dataset.kind)}"]`).forEach(chip => {
-        setChipActive(chip, active);
+      let selector = `.ability-chip[data-scope="${CSS.escape(btn.dataset.scope)}"]`;
+      if (btn.dataset.kind) selector += `[data-kind="${CSS.escape(btn.dataset.kind)}"]`;
+      document.querySelectorAll(selector).forEach(chip => {
+        // Player-tab chips outside the selected player's class are hidden rather than removed
+        // -- "All" shouldn't silently tick abilities that can't ever apply to this player.
+        if (chip.classList.contains('hidden')) return;
+        setChipActive(chip, active, true);
       });
+      refreshVisibility();
     });
   });
+
+  document.querySelectorAll('.group-header').forEach(header => {
+    header.addEventListener('click', () => {
+      const body = header.nextElementSibling;
+      const chevron = header.querySelector('.group-chevron');
+      body.classList.toggle('hidden');
+      chevron.classList.toggle('-rotate-90');
+    });
+  });
+
+  document.querySelectorAll('.ability-group').forEach(group => {
+    const firstChip = group.querySelector('.ability-chip');
+    if (firstChip) updateGroupIndicator(firstChip);
+  });
+
+  const tabButtons = document.querySelectorAll('.consistency-tab-btn');
+  const tabPanelAll = document.getElementById('tab-panel-all');
+  const tabPanelPlayer = document.getElementById('tab-panel-player');
+
+  function setTabButtonStyle(btn, active) {
+    btn.classList.toggle('active', active);
+    btn.classList.toggle('bg-gray-800', active);
+    btn.classList.toggle('text-white', active);
+    btn.classList.toggle('text-gray-400', !active);
+  }
+
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      if (tab === state.tab) return;
+      state.tab = tab;
+      tabButtons.forEach(b => setTabButtonStyle(b, b === btn));
+      if (tabPanelAll) tabPanelAll.classList.toggle('hidden', tab !== 'all');
+      if (tabPanelPlayer) tabPanelPlayer.classList.toggle('hidden', tab !== 'player');
+      refreshVisibility();
+    });
+  });
+
+  const playerPicker = document.getElementById('player-picker');
+  const playerPickerHint = document.getElementById('player-picker-hint');
+  const playerAbilityGroups = document.getElementById('player-ability-groups');
+
+  // Player-scope chips are class-less (universal consumables) or tagged with one WOW_CLASSES
+  // value -- only those relevant to the selected player's own class are ever shown, since a
+  // raider can't use another class's cooldowns. The list is short once filtered down to one
+  // class, so every visible chip starts ticked (an empty timeline on first click would just be
+  // a dead end); chips hidden by the switch are reset to inactive so a previous player's
+  // selections can't linger, invisible, into the next one.
+  function applyPlayerClassFilter(wowClass) {
+    document.querySelectorAll('.ability-chip[data-scope="player"]').forEach(chip => {
+      const chipClass = chip.dataset.wowClass;
+      const matches = !chipClass || chipClass === wowClass;
+      chip.classList.toggle('hidden', !matches);
+      setChipActive(chip, matches, true);
+    });
+    updatePlayerIndicator();
+    refreshVisibility();
+  }
+
+  if (playerPicker) {
+    playerPicker.querySelectorAll('.player-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        state.player = chip.dataset.playerSelect;
+        playerPicker.querySelectorAll('.player-chip').forEach(c => {
+          c.classList.toggle('bg-gray-800', c === chip);
+          c.classList.toggle('border-white', c === chip);
+        });
+        if (playerPickerHint) {
+          playerPickerHint.textContent = `Loading ${state.player}'s usage...`;
+        }
+        // player-ability-groups stays hidden until the filtering below actually runs --
+        // revealing it immediately showed every ability unfiltered for a frame or two, since
+        // applyPlayerClassFilter (which narrows the list to this player's own class) is
+        // deferred out to let the loading text above paint first.
+        //
+        // applyPlayerClassFilter ticks/unticks ~30-40 chips and recomputes every affected dot's
+        // visibility in one batched pass (see setChipActive's skipVisibility) -- still real work
+        // across a full boss's pulls, so the "Loading..." text above is set first, then the
+        // actual filtering is deferred two animation frames out. The double rAF (rather than a
+        // single one, or setTimeout) is the standard way to guarantee the browser has actually
+        // painted the loading text before the synchronous filtering work blocks the main thread
+        // -- a single rAF can still get batched into the same frame as this click handler.
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            applyPlayerClassFilter(chip.dataset.playerClass);
+            if (playerAbilityGroups) playerAbilityGroups.classList.remove('hidden');
+            if (playerPickerHint) {
+              playerPickerHint.textContent = `Showing ${state.player}'s cooldown/consumable usage. Tick which abilities to plot.`;
+            }
+          });
+        });
+      });
+    });
+  }
 
   const zoomSlider = document.getElementById('zoom-slider');
   const zoomValue = document.getElementById('zoom-value');
