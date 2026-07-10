@@ -810,6 +810,7 @@ async def latest_pull(
             "user": user,
             "fight": fight,
             "latest_pull_number": fight.pull_number,
+            "is_latest_route": True,
             **(await _fight_view_context(fight, session)),
         },
     )

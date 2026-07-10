@@ -173,7 +173,7 @@
   {% endif %}
   <span class="text-sm text-gray-400 font-mono">{{ mmss(fight.duration_ms) }}</span>
   {% if phase_transitions %}
-  <span class="text-xs text-gray-400">Phase {{ phase_transitions[-1].id }} ({{ mmss(phase_transitions[-1].seconds * 1000) }})</span>
+  <span class="text-xs text-gray-400">Phase {{ phase_transitions[-1].id }}</span>
   {% endif %}
 </div>
 
@@ -418,7 +418,9 @@
 
 {% endblock %}
 {% block scripts %}
+{% if is_latest_route %}
 <script>startPullPoller({{ fight.report_id }}, {{ latest_pull_number }});</script>
+{% endif %}
 <script>
   function selectFightTab(tab) {
     const btn = document.querySelector(`.fight-tab[data-tab="${tab}"]`);
