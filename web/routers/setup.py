@@ -34,6 +34,7 @@ from bot.tracked_abilities import (
 )
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.models import (
+    AbilityDisplayName,
     Boss,
     BossFlaggedAbility,
     BossMapImage,
@@ -42,6 +43,7 @@ from shared.models import (
     Fight,
     FightPositionCapture,
     Mount,
+    RequiredBuffGroup,
     Tier,
     TrackedAbility,
     WarcraftLogsReport,
@@ -108,6 +110,16 @@ async def setup_index(
     )
     consumables = [a for a in tracked_abilities if a.wow_class is None]
     class_cooldowns = [a for a in tracked_abilities if a.wow_class is not None]
+    ability_display_names = list(
+        await session.scalars(
+            select(AbilityDisplayName).order_by(AbilityDisplayName.display_name)
+        )
+    )
+    buff_groups = list(
+        await session.scalars(
+            select(RequiredBuffGroup).order_by(RequiredBuffGroup.label)
+        )
+    )
     return templates.TemplateResponse(
         "setup/index.html",
         {
@@ -118,6 +130,8 @@ async def setup_index(
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
+            "ability_display_names": ability_display_names,
+            "buff_groups": buff_groups,
             "msg": request.query_params.get("msg"),
         },
     )
@@ -981,6 +995,101 @@ async def delete_mount(
                 status_code=303,
             )
     return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Ability Display Names (Summary tab only) ─────────────────────────────────
+
+
+@router.post("/ability-display-names")
+async def create_ability_display_name(
+    ability_id: int = Form(...),
+    display_name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(AbilityDisplayName(ability_id=ability_id, display_name=display_name))
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/setup/", "That ability already has a display name"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/ability-display-names/{entry_id}/edit")
+async def update_ability_display_name(
+    entry_id: int,
+    ability_id: int = Form(...),
+    display_name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    entry = await session.get(AbilityDisplayName, entry_id)
+    if entry:
+        entry.ability_id = ability_id
+        entry.display_name = display_name
+        await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/ability-display-names/{entry_id}/delete")
+async def delete_ability_display_name(
+    entry_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    entry = await session.get(AbilityDisplayName, entry_id)
+    if entry:
+        await session.delete(entry)
+        await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Required Buff Groups (checked by /check_buffs) ────────────────────────────
+
+
+@router.post("/buff-groups")
+async def create_buff_group(
+    label: str = Form(...),
+    ability_ids: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        RequiredBuffGroup(label=label, ability_ids=_parse_ability_ids(ability_ids))
+    )
+    await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/buff-groups/{group_id}/edit")
+async def update_buff_group(
+    group_id: int,
+    label: str = Form(...),
+    ability_ids: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    group = await session.get(RequiredBuffGroup, group_id)
+    if group:
+        group.label = label
+        group.ability_ids = _parse_ability_ids(ability_ids)
+        await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/buff-groups/{group_id}/delete")
+async def delete_buff_group(
+    group_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    group = await session.get(RequiredBuffGroup, group_id)
+    if group:
+        await session.delete(group)
+        await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+def _parse_ability_ids(raw: str) -> list[int]:
+    return [int(part.strip()) for part in raw.split(",") if part.strip()]
 
 
 # ── Tracked Abilities (class cooldowns + universal consumables) ──────────────

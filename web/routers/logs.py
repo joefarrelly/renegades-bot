@@ -29,6 +29,7 @@ from bot.wcl_analysis import (
 from bot.wcl_client import fetch_fight_phase_data, get_token
 from bot.wcl_positions import capture_position_window
 from shared.models import (
+    AbilityDisplayName,
     Boss,
     BossAssignmentNote,
     BossPositionWindow,
@@ -489,6 +490,11 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     bot/wcl_analysis.py:character_ability_timeline/avoidable_damage_hits for why.
     """
     raw = fight.raw_events
+    ability_display_names = {
+        row.ability_id: row.display_name
+        for row in await session.scalars(select(AbilityDisplayName))
+    }
+
     if raw is None:
         return {
             "roster": [],
@@ -496,6 +502,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
+            "ability_display_names": ability_display_names,
         }
 
     actors = actors_from_player_details(raw.player_details)
@@ -579,6 +586,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
+        "ability_display_names": ability_display_names,
     }
 
 

@@ -178,14 +178,42 @@
 </div>
 
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="fight-tabs">
-  <button type="button" data-tab="overview" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Overview</button>
+  <button type="button" data-tab="summary" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Summary</button>
+  <button type="button" data-tab="details" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Details</button>
   <button type="button" data-tab="player" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Player</button>
   {% if position_windows %}
   <button type="button" data-tab="positions" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Positions</button>
   {% endif %}
 </div>
 
-<div id="panel-overview" class="fight-panel">
+<div id="panel-summary" class="fight-panel">
+<section>
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">First deaths</h2>
+  {% set first_deaths = fight.analysis.deaths | sort(attribute='timestamp_ms') %}
+  {% if not first_deaths %}
+  <p class="text-gray-400 text-sm">No deaths this pull.</p>
+  {% else %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+    {% for death in first_deaths[:6] %}
+    <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+      <span style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
+      <span>died to</span>
+      {{ ability_link(death.killing_ability_icon, death.killing_ability_id, ability_display_names.get(death.killing_ability_id, death.killing_ability)) }}
+      {% if death.terminate_context %}
+      {% if death.terminate_context.marker is not none %}
+      <img src="/static/images/target-markers/{{ death.terminate_context.marker }}.png" class="w-4 h-4" alt="Marker {{ death.terminate_context.marker }}">
+      {% endif %}
+      <span>cast {{ death.terminate_context.kicks_landed + 1 }}</span>
+      {% endif %}
+      <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+</div>
+
+<div id="panel-details" class="fight-panel hidden">
 
 <section class="mb-8">
   <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Deaths</h2>
@@ -217,13 +245,43 @@
   {% endif %}
 </section>
 
+{% set combat_potions = potion_usage | selectattr('kind', 'equalto', 'combat_potion') | list %}
+{% set healing_potions = potion_usage | rejectattr('kind', 'equalto', 'combat_potion') | list %}
+{% set combat_potion_players = combat_potions | map(attribute='player') | list %}
+{% set healthstone_players = healing_potions | selectattr('kind', 'equalto', 'healthstone') | map(attribute='player') | list %}
+{% set healing_potion_players = healing_potions | selectattr('kind', 'equalto', 'healing_potion') | map(attribute='player') | list %}
+
+{% macro no_use_line(label, players) %}
+{% if players %}
+<p class="text-xs text-gray-400">{{ label }}:
+  {% for p in players %}
+  <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+  {% endfor %}
+</p>
+{% endif %}
+{% endmacro %}
+
 <section class="mb-8">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Potion usage</h2>
-  {% if not potion_usage %}
-  <p class="text-gray-400 text-sm">No potions used this pull.</p>
-  {% else %}
-  <div class="flex flex-wrap gap-1.5">
-    {% for potion in potion_usage | sort(attribute='timestamp_ms') %}
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Combat potions</h2>
+  {% if combat_potions %}
+  <div class="flex flex-wrap gap-1.5 mb-2">
+    {% for potion in combat_potions | sort(attribute='timestamp_ms') %}
+    <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+      {{ mmss(potion.timestamp_ms) }}
+      <span style="color: {{ class_colors.get(potion.class, '#ffffff') }}">{{ potion.player }}</span>:
+      {{ ability_link(potion.icon, potion.ability_id, potion.item) }}
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ no_use_line('No combat potion used', roster | rejectattr('name', 'in', combat_potion_players) | list) }}
+</section>
+
+<section class="mb-8">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Healthstones &amp; healing potions</h2>
+  {% if healing_potions %}
+  <div class="flex flex-wrap gap-1.5 mb-2">
+    {% for potion in healing_potions | sort(attribute='timestamp_ms') %}
     <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
       {{ mmss(potion.timestamp_ms) }}
       <span style="color: {{ class_colors.get(potion.class, '#ffffff') }}">{{ potion.player }}</span>:
@@ -241,6 +299,8 @@
     {% endfor %}
   </div>
   {% endif %}
+  {{ no_use_line('No healthstone used', roster | rejectattr('name', 'in', healthstone_players) | list) }}
+  {{ no_use_line('No healing potion used', roster | rejectattr('name', 'in', healing_potion_players) | list) }}
 </section>
 
 <section>
@@ -364,7 +424,7 @@
     });
   });
 
-  selectFightTab(location.hash.slice(1) || 'overview');
+  selectFightTab(location.hash.slice(1) || 'summary');
 
   const CLASS_COLORS = {
     {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}

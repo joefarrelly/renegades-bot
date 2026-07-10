@@ -541,6 +541,16 @@ class FightRawEvents(Base):
     # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
     # healing potion.
     debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # Boss-side "Terminate" buff-stack events (WCL Buffs dataType, hostilityType=Enemies,
+    # filtered to ability.name="Terminate") on Midnight Falls' Termination Matrix adds -- empty
+    # for every other boss. Each of the 3 concurrent adds starts at 4 stacks and loses one per
+    # successful interrupt; whichever add still has stacks left when its cast lands is the one
+    # that killed the raid. WCL collapses all 3 adds onto one shared actor id (no per-instance
+    # id to key off), so identifying *which* one requires the officer-set raid target marker
+    # (sourceMarker/targetMarker), captured here whenever WCL happens to include it on an event
+    # -- see bot/wcl_analysis.py:terminate_add_context for how a death is matched back to its
+    # wave/marker/kick-count from this raw stream.
+    termination_matrix_buffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
@@ -717,3 +727,42 @@ class RaiderKill(Base):
 
     raider: Mapped["Raider"] = relationship(back_populates="boss_kills")
     boss: Mapped["Boss"] = relationship(back_populates="raider_kills")
+
+
+class AbilityDisplayName(Base):
+    """Officer-given human-readable name for a spell, overriding its raw WCL ability name.
+
+    Only consulted by the Summary tab's first-deaths list in /logs/<report_id>/fights/<pull> --
+    every other view (Details, Player, boss consistency) intentionally keeps showing WCL's own
+    name, since those already pair it with the ability's icon and a Wowhead tooltip. Keyed by
+    `ability_id` (the WoW spellID) so it applies wherever that spell is the cause of death,
+    without needing to match against WCL's ever-changing tier-specific display name.
+    """
+
+    __tablename__ = "ability_display_names"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ability_id: Mapped[int] = mapped_column(Integer, unique=True)
+    display_name: Mapped[str] = mapped_column(String(100))
+
+    def __repr__(self) -> str:
+        return f"<AbilityDisplayName {self.ability_id} -> {self.display_name}>"
+
+
+class RequiredBuffGroup(Base):
+    """An officer-configured requirement checked by /check_buffs: every player in the most
+    recently ingested pull must have at least one buff from `ability_ids` at some point during
+    the pull. Replaces the hardcoded REQUIRED_BUFF_GROUPS list in bot/cogs/buff_check.py so
+    officers can manage it from /setup/ -- read fresh from the database on every command
+    invocation, so editing it never requires a bot restart (only a command's name/parameters/
+    decorators require one, not the data it reads at runtime).
+    """
+
+    __tablename__ = "required_buff_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str] = mapped_column(String(50))
+    ability_ids: Mapped[list] = mapped_column(JSON)
+
+    def __repr__(self) -> str:
+        return f"<RequiredBuffGroup {self.label}>"
