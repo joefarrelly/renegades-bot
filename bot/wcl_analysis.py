@@ -339,6 +339,101 @@ def _cooldown_status(
     return status
 
 
+def terminate_add_context(
+    termination_matrix_buffs: list[dict[str, Any]], death_ts: int
+) -> dict[str, Any] | None:
+    """Identify which "wave" of Midnight Falls' Termination Matrix adds killed this death, and
+    (when derivable) which raid-target-marked add it was.
+
+    Each wave starts with 3 adds simultaneously gaining a 4-stack "Terminate" buff (logged as 3
+    duplicate applybuff/applybuffstack event groups sharing one timestamp, since WCL gives all 3
+    concurrent adds the same shared actor id -- no per-instance id to key off). Each successful
+    interrupt removes one stack; an add that reaches 0 stacks (a "removebuff" event) was fully
+    handled. If a raid wipes to this ability, exactly one add per wave usually never clears --
+    that's the culprit.
+
+    Which one is only knowable via the officer-set raid target marker (sourceMarker/
+    targetMarker), which WCL attaches to an event only when the actor happens to be marked at
+    that moment -- not every event carries it, so this scans every event in the wave (every
+    stack level, not just the first interrupt) rather than just the earliest one, so a marker
+    set partway through the wave (or on an add's 2nd/3rd kick rather than its first) still
+    resolves. If exactly one marker was seen on adds that never cleared, that's the culprit's
+    marker; if 2 of 3 adds are ever marked and both those markers *did* clear, the third
+    (unmarked) add is identified by elimination even with zero marker data of its own.
+
+    kicks_landed is derived arithmetically rather than by attributing individual events to a
+    specific add: a fully-cleared add always contributes exactly 4 decrement events (4 stacks ->
+    0), so subtracting 4 per cleared add from the wave's total decrement-event count leaves
+    exactly the uncleared add(s)' kick count, with no per-event matching needed.
+    """
+    if not termination_matrix_buffs:
+        return None
+
+    events = sorted(termination_matrix_buffs, key=lambda e: e["timestamp"])
+    wave_starts = sorted({e["timestamp"] for e in events if e["type"] == "applybuff"})
+    if not wave_starts:
+        return None
+
+    wave_index = None
+    wave_start_ts = None
+    for i, ws in enumerate(wave_starts):
+        if ws <= death_ts:
+            wave_index = i
+            wave_start_ts = ws
+        else:
+            break
+    if wave_index is None:
+        return None
+
+    # Capped at death_ts, not the next wave (or fight end) -- the add that caused this death
+    # clears its own buff shortly *after* the kill (cleanup), which would otherwise make it
+    # look like every add in the wave was successfully interrupted.
+    wave_end_ts = (
+        wave_starts[wave_index + 1] if wave_index + 1 < len(wave_starts) else None
+    )
+    wave_events = [
+        e
+        for e in events
+        if e["timestamp"] >= wave_start_ts
+        and e["timestamp"] <= death_ts
+        and (wave_end_ts is None or e["timestamp"] < wave_end_ts)
+    ]
+
+    total_adds = sum(
+        1
+        for e in wave_events
+        if e["timestamp"] == wave_start_ts and e["type"] == "applybuff"
+    )
+    if total_adds == 0:
+        return None
+
+    decrement_events = [
+        e for e in wave_events if e["type"] in ("removebuffstack", "removebuff")
+    ]
+    cleared_events = [e for e in wave_events if e["type"] == "removebuff"]
+    cleared_count = len(cleared_events)
+    uncleared_count = total_adds - cleared_count
+    if uncleared_count <= 0:
+        return None
+
+    cleared_markers = {
+        e["targetMarker"] for e in cleared_events if e.get("targetMarker") is not None
+    }
+    markers_seen = {
+        e["targetMarker"] for e in wave_events if e.get("targetMarker") is not None
+    }
+    culprit_markers = markers_seen - cleared_markers
+
+    kicks_landed = max(len(decrement_events) - 4 * cleared_count, 0)
+
+    return {
+        "wave": wave_index + 1,
+        "marker": next(iter(culprit_markers)) if len(culprit_markers) == 1 else None,
+        "kicks_landed": kicks_landed,
+        "total_stacks": 4,
+    }
+
+
 def analyze_fight(
     actors: list[dict[str, Any]],
     deaths: list[dict[str, Any]],
@@ -349,6 +444,7 @@ def analyze_fight(
     player_talents: dict[int, set[str]] | None = None,
     healing: list[dict[str, Any]] | None = None,
     tracked_abilities: list[dict[str, Any]] | None = None,
+    termination_matrix_buffs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """talent_gated_names/player_talents are optional so this stays usable without a synced
     talent_nodes table; when omitted, no cooldown is treated as talent-gated (today's behavior).
@@ -367,6 +463,7 @@ def analyze_fight(
     player_talents = player_talents or {}
     healing = healing or []
     tracked_abilities = tracked_abilities or []
+    termination_matrix_buffs = termination_matrix_buffs or []
     consumables = [a for a in tracked_abilities if a["wow_class"] is None]
     class_cooldowns_by_class: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for a in tracked_abilities:
@@ -409,6 +506,10 @@ def analyze_fight(
             "killing_ability_id": death.get("killingAbilityGameID"),
             "killing_ability_icon": death.get("killing_ability_icon"),
         }
+        if entry["killing_ability"] == "Terminate":
+            entry["terminate_context"] = terminate_add_context(
+                termination_matrix_buffs, death_ts
+            )
 
         window_start = death_ts - DEATH_WINDOW_MS
         hits = _events_for_target_in_window(
@@ -580,6 +681,7 @@ def analyze_fight(
                 {
                     "player": source["name"],
                     "class": source.get("class"),
+                    "kind": potion_kind,
                     "item": name,
                     "ability_id": cast.get("abilityGameID"),
                     "icon": cast.get("ability_icon"),

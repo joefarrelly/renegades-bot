@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.exceptions import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -32,6 +33,8 @@ app.include_router(mounts.router)
 app.include_router(roster.router)
 app.include_router(setup.router)
 app.include_router(wowaudit.router)
+
+app.mount("/static", StaticFiles(directory="web/static"), name="static")
 
 templates = Jinja2Templates(directory="web/templates")
 

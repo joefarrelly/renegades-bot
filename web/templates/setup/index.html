@@ -647,6 +647,132 @@
 <p class="text-gray-500" id="no-class-cooldowns-msg">No class cooldowns configured yet.</p>
 {% endif %}
 </div>
+
+{# ── Ability Display Names ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Ability Display Names</h2>
+<p class="text-sm text-gray-500 mb-4">Human-readable names for spells, shown only in the Summary tab's first-deaths list in /logs/. Other views keep showing the raw Warcraft Logs ability name alongside its icon/Wowhead link.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Display Name</h3>
+  <form method="post" action="/setup/ability-display-names" class="flex flex-wrap gap-3 items-end" data-fetch autocomplete="off">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Spell ID</label>
+      <input name="ability_id" type="number" required placeholder="459825" autocomplete="off"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Display name</label>
+      <input name="display_name" required placeholder="Void Swarm" autocomplete="off"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% if ability_display_names %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
+  {% for entry in ability_display_names %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="display-name-row-{{ entry.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <a href="https://www.wowhead.com/spell={{ entry.ability_id }}" target="_blank" rel="noopener"
+          class="font-semibold text-white text-sm truncate hover:underline">{{ entry.display_name }}</a>
+        <span class="text-gray-500 text-xs shrink-0">{{ entry.ability_id }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('display-name-row-{{ entry.id }}')">Edit</button>
+        <form method="post" action="/setup/ability-display-names/{{ entry.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete {{ entry.display_name }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/setup/ability-display-names/{{ entry.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spell ID</label>
+        <input name="ability_id" type="number" value="{{ entry.ability_id }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Display name</label>
+        <input name="display_name" value="{{ entry.display_name }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('display-name-row-{{ entry.id }}')">Cancel</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No display names configured yet.</p>
+{% endif %}
+
+{# ── Required Buff Groups ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Required Buff Groups</h2>
+<p class="text-sm text-gray-500 mb-4">Checked by /check_buffs: every player in the most recently ingested pull must have at least one buff from a group's spell IDs. Editing here takes effect on the next command run, no bot restart needed.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Buff Group</h3>
+  <form method="post" action="/setup/buff-groups" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Label</label>
+      <input name="label" required placeholder="Vantus"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Spell IDs (comma-separated)</label>
+      <input name="ability_ids" required placeholder="1276682"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% if buff_groups %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
+  {% for group in buff_groups %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="buff-group-row-{{ group.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <span class="font-semibold text-white text-sm truncate">{{ group.label }}</span>
+        <span class="text-gray-500 text-xs shrink-0">{{ group.ability_ids | join(', ') }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('buff-group-row-{{ group.id }}')">Edit</button>
+        <form method="post" action="/setup/buff-groups/{{ group.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete {{ group.label }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/setup/buff-groups/{{ group.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Label</label>
+        <input name="label" value="{{ group.label }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spell IDs (comma-separated)</label>
+        <input name="ability_ids" value="{{ group.ability_ids | join(', ') }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('buff-group-row-{{ group.id }}')">Cancel</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No buff groups configured yet.</p>
+{% endif %}
+
 </div>
 {% endif %}
 
