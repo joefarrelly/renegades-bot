@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ boss_name }} consistency | RenegadesBot{% endblock %}
-{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'consumables': 'Consumables'} %}
+{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'battle_res': 'Battle rez', 'consumables': 'Consumables', 'death': 'Deaths'} %}
 {% block content %}
 <div class="mb-2">
   <a href="/logs/bosses" class="text-xs text-gray-400 hover:text-gray-300">&larr; Bosses</a>
@@ -34,9 +34,8 @@
       </svg>
       <span class="text-xs font-semibold text-gray-400 uppercase tracking-wide">{{ kind_labels.get(group.kind, group.kind) }}</span>
       {% if group.abilities %}
-      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="{{ scope }}" data-kind="{{ group.kind }}" data-select="all">All</button>
-      <span class="text-gray-700">/</span>
-      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="{{ scope }}" data-kind="{{ group.kind }}" data-select="none">None</button>
+      <button type="button" class="kind-select text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" data-scope="{{ scope }}" data-kind="{{ group.kind }}" data-select="all">All</button>
+      <button type="button" class="kind-select text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" data-scope="{{ scope }}" data-kind="{{ group.kind }}" data-select="none">None</button>
       <span class="group-indicator text-xs text-gray-600 ml-1"></span>
       {% endif %}
     </div>
@@ -66,6 +65,20 @@
 </div>
 {% endmacro %}
 
+{# Shown until the init script below finishes computing every group's "x of y selected" count
+   and binding chip listeners -- without this, the page briefly renders the legend with blank
+   counts (the group-indicator spans start empty in markup) before the script fills them in,
+   which reads as a layout flash/jump rather than a clean load. #}
+<div id="consistency-loading" class="flex items-center justify-center gap-2 text-gray-400 text-sm py-16">
+  <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24" fill="none">
+    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+  </svg>
+  Loading...
+</div>
+
+<div id="consistency-app" class="hidden">
+
 <div class="flex items-center gap-2 mb-3">
   <button type="button" class="consistency-tab-btn active text-sm font-medium px-3 py-1.5 rounded border border-gray-700 bg-gray-800 text-white transition-colors" data-tab="all">All raiders</button>
   <button type="button" class="consistency-tab-btn text-sm font-medium px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white transition-colors" data-tab="player">By player</button>
@@ -89,9 +102,8 @@
   <div id="player-ability-groups" class="hidden border border-gray-800 rounded-lg px-3 py-2.5">
     <div class="flex items-center gap-2 mb-1.5">
       <span class="text-xs font-semibold text-gray-400 uppercase tracking-wide">Abilities</span>
-      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="player" data-select="all">All</button>
-      <span class="text-gray-700">/</span>
-      <button type="button" class="kind-select text-xs text-gray-500 hover:text-white" data-scope="player" data-select="none">None</button>
+      <button type="button" class="kind-select text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" data-scope="player" data-select="all">All</button>
+      <button type="button" class="kind-select text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" data-scope="player" data-select="none">None</button>
       <span class="group-indicator text-xs text-gray-600 ml-1" id="player-ability-indicator"></span>
     </div>
     <div class="flex flex-wrap gap-1.5">
@@ -127,7 +139,7 @@
         {{ 'Edit assignments' if assignment_note else 'Add assignments' }}
       </button>
       {% if assignment_note %}
-      <form method="post" action="/logs/bosses/{{ boss_name | urlencode }}/{{ difficulty | urlencode }}/assignment-note/delete" data-fetch>
+      <form method="post" action="/logs/bosses/{{ boss_slug }}/{{ difficulty_slug }}/assignment-note/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Delete this assignment note?', () => this.closest('form').requestSubmit())"
           class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded text-xs transition-colors">
@@ -139,7 +151,7 @@
   </div>
 
   <div id="assignment-edit-panel" class="hidden px-3 py-2 border-b border-gray-800">
-    <form method="post" action="/logs/bosses/{{ boss_name | urlencode }}/{{ difficulty | urlencode }}/assignment-note" data-fetch class="space-y-2">
+    <form method="post" action="/logs/bosses/{{ boss_slug }}/{{ difficulty_slug }}/assignment-note" data-fetch class="space-y-2">
       <textarea name="raw_text" rows="4" placeholder="Paste the assignment note export here"
         class="w-full bg-gray-950 border border-gray-700 rounded px-2 py-1.5 text-xs font-mono text-gray-200">{{ assignment_note.raw_text if assignment_note else '' }}</textarea>
       <div class="flex items-center gap-2">
@@ -176,7 +188,7 @@
         <span class="w-16 shrink-0 text-xs text-yellow-500 font-medium">Plan</span>
         <div class="relative flex-1 h-4">
           {% for icon in assignment_icons %}
-          <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50"
+          <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50 cursor-default"
             data-ability="{{ icon.ability_name }}" data-player="{{ icon.player }}" style="left: {{ icon.pct }}%">
             {% if icon.icon %}
             <img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon.icon }}" class="w-3.5 h-3.5 rounded-full ring-2 ring-yellow-500" alt="">
@@ -209,7 +221,7 @@
     </div>
   </div>
   {% endif %}
-  <div class="overflow-x-auto" id="timeline-scroll">
+  <div class="overflow-x-auto cursor-grab" id="timeline-scroll">
     <div id="timeline-content" class="relative px-3 pt-2 pb-1" style="width: 100%; min-width: 100%;">
       {% if gridlines %}
       <div class="absolute inset-0 ml-[4.5rem] pointer-events-none">
@@ -236,9 +248,11 @@
         <div class="relative flex-1 h-4 rounded-sm bg-gray-950">
           <div class="absolute inset-y-0 left-0 rounded-sm bg-gray-800" style="width: {{ pull.alive_pct }}%"></div>
           {% for use in pull.uses %}
-          <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50"
+          <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50 cursor-default"
             data-ability="{{ use.ability }}" data-player="{{ use.player }}" style="left: {{ use.pct }}%">
-            {% if use.icon %}
+            {% if use.ability == 'Death' %}
+            <span class="block text-xs leading-none w-3.5 h-3.5 text-center">&#128128;</span>
+            {% elif use.icon %}
             <img src="https://wow.zamimg.com/images/wow/icons/small/{{ use.icon }}" class="w-3.5 h-3.5 rounded-full ring-2 ring-gray-950" alt="">
             {% else %}
             <span class="block w-2 h-2 rounded-full ring-2 ring-gray-950 bg-gray-400"></span>
@@ -246,7 +260,11 @@
             <span class="tooltip hidden group-hover/tip:flex absolute top-1/2 -translate-y-1/2 {{ 'right-full mr-1.5' if use.pct > 50 else 'left-full ml-1.5' }} items-center gap-1 whitespace-nowrap
               text-xs px-2 py-1 rounded bg-gray-950 border border-gray-700 shadow-lg">
               <span class="font-medium" style="color: {{ class_colors.get(use.class, '#ffffff') }}">{{ use.player }}</span>
-              <span class="text-gray-400">- {{ use.ability }} at {{ (use.timestamp_ms // 60000) }}:{{ '%02d' | format((use.timestamp_ms // 1000) % 60) }}</span>
+              <span class="text-gray-400">
+                - {{ use.ability }}
+                {% if use.target %}on <span class="font-medium" style="color: {{ class_colors.get(use.target_class, '#ffffff') }}">{{ use.target }}</span>{% endif %}
+                at {{ (use.timestamp_ms // 60000) }}:{{ '%02d' | format((use.timestamp_ms // 1000) % 60) }}
+              </span>
             </span>
           </span>
           {% endfor %}
@@ -290,6 +308,8 @@
   </div>
   {% endif %}
 </section>
+
+</div>
 
 {% endif %}
 
@@ -422,6 +442,13 @@
     if (firstChip) updateGroupIndicator(firstChip);
   });
 
+  // Reveal now, before any layout measurement below (syncStickyWidths/syncStickyOffsets read
+  // getBoundingClientRect(), which returns all-zero for elements still inside a display:none
+  // ancestor) -- every chip listener and indicator count above is already in place, so nothing
+  // further needs to run before the real content is safe to show.
+  document.getElementById('consistency-loading')?.classList.add('hidden');
+  document.getElementById('consistency-app')?.classList.remove('hidden');
+
   const tabButtons = document.querySelectorAll('.consistency-tab-btn');
   const tabPanelAll = document.getElementById('tab-panel-all');
   const tabPanelPlayer = document.getElementById('tab-panel-player');
@@ -523,20 +550,79 @@
     if (assignmentPlanContent) assignmentPlanContent.style.width = width;
   }
 
+  const ZOOM_MIN = Number(zoomSlider?.min) || 100;
+  const ZOOM_MAX = Number(zoomSlider?.max) || 1000;
+  const ZOOM_WHEEL_STEP = 50;
+
+  function setZoom(value) {
+    if (!zoomSlider) return;
+    const clamped = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+    zoomSlider.value = clamped;
+    timelineContent.style.width = clamped + '%';
+    zoomValue.textContent = clamped + '%';
+    syncStickyWidths();
+  }
+
   if (zoomSlider) {
-    zoomSlider.addEventListener('input', () => {
-      timelineContent.style.width = zoomSlider.value + '%';
-      zoomValue.textContent = zoomSlider.value + '%';
-      syncStickyWidths();
-    });
+    zoomSlider.addEventListener('input', () => setZoom(Number(zoomSlider.value)));
   }
   syncStickyWidths();
   window.addEventListener('resize', syncStickyWidths);
+
+  // Wheel-to-zoom over the timeline, as an alternative to the slider -- scroll up zooms in,
+  // scroll down zooms out. preventDefault (needs { passive: false }, since a wheel listener is
+  // passive by default) so the wheel drives zoom instead of the page's own vertical scroll while
+  // the cursor is over the chart.
+  if (timelineScroll && zoomSlider) {
+    timelineScroll.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      setZoom(Number(zoomSlider.value) + (e.deltaY < 0 ? ZOOM_WHEEL_STEP : -ZOOM_WHEEL_STEP));
+    }, { passive: false });
+  }
 
   if (timelineScroll) {
     timelineScroll.addEventListener('scroll', () => {
       if (axisSticky) axisSticky.scrollLeft = timelineScroll.scrollLeft;
       if (assignmentPlanSticky) assignmentPlanSticky.scrollLeft = timelineScroll.scrollLeft;
+    });
+
+    // Left-click-drag to pan -- horizontally within the timeline itself (most useful once the
+    // zoom slider/wheel has widened it past the viewport), and vertically on the page (the
+    // timeline container has no vertical overflow of its own -- a long boss with many pulls
+    // just makes the page itself taller, so vertical drag pans window scroll instead).
+    // mousemove/mouseup are bound on window (not timelineScroll) so a fast drag that outruns
+    // the cursor past the container's edge doesn't leave the drag stuck active once the mouse
+    // leaves it.
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragStartScrollLeft = 0;
+    let dragStartWindowScrollY = 0;
+
+    timelineScroll.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragStartScrollLeft = timelineScroll.scrollLeft;
+      dragStartWindowScrollY = window.scrollY;
+      timelineScroll.classList.replace('cursor-grab', 'cursor-grabbing');
+      timelineScroll.classList.add('select-none');
+      e.preventDefault();
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      e.preventDefault();
+      timelineScroll.scrollLeft = dragStartScrollLeft - (e.clientX - dragStartX);
+      window.scrollTo(window.scrollX, dragStartWindowScrollY - (e.clientY - dragStartY));
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!isDragging) return;
+      isDragging = false;
+      timelineScroll.classList.replace('cursor-grabbing', 'cursor-grab');
+      timelineScroll.classList.remove('select-none');
     });
   }
 

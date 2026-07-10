@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ fight.boss_name }} | RenegadesBot{% endblock %}
 {% block main_class %}max-w-[1800px]{% endblock %}
-{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'interrupt': 'Interrupt', 'dispel': 'Dispel', 'healthstone': 'Healthstone', 'healing_potion': 'Healing potion', 'combat_potion': 'Combat potion'} %}
+{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'battle_res': 'Battle rez', 'interrupt': 'Interrupt', 'dispel': 'Dispel', 'healthstone': 'Healthstone', 'healing_potion': 'Healing potion', 'combat_potion': 'Combat potion'} %}
 {% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
 {% macro last_used(seconds) %}{% if seconds is none %}never used{% elif seconds >= 60 %}used {{ (seconds // 60) | int }}m {{ (seconds % 60) | round | int }}s ago{% else %}used {{ seconds }}s ago{% endif %}{% endmacro %}
 {% macro ability_link(icon, ability_id, name, text_color='') %}

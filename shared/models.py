@@ -561,8 +561,10 @@ class FightAbilityUsage(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
-    # [{player, class, name, kind, ability_id, icon, timestamp_ms}, ...] -- see
-    # bot/wcl_analysis.py:fight_ability_usage.
+    # [{player, class, name, kind, ability_id, icon, timestamp_ms, target, target_class}, ...] --
+    # target/target_class are only populated for kind="external"/"battle_res" (who the cast
+    # landed on); kind="death" entries are a synthetic pseudo-ability, not a real cast -- see
+    # bot/wcl_analysis.py:fight_ability_usage/death_usage_entries.
     usage: Mapped[list] = mapped_column(JSON)
 
     fight: Mapped["Fight"] = relationship(back_populates="ability_usage")
@@ -591,6 +593,7 @@ class TrackedAbility(Base):
       - "raid": raid-wide damage mitigation cooldown (Anti-Magic Zone, Aura Mastery, ...)
       - "healing": raid-wide healing cooldown (Tranquility, Divine Hymn, ...)
       - "dps": raid-wide or personal damage cooldown
+      - "battle_res": in-combat resurrection (Rebirth, Raise Ally, ...)
       - "interrupt": interrupts a boss cast (Kick, Pummel, ...)
       - "dispel": removes a boss debuff (Dispel Magic, Soothe, ...)
       - "healthstone" / "healing_potion" / "combat_potion": universal consumables

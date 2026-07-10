@@ -37,13 +37,19 @@ class ExportedAbility:
 
 # TrackedAbility kinds shown on the per-boss consistency view (web/routers/logs.py) --
 # interrupt/dispel are excluded since they're situational/fight-dependent rather than
-# "press on cooldown" abilities.
+# "press on cooldown" abilities. "death" is never a real TrackedAbility.kind (no officer ever
+# sets it via /setup/ -- deaths need no setup at all, see
+# web/routers/logs.py:_boss_consistency_context's synthetic Death ability), but is listed here
+# too so the shared ordering/grouping logic in that module can sort it alongside real kinds
+# without a second lookup table.
 CONSISTENCY_KINDS = (
     "defensive",
     "external",
     "raid",
     "healing",
     "dps",
+    "battle_res",
+    "death",
     "healthstone",
     "healing_potion",
     "combat_potion",

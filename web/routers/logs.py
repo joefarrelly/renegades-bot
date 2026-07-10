@@ -62,12 +62,53 @@ CONSISTENCY_GROUP_ORDER = (
     "raid",
     "healing",
     "dps",
+    "battle_res",
     "consumables",
+    "death",
 )
+
+# Not a real TrackedAbility row (deaths need no officer setup) -- merged into the same
+# abilities/ability_groups/abilities_flat lists as real tracked abilities in
+# _boss_consistency_context so the existing chip/filter/stats machinery (built around
+# ability.name) plots and tallies deaths with no separate code path.
+DEATH_PSEUDO_ABILITY = {
+    "name": "Death",
+    "kind": "death",
+    "wow_class": None,
+    "ability_id": None,
+    "icon": None,
+}
 
 
 def _err(url: str, msg: str) -> str:
     return f"{url}?msg={quote(msg)}"
+
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _slugify(value: str) -> str:
+    """ "Midnight Falls" -> "midnight-falls" for readable /logs/bosses/<slug>/<difficulty> URLs
+    -- Fight has no dedicated slug column (boss_name is captured verbatim from WCL at ingest
+    time), so this is applied on the fly both when building a link and when resolving one back
+    (see _resolve_boss_slug).
+    """
+    return _SLUG_RE.sub("-", value.lower()).strip("-")
+
+
+async def _resolve_boss_slug(
+    session: AsyncSession, boss_slug: str, difficulty_slug: str
+) -> tuple[str, str] | None:
+    """Resolves a /logs/bosses/<boss_slug>/<difficulty_slug> URL back to the real
+    Fight.boss_name/difficulty it was slugified from. The distinct-combo scan is cheap (a raid
+    tier has at most a few dozen boss/difficulty pairs) and avoids needing a reversible slug
+    scheme or a stored slug column.
+    """
+    rows = await session.execute(select(Fight.boss_name, Fight.difficulty).distinct())
+    for boss_name, difficulty in rows:
+        if _slugify(boss_name) == boss_slug and difficulty.lower() == difficulty_slug:
+            return boss_name, difficulty
+    return None
 
 
 _REPORT_CODE_RE = re.compile(r"reports/([A-Za-z0-9]+)")
@@ -342,6 +383,8 @@ async def _boss_consistency_context(
                         "icon": entry["icon"],
                         "ability_id": entry["ability_id"],
                         "timestamp_ms": entry["timestamp_ms"],
+                        "target": entry.get("target"),
+                        "target_class": entry.get("target_class"),
                         "pct": round(100 * entry["timestamp_ms"] / max_duration_ms, 2)
                         if max_duration_ms
                         else 0,
@@ -354,7 +397,11 @@ async def _boss_consistency_context(
 
     tracked_abilities = await load_tracked_abilities(session)
     abilities = sorted(
-        (a for a in tracked_abilities if a["kind"] in CONSISTENCY_KINDS),
+        (
+            a
+            for a in [*tracked_abilities, DEATH_PSEUDO_ABILITY]
+            if a["kind"] in CONSISTENCY_KINDS
+        ),
         key=lambda a: (CONSISTENCY_KINDS.index(a["kind"]), a["name"]),
     )
     abilities_by_group: dict[str, list] = defaultdict(list)
@@ -570,6 +617,8 @@ async def bosses_index(
         {
             "boss_name": r[0],
             "difficulty": r[1],
+            "boss_slug": _slugify(r[0]),
+            "difficulty_slug": r[1].lower(),
             "pull_count": r[2],
             "last_seen": r[3],
         }
@@ -580,14 +629,20 @@ async def bosses_index(
     )
 
 
-@router.get("/bosses/{boss_name}/{difficulty}", response_class=HTMLResponse)
+@router.get("/bosses/{boss_slug}/{difficulty_slug}", response_class=HTMLResponse)
 async def boss_consistency(
     request: Request,
-    boss_name: str,
-    difficulty: str,
+    boss_slug: str,
+    difficulty_slug: str,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    resolved = await _resolve_boss_slug(session, boss_slug, difficulty_slug)
+    if resolved is None:
+        raise HTTPException(
+            status_code=404, detail="No pulls ingested for this boss/difficulty"
+        )
+    boss_name, difficulty = resolved
     context = await _boss_consistency_context(boss_name, difficulty, session)
     if context["pulls_included"] == 0:
         raise HTTPException(
@@ -600,24 +655,30 @@ async def boss_consistency(
             "user": user,
             "boss_name": boss_name,
             "difficulty": difficulty,
+            "boss_slug": boss_slug,
+            "difficulty_slug": difficulty_slug,
             "msg": request.query_params.get("msg"),
             **context,
         },
     )
 
 
-@router.post("/bosses/{boss_name}/{difficulty}/assignment-note")
+@router.post("/bosses/{boss_slug}/{difficulty_slug}/assignment-note")
 async def save_assignment_note(
-    boss_name: str,
-    difficulty: str,
+    boss_slug: str,
+    difficulty_slug: str,
     raw_text: str = Form(...),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_super_admin),
 ) -> RedirectResponse:
+    resolved = await _resolve_boss_slug(session, boss_slug, difficulty_slug)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Boss not found")
+    boss_name, difficulty = resolved
     boss = await _get_boss_by_name(session, boss_name)
     if boss is None:
         raise HTTPException(status_code=404, detail="Boss not found")
-    back_url = f"/logs/bosses/{quote(boss_name)}/{quote(difficulty)}"
+    back_url = f"/logs/bosses/{boss_slug}/{difficulty_slug}"
     try:
         assignments = parse_assignment_note(raw_text)
     except ValueError as exc:
@@ -648,24 +709,27 @@ async def save_assignment_note(
     return RedirectResponse(url=back_url, status_code=303)
 
 
-@router.post("/bosses/{boss_name}/{difficulty}/assignment-note/delete")
+@router.post("/bosses/{boss_slug}/{difficulty_slug}/assignment-note/delete")
 async def delete_assignment_note(
-    boss_name: str,
-    difficulty: str,
+    boss_slug: str,
+    difficulty_slug: str,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_super_admin),
 ) -> RedirectResponse:
-    boss = await _get_boss_by_name(session, boss_name)
-    if boss is not None:
-        await session.execute(
-            delete(BossAssignmentNote).where(
-                BossAssignmentNote.boss_id == boss.id,
-                BossAssignmentNote.difficulty == difficulty,
+    resolved = await _resolve_boss_slug(session, boss_slug, difficulty_slug)
+    if resolved is not None:
+        boss_name, difficulty = resolved
+        boss = await _get_boss_by_name(session, boss_name)
+        if boss is not None:
+            await session.execute(
+                delete(BossAssignmentNote).where(
+                    BossAssignmentNote.boss_id == boss.id,
+                    BossAssignmentNote.difficulty == difficulty,
+                )
             )
-        )
-        await session.commit()
+            await session.commit()
     return RedirectResponse(
-        url=f"/logs/bosses/{quote(boss_name)}/{quote(difficulty)}", status_code=303
+        url=f"/logs/bosses/{boss_slug}/{difficulty_slug}", status_code=303
     )
 
 
