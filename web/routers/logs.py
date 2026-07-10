@@ -375,6 +375,15 @@ async def _boss_consistency_context(
         session, boss_name, difficulty, abilities, max_duration_ms, player_class_by_name
     )
 
+    roster_players = sorted(
+        ({"name": name, "class": cls} for name, cls in player_class_by_name.items()),
+        key=lambda p: p["name"],
+    )
+    # Flat, alphabetical (not grouped by kind) for the "By player" tab -- filtered client-side to
+    # a given player's own class (plus class-less universal consumables), so there's no need to
+    # page through every kind's own section to find abilities relevant to one raider.
+    abilities_flat = sorted(abilities, key=lambda a: a["name"].lower())
+
     return {
         "pulls_included": len(fight_rows),
         "nights_included": len(report_ids),
@@ -382,6 +391,8 @@ async def _boss_consistency_context(
         "axis_ticks": _consistency_axis_ticks(max_duration_ms),
         "gridlines": _consistency_gridlines(max_duration_ms),
         "ability_groups": ability_groups,
+        "abilities_flat": abilities_flat,
+        "roster_players": roster_players,
         **assignment_context,
         "pulls": pulls,
         "stats": _consistency_stats(pulls, abilities),
