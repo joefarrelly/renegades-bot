@@ -18,9 +18,11 @@ def upgrade() -> None:
     op.create_table(
         "ability_display_names",
         sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("boss_id", sa.Integer(), sa.ForeignKey("bosses.id"), nullable=False),
         sa.Column("ability_id", sa.Integer(), nullable=False),
         sa.Column("display_name", sa.String(100), nullable=False),
-        sa.UniqueConstraint("ability_id"),
+        sa.Column("icon", sa.String(200), nullable=True),
+        sa.UniqueConstraint("boss_id", "ability_id"),
     )
     buff_groups = op.create_table(
         "required_buff_groups",
@@ -35,7 +37,7 @@ def upgrade() -> None:
         [
             {
                 "label": "Folio",
-                "ability_ids": [1287774, 1287771, 1287772, 1279613],
+                "ability_ids": [1287774, 1287771, 1287772, 1287770],
             },
             {"label": "Vantus", "ability_ids": [1276682]},
         ],
