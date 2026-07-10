@@ -113,6 +113,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 player_talents=player_talents,
                 healing=fight.raw_events.healing,
                 tracked_abilities=tracked_abilities,
+                termination_matrix_buffs=fight.raw_events.termination_matrix_buffs,
             )
 
             usage = fight_ability_usage(
@@ -120,6 +121,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 fight.raw_events.casts,
                 tracked_abilities,
                 set(CONSISTENCY_KINDS),
+                deaths=fight.raw_events.deaths,
             )
             if fight.ability_usage is None:
                 fight.ability_usage = FightAbilityUsage(fight_id=fight.id, usage=usage)

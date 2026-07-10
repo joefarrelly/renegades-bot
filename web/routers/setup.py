@@ -34,6 +34,7 @@ from bot.tracked_abilities import (
 )
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.models import (
+    AbilityDisplayName,
     Boss,
     BossFlaggedAbility,
     BossMapImage,
@@ -42,6 +43,7 @@ from shared.models import (
     Fight,
     FightPositionCapture,
     Mount,
+    RequiredBuffGroup,
     Tier,
     TrackedAbility,
     WarcraftLogsReport,
@@ -78,6 +80,7 @@ KIND_LABELS_CD = {
     "raid": "Raid cooldown",
     "healing": "Healing cooldown",
     "dps": "DPS cooldown",
+    "battle_res": "Battle rez",
     "interrupt": "Interrupt",
     "dispel": "Dispel",
 }
@@ -107,6 +110,11 @@ async def setup_index(
     )
     consumables = [a for a in tracked_abilities if a.wow_class is None]
     class_cooldowns = [a for a in tracked_abilities if a.wow_class is not None]
+    buff_groups = list(
+        await session.scalars(
+            select(RequiredBuffGroup).order_by(RequiredBuffGroup.label)
+        )
+    )
     return templates.TemplateResponse(
         "setup/index.html",
         {
@@ -117,7 +125,7 @@ async def setup_index(
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
-            "msg": request.query_params.get("msg"),
+            "buff_groups": buff_groups,
         },
     )
 
@@ -202,7 +210,6 @@ async def tiers_index(
             "request": request,
             "user": user,
             "expansion": expansion,
-            "msg": request.query_params.get("msg"),
         },
     )
 
@@ -324,6 +331,7 @@ async def edit_boss_form(
         .where(Boss.id == boss_id)
         .options(
             selectinload(Boss.flagged_abilities),
+            selectinload(Boss.ability_display_names),
             selectinload(Boss.position_windows),
             selectinload(Boss.map_images),
             selectinload(Boss.tier).selectinload(Tier.expansion),
@@ -335,7 +343,6 @@ async def edit_boss_form(
             "request": request,
             "user": user,
             "boss": boss,
-            "msg": request.query_params.get("msg"),
         },
     )
 
@@ -448,13 +455,65 @@ async def _lookup_boss_ability(
     return (row.ability_id, row.icon) if row else (None, None)
 
 
+async def _lookup_boss_ability_icon_by_id(
+    session: AsyncSession, boss_name: str, column: str, ability_id: int
+) -> str | None:
+    """Icon for a known ability_id from this boss's own ingested `column` cache -- used when the
+    id is already known (a search-result click, see flagged_section's JS) rather than resolved
+    by name, since two different spells can share a display name (see BossFlaggedAbility).
+    """
+    row = (
+        await session.execute(
+            text(
+                f"""
+                SELECT elem->>'icon' AS icon
+                FROM fight_raw_events fre
+                JOIN fights f ON f.id = fre.fight_id
+                CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+                WHERE lower(f.boss_name) = lower(:boss_name)
+                  AND (elem->>'ability_id')::int = :ability_id
+                LIMIT 1
+                """
+            ),
+            {"boss_name": boss_name, "ability_id": ability_id},
+        )
+    ).first()
+    return row.icon if row else None
+
+
 async def _create_flagged_ability(
-    session: AsyncSession, boss_id: int, name: str, kind: str, column: str
+    session: AsyncSession,
+    boss_id: int,
+    name: str,
+    kind: str,
+    column: str,
+    ability_id: int | None,
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
         return RedirectResponse(url="/setup/", status_code=303)
-    ability_id, icon = await _lookup_boss_ability(session, boss.name, column, name)
+    # ability_id is set when the officer picked a search result (see flagged_section's JS) --
+    # trust it directly rather than re-resolving by name, since two different spells can share a
+    # display name (e.g. Midnight Falls' two "Dark Constellation" ids) and a name-based lookup
+    # can't tell which one was actually clicked. Only falls back to the ambiguous by-name lookup
+    # when the officer typed a name manually instead of searching.
+    icon = None
+    if ability_id is not None:
+        icon = await _lookup_boss_ability_icon_by_id(
+            session, boss.name, column, ability_id
+        )
+    else:
+        ability_id, icon = await _lookup_boss_ability(session, boss.name, column, name)
+    if ability_id is None:
+        return RedirectResponse(
+            url=_err(
+                f"/setup/bosses/{boss_id}/edit",
+                f'"{name}" not found in this boss\'s ingested logs -- search and select it '
+                "rather than typing the name (matching now keys off the spell id, since WCL "
+                "sometimes gives two different spells the same display name)",
+            ),
+            status_code=303,
+        )
     session.add(
         BossFlaggedAbility(
             boss_id=boss_id, name=name, kind=kind, ability_id=ability_id, icon=icon
@@ -496,10 +555,11 @@ async def search_avoidable_abilities(
 async def create_avoidable_ability(
     boss_id: int,
     name: str = Form(...),
+    ability_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     return await _create_flagged_ability(
-        session, boss_id, name, "avoidable_damage", "damage_ability_names"
+        session, boss_id, name, "avoidable_damage", "damage_ability_names", ability_id
     )
 
 
@@ -525,10 +585,11 @@ async def search_heal_absorb_debuffs(
 async def create_heal_absorb_debuff(
     boss_id: int,
     name: str = Form(...),
+    ability_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     return await _create_flagged_ability(
-        session, boss_id, name, "heal_absorb", "debuff_ability_names"
+        session, boss_id, name, "heal_absorb", "debuff_ability_names", ability_id
     )
 
 
@@ -980,6 +1041,124 @@ async def delete_mount(
                 status_code=303,
             )
     return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Ability Display Names (Summary tab only, per-boss) ────────────────────────
+
+
+@router.post(
+    "/bosses/{boss_id}/display-names",
+    dependencies=[Depends(require_super_admin)],
+)
+async def create_ability_display_name(
+    boss_id: int,
+    ability_id: int = Form(...),
+    display_name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    boss = await session.get(Boss, boss_id)
+    if boss is None:
+        return RedirectResponse(url="/setup/", status_code=303)
+    # Re-resolve the icon from the boss's own damage_ability_names cache by ability_id --
+    # _lookup_boss_ability only matches by name, and the search result already gave us the id.
+    icon_row = (
+        await session.execute(
+            text(
+                """
+                SELECT elem->>'icon' AS icon
+                FROM fight_raw_events fre
+                JOIN fights f ON f.id = fre.fight_id
+                CROSS JOIN LATERAL jsonb_array_elements(fre.damage_ability_names::jsonb) AS elem
+                WHERE lower(f.boss_name) = lower(:boss_name)
+                  AND (elem->>'ability_id')::int = :ability_id
+                LIMIT 1
+                """
+            ),
+            {"boss_name": boss.name, "ability_id": ability_id},
+        )
+    ).first()
+    icon = icon_row.icon if icon_row else None
+    session.add(
+        AbilityDisplayName(
+            boss_id=boss_id, ability_id=ability_id, display_name=display_name, icon=icon
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err(
+                f"/setup/bosses/{boss_id}/edit",
+                "That ability already has a display name for this boss",
+            ),
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.post(
+    "/display-names/{entry_id}/delete",
+    dependencies=[Depends(require_super_admin)],
+)
+async def delete_ability_display_name(
+    entry_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    entry = await session.get(AbilityDisplayName, entry_id)
+    if entry:
+        boss_id = entry.boss_id
+        await session.delete(entry)
+        await session.commit()
+        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+# ── Required Buff Groups (checked by /check_buffs) ────────────────────────────
+
+
+@router.post("/buff-groups")
+async def create_buff_group(
+    label: str = Form(...),
+    ability_ids: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        RequiredBuffGroup(label=label, ability_ids=_parse_ability_ids(ability_ids))
+    )
+    await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/buff-groups/{group_id}/edit")
+async def update_buff_group(
+    group_id: int,
+    label: str = Form(...),
+    ability_ids: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    group = await session.get(RequiredBuffGroup, group_id)
+    if group:
+        group.label = label
+        group.ability_ids = _parse_ability_ids(ability_ids)
+        await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+@router.post("/buff-groups/{group_id}/delete")
+async def delete_buff_group(
+    group_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    group = await session.get(RequiredBuffGroup, group_id)
+    if group:
+        await session.delete(group)
+        await session.commit()
+    return RedirectResponse(url="/setup/", status_code=303)
+
+
+def _parse_ability_ids(raw: str) -> list[int]:
+    return [int(part.strip()) for part in raw.split(",") if part.strip()]
 
 
 # ── Tracked Abilities (class cooldowns + universal consumables) ──────────────

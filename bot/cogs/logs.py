@@ -296,6 +296,38 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 report["endTime"],
                 hostility_type="Friendlies",
             )
+            # Midnight Falls' Termination Matrix adds -- empty for every other boss, cheap
+            # (filtered by ability name) to always fetch rather than gating by boss name. See
+            # FightRawEvents.termination_matrix_buffs for what this feeds.
+            termination_matrix_by_fight = _group_by_fight(
+                await fetch_report_events(
+                    client,
+                    token,
+                    code,
+                    "Buffs",
+                    events_start,
+                    report["endTime"],
+                    filter_expression='ability.name = "Terminate"',
+                    hostility_type="Enemies",
+                )
+            )
+            # Midnight Falls' Dawn Crystal holder marker -- empty for every other boss, cheap
+            # (filtered by ability name) to always fetch rather than gating by boss name.
+            # Self-sourced (the holder applies it to themself), so unlike debuffs_raw below this
+            # is NOT restricted to NPC-sourced entries. See FightRawEvents.dawn_crystal_debuffs
+            # for what this feeds.
+            dawn_crystal_by_fight = _group_by_fight(
+                await fetch_report_events(
+                    client,
+                    token,
+                    code,
+                    "Debuffs",
+                    events_start,
+                    report["endTime"],
+                    filter_expression='ability.name = "Glimmering"',
+                    hostility_type="Friendlies",
+                )
+            )
         except ReportArchivedError:
             log.warning(
                 "Skipping archived report %s (needs subscriber /user API access)", code
@@ -376,6 +408,17 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 ),
                 ability_lookup,
             )
+            termination_matrix_buffs = _relative_to_fight_start(
+                termination_matrix_by_fight.get(fight["id"], []), fight_start
+            )
+            # Already filtered to exactly "Glimmering" by the query above, so annotated directly
+            # rather than via ability_lookup.
+            dawn_crystal_debuffs = [
+                {**e, "ability_name": "Glimmering"}
+                for e in _relative_to_fight_start(
+                    dawn_crystal_by_fight.get(fight["id"], []), fight_start
+                )
+            ]
             # Fetched per-fight rather than batched with the other event types above: an
             # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
             # API), and even filtering by "everyone who died anywhere in the report" barely
@@ -429,6 +472,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 player_talents,
                 healing,
                 tracked_abilities,
+                termination_matrix_buffs,
             )
             new_fight = Fight(
                 report_id=db_report.id,
@@ -461,6 +505,8 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     damage_ability_names=distinct_ability_names(damage_taken),
                     debuff_ability_names=distinct_ability_names(debuffs),
                     debuffs=debuffs,
+                    termination_matrix_buffs=termination_matrix_buffs,
+                    dawn_crystal_debuffs=dawn_crystal_debuffs,
                 )
             )
 

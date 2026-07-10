@@ -18,17 +18,9 @@ from sqlalchemy.orm import selectinload
 from bot.checks import is_officer
 from bot.wcl_client import fetch_report_fights, fetch_report_table, get_token
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, WarcraftLogsReport
+from shared.models import Fight, RequiredBuffGroup, WarcraftLogsReport
 
 log = logging.getLogger(__name__)
-
-# Each entry is an independent requirement: a player must have at least one buff from "ids" at
-# some point in the pull. A single-spell group (e.g. Vantus) just means "must have this exact
-# buff". "label" is used to name the group in the Discord report.
-REQUIRED_BUFF_GROUPS: list[dict] = [
-    {"label": "Folio", "ids": [1287774, 1287771, 1287772, 1279613]},
-    {"label": "Vantus", "ids": [1276682]},
-]
 
 
 async def _latest_fight(session) -> Fight | None:
@@ -80,6 +72,7 @@ class BuffCheck(commands.Cog):
             boss_name = fight.boss_name
             pull_number = fight.pull_number
             wcl_fight_id = fight.wcl_fight_id
+            buff_groups = list(await session.scalars(select(RequiredBuffGroup)))
 
         if not roster:
             await interaction.followup.send(
@@ -88,8 +81,14 @@ class BuffCheck(commands.Cog):
             )
             return
 
+        if not buff_groups:
+            await interaction.followup.send(
+                "No required buff groups configured in /setup/.", ephemeral=True
+            )
+            return
+
         token = await get_token()
-        all_ids = [i for group in REQUIRED_BUFF_GROUPS for i in group["ids"]]
+        all_ids = [i for group in buff_groups for i in group.ability_ids]
         async with httpx.AsyncClient(timeout=60) as client:
             report = await fetch_report_fights(client, token, report_code)
             wcl_fight = next(
@@ -132,15 +131,15 @@ class BuffCheck(commands.Cog):
                     buffed_by_ability[aura["guid"]].add(player_id)
 
         missing_by_group: list[tuple[str, list[str]]] = []
-        for group in REQUIRED_BUFF_GROUPS:
+        for group in buff_groups:
             group_buffed_ids: set[int] = set()
-            for ability_id in group["ids"]:
+            for ability_id in group.ability_ids:
                 group_buffed_ids |= buffed_by_ability[ability_id]
             missing_ids = roster.keys() - group_buffed_ids
             if missing_ids:
                 missing_by_group.append(
                     (
-                        group["label"],
+                        group.label,
                         sorted(roster[actor_id] for actor_id in missing_ids),
                     )
                 )

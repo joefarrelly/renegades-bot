@@ -19,6 +19,7 @@
   <div id="{{ id_prefix }}-search-results" class="mb-4 flex flex-wrap gap-2 hidden"></div>
 
   <form method="post" action="{{ create_url }}" class="flex flex-wrap gap-3 items-end mb-5 max-w-lg" data-fetch>
+    <input id="{{ id_prefix }}-ability-id" name="ability_id" type="hidden">
     <div class="flex-1">
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input id="{{ id_prefix }}-name" name="name" required placeholder="Exact WCL ability name"
@@ -38,12 +39,8 @@
       {% else %}
       <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
       {% endif %}
-      {% if ability.ability_id %}
       <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener"
         class="text-white text-sm hover:underline">{{ ability.name }}</a>
-      {% else %}
-      <span class="text-white text-sm">{{ ability.name }}</span>
-      {% endif %}
       <form method="post" action="/setup/flagged-abilities/{{ ability.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Stop flagging {{ ability.name }}?', () => this.closest('form').requestSubmit())"
@@ -54,6 +51,72 @@
   </div>
   {% else %}
   <p class="text-gray-500 text-sm">None flagged for this boss.</p>
+  {% endif %}
+</div>
+{% endmacro %}
+{% macro display_name_section(boss) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">Ability Display Names</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Human-readable names for this boss's death-causing abilities, shown only in the Summary tab's
+    first-deaths list in /logs/. Other views keep showing the raw Warcraft Logs ability name.
+  </p>
+
+  <div class="flex gap-2 items-end mb-3 max-w-lg">
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Search our logs (leave blank to browse every ability)</label>
+      <input id="displayname-search" type="text" placeholder="Fixate"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button id="displayname-search-btn" type="button" data-search-url="/setup/bosses/{{ boss.id }}/avoidable-abilities/search"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Search
+    </button>
+  </div>
+  <div id="displayname-search-results" class="mb-4 flex flex-wrap gap-2 hidden"></div>
+  <p class="text-xs text-gray-500 mb-3">
+    Search only finds abilities that dealt damage -- a no-damage kill (e.g. a debuff that just
+    kills outright) won't show up. Type its spell ID directly below instead.
+  </p>
+
+  <form id="displayname-add-form" method="post" action="/setup/bosses/{{ boss.id }}/display-names"
+    class="flex flex-wrap gap-3 items-end mb-5 max-w-lg" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Spell ID</label>
+      <input id="displayname-ability-id" name="ability_id" type="number" required placeholder="459825"
+        class="w-32 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div class="flex-1">
+      <label class="block text-xs text-gray-400 mb-1">Display name</label>
+      <input id="displayname-display-name" name="display_name" required placeholder="Void Swarm"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+
+  {% if boss.ability_display_names %}
+  <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Configured ({{ boss.ability_display_names | length }})</p>
+  <div class="flex flex-wrap gap-2">
+    {% for entry in boss.ability_display_names %}
+    <div class="flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded-full pl-3 pr-1.5 py-1">
+      {% if entry.icon %}
+      <img src="https://wow.zamimg.com/images/wow/icons/small/{{ entry.icon }}" class="w-4 h-4 rounded shrink-0">
+      {% else %}
+      <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
+      {% endif %}
+      <a href="https://www.wowhead.com/spell={{ entry.ability_id }}" target="_blank" rel="noopener"
+        class="text-white text-sm hover:underline">{{ entry.display_name }}</a>
+      <form method="post" action="/setup/display-names/{{ entry.id }}/delete" data-fetch>
+        <button type="button"
+          onclick="openConfirm('Remove the display name {{ entry.display_name }}?', () => this.closest('form').requestSubmit())"
+          class="w-5 h-5 flex items-center justify-center rounded-full text-red-400 hover:text-red-300 hover:bg-red-950 transition-colors">&times;</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="text-gray-500 text-sm">No display names configured for this boss.</p>
   {% endif %}
 </div>
 {% endmacro %}
@@ -267,10 +330,6 @@
   <span class="text-white font-semibold text-base">{{ boss.name }}</span>
 </div>
 
-{% if msg %}
-<div class="bg-red-900 border border-red-700 text-red-200 rounded px-4 py-2 mb-4">{{ msg }}</div>
-{% endif %}
-
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
   <form method="post" action="/setup/bosses/{{ boss.id }}/edit" class="flex flex-wrap gap-4 items-end">
     <div class="flex-1 min-w-[12rem]">
@@ -313,6 +372,8 @@
   '/setup/bosses/' ~ boss.id ~ '/heal-absorb-debuffs',
   boss.flagged_abilities | selectattr('kind', 'equalto', 'heal_absorb') | list
 ) }}
+
+{{ display_name_section(boss) }}
 </div>
 
 <div class="mt-6">
@@ -340,8 +401,12 @@
         if (results.length === 0) {
           resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities found in this boss\'s ingested logs.</p>';
         } else {
+          // data-ability-id (not shown, just carried through to the create form on click) is
+          // what makes two same-named results distinguishable server-side -- see the note above
+          // the create form. Hovering either result's Wowhead link still shows its real spell id.
           resultsEl.innerHTML = results.map(r =>
-            `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener" data-name="${r.name}"
+            `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener"
+              data-name="${r.name}" data-ability-id="${r.ability_id || ''}"
               class="flagged-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
               ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
               <span class="text-white">${r.name}</span>
@@ -351,6 +416,7 @@
             link.addEventListener('click', (e) => {
               e.preventDefault();
               document.getElementById(idPrefix + '-name').value = link.dataset.name;
+              document.getElementById(idPrefix + '-ability-id').value = link.dataset.abilityId;
               resultsEl.classList.add('hidden');
               input.value = '';
             });
@@ -366,18 +432,84 @@
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); btn.click(); }
     });
+
+    // A manually-typed name (as opposed to a search-result click, which sets .value via JS and
+    // doesn't fire 'input') can't be trusted to match the ability_id from a previous selection,
+    // so clear it -- the server falls back to its own (ambiguous, by-name) lookup in that case.
+    document.getElementById(idPrefix + '-name').addEventListener('input', () => {
+      document.getElementById(idPrefix + '-ability-id').value = '';
+    });
   }
 
   initFlaggedSearch('avoidable');
   initFlaggedSearch('healabsorb');
+
+  // Display names key off ability_id rather than name, so search results fill the (editable --
+  // see the note above the form) Spell ID field instead of submitting the name directly like
+  // initFlaggedSearch's targets do.
+  function initDisplayNameSearch() {
+    const btn = document.getElementById('displayname-search-btn');
+    const searchUrl = btn.dataset.searchUrl;
+    const input = document.getElementById('displayname-search');
+    const resultsEl = document.getElementById('displayname-search-results');
+    const abilityIdInput = document.getElementById('displayname-ability-id');
+    const displayNameInput = document.getElementById('displayname-display-name');
+
+    btn.addEventListener('click', async () => {
+      const q = input.value.trim();
+      btn.textContent = 'Searching…';
+      btn.disabled = true;
+      resultsEl.classList.add('hidden');
+      resultsEl.innerHTML = '';
+      try {
+        const res = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}`);
+        const results = (await res.json()).filter(r => r.ability_id);
+        if (results.length === 0) {
+          resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities with a known spell ID found in this boss\'s ingested logs.</p>';
+        } else {
+          resultsEl.innerHTML = results.map(r =>
+            `<a href="https://www.wowhead.com/spell=${r.ability_id}" target="_blank" rel="noopener"
+              data-ability-id="${r.ability_id}" data-name="${r.name}"
+              class="displayname-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
+              ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
+              <span class="text-white">${r.name}</span>
+            </a>`
+          ).join('');
+          resultsEl.querySelectorAll('.displayname-result').forEach(link => {
+            link.addEventListener('click', (e) => {
+              e.preventDefault();
+              abilityIdInput.value = link.dataset.abilityId;
+              resultsEl.classList.add('hidden');
+              input.value = '';
+              displayNameInput.focus();
+            });
+          });
+        }
+        resultsEl.classList.remove('hidden');
+      } finally {
+        btn.textContent = 'Search';
+        btn.disabled = false;
+      }
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); btn.click(); }
+    });
+  }
+
+  initDisplayNameSearch();
 
   // Clicking a window's row expands its edit panel inline (rather than a modal -- a modal's own
   // scroll container fought with the calibration image's scroll-to-zoom handler, making the
   // modal accidentally zoom the map when an officer tried to scroll past it). Only one window's
   // panel is open at a time: opening another collapses whichever was open, same as an accordion,
   // so there's never more than one unsaved edit in flight.
-  const loadedCalibrations = new Set();
-  let openWindowId = null;
+  // var, not const/let -- this script re-executes on every data-fetch swap (see base.html), and
+  // redeclaring a top-level let/const throws a SyntaxError that silently kills the whole script,
+  // breaking every search button on the page until a real reload. var redeclaration is legal and
+  // resets these fresh each time anyway, which is what a freshly-rendered DOM needs.
+  var loadedCalibrations = new Set();
+  var openWindowId = null;
 
   function toggleWindowEdit(windowId) {
     const editEl = document.getElementById('window-edit-' + windowId);
@@ -416,7 +548,7 @@
     if (calibration && calibration._resetCalibration) calibration._resetCalibration();
   }
 
-  const CLASS_COLORS = {
+  var CLASS_COLORS = {
     {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
   };
 

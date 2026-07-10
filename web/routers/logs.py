@@ -20,13 +20,13 @@ from bot.wcl_analysis import (
     active_debuffs_at,
     actors_from_player_details,
     avoidable_damage_hits,
-    build_ability_icon_lookup,
     build_actor_lookup,
-    build_debuff_intervals,
+    build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
     character_ability_timeline,
+    dawn_crystal_violations,
 )
-from bot.wcl_client import get_token
+from bot.wcl_client import fetch_fight_phase_data, get_token
 from bot.wcl_positions import capture_position_window
 from shared.models import (
     Boss,
@@ -62,12 +62,53 @@ CONSISTENCY_GROUP_ORDER = (
     "raid",
     "healing",
     "dps",
+    "battle_res",
     "consumables",
+    "death",
 )
+
+# Not a real TrackedAbility row (deaths need no officer setup) -- merged into the same
+# abilities/ability_groups/abilities_flat lists as real tracked abilities in
+# _boss_consistency_context so the existing chip/filter/stats machinery (built around
+# ability.name) plots and tallies deaths with no separate code path.
+DEATH_PSEUDO_ABILITY = {
+    "name": "Death",
+    "kind": "death",
+    "wow_class": None,
+    "ability_id": None,
+    "icon": None,
+}
 
 
 def _err(url: str, msg: str) -> str:
     return f"{url}?msg={quote(msg)}"
+
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _slugify(value: str) -> str:
+    """ "Midnight Falls" -> "midnight-falls" for readable /logs/bosses/<slug>/<difficulty> URLs
+    -- Fight has no dedicated slug column (boss_name is captured verbatim from WCL at ingest
+    time), so this is applied on the fly both when building a link and when resolving one back
+    (see _resolve_boss_slug).
+    """
+    return _SLUG_RE.sub("-", value.lower()).strip("-")
+
+
+async def _resolve_boss_slug(
+    session: AsyncSession, boss_slug: str, difficulty_slug: str
+) -> tuple[str, str] | None:
+    """Resolves a /logs/bosses/<boss_slug>/<difficulty_slug> URL back to the real
+    Fight.boss_name/difficulty it was slugified from. The distinct-combo scan is cheap (a raid
+    tier has at most a few dozen boss/difficulty pairs) and avoids needing a reversible slug
+    scheme or a stored slug column.
+    """
+    rows = await session.execute(select(Fight.boss_name, Fight.difficulty).distinct())
+    for boss_name, difficulty in rows:
+        if _slugify(boss_name) == boss_slug and difficulty.lower() == difficulty_slug:
+            return boss_name, difficulty
+    return None
 
 
 _REPORT_CODE_RE = re.compile(r"reports/([A-Za-z0-9]+)")
@@ -342,6 +383,8 @@ async def _boss_consistency_context(
                         "icon": entry["icon"],
                         "ability_id": entry["ability_id"],
                         "timestamp_ms": entry["timestamp_ms"],
+                        "target": entry.get("target"),
+                        "target_class": entry.get("target_class"),
                         "pct": round(100 * entry["timestamp_ms"] / max_duration_ms, 2)
                         if max_duration_ms
                         else 0,
@@ -354,7 +397,11 @@ async def _boss_consistency_context(
 
     tracked_abilities = await load_tracked_abilities(session)
     abilities = sorted(
-        (a for a in tracked_abilities if a["kind"] in CONSISTENCY_KINDS),
+        (
+            a
+            for a in [*tracked_abilities, DEATH_PSEUDO_ABILITY]
+            if a["kind"] in CONSISTENCY_KINDS
+        ),
         key=lambda a: (CONSISTENCY_KINDS.index(a["kind"]), a["name"]),
     )
     abilities_by_group: dict[str, list] = defaultdict(list)
@@ -375,6 +422,15 @@ async def _boss_consistency_context(
         session, boss_name, difficulty, abilities, max_duration_ms, player_class_by_name
     )
 
+    roster_players = sorted(
+        ({"name": name, "class": cls} for name, cls in player_class_by_name.items()),
+        key=lambda p: p["name"],
+    )
+    # Flat, alphabetical (not grouped by kind) for the "By player" tab -- filtered client-side to
+    # a given player's own class (plus class-less universal consumables), so there's no need to
+    # page through every kind's own section to find abilities relevant to one raider.
+    abilities_flat = sorted(abilities, key=lambda a: a["name"].lower())
+
     return {
         "pulls_included": len(fight_rows),
         "nights_included": len(report_ids),
@@ -382,10 +438,48 @@ async def _boss_consistency_context(
         "axis_ticks": _consistency_axis_ticks(max_duration_ms),
         "gridlines": _consistency_gridlines(max_duration_ms),
         "ability_groups": ability_groups,
+        "abilities_flat": abilities_flat,
+        "roster_players": roster_players,
         **assignment_context,
         "pulls": pulls,
         "stats": _consistency_stats(pulls, abilities),
     }
+
+
+def _boss_pull_numbers(fights: list[Fight]) -> dict[int, int]:
+    """Map fight.id -> pull number scoped to that boss+difficulty, restarting at 1 for each
+    boss/difficulty pair rather than counting every pull in the report -- pulls of different
+    bosses interleave chronologically within a report, so Fight.pull_number alone (used for
+    routing) doesn't match how officers actually talk about pull count per boss."""
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    result = {}
+    for fight in sorted(fights, key=lambda f: f.pull_number):
+        key = (fight.boss_name.lower(), fight.difficulty)
+        counts[key] += 1
+        result[fight.id] = counts[key]
+    return result
+
+
+async def _fight_phase_transitions(fight: Fight, report_code: str) -> list[dict] | None:
+    """Live-fetch this pull's own phase transitions from WCL (not stored -- see
+    BossPositionWindow docs on why phase timing isn't cached per pull), for showing exactly how
+    far into the encounter a wipe reached. Returns None on any WCL error rather than raising, so
+    a transient API hiccup just hides this detail instead of breaking the whole pull page."""
+    token = await get_token()
+    async with httpx.AsyncClient() as client:
+        try:
+            phase_data = await fetch_fight_phase_data(
+                client, token, report_code, fight.wcl_fight_id
+            )
+        except httpx.HTTPError:
+            return None
+    if phase_data is None or not phase_data["phaseTransitions"]:
+        return None
+    fight_start_ms = phase_data["phaseTransitions"][0]["startTime"]
+    return [
+        {"id": t["id"], "seconds": round((t["startTime"] - fight_start_ms) / 1000)}
+        for t in phase_data["phaseTransitions"]
+    ]
 
 
 async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
@@ -395,13 +489,32 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     bot/wcl_analysis.py:character_ability_timeline/avoidable_damage_hits for why.
     """
     raw = fight.raw_events
+
+    # Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
+    # matched case-insensitively as a best effort.
+    boss = await session.scalar(
+        select(Boss)
+        .where(func.lower(Boss.name) == fight.boss_name.lower())
+        .options(
+            selectinload(Boss.flagged_abilities),
+            selectinload(Boss.ability_display_names),
+            selectinload(Boss.position_windows),
+        )
+    )
+    ability_display_names = {
+        entry.ability_id: entry.display_name
+        for entry in (boss.ability_display_names if boss else [])
+    }
+
     if raw is None:
         return {
             "roster": [],
             "avoidable_hits": [],
+            "dawn_crystal_violations": [],
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
+            "ability_display_names": ability_display_names,
         }
 
     actors = actors_from_player_details(raw.player_details)
@@ -417,29 +530,24 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
 
     tracked_abilities = await load_tracked_abilities(session)
 
-    # Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
-    # matched case-insensitively as a best effort.
-    boss = await session.scalar(
-        select(Boss)
-        .where(func.lower(Boss.name) == fight.boss_name.lower())
-        .options(
-            selectinload(Boss.flagged_abilities), selectinload(Boss.position_windows)
-        )
-    )
     flagged = boss.flagged_abilities if boss else []
     position_windows = boss.position_windows if boss else []
-    avoidable_names = {a.name for a in flagged if a.kind == "avoidable_damage"}
-    heal_absorb_names = {a.name for a in flagged if a.kind == "heal_absorb"}
+    avoidable_ids = {a.ability_id for a in flagged if a.kind == "avoidable_damage"}
+    heal_absorb_flagged = [
+        {"ability_id": a.ability_id, "name": a.name, "icon": a.icon}
+        for a in flagged
+        if a.kind == "heal_absorb"
+    ]
     avoidable_hits = avoidable_damage_hits(
-        raw.damage_taken, actor_lookup, avoidable_names
+        raw.damage_taken, actor_lookup, avoidable_ids
+    )
+    crystal_violations = dawn_crystal_violations(
+        raw.damage_taken, raw.dawn_crystal_debuffs or [], actor_lookup
     )
 
     deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
     hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
-    debuff_intervals = build_debuff_intervals(raw.debuffs)
-    ability_icon_lookup = build_ability_icon_lookup(
-        raw.casts, raw.buffs, raw.damage_taken, raw.healing, raw.debuffs
-    )
+    debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
 
     # fight.analysis["potion_usage"] is stored (computed at ingest/reanalyze) and doesn't know
     # about BossFlaggedAbility config, which can change after ingest -- augment live here rather
@@ -449,10 +557,9 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             **p,
             "active_debuffs": active_debuffs_at(
                 debuff_intervals,
-                ability_icon_lookup,
                 name_to_id[p["player"]],
                 p["timestamp_ms"],
-                heal_absorb_names,
+                heal_absorb_flagged,
             )
             if p["player"] in name_to_id
             else [],
@@ -470,8 +577,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
                 tracked_abilities,
                 hp_samples_by_actor.get(actor_id, ([], [])),
                 debuff_intervals,
-                ability_icon_lookup,
-                heal_absorb_names,
+                heal_absorb_flagged,
             ),
             "avoidable_hits": [
                 h for h in avoidable_hits if h["player"] == info["name"]
@@ -482,9 +588,11 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     return {
         "roster": roster,
         "avoidable_hits": avoidable_hits,
+        "dawn_crystal_violations": crystal_violations,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
+        "ability_display_names": ability_display_names,
     }
 
 
@@ -559,6 +667,8 @@ async def bosses_index(
         {
             "boss_name": r[0],
             "difficulty": r[1],
+            "boss_slug": _slugify(r[0]),
+            "difficulty_slug": r[1].lower(),
             "pull_count": r[2],
             "last_seen": r[3],
         }
@@ -569,14 +679,20 @@ async def bosses_index(
     )
 
 
-@router.get("/bosses/{boss_name}/{difficulty}", response_class=HTMLResponse)
+@router.get("/bosses/{boss_slug}/{difficulty_slug}", response_class=HTMLResponse)
 async def boss_consistency(
     request: Request,
-    boss_name: str,
-    difficulty: str,
+    boss_slug: str,
+    difficulty_slug: str,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    resolved = await _resolve_boss_slug(session, boss_slug, difficulty_slug)
+    if resolved is None:
+        raise HTTPException(
+            status_code=404, detail="No pulls ingested for this boss/difficulty"
+        )
+    boss_name, difficulty = resolved
     context = await _boss_consistency_context(boss_name, difficulty, session)
     if context["pulls_included"] == 0:
         raise HTTPException(
@@ -589,24 +705,29 @@ async def boss_consistency(
             "user": user,
             "boss_name": boss_name,
             "difficulty": difficulty,
-            "msg": request.query_params.get("msg"),
+            "boss_slug": boss_slug,
+            "difficulty_slug": difficulty_slug,
             **context,
         },
     )
 
 
-@router.post("/bosses/{boss_name}/{difficulty}/assignment-note")
+@router.post("/bosses/{boss_slug}/{difficulty_slug}/assignment-note")
 async def save_assignment_note(
-    boss_name: str,
-    difficulty: str,
+    boss_slug: str,
+    difficulty_slug: str,
     raw_text: str = Form(...),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_super_admin),
 ) -> RedirectResponse:
+    resolved = await _resolve_boss_slug(session, boss_slug, difficulty_slug)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Boss not found")
+    boss_name, difficulty = resolved
     boss = await _get_boss_by_name(session, boss_name)
     if boss is None:
         raise HTTPException(status_code=404, detail="Boss not found")
-    back_url = f"/logs/bosses/{quote(boss_name)}/{quote(difficulty)}"
+    back_url = f"/logs/bosses/{boss_slug}/{difficulty_slug}"
     try:
         assignments = parse_assignment_note(raw_text)
     except ValueError as exc:
@@ -637,24 +758,27 @@ async def save_assignment_note(
     return RedirectResponse(url=back_url, status_code=303)
 
 
-@router.post("/bosses/{boss_name}/{difficulty}/assignment-note/delete")
+@router.post("/bosses/{boss_slug}/{difficulty_slug}/assignment-note/delete")
 async def delete_assignment_note(
-    boss_name: str,
-    difficulty: str,
+    boss_slug: str,
+    difficulty_slug: str,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_super_admin),
 ) -> RedirectResponse:
-    boss = await _get_boss_by_name(session, boss_name)
-    if boss is not None:
-        await session.execute(
-            delete(BossAssignmentNote).where(
-                BossAssignmentNote.boss_id == boss.id,
-                BossAssignmentNote.difficulty == difficulty,
+    resolved = await _resolve_boss_slug(session, boss_slug, difficulty_slug)
+    if resolved is not None:
+        boss_name, difficulty = resolved
+        boss = await _get_boss_by_name(session, boss_name)
+        if boss is not None:
+            await session.execute(
+                delete(BossAssignmentNote).where(
+                    BossAssignmentNote.boss_id == boss.id,
+                    BossAssignmentNote.difficulty == difficulty,
+                )
             )
-        )
-        await session.commit()
+            await session.commit()
     return RedirectResponse(
-        url=f"/logs/bosses/{quote(boss_name)}/{quote(difficulty)}", status_code=303
+        url=f"/logs/bosses/{boss_slug}/{difficulty_slug}", status_code=303
     )
 
 
@@ -686,6 +810,7 @@ async def latest_pull(
             "user": user,
             "fight": fight,
             "latest_pull_number": fight.pull_number,
+            "is_latest_route": True,
             **(await _fight_view_context(fight, session)),
         },
     )
@@ -721,7 +846,13 @@ async def report_detail(
     fights = sorted(report.fights, key=lambda f: f.pull_number)
     return templates.TemplateResponse(
         "logs/report.html",
-        {"request": request, "user": user, "report": report, "fights": fights},
+        {
+            "request": request,
+            "user": user,
+            "report": report,
+            "fights": fights,
+            "boss_pull_numbers": _boss_pull_numbers(fights),
+        },
     )
 
 
@@ -766,6 +897,12 @@ async def fight_detail(
     latest_pull_number = await session.scalar(
         select(func.max(Fight.pull_number)).where(Fight.report_id == report_id)
     )
+    report_code = await session.scalar(
+        select(WarcraftLogsReport.report_code).where(WarcraftLogsReport.id == report_id)
+    )
+    all_fights = list(
+        await session.scalars(select(Fight).where(Fight.report_id == report_id))
+    )
     return templates.TemplateResponse(
         "logs/fight.html",
         {
@@ -773,6 +910,8 @@ async def fight_detail(
             "user": user,
             "fight": fight,
             "latest_pull_number": latest_pull_number,
+            "boss_pull_number": _boss_pull_numbers(all_fights)[fight.id],
+            "phase_transitions": await _fight_phase_transitions(fight, report_code),
             **(await _fight_view_context(fight, session)),
         },
     )

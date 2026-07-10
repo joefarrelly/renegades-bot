@@ -75,6 +75,11 @@ class Boss(Base):
     flagged_abilities: Mapped[list["BossFlaggedAbility"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan"
     )
+    ability_display_names: Mapped[list["AbilityDisplayName"]] = relationship(
+        back_populates="boss",
+        cascade="all, delete-orphan",
+        order_by="AbilityDisplayName.display_name",
+    )
     # Ordered by phase position rather than creation order, so /logs/'s Positions tab always
     # lays windows out in the order they occur within a pull, regardless of the order an officer
     # added them in /setup/.
@@ -131,24 +136,39 @@ class BossFlaggedAbility(Base):
     `Fight.boss_name` is captured verbatim from Warcraft Logs at ingest time and has no FK to
     `Boss`.
 
+    Both kinds match by `ability_id`, not `name`: WCL sometimes gives two mechanically distinct
+    spells the same display name (e.g. Midnight Falls' "Dark Constellation" covers both a single
+    circle-impact hit and a separately-ticking connecting line, as two different spell ids sharing
+    one name) -- matching by name would silently conflate them under whichever one got flagged
+    first, and `UniqueConstraint` would reject flagging the second as a "duplicate" even though
+    it's a different spell. `name` is kept only as display text (Wowhead link text, search-result
+    label); it plays no role in matching. `ability_id`/`icon` are resolved from the boss's own
+    ingested damage/debuff cache at creation time via `_lookup_boss_ability`, never typed in.
+
     kind:
       - "avoidable_damage": raiders should never be hit by this -- matched against our own
-        ingested `DamageTaken` events (see `FightRawEvents.damage_ability_names`).
+        ingested `DamageTaken` events (see `FightRawEvents.damage_ability_names`), via
+        `bot/wcl_analysis.py:avoidable_damage_hits()`.
       - "heal_absorb": a boss-applied debuff that blocks incoming healing -- matched against our
-        own ingested `Debuffs` events (see `FightRawEvents.debuff_ability_names`). Shown next to
-        healthstone/healing-potion usage in `/logs/` so officers can see it was used while a
-        heal-absorb shield was still up. Not auto-detected: WCL doesn't tag which debuffs are
-        heal-absorb effects, so officers flag them per boss the same way as avoidable abilities.
+        own ingested `Debuffs` events (see `FightRawEvents.debuff_ability_names`), via
+        `bot/wcl_analysis.py:build_debuff_intervals_by_id()`/`active_debuffs_at()` -- a separate,
+        id-keyed sibling of the name-keyed `build_debuff_intervals()` used elsewhere (defensive-
+        buff/TrackedAbility tracking, which is deliberately name-matched, and dawn_crystal_
+        violations()'s hardcoded "Glimmering" lookup), so switching this kind to id-based matching
+        didn't require touching either of those. Shown next to healthstone/healing-potion usage in
+        `/logs/` so officers can see it was used while a heal-absorb shield was still up. Not
+        auto-detected: WCL doesn't tag which debuffs are heal-absorb effects, so officers flag
+        them per boss the same way as avoidable abilities.
     """
 
     __tablename__ = "boss_flagged_abilities"
-    __table_args__ = (UniqueConstraint("boss_id", "name", "kind"),)
+    __table_args__ = (UniqueConstraint("boss_id", "ability_id", "kind"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(20), default="avoidable_damage")
-    ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ability_id: Mapped[int] = mapped_column(Integer)
     icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     boss: Mapped["Boss"] = relationship(back_populates="flagged_abilities")
@@ -541,6 +561,25 @@ class FightRawEvents(Base):
     # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
     # healing potion.
     debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # Boss-side "Terminate" buff-stack events (WCL Buffs dataType, hostilityType=Enemies,
+    # filtered to ability.name="Terminate") on Midnight Falls' Termination Matrix adds -- empty
+    # for every other boss. Each of the 3 concurrent adds starts at 4 stacks and loses one per
+    # successful interrupt; whichever add still has stacks left when its cast lands is the one
+    # that killed the raid. WCL collapses all 3 adds onto one shared actor id (no per-instance
+    # id to key off), so identifying *which* one requires the officer-set raid target marker
+    # (sourceMarker/targetMarker), captured here whenever WCL happens to include it on an event
+    # -- see bot/wcl_analysis.py:terminate_add_context for how a death is matched back to its
+    # wave/marker/kick-count from this raw stream.
+    termination_matrix_buffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Midnight Falls-specific: the self-applied "Glimmering" debuff marking who is currently
+    # holding a Dawn Crystal (WCL Debuffs dataType, hostilityType=Friendlies, filtered to
+    # ability.name="Glimmering") -- empty for every other boss. Self-sourced (source == target),
+    # so unlike `debuffs` above this is fetched without the NPC-source-only filter. Getting hit
+    # by Heaven's Glaives/Dark Quasar/Starsplinter/Criticality while holding the crystal spawns a
+    # soak orb on the floor -- a mistake regardless of BossFlaggedAbility config, so this is
+    # matched by hardcoded ability names in bot/wcl_analysis.py:dawn_crystal_violations() rather
+    # than an officer-configurable list.
+    dawn_crystal_debuffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
@@ -561,8 +600,10 @@ class FightAbilityUsage(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
-    # [{player, class, name, kind, ability_id, icon, timestamp_ms}, ...] -- see
-    # bot/wcl_analysis.py:fight_ability_usage.
+    # [{player, class, name, kind, ability_id, icon, timestamp_ms, target, target_class}, ...] --
+    # target/target_class are only populated for kind="external"/"battle_res" (who the cast
+    # landed on); kind="death" entries are a synthetic pseudo-ability, not a real cast -- see
+    # bot/wcl_analysis.py:fight_ability_usage/death_usage_entries.
     usage: Mapped[list] = mapped_column(JSON)
 
     fight: Mapped["Fight"] = relationship(back_populates="ability_usage")
@@ -591,6 +632,7 @@ class TrackedAbility(Base):
       - "raid": raid-wide damage mitigation cooldown (Anti-Magic Zone, Aura Mastery, ...)
       - "healing": raid-wide healing cooldown (Tranquility, Divine Hymn, ...)
       - "dps": raid-wide or personal damage cooldown
+      - "battle_res": in-combat resurrection (Rebirth, Raise Ally, ...)
       - "interrupt": interrupts a boss cast (Kick, Pummel, ...)
       - "dispel": removes a boss debuff (Dispel Magic, Soothe, ...)
       - "healthstone" / "healing_potion" / "combat_potion": universal consumables
@@ -714,3 +756,50 @@ class RaiderKill(Base):
 
     raider: Mapped["Raider"] = relationship(back_populates="boss_kills")
     boss: Mapped["Boss"] = relationship(back_populates="raider_kills")
+
+
+class AbilityDisplayName(Base):
+    """Officer-given human-readable name for a spell, overriding its raw WCL ability name, for
+    one specific boss (an ability's own kill-causing spell is boss-specific, so this is managed
+    from the boss edit page in /setup/, the same as `BossFlaggedAbility`).
+
+    Only consulted by the Summary tab's first-deaths list in /logs/<report_id>/fights/<pull> --
+    every other view (Details, Player, boss consistency) intentionally keeps showing WCL's own
+    name, since those already pair it with the ability's icon and a Wowhead tooltip. `ability_id`
+    (the WoW spellID) and `icon` are resolved from the boss's own ingested `damage_ability_names`
+    cache at creation time via `_lookup_boss_ability`, the same search-as-you-type pattern used by
+    `BossFlaggedAbility`.
+    """
+
+    __tablename__ = "ability_display_names"
+    __table_args__ = (UniqueConstraint("boss_id", "ability_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
+    ability_id: Mapped[int] = mapped_column(Integer)
+    display_name: Mapped[str] = mapped_column(String(100))
+    icon: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    boss: Mapped["Boss"] = relationship(back_populates="ability_display_names")
+
+    def __repr__(self) -> str:
+        return f"<AbilityDisplayName {self.ability_id} -> {self.display_name}>"
+
+
+class RequiredBuffGroup(Base):
+    """An officer-configured requirement checked by /check_buffs: every player in the most
+    recently ingested pull must have at least one buff from `ability_ids` at some point during
+    the pull. Replaces the hardcoded REQUIRED_BUFF_GROUPS list in bot/cogs/buff_check.py so
+    officers can manage it from /setup/ -- read fresh from the database on every command
+    invocation, so editing it never requires a bot restart (only a command's name/parameters/
+    decorators require one, not the data it reads at runtime).
+    """
+
+    __tablename__ = "required_buff_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    label: Mapped[str] = mapped_column(String(50))
+    ability_ids: Mapped[list] = mapped_column(JSON)
+
+    def __repr__(self) -> str:
+        return f"<RequiredBuffGroup {self.label}>"
