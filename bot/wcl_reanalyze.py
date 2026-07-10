@@ -120,6 +120,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                 fight.raw_events.casts,
                 tracked_abilities,
                 set(CONSISTENCY_KINDS),
+                deaths=fight.raw_events.deaths,
             )
             if fight.ability_usage is None:
                 fight.ability_usage = FightAbilityUsage(fight_id=fight.id, usage=usage)

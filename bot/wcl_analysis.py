@@ -660,17 +660,49 @@ def character_ability_timeline(
     return timeline
 
 
+def death_usage_entries(
+    actors: list[dict[str, Any]], deaths: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Every death in the fight as a pseudo-usage entry (name="Death", kind="death") in the same
+    shape fight_ability_usage() produces, so the boss consistency view can plot/filter deaths
+    alongside real ability uses with no separate UI path. icon/ability_id are left unset -- the
+    consistency view renders a fixed skull glyph for kind="death" rather than a per-death icon,
+    since what killed a player varies pull to pull and a changing icon would be harder to spot
+    at a glance than one consistent death marker.
+    """
+    actor_lookup = build_actor_lookup(actors)
+    entries = []
+    for death in deaths:
+        actor = actor_lookup.get(death["targetID"])
+        if actor is None:
+            continue
+        entries.append(
+            {
+                "player": actor["name"],
+                "class": actor.get("class"),
+                "name": "Death",
+                "kind": "death",
+                "ability_id": None,
+                "icon": None,
+                "timestamp_ms": death["timestamp"],
+            }
+        )
+    return entries
+
+
 def fight_ability_usage(
     actors: list[dict[str, Any]],
     casts: list[dict[str, Any]],
     tracked_abilities: list[dict[str, Any]],
     allowed_kinds: set[str],
+    deaths: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every tracked ability cast by every actor in the fight (not just one, unlike
-    character_ability_timeline), restricted to `allowed_kinds`. Stored on
-    FightAbilityUsage.usage -- see shared/models.py -- as the lean, page-ready source for the
-    per-boss consistency view, which needs to page through every pull of a boss at once and
-    can't afford to load full FightRawEvents.casts per request.
+    character_ability_timeline), restricted to `allowed_kinds`, plus a "Death" pseudo-entry per
+    death (see death_usage_entries) when `deaths` is passed. Stored on FightAbilityUsage.usage --
+    see shared/models.py -- as the lean, page-ready source for the per-boss consistency view,
+    which needs to page through every pull of a boss at once and can't afford to load full
+    FightRawEvents.casts per request.
     """
     actor_lookup = build_actor_lookup(actors)
     by_class: dict[str | None, dict[str, dict[str, Any]]] = defaultdict(dict)
@@ -689,6 +721,17 @@ def fight_ability_usage(
         info = by_class[None].get(name) or by_class[actor.get("class")].get(name)
         if info is None:
             continue
+        # "external" (a defensive cast on someone else) and "battle_res" are the tracked kinds
+        # where who it was cast *on* matters as much as who cast it -- every other kind is
+        # self-cast or an undirected raid-wide cooldown, so target isn't captured for those to
+        # keep entries lean.
+        target = None
+        target_class = None
+        if info["kind"] in ("external", "battle_res"):
+            target_actor = actor_lookup.get(cast.get("targetID"))
+            if target_actor is not None:
+                target = target_actor["name"]
+                target_class = target_actor.get("class")
         usage.append(
             {
                 "player": actor["name"],
@@ -698,8 +741,12 @@ def fight_ability_usage(
                 "ability_id": cast.get("abilityGameID") or info.get("ability_id"),
                 "icon": cast.get("ability_icon") or info.get("icon"),
                 "timestamp_ms": cast["timestamp"],
+                "target": target,
+                "target_class": target_class,
             }
         )
+    if deaths:
+        usage.extend(death_usage_entries(actors, deaths))
     usage.sort(key=lambda e: e["timestamp_ms"])
     return usage
 

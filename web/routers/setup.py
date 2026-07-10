@@ -78,6 +78,7 @@ KIND_LABELS_CD = {
     "raid": "Raid cooldown",
     "healing": "Healing cooldown",
     "dps": "DPS cooldown",
+    "battle_res": "Battle rez",
     "interrupt": "Interrupt",
     "dispel": "Dispel",
 }
