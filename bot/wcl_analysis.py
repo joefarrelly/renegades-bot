@@ -12,6 +12,10 @@ from collections import defaultdict
 from typing import Any
 
 DEATH_WINDOW_MS = 10_000
+# How close together Midnight Falls' 3 concurrent Termination Matrix applybuff timestamps have
+# to be to count as the same wave -- confirmed against the live API they don't always share one
+# exact millisecond (e.g. 899461 + 899462 for one real wave's 3 adds).
+WAVE_START_CLUSTER_MS = 50
 # How close a resource sample (from damage/healing events) has to be to a consumable cast to
 # be trusted as "the HP they used it at" -- consumable casts don't carry their own resource
 # snapshot, so this is always an approximation from the nearest sampled event.
@@ -369,37 +373,66 @@ def _cooldown_status(
 
 
 def terminate_add_context(
-    termination_matrix_buffs: list[dict[str, Any]], death_ts: int
+    termination_matrix_buffs: list[dict[str, Any]],
+    termination_matrix_casts: list[dict[str, Any]],
+    termination_matrix_interrupts: list[dict[str, Any]],
+    death_ts: int,
 ) -> dict[str, Any] | None:
     """Identify which "wave" of Midnight Falls' Termination Matrix adds killed this death, and
     (when derivable) which raid-target-marked add it was.
 
     Each wave starts with 3 adds simultaneously gaining a 4-stack "Terminate" buff (logged as 3
     duplicate applybuff/applybuffstack event groups sharing one timestamp, since WCL gives all 3
-    concurrent adds the same shared actor id -- no per-instance id to key off). Each successful
-    interrupt removes one stack; an add that reaches 0 stacks (a "removebuff" event) was fully
-    handled. If a raid wipes to this ability, exactly one add per wave usually never clears --
-    that's the culprit.
+    concurrent adds the same shared actor id -- no per-instance id to key off, confirmed against
+    the live API on Casts events too). Each successful interrupt removes one stack; an add that
+    reaches 0 stacks (a "removebuff" event) was fully handled. If a raid wipes to this ability,
+    exactly one add per wave usually never clears -- that's the culprit.
 
     Which one is only knowable via the officer-set raid target marker (sourceMarker/
-    targetMarker), which WCL attaches to an event only when the actor happens to be marked at
-    that moment -- not every event carries it, so this scans every event in the wave (every
-    stack level, not just the first interrupt) rather than just the earliest one, so a marker
-    set partway through the wave (or on an add's 2nd/3rd kick rather than its first) still
-    resolves. If exactly one marker was seen on adds that never cleared, that's the culprit's
-    marker; if 2 of 3 adds are ever marked and both those markers *did* clear, the third
-    (unmarked) add is identified by elimination even with zero marker data of its own.
+    targetMarker), attached by WCL to `Buffs`/`Casts`/`Interrupts` events independently and
+    inconsistently -- none of the three reliably carries it on every event, so all three are
+    merged into one marker signal here. Markers are collected across the *whole* wave, not
+    capped at death_ts: the culprit is very often only marked/kicked for the first time *after*
+    it's already killed someone (the raid keeps trying, it doesn't just stop), so capping marker
+    collection at death_ts would systematically miss it. Only the cleared/kick-count math below
+    stays capped at death_ts -- a clear that happens after this death doesn't retroactively mean
+    that add wasn't the one that just killed someone.
 
-    kicks_landed is derived arithmetically rather than by attributing individual events to a
-    specific add: a fully-cleared add always contributes exactly 4 decrement events (4 stacks ->
-    0), so subtracting 4 per cleared add from the wave's total decrement-event count leaves
-    exactly the uncleared add(s)' kick count, with no per-event matching needed.
+    Elimination (every marker used this wave, minus markers confirmed cleared by death_ts) can
+    still leave more than one candidate -- most commonly exactly 2: either the wave's opening
+    simultaneous cast (marked/unmarked split, confirmed against the live API that the very first
+    kick on a freshly-marked add can have the marker missing from Buffs/Casts/Interrupts
+    simultaneously, since the SET_RAID_TARGET combat-log line hadn't registered yet at that
+    instant), or a marker reused mid-wave once its original add clears (confirmed possible when a
+    kicker's macro retargets and re-marks the next problem add). A definitively-3-or-more-way
+    ambiguity is left fully unresolved (`marker: None`) rather than reported as "could be any of
+    them", which is true but useless. A 2-way ambiguity gets a soft lean, not a coin flip:
+    whichever candidate's most recent activity sits closer to death_ts is more likely the one
+    whose cast just landed -- `marker`/`kicks_landed` is always the likely candidate,
+    `marker_alt`/`kicks_landed_alt` the other. A tie (including both candidates having zero
+    activity yet, e.g. a death on literally the wave's opening cast) has no basis to prefer
+    either, so `marker`/`marker_alt` are picked arbitrarily but kicks_landed still reflects each.
+
+    kicks_landed is counted directly from Buffs decrement events (removebuffstack/removebuff)
+    scoped to the resolved marker, cross-checked against Interrupts events for the same marker --
+    the two should always agree (each interrupt removes exactly one stack), so a mismatch means
+    a marker gap affected this specific count and it's flagged (`kicks_landed_uncertain`) rather
+    than silently trusted.
     """
     if not termination_matrix_buffs:
         return None
 
-    events = sorted(termination_matrix_buffs, key=lambda e: e["timestamp"])
-    wave_starts = sorted({e["timestamp"] for e in events if e["type"] == "applybuff"})
+    buffs = sorted(termination_matrix_buffs, key=lambda e: e["timestamp"])
+    # The 3 concurrent adds' applybuff events don't always share one exact millisecond
+    # (confirmed against the live API: a real wave logged as 899461 + 899462 for its 3 adds) --
+    # cluster timestamps within WAVE_START_CLUSTER_MS of each other into one wave, keyed by the
+    # earliest, rather than deduping by exact match and silently splitting one wave into two.
+    raw_wave_ts = sorted({e["timestamp"] for e in buffs if e["type"] == "applybuff"})
+    wave_starts: list[int] = []
+    for ts in raw_wave_ts:
+        if wave_starts and ts - wave_starts[-1] <= WAVE_START_CLUSTER_MS:
+            continue
+        wave_starts.append(ts)
     if not wave_starts:
         return None
 
@@ -413,52 +446,114 @@ def terminate_add_context(
             break
     if wave_index is None:
         return None
-
-    # Capped at death_ts, not the next wave (or fight end) -- the add that caused this death
-    # clears its own buff shortly *after* the kill (cleanup), which would otherwise make it
-    # look like every add in the wave was successfully interrupted.
     wave_end_ts = (
         wave_starts[wave_index + 1] if wave_index + 1 < len(wave_starts) else None
     )
-    wave_events = [
-        e
-        for e in events
-        if e["timestamp"] >= wave_start_ts
-        and e["timestamp"] <= death_ts
-        and (wave_end_ts is None or e["timestamp"] < wave_end_ts)
+
+    def in_wave(ts: int) -> bool:
+        return ts >= wave_start_ts and (wave_end_ts is None or ts < wave_end_ts)
+
+    wave_buffs = [e for e in buffs if in_wave(e["timestamp"])]
+    wave_casts = [e for e in termination_matrix_casts if in_wave(e["timestamp"])]
+    wave_interrupts = [
+        e for e in termination_matrix_interrupts if in_wave(e["timestamp"])
     ]
 
     total_adds = sum(
         1
-        for e in wave_events
-        if e["timestamp"] == wave_start_ts and e["type"] == "applybuff"
+        for e in wave_buffs
+        if e["timestamp"] - wave_start_ts <= WAVE_START_CLUSTER_MS
+        and e["type"] == "applybuff"
     )
     if total_adds == 0:
         return None
 
-    decrement_events = [
-        e for e in wave_events if e["type"] in ("removebuffstack", "removebuff")
-    ]
-    cleared_events = [e for e in wave_events if e["type"] == "removebuff"]
+    buffs_before_death = [e for e in wave_buffs if e["timestamp"] <= death_ts]
+    cleared_events = [e for e in buffs_before_death if e["type"] == "removebuff"]
     cleared_count = len(cleared_events)
-    uncleared_count = total_adds - cleared_count
-    if uncleared_count <= 0:
+    if total_adds - cleared_count <= 0:
         return None
-
     cleared_markers = {
         e["targetMarker"] for e in cleared_events if e.get("targetMarker") is not None
     }
-    markers_seen = {
-        e["targetMarker"] for e in wave_events if e.get("targetMarker") is not None
-    }
-    culprit_markers = markers_seen - cleared_markers
 
-    kicks_landed = max(len(decrement_events) - 4 * cleared_count, 0)
+    def markers_in(events: list[dict[str, Any]], field: str) -> set[int]:
+        return {e[field] for e in events if e.get(field) is not None}
 
+    all_markers = (
+        markers_in(wave_buffs, "targetMarker")
+        | markers_in(wave_casts, "sourceMarker")
+        | markers_in(wave_interrupts, "targetMarker")
+    )
+    candidate_markers = sorted(all_markers - cleared_markers)
+    if not candidate_markers:
+        return None
+
+    def kicks_landed_for(marker: int) -> tuple[int, bool]:
+        buff_count = sum(
+            1
+            for e in buffs_before_death
+            if e["type"] in ("removebuffstack", "removebuff")
+            and e.get("targetMarker") == marker
+        )
+        interrupt_count = sum(
+            1
+            for e in wave_interrupts
+            if e["timestamp"] <= death_ts and e.get("targetMarker") == marker
+        )
+        return buff_count, buff_count != interrupt_count
+
+    def last_seen_before_death(marker: int) -> int | None:
+        timestamps = [
+            e["timestamp"]
+            for e in (*wave_buffs, *wave_interrupts)
+            if e["timestamp"] <= death_ts and e.get("targetMarker") == marker
+        ] + [
+            e["timestamp"]
+            for e in wave_casts
+            if e["timestamp"] <= death_ts and e.get("sourceMarker") == marker
+        ]
+        return max(timestamps) if timestamps else None
+
+    if len(candidate_markers) > 2:
+        return {
+            "wave": wave_index + 1,
+            "marker": None,
+            "marker_alt": None,
+            "kicks_landed": None,
+            "kicks_landed_alt": None,
+            "kicks_landed_uncertain": False,
+            "total_stacks": 4,
+        }
+
+    if len(candidate_markers) == 1:
+        marker = candidate_markers[0]
+        kicks_landed, uncertain = kicks_landed_for(marker)
+        return {
+            "wave": wave_index + 1,
+            "marker": marker,
+            "marker_alt": None,
+            "kicks_landed": kicks_landed,
+            "kicks_landed_alt": None,
+            "kicks_landed_uncertain": uncertain,
+            "total_stacks": 4,
+        }
+
+    a, b = candidate_markers
+    last_a, last_b = last_seen_before_death(a), last_seen_before_death(b)
+    if last_b is None or (last_a is not None and last_a >= last_b):
+        likely, other = a, b
+    else:
+        likely, other = b, a
+    kicks_landed, uncertain = kicks_landed_for(likely)
+    kicks_landed_alt, uncertain_alt = kicks_landed_for(other)
     return {
         "wave": wave_index + 1,
-        "marker": next(iter(culprit_markers)) if len(culprit_markers) == 1 else None,
+        "marker": likely,
+        "marker_alt": other,
         "kicks_landed": kicks_landed,
+        "kicks_landed_alt": kicks_landed_alt,
+        "kicks_landed_uncertain": uncertain or uncertain_alt,
         "total_stacks": 4,
     }
 
@@ -474,6 +569,8 @@ def analyze_fight(
     healing: list[dict[str, Any]] | None = None,
     tracked_abilities: list[dict[str, Any]] | None = None,
     termination_matrix_buffs: list[dict[str, Any]] | None = None,
+    termination_matrix_casts: list[dict[str, Any]] | None = None,
+    termination_matrix_interrupts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """talent_gated_names/player_talents are optional so this stays usable without a synced
     talent_nodes table; when omitted, no cooldown is treated as talent-gated (today's behavior).
@@ -493,6 +590,8 @@ def analyze_fight(
     healing = healing or []
     tracked_abilities = tracked_abilities or []
     termination_matrix_buffs = termination_matrix_buffs or []
+    termination_matrix_casts = termination_matrix_casts or []
+    termination_matrix_interrupts = termination_matrix_interrupts or []
     consumables = [a for a in tracked_abilities if a["wow_class"] is None]
     class_cooldowns_by_class: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for a in tracked_abilities:
@@ -537,7 +636,10 @@ def analyze_fight(
         }
         if entry["killing_ability"] == "Terminate":
             entry["terminate_context"] = terminate_add_context(
-                termination_matrix_buffs, death_ts
+                termination_matrix_buffs,
+                termination_matrix_casts,
+                termination_matrix_interrupts,
+                death_ts,
             )
 
         window_start = death_ts - DEATH_WINDOW_MS

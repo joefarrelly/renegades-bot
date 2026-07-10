@@ -402,13 +402,21 @@ async def delete_boss(
 
 
 async def _search_boss_ability_names(
-    session: AsyncSession, boss_name: str, column: str, q: str
+    session: AsyncSession,
+    boss_name: str,
+    column: str,
+    q: str,
+    exclude_ids: set[int] = frozenset(),
 ) -> list[dict]:
     """Search names in this boss's own ingested `column` cache (dozens of entries), rather
     than requiring officers to type/guess the exact WCL spelling or unnesting the raw event
     list directly (tens of thousands of events per pull -- confirmed 13s+ per keystroke on a
     boss with 234 ingested pulls). An empty `q` browses everything. `column` is always one of
     the two literals passed by the routes below, never user input, so it's safe to interpolate.
+    `exclude_ids` drops ability ids already added for this boss (in whichever table the caller's
+    context cares about) from the results, since matching keys off `ability_id` not `name` (see
+    BossFlaggedAbility) -- filtered in Python rather than SQL since the result set is already
+    capped at 50 rows.
     """
     result = await session.execute(
         text(
@@ -428,6 +436,7 @@ async def _search_boss_ability_names(
     return [
         {"name": row.name, "ability_id": row.ability_id, "icon": row.icon}
         for row in result
+        if row.ability_id is None or int(row.ability_id) not in exclude_ids
     ]
 
 
@@ -537,14 +546,49 @@ async def _create_flagged_ability(
 async def search_avoidable_abilities(
     boss_id: int,
     q: str = Query(""),
+    for_display_names: bool = Query(
+        False,
+        description=(
+            "The display-name section reuses this endpoint (see AbilityDisplayName) but should "
+            "exclude ids already in ability_display_names rather than ids already flagged as "
+            "avoidable damage."
+        ),
+    ),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_super_admin),
 ) -> JSONResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
         return JSONResponse([])
+    if for_display_names:
+        exclude_ids = set(
+            (
+                await session.execute(
+                    select(AbilityDisplayName.ability_id).where(
+                        AbilityDisplayName.boss_id == boss_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    else:
+        exclude_ids = set(
+            (
+                await session.execute(
+                    select(BossFlaggedAbility.ability_id).where(
+                        BossFlaggedAbility.boss_id == boss_id,
+                        BossFlaggedAbility.kind == "avoidable_damage",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
     return JSONResponse(
-        await _search_boss_ability_names(session, boss.name, "damage_ability_names", q)
+        await _search_boss_ability_names(
+            session, boss.name, "damage_ability_names", q, exclude_ids
+        )
     )
 
 
@@ -573,8 +617,22 @@ async def search_heal_absorb_debuffs(
     boss = await session.get(Boss, boss_id)
     if boss is None:
         return JSONResponse([])
+    exclude_ids = set(
+        (
+            await session.execute(
+                select(BossFlaggedAbility.ability_id).where(
+                    BossFlaggedAbility.boss_id == boss_id,
+                    BossFlaggedAbility.kind == "heal_absorb",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     return JSONResponse(
-        await _search_boss_ability_names(session, boss.name, "debuff_ability_names", q)
+        await _search_boss_ability_names(
+            session, boss.name, "debuff_ability_names", q, exclude_ids
+        )
     )
 
 

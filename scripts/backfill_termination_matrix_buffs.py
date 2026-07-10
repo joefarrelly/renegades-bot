@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """
-One-off backfill of FightRawEvents.termination_matrix_buffs onto already-ingested fights.
+One-off backfill of FightRawEvents.termination_matrix_buffs/_casts/_interrupts onto
+already-ingested fights.
 
 Usage (from inside the bot container):
     python scripts/backfill_termination_matrix_buffs.py
 
-Added after these fights were first ingested, so the raw buff-stack events behind the Summary
-tab's Terminate wave/marker/kick-count context aren't on disk yet for older pulls -- re-fetches
-just this one Buffs query (filtered to ability.name="Terminate", so cheap even for reports that
-have nothing to do with Midnight Falls) per report, then recomputes Fight.analysis for every
-fight already stored. Archived reports are skipped, same as the live poller. Safe to interrupt
-and re-run: each report is independent and always overwritten from scratch.
+Added after these fights were first ingested, so the raw events behind the Summary tab's
+Terminate wave/marker/kick-count context aren't on disk yet for older pulls -- re-fetches the
+Buffs/Casts/Interrupts queries (all filtered to Terminate, so cheap even for reports that have
+nothing to do with Midnight Falls) per report, then recomputes Fight.analysis for every fight
+already stored. Archived reports are skipped, same as the live poller. Safe to interrupt and
+re-run: each report is independent and always overwritten from scratch.
 """
 
 import asyncio
@@ -24,7 +25,11 @@ import httpx  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.orm import selectinload  # noqa: E402
 
-from bot.cogs.logs import _group_by_fight, _relative_to_fight_start  # noqa: E402
+from bot.cogs.logs import (  # noqa: E402
+    TERMINATE_ABILITY_ID,
+    _group_by_fight,
+    _relative_to_fight_start,
+)
 from bot.wcl_analysis import analyze_fight  # noqa: E402
 from bot.wcl_client import (  # noqa: E402
     ReportArchivedError,
@@ -85,7 +90,7 @@ async def _backfill_report(
 
     events_start = min(fights_by_wcl_id[f.wcl_fight_id]["startTime"] for f in fights)
     try:
-        termination_matrix_raw = await fetch_report_events(
+        buffs_raw = await fetch_report_events(
             client,
             token,
             db_report.report_code,
@@ -95,18 +100,48 @@ async def _backfill_report(
             filter_expression='ability.name = "Terminate"',
             hostility_type="Enemies",
         )
+        casts_raw = await fetch_report_events(
+            client,
+            token,
+            db_report.report_code,
+            "Casts",
+            events_start,
+            report["endTime"],
+            filter_expression='ability.name = "Terminate"',
+            hostility_type="Enemies",
+        )
+        interrupts_raw = [
+            e
+            for e in await fetch_report_events(
+                client,
+                token,
+                db_report.report_code,
+                "Interrupts",
+                events_start,
+                report["endTime"],
+            )
+            if e.get("extraAbilityGameID") == TERMINATE_ABILITY_ID
+        ]
     except ReportArchivedError:
         print(f"  Skipping archived report {db_report.report_code}")
         return 0
 
-    termination_matrix_by_fight = _group_by_fight(termination_matrix_raw)
+    buffs_by_fight = _group_by_fight(buffs_raw)
+    casts_by_fight = _group_by_fight(casts_raw)
+    interrupts_by_fight = _group_by_fight(interrupts_raw)
 
     async with AsyncSessionLocal() as session:
         updated = 0
         for fight in fights:
             fight_start = fights_by_wcl_id[fight.wcl_fight_id]["startTime"]
-            fight_termination_matrix_buffs = _relative_to_fight_start(
-                termination_matrix_by_fight.get(fight.wcl_fight_id, []), fight_start
+            fight_buffs = _relative_to_fight_start(
+                buffs_by_fight.get(fight.wcl_fight_id, []), fight_start
+            )
+            fight_casts = _relative_to_fight_start(
+                casts_by_fight.get(fight.wcl_fight_id, []), fight_start
+            )
+            fight_interrupts = _relative_to_fight_start(
+                interrupts_by_fight.get(fight.wcl_fight_id, []), fight_start
             )
 
             player_talents = player_talents_from_details(
@@ -114,7 +149,9 @@ async def _backfill_report(
             )
 
             raw = await session.get(FightRawEvents, fight.raw_events.id)
-            raw.termination_matrix_buffs = fight_termination_matrix_buffs
+            raw.termination_matrix_buffs = fight_buffs
+            raw.termination_matrix_casts = fight_casts
+            raw.termination_matrix_interrupts = fight_interrupts
 
             db_fight = await session.get(Fight, fight.id)
             db_fight.analysis = analyze_fight(
@@ -127,7 +164,9 @@ async def _backfill_report(
                 player_talents,
                 raw.healing,
                 tracked_abilities,
-                fight_termination_matrix_buffs,
+                fight_buffs,
+                fight_casts,
+                fight_interrupts,
             )
             updated += 1
 
