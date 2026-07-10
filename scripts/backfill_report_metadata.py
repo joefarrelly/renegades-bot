@@ -33,13 +33,20 @@ async def backfill() -> None:
     async with AsyncSessionLocal() as session:
         codes = list(await session.scalars(select(WarcraftLogsReport.report_code)))
 
+    if not codes:
+        print("No ingested reports found.", flush=True)
+        return
+
+    print(f"Refreshing metadata for {len(codes)} report(s)...", flush=True)
     token = await get_token()
     async with httpx.AsyncClient(timeout=60) as client:
         for i, code in enumerate(codes, start=1):
             await _ingest_report_data(client, token, code)
-            print(f"  [{i}/{len(codes)}] Refreshed {code}")
+            print(f"  [{i}/{len(codes)}] Refreshed {code}", flush=True)
 
-    print("\nMetadata backfill complete.")
+    print(
+        f"\nMetadata backfill complete. {len(codes)} report(s) refreshed.", flush=True
+    )
 
 
 if __name__ == "__main__":

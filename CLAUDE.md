@@ -179,7 +179,14 @@ in `FightRawEvents` separately from the computed `Fight.analysis`. This means an
 fights with `python scripts/reanalyze_fights.py` — no WCL API calls, safe to run anytime. The
 same reanalysis (`bot/wcl_reanalyze.py:reanalyze_all_fights()`) also runs automatically as a
 background task whenever a `TrackedAbility` is added/edited/deleted from `/setup/`, and nightly
-as part of the 1am UTC sync loop in `bot/cogs/sync_kills.py`.
+as part of the 1am UTC sync loop in `bot/cogs/sync_kills.py`. Both `reanalyze_all_fights()` and
+`scripts/backfill_damage_ability_names.py` process fights/rows in batches of `BATCH_SIZE` (10),
+each batch in its own session committed before the next is fetched, rather than loading the
+entire table into one session — confirmed via local benchmarking that holding every row's raw
+JSON blobs (deaths/damage_taken/casts/buffs) in memory at once on a full history scales into the
+multi-GB range and was getting OOM-killed on the VPS (see the VPS's ~3.7GiB total RAM and
+swapfile at `/swapfile`, sized to give one-off scripts like these headroom for occasional spikes
+rather than sizing for sustained load).
 
 Healing is fetched per-fight (not per-report like the other event types) — an unfiltered
 report-wide Healing query is 1M+ events, confirmed against the live API — scoped to just that
@@ -268,12 +275,6 @@ already-ingested fights (fields added to the WCL queries after those fights were
 ingested) — re-fetches events from WCL, unlike `reanalyze_fights.py`:
 ```bash
 docker compose exec bot python scripts/backfill_fight_events.py
-```
-
-Lighter version of the above for when only `fight_percentage` is missing (one cheap query per
-report, no event data):
-```bash
-docker compose exec bot python scripts/backfill_fight_percentage.py
 ```
 
 One-off recompute of `FightRawEvents.damage_ability_names`/`debuff_ability_names` from
