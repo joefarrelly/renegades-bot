@@ -26,7 +26,7 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     character_ability_timeline,
 )
-from bot.wcl_client import get_token
+from bot.wcl_client import fetch_fight_phase_data, get_token
 from bot.wcl_positions import capture_position_window
 from shared.models import (
     Boss,
@@ -446,6 +446,42 @@ async def _boss_consistency_context(
     }
 
 
+def _boss_pull_numbers(fights: list[Fight]) -> dict[int, int]:
+    """Map fight.id -> pull number scoped to that boss+difficulty, restarting at 1 for each
+    boss/difficulty pair rather than counting every pull in the report -- pulls of different
+    bosses interleave chronologically within a report, so Fight.pull_number alone (used for
+    routing) doesn't match how officers actually talk about pull count per boss."""
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    result = {}
+    for fight in sorted(fights, key=lambda f: f.pull_number):
+        key = (fight.boss_name.lower(), fight.difficulty)
+        counts[key] += 1
+        result[fight.id] = counts[key]
+    return result
+
+
+async def _fight_phase_transitions(fight: Fight, report_code: str) -> list[dict] | None:
+    """Live-fetch this pull's own phase transitions from WCL (not stored -- see
+    BossPositionWindow docs on why phase timing isn't cached per pull), for showing exactly how
+    far into the encounter a wipe reached. Returns None on any WCL error rather than raising, so
+    a transient API hiccup just hides this detail instead of breaking the whole pull page."""
+    token = await get_token()
+    async with httpx.AsyncClient() as client:
+        try:
+            phase_data = await fetch_fight_phase_data(
+                client, token, report_code, fight.wcl_fight_id
+            )
+        except httpx.HTTPError:
+            return None
+    if phase_data is None or not phase_data["phaseTransitions"]:
+        return None
+    fight_start_ms = phase_data["phaseTransitions"][0]["startTime"]
+    return [
+        {"id": t["id"], "seconds": round((t["startTime"] - fight_start_ms) / 1000)}
+        for t in phase_data["phaseTransitions"]
+    ]
+
+
 async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     """Roster, per-character ability timelines, avoidable-damage hits, and heal-absorb-debuff
     context for the Player tab and the Overview tab's avoidable-damage/potion-usage sections.
@@ -796,7 +832,13 @@ async def report_detail(
     fights = sorted(report.fights, key=lambda f: f.pull_number)
     return templates.TemplateResponse(
         "logs/report.html",
-        {"request": request, "user": user, "report": report, "fights": fights},
+        {
+            "request": request,
+            "user": user,
+            "report": report,
+            "fights": fights,
+            "boss_pull_numbers": _boss_pull_numbers(fights),
+        },
     )
 
 
@@ -841,6 +883,12 @@ async def fight_detail(
     latest_pull_number = await session.scalar(
         select(func.max(Fight.pull_number)).where(Fight.report_id == report_id)
     )
+    report_code = await session.scalar(
+        select(WarcraftLogsReport.report_code).where(WarcraftLogsReport.id == report_id)
+    )
+    all_fights = list(
+        await session.scalars(select(Fight).where(Fight.report_id == report_id))
+    )
     return templates.TemplateResponse(
         "logs/fight.html",
         {
@@ -848,6 +896,8 @@ async def fight_detail(
             "user": user,
             "fight": fight,
             "latest_pull_number": latest_pull_number,
+            "boss_pull_number": _boss_pull_numbers(all_fights)[fight.id],
+            "phase_transitions": await _fight_phase_transitions(fight, report_code),
             **(await _fight_view_context(fight, session)),
         },
     )

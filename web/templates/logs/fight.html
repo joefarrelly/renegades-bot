@@ -160,13 +160,20 @@
 <div class="mb-2">
   <a href="/logs/{{ fight.report_id }}" class="text-xs text-gray-400 hover:text-gray-300">&larr; Back to report</a>
 </div>
-<div class="flex items-center gap-3 mb-6">
+<div class="flex items-center gap-3 mb-6 flex-wrap">
   <h1 class="text-2xl font-bold text-yellow-400">{{ fight.boss_name }}</h1>
-  <span class="text-sm text-gray-400">Pull {{ fight.pull_number }} &middot; {{ fight.difficulty }}</span>
+  <span class="text-sm text-gray-400">Pull {{ boss_pull_number }} &middot; {{ fight.difficulty }}</span>
   {% if fight.kill %}
   <span class="text-xs bg-green-950 text-green-400 border border-green-900 px-1.5 py-0.5 rounded">Kill</span>
   {% else %}
   <span class="text-xs bg-red-950 text-red-400 border border-red-900 px-1.5 py-0.5 rounded">Wipe</span>
+  {% if fight.fight_percentage is not none %}
+  <span class="text-xs text-orange-400 font-medium">{{ '%.1f' | format(fight.fight_percentage) }}%</span>
+  {% endif %}
+  {% endif %}
+  <span class="text-sm text-gray-400 font-mono">{{ mmss(fight.duration_ms) }}</span>
+  {% if phase_transitions %}
+  <span class="text-xs text-gray-400">Phase {{ phase_transitions[-1].id }} ({{ mmss(phase_transitions[-1].seconds * 1000) }})</span>
   {% endif %}
 </div>
 
