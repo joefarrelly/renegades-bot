@@ -197,29 +197,58 @@ def build_debuff_intervals(
     return _build_buff_intervals(normalized)
 
 
+def build_debuff_intervals_by_id(
+    debuffs: list[dict[str, Any]],
+) -> dict[tuple[int, int], list[tuple[int, int | None]]]:
+    """Same as build_debuff_intervals, but keyed by (target_id, ability_id) instead of
+    (target_id, ability_name) -- used for BossFlaggedAbility kind="heal_absorb" matching, since
+    WCL can give two mechanically distinct debuffs the same display name (see BossFlaggedAbility's
+    docstring for the avoidable_damage case this mirrors). Kept separate from
+    build_debuff_intervals rather than changing its keying, since that function's other caller
+    (dawn_crystal_violations) looks up by a hardcoded name, not an id.
+    """
+    intervals: dict[tuple[int, int], list[tuple[int, int | None]]] = defaultdict(list)
+    open_applies: dict[tuple[int, int], int] = {}
+    normalized = sorted(
+        (e for e in debuffs if e["type"] in ("applydebuff", "removedebuff")),
+        key=lambda e: e["timestamp"],
+    )
+    for event in normalized:
+        key = (event["targetID"], event["abilityGameID"])
+        if event["type"] == "applydebuff":
+            open_applies[key] = event["timestamp"]
+        elif event["type"] == "removedebuff":
+            start = open_applies.pop(key, None)
+            if start is not None:
+                intervals[key].append((start, event["timestamp"]))
+    for key, start in open_applies.items():
+        intervals[key].append((start, None))
+    return intervals
+
+
 def active_debuffs_at(
-    intervals: dict[tuple[int, str], list[tuple[int, int | None]]],
-    ability_icon_lookup: dict[str, dict[str, Any]],
+    intervals: dict[tuple[int, int], list[tuple[int, int | None]]],
     target_id: int,
     ts: int,
-    names: set[str],
+    flagged: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Every officer-flagged debuff (`names`, e.g. BossFlaggedAbility rows of kind
-    "heal_absorb") active on `target_id` at `ts` -- shown next to a healthstone/healing-potion
-    use so officers can see it was popped while, say, a heal-absorb shield was still up.
+    """Every officer-flagged debuff (`flagged`, BossFlaggedAbility rows of kind "heal_absorb",
+    each a {ability_id, name, icon} dict) active on `target_id` at `ts` -- shown next to a
+    healthstone/healing-potion use so officers can see it was popped while, say, a heal-absorb
+    shield was still up. Matched by ability_id (icon already resolved and stored on the row at
+    flag time), not name -- see BossFlaggedAbility's docstring for why.
     """
-    if not names:
+    if not flagged:
         return []
     active = []
-    for name in names:
-        spans = intervals.get((target_id, name), [])
+    for entry in flagged:
+        spans = intervals.get((target_id, entry["ability_id"]), [])
         if any(start <= ts and (end is None or ts <= end) for start, end in spans):
-            icon_info = ability_icon_lookup.get(name, {})
             active.append(
                 {
-                    "name": name,
-                    "ability_id": icon_info.get("ability_id"),
-                    "icon": icon_info.get("icon"),
+                    "name": entry["name"],
+                    "ability_id": entry["ability_id"],
+                    "icon": entry["icon"],
                 }
             )
     return sorted(active, key=lambda d: d["name"])
@@ -711,9 +740,8 @@ def character_ability_timeline(
     actor_class: str | None,
     tracked_abilities: list[dict[str, Any]],
     hp_samples: tuple[list[int], list[int]] = ([], []),
-    debuff_intervals: dict[tuple[int, str], list[tuple[int, int | None]]] | None = None,
-    ability_icon_lookup: dict[str, dict[str, Any]] | None = None,
-    heal_absorb_names: set[str] | None = None,
+    debuff_intervals: dict[tuple[int, int], list[tuple[int, int | None]]] | None = None,
+    heal_absorb_flagged: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every tracked ability (any kind) this actor cast during the whole fight, chronological.
 
@@ -722,8 +750,7 @@ def character_ability_timeline(
     reanalyze past pulls when a class cooldown/interrupt/dispel is added or edited.
     """
     debuff_intervals = debuff_intervals or {}
-    ability_icon_lookup = ability_icon_lookup or {}
-    heal_absorb_names = heal_absorb_names or set()
+    heal_absorb_flagged = heal_absorb_flagged or []
     relevant = {
         a["name"]: a
         for a in tracked_abilities
@@ -749,10 +776,9 @@ def character_ability_timeline(
                 else None,
                 "active_debuffs": active_debuffs_at(
                     debuff_intervals,
-                    ability_icon_lookup,
                     actor_id,
                     cast["timestamp"],
-                    heal_absorb_names,
+                    heal_absorb_flagged,
                 )
                 if is_hp_tracked_potion
                 else [],
@@ -856,16 +882,18 @@ def fight_ability_usage(
 def avoidable_damage_hits(
     damage_taken: list[dict[str, Any]],
     actor_lookup: dict[int, dict[str, Any]],
-    avoidable_names: set[str],
+    avoidable_ids: set[int],
 ) -> list[dict[str, Any]]:
-    """Every hit on an officer-flagged avoidable ability, whole fight, any target."""
-    if not avoidable_names:
+    """Every hit on an officer-flagged avoidable ability, whole fight, any target. Matched by
+    ability_id, not name -- see BossFlaggedAbility's docstring for why.
+    """
+    if not avoidable_ids:
         return []
     hits = []
     for event in damage_taken:
-        name = _ability_name(event)
-        if name not in avoidable_names:
+        if event.get("abilityGameID") not in avoidable_ids:
             continue
+        name = _ability_name(event)
         target = actor_lookup.get(event["targetID"])
         if target is None:
             continue
@@ -888,6 +916,90 @@ def avoidable_damage_hits(
                 "hp_pct_after": hp_pct_after,
             }
         )
+    hits.sort(key=lambda e: e["timestamp_ms"])
+    return hits
+
+
+# Midnight Falls-specific: getting hit by any of these while holding a Dawn Crystal (marked by
+# the self-applied "Glimmering" debuff) spawns a soak orb on the floor -- a mistake regardless of
+# BossFlaggedAbility config, so this is hardcoded rather than officer-configurable.
+DAWN_CRYSTAL_DANGEROUS_ABILITIES = {
+    "Heaven's Glaives",
+    "Dark Quasar",
+    "Starsplinter",
+    "Criticality",
+}
+# Heaven's Glaives (and possibly the others) sweeps across a target several times as it moves,
+# logging one damage event per tick a few hundred ms apart -- confirmed against real pulls
+# (gaps under ~300ms within a burst, next burst always 2s+ later). Consecutive same-player/
+# same-ability hits closer together than this are one mistake, not several.
+DAWN_CRYSTAL_CLUSTER_WINDOW_MS = 2000
+
+
+def dawn_crystal_violations(
+    damage_taken: list[dict[str, Any]],
+    dawn_crystal_debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every hit on a DAWN_CRYSTAL_DANGEROUS_ABILITIES ability while the target was holding a
+    Dawn Crystal. Empty for every boss but Midnight Falls, since dawn_crystal_debuffs is only
+    ever populated there. Shown on the Summary tab as "<player> hit by <ability> while holding
+    crystal" -- damage amount/hp% aren't relevant to that framing, so unlike
+    avoidable_damage_hits() this doesn't carry them.
+
+    Consecutive same-player/same-ability hits within DAWN_CRYSTAL_CLUSTER_WINDOW_MS are merged
+    into one entry (first hit's timestamp) -- otherwise a single multi-tick Glaives sweep would
+    count as several violations. Deliberately not applied to avoidable_damage_hits() itself: that
+    function is shared by every boss's BossFlaggedAbility config, and not every avoidable ability
+    elsewhere is a multi-tick sweep like this one.
+    """
+    if not dawn_crystal_debuffs:
+        return []
+    intervals = build_debuff_intervals(dawn_crystal_debuffs)
+    raw_hits = []
+    for event in damage_taken:
+        name = _ability_name(event)
+        if name not in DAWN_CRYSTAL_DANGEROUS_ABILITIES:
+            continue
+        target_id = event["targetID"]
+        spans = intervals.get((target_id, "Glimmering"), [])
+        ts = event["timestamp"]
+        if not any(start <= ts and (end is None or ts <= end) for start, end in spans):
+            continue
+        target = actor_lookup.get(target_id)
+        if target is None:
+            continue
+        raw_hits.append(
+            {
+                "player": target["name"],
+                "class": target.get("class"),
+                "ability": name,
+                "ability_id": event.get("abilityGameID"),
+                "icon": event.get("ability_icon"),
+                "timestamp_ms": ts,
+            }
+        )
+    raw_hits.sort(key=lambda e: (e["player"], e["ability"], e["timestamp_ms"]))
+
+    hits = []
+    cluster = None
+    last_ts = None
+    for hit in raw_hits:
+        if (
+            cluster is not None
+            and cluster["player"] == hit["player"]
+            and cluster["ability"] == hit["ability"]
+            and hit["timestamp_ms"] - last_ts <= DAWN_CRYSTAL_CLUSTER_WINDOW_MS
+        ):
+            pass
+        else:
+            if cluster is not None:
+                hits.append(cluster)
+            cluster = dict(hit)
+        last_ts = hit["timestamp_ms"]
+    if cluster is not None:
+        hits.append(cluster)
+
     hits.sort(key=lambda e: e["timestamp_ms"])
     return hits
 

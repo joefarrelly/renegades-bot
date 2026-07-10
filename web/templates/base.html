@@ -195,6 +195,14 @@
           if (!newUrl.hash && currentUrl.hash && newUrl.pathname === currentUrl.pathname) {
             newUrl.hash = currentUrl.hash;
           }
+          // A flash-style error message (see _err() in web/routers/*.py) rides along as a
+          // `msg` query param on the redirect target -- shown as a toast rather than left
+          // sitting in the URL bar (or rendered as a lingering banner in the swapped page).
+          const flashMsg = newUrl.searchParams.get('msg');
+          if (flashMsg) {
+            showToast(flashMsg);
+            newUrl.searchParams.delete('msg');
+          }
           window.history.replaceState(null, '', newUrl.toString());
         }
         const html = await res.text();
@@ -256,6 +264,44 @@
   document.getElementById('confirm-modal').addEventListener('click', e => {
     if (e.target === e.currentTarget) closeConfirm();
   });
+</script>
+
+<!-- Toast notifications -->
+<div id="toast-container" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none"></div>
+
+<script>
+  const TOAST_STYLES = {
+    error: 'bg-red-900 border-red-700 text-red-200',
+    info: 'bg-gray-800 border-gray-600 text-gray-200',
+  };
+
+  // Global, reusable toast -- used for flash-style messages carried on a redirect (e.g. a
+  // duplicate-flag error from /setup/), and available for any future one-off notification
+  // without needing its own bespoke banner markup.
+  function showToast(message, type) {
+    type = type || 'error';
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    toast.className = `pointer-events-auto flex items-center gap-3 border rounded px-4 py-2 shadow-lg text-sm ${TOAST_STYLES[type] || TOAST_STYLES.info}`;
+    toast.innerHTML = `<span></span><button type="button" class="shrink-0 opacity-70 hover:opacity-100" aria-label="Dismiss">&times;</button>`;
+    toast.querySelector('span').textContent = message;
+    const remove = () => toast.remove();
+    toast.querySelector('button').addEventListener('click', remove);
+    container.appendChild(toast);
+    setTimeout(remove, 6000);
+  }
+
+  // A msg carried on the current URL's query string (e.g. a plain, non-ajax landing on a
+  // redirect target) shows as a toast once, then the param is stripped so it can't reappear on
+  // refresh or get bookmarked/shared.
+  (function () {
+    const url = new URL(window.location.href);
+    const msg = url.searchParams.get('msg');
+    if (!msg) return;
+    showToast(msg);
+    url.searchParams.delete('msg');
+    window.history.replaceState(null, '', url.toString());
+  })();
 </script>
 
 {% block scripts %}{% endblock %}

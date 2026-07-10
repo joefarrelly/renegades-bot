@@ -20,16 +20,15 @@ from bot.wcl_analysis import (
     active_debuffs_at,
     actors_from_player_details,
     avoidable_damage_hits,
-    build_ability_icon_lookup,
     build_actor_lookup,
-    build_debuff_intervals,
+    build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
     character_ability_timeline,
+    dawn_crystal_violations,
 )
 from bot.wcl_client import fetch_fight_phase_data, get_token
 from bot.wcl_positions import capture_position_window
 from shared.models import (
-    AbilityDisplayName,
     Boss,
     BossAssignmentNote,
     BossPositionWindow,
@@ -490,15 +489,28 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     bot/wcl_analysis.py:character_ability_timeline/avoidable_damage_hits for why.
     """
     raw = fight.raw_events
+
+    # Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
+    # matched case-insensitively as a best effort.
+    boss = await session.scalar(
+        select(Boss)
+        .where(func.lower(Boss.name) == fight.boss_name.lower())
+        .options(
+            selectinload(Boss.flagged_abilities),
+            selectinload(Boss.ability_display_names),
+            selectinload(Boss.position_windows),
+        )
+    )
     ability_display_names = {
-        row.ability_id: row.display_name
-        for row in await session.scalars(select(AbilityDisplayName))
+        entry.ability_id: entry.display_name
+        for entry in (boss.ability_display_names if boss else [])
     }
 
     if raw is None:
         return {
             "roster": [],
             "avoidable_hits": [],
+            "dawn_crystal_violations": [],
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
@@ -518,29 +530,24 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
 
     tracked_abilities = await load_tracked_abilities(session)
 
-    # Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
-    # matched case-insensitively as a best effort.
-    boss = await session.scalar(
-        select(Boss)
-        .where(func.lower(Boss.name) == fight.boss_name.lower())
-        .options(
-            selectinload(Boss.flagged_abilities), selectinload(Boss.position_windows)
-        )
-    )
     flagged = boss.flagged_abilities if boss else []
     position_windows = boss.position_windows if boss else []
-    avoidable_names = {a.name for a in flagged if a.kind == "avoidable_damage"}
-    heal_absorb_names = {a.name for a in flagged if a.kind == "heal_absorb"}
+    avoidable_ids = {a.ability_id for a in flagged if a.kind == "avoidable_damage"}
+    heal_absorb_flagged = [
+        {"ability_id": a.ability_id, "name": a.name, "icon": a.icon}
+        for a in flagged
+        if a.kind == "heal_absorb"
+    ]
     avoidable_hits = avoidable_damage_hits(
-        raw.damage_taken, actor_lookup, avoidable_names
+        raw.damage_taken, actor_lookup, avoidable_ids
+    )
+    crystal_violations = dawn_crystal_violations(
+        raw.damage_taken, raw.dawn_crystal_debuffs or [], actor_lookup
     )
 
     deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
     hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
-    debuff_intervals = build_debuff_intervals(raw.debuffs)
-    ability_icon_lookup = build_ability_icon_lookup(
-        raw.casts, raw.buffs, raw.damage_taken, raw.healing, raw.debuffs
-    )
+    debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
 
     # fight.analysis["potion_usage"] is stored (computed at ingest/reanalyze) and doesn't know
     # about BossFlaggedAbility config, which can change after ingest -- augment live here rather
@@ -550,10 +557,9 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             **p,
             "active_debuffs": active_debuffs_at(
                 debuff_intervals,
-                ability_icon_lookup,
                 name_to_id[p["player"]],
                 p["timestamp_ms"],
-                heal_absorb_names,
+                heal_absorb_flagged,
             )
             if p["player"] in name_to_id
             else [],
@@ -571,8 +577,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
                 tracked_abilities,
                 hp_samples_by_actor.get(actor_id, ([], [])),
                 debuff_intervals,
-                ability_icon_lookup,
-                heal_absorb_names,
+                heal_absorb_flagged,
             ),
             "avoidable_hits": [
                 h for h in avoidable_hits if h["player"] == info["name"]
@@ -583,6 +588,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     return {
         "roster": roster,
         "avoidable_hits": avoidable_hits,
+        "dawn_crystal_violations": crystal_violations,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
@@ -701,7 +707,6 @@ async def boss_consistency(
             "difficulty": difficulty,
             "boss_slug": boss_slug,
             "difficulty_slug": difficulty_slug,
-            "msg": request.query_params.get("msg"),
             **context,
         },
     )
