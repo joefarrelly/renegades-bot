@@ -14,10 +14,9 @@ from web.routers import (
     kills,
     logs,
     mounts,
-    roster,
+    raid,
     setup,
     surveys,
-    wowaudit,
 )
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
@@ -30,9 +29,8 @@ app.include_router(boes.router)
 app.include_router(kills.router)
 app.include_router(logs.router)
 app.include_router(mounts.router)
-app.include_router(roster.router)
+app.include_router(raid.router)
 app.include_router(setup.router)
-app.include_router(wowaudit.router)
 
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
 

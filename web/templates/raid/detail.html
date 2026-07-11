@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{{ raid.date }} | wowaudit | RenegadesBot{% endblock %}
+{% block title %}{{ raid.date }} | Raid | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center gap-2 mb-2 text-sm">
-  <a href="/wowaudit/" class="text-gray-400 hover:text-white">wowaudit</a>
+  <a href="/raid/" class="text-gray-400 hover:text-white">Raid</a>
   <span class="text-gray-600">›</span>
   <span class="text-white font-semibold text-base">{{ raid.date }}</span>
 </div>
@@ -123,7 +123,7 @@
     const swapIndex = index + direction;
     if (swapIndex < 0 || swapIndex >= order.length) return;
     [order[index], order[swapIndex]] = [order[swapIndex], order[index]];
-    await fetch('/wowaudit/{{ raid.id }}/boss-order', {
+    await fetch('/raid/{{ raid.id }}/boss-order', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ names: order }),

@@ -92,9 +92,8 @@
       {% endif %}
       {{ navlink('/mounts/', 'Mounts') }}
       {{ navlink('/boes/', 'BoEs') }}
-      {{ navlink('/roster/', 'Roster') }}
+      {{ navlink('/raid/', 'Raid') }}
       {{ navlink('/surveys/', 'Surveys') }}
-      {{ navlink('/wowaudit/', 'wowaudit') }}
       {{ navlink('/setup/', 'Setup') }}
       {% if user is defined and user and user.is_super_admin %}
       <a href="/admin/"
@@ -195,13 +194,15 @@
           if (!newUrl.hash && currentUrl.hash && newUrl.pathname === currentUrl.pathname) {
             newUrl.hash = currentUrl.hash;
           }
-          // A flash-style error message (see _err() in web/routers/*.py) rides along as a
-          // `msg` query param on the redirect target -- shown as a toast rather than left
-          // sitting in the URL bar (or rendered as a lingering banner in the swapped page).
+          // A flash-style message (see _err()/_ok() in web/routers/*.py) rides along as `msg`
+          // (+ optional `type`) query params on the redirect target -- shown as a toast rather
+          // than left sitting in the URL bar (or rendered as a lingering banner in the swapped
+          // page).
           const flashMsg = newUrl.searchParams.get('msg');
           if (flashMsg) {
-            showToast(flashMsg);
+            showToast(flashMsg, newUrl.searchParams.get('type'));
             newUrl.searchParams.delete('msg');
+            newUrl.searchParams.delete('type');
           }
           window.history.replaceState(null, '', newUrl.toString());
         }
@@ -273,6 +274,7 @@
   const TOAST_STYLES = {
     error: 'bg-red-900 border-red-700 text-red-200',
     info: 'bg-gray-800 border-gray-600 text-gray-200',
+    success: 'bg-green-900 border-green-700 text-green-200',
   };
 
   // Global, reusable toast -- used for flash-style messages carried on a redirect (e.g. a
@@ -298,8 +300,9 @@
     const url = new URL(window.location.href);
     const msg = url.searchParams.get('msg');
     if (!msg) return;
-    showToast(msg);
+    showToast(msg, url.searchParams.get('type'));
     url.searchParams.delete('msg');
+    url.searchParams.delete('type');
     window.history.replaceState(null, '', url.toString());
   })();
 </script>

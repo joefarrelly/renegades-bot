@@ -354,11 +354,16 @@ class Raider(Base):
     character_name: Mapped[str] = mapped_column(String(50), unique=True)
     realm_slug: Mapped[str] = mapped_column(String(50))
     wow_class: Mapped[str] = mapped_column(String(30))
-    bnet_rank: Mapped[int] = mapped_column(Integer, default=9)
     discord_id: Mapped[str | None] = mapped_column(
         String(20), unique=True, nullable=True
     )
-    discord_id_locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Cached Discord tag (e.g. "name" or legacy "name#1234") for display, set when linked and
+    # refreshed nightly (bot/discord_tags.py:sync_discord_tags) rather than looked up live on
+    # every page view -- tags rarely change and a live per-raider lookup either means N
+    # concurrent GET /users/{id} calls (confirmed tripping Discord's rate limit past ~10
+    # linked raiders) or an extra bulk API call on every page load for something that's
+    # already cheaply available from the bot's own gateway member cache.
+    discord_tag: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role: Mapped[str] = mapped_column(String(10), default="melee")
 
@@ -728,13 +733,14 @@ class TalentNode(Base):
 
 class WowAuditRaid(Base):
     """A raid day pulled from wowaudit (https://wowaudit.com/api), synced on demand via the
-    "Sync from wowaudit" button in /wowaudit/ rather than fetched live on every page view.
+    "Sync from wowaudit" button on /raid/'s Upcoming Raids tab rather than fetched live on
+    every page view.
 
     `signups`/`encounters` are stored as the raw JSON wowaudit returns for `GET /v1/raids/{id}`
     (per-character status/role/comment; per-boss enabled flag plus a `selections` list of which
     characters are picked for that specific boss) rather than modeled relationally -- this data
     is display-only for now and wowaudit remains the source of truth, so there's nothing to join
-    against locally yet. See `web/routers/wowaudit.py:_selection_grid` for how the per-boss
+    against locally yet. See `web/routers/raid.py:_selection_grid` for how the per-boss
     lineup table is built from `encounters[].selections`.
     """
 
@@ -750,7 +756,7 @@ class WowAuditRaid(Base):
     signups: Mapped[list] = mapped_column(JSON)
     encounters: Mapped[list] = mapped_column(JSON)
     # Officer-set override of boss display order for this specific raid night, set via the
-    # reorder arrows in /wowaudit/{id} -- falls back to Boss.order from /setup/ when unset,
+    # reorder arrows in /raid/{id} -- falls back to Boss.order from /setup/ when unset,
     # since a raid night's actual pull order can differ from the tier's usual order (e.g.
     # skipping a boss on farm, or doing a progression attempt first). Stored as lowercase
     # encounter names (matching wowaudit's encounter names case-insensitively), not boss ids,

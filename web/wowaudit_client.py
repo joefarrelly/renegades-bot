@@ -34,3 +34,10 @@ async def fetch_raid_detail(client: httpx.AsyncClient, raid_id: int) -> dict[str
     resp = await client.get(f"{BASE_URL}/raids/{raid_id}", headers=_headers())
     resp.raise_for_status()
     return resp.json()
+
+
+async def fetch_characters(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    """Return every character wowaudit is tracking for this team (the real raid roster)."""
+    resp = await client.get(f"{BASE_URL}/characters", headers=_headers())
+    resp.raise_for_status()
+    return resp.json()
