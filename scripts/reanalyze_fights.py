@@ -25,7 +25,10 @@ from bot.wcl_reanalyze import reanalyze_all_fights  # noqa: E402
 
 async def main() -> None:
     updated, skipped = await reanalyze_all_fights()
-    print(f"Reanalyzed {updated} fights, skipped {skipped} without raw_events.")
+    print(
+        f"Reanalyzed {updated} fights, skipped {skipped} without raw_events.",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

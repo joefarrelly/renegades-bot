@@ -269,6 +269,11 @@ async def backfill() -> None:
         )
         tracked_abilities = await load_tracked_abilities(session)
 
+    if not reports:
+        print("No ingested reports found.", flush=True)
+        return
+
+    print(f"Backfilling fight events for {len(reports)} report(s)...", flush=True)
     token = await get_token()
     last_token_refresh = time.monotonic()
     total_updated = 0
@@ -288,10 +293,11 @@ async def backfill() -> None:
             )
             total_updated += updated
             print(
-                f"  [{i}/{len(reports)}] {report.report_code}: {updated} fight(s) updated"
+                f"  [{i}/{len(reports)}] {report.report_code}: {updated} fight(s) updated",
+                flush=True,
             )
 
-    print(f"\nBackfill complete. {total_updated} fight(s) updated.")
+    print(f"\nBackfill complete. {total_updated} fight(s) updated.", flush=True)
 
 
 if __name__ == "__main__":

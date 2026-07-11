@@ -462,7 +462,7 @@
       resultsEl.classList.add('hidden');
       resultsEl.innerHTML = '';
       try {
-        const res = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}`);
+        const res = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}&for_display_names=1`);
         const results = (await res.json()).filter(r => r.ability_id);
         if (results.length === 0) {
           resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities with a known spell ID found in this boss\'s ingested logs.</p>';

@@ -29,6 +29,8 @@ from shared.models import Fight, FightAbilityUsage, TrackedAbility
 
 log = logging.getLogger(__name__)
 
+BATCH_SIZE = 10
+
 
 async def lookup_ability(
     session: AsyncSession, name: str
@@ -68,13 +70,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
     talent_gated_names = set(talent_node_names.values())
 
     async with AsyncSessionLocal() as session:
-        fights = list(
-            await session.scalars(
-                select(Fight).options(
-                    selectinload(Fight.raw_events), selectinload(Fight.ability_usage)
-                )
-            )
-        )
+        fight_ids = list(await session.scalars(select(Fight.id)))
 
         tracked_rows = list(await session.scalars(select(TrackedAbility)))
         for row in tracked_rows:
@@ -91,46 +87,67 @@ async def reanalyze_all_fights() -> tuple[int, int]:
             }
             for r in tracked_rows
         ]
-
-        skipped = 0
-        updated = 0
-        for fight in fights:
-            if fight.raw_events is None:
-                skipped += 1
-                continue
-
-            actors = actors_from_player_details(fight.raw_events.player_details)
-            player_talents = player_talents_from_details(
-                fight.raw_events.player_details, talent_node_names
-            )
-            fight.analysis = analyze_fight(
-                actors=actors,
-                deaths=fight.raw_events.deaths,
-                damage_taken=fight.raw_events.damage_taken,
-                casts=fight.raw_events.casts,
-                buffs=fight.raw_events.buffs,
-                talent_gated_names=talent_gated_names,
-                player_talents=player_talents,
-                healing=fight.raw_events.healing,
-                tracked_abilities=tracked_abilities,
-                termination_matrix_buffs=fight.raw_events.termination_matrix_buffs,
-            )
-
-            usage = fight_ability_usage(
-                actors,
-                fight.raw_events.casts,
-                tracked_abilities,
-                set(CONSISTENCY_KINDS),
-                deaths=fight.raw_events.deaths,
-            )
-            if fight.ability_usage is None:
-                fight.ability_usage = FightAbilityUsage(fight_id=fight.id, usage=usage)
-            else:
-                fight.ability_usage.usage = usage
-
-            updated += 1
-
         await session.commit()
+
+    skipped = 0
+    updated = 0
+    # One batch per session/commit rather than loading every fight's raw_events (deaths,
+    # damage_taken, casts, buffs, ...) into a single session at once -- committing and closing
+    # the session after each batch lets its memory be reclaimed before the next batch is fetched.
+    for start in range(0, len(fight_ids), BATCH_SIZE):
+        batch_ids = fight_ids[start : start + BATCH_SIZE]
+        async with AsyncSessionLocal() as session:
+            fights = list(
+                await session.scalars(
+                    select(Fight)
+                    .where(Fight.id.in_(batch_ids))
+                    .options(
+                        selectinload(Fight.raw_events),
+                        selectinload(Fight.ability_usage),
+                    )
+                )
+            )
+            for fight in fights:
+                if fight.raw_events is None:
+                    skipped += 1
+                    continue
+
+                actors = actors_from_player_details(fight.raw_events.player_details)
+                player_talents = player_talents_from_details(
+                    fight.raw_events.player_details, talent_node_names
+                )
+                fight.analysis = analyze_fight(
+                    actors=actors,
+                    deaths=fight.raw_events.deaths,
+                    damage_taken=fight.raw_events.damage_taken,
+                    casts=fight.raw_events.casts,
+                    buffs=fight.raw_events.buffs,
+                    talent_gated_names=talent_gated_names,
+                    player_talents=player_talents,
+                    healing=fight.raw_events.healing,
+                    tracked_abilities=tracked_abilities,
+                    termination_matrix_buffs=fight.raw_events.termination_matrix_buffs,
+                    termination_matrix_casts=fight.raw_events.termination_matrix_casts,
+                    termination_matrix_interrupts=fight.raw_events.termination_matrix_interrupts,
+                )
+
+                usage = fight_ability_usage(
+                    actors,
+                    fight.raw_events.casts,
+                    tracked_abilities,
+                    set(CONSISTENCY_KINDS),
+                    deaths=fight.raw_events.deaths,
+                )
+                if fight.ability_usage is None:
+                    fight.ability_usage = FightAbilityUsage(
+                        fight_id=fight.id, usage=usage
+                    )
+                else:
+                    fight.ability_usage.usage = usage
+
+                updated += 1
+
+            await session.commit()
 
     return updated, skipped
 
