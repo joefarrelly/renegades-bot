@@ -20,6 +20,19 @@ WAVE_START_CLUSTER_MS = 50
 # be trusted as "the HP they used it at" -- consumable casts don't carry their own resource
 # snapshot, so this is always an approximation from the nearest sampled event.
 HP_SAMPLE_MAX_GAP_MS = 5_000
+# A landed Terminate cast's WCL "cast" (fire) event -- and the immediate recast that follows it
+# -- both land at essentially the same timestamp as the cast starting, but the death it causes is
+# logged slightly later (damage travel/processing delay) -- confirmed against real pulls up to
+# ~300ms. Without this grace, a death landing just after the window's nominal close (the recast's
+# own begincast) would fail to match the landed attempt that actually caused it.
+TERMINATE_LANDED_DEATH_GRACE_MS = 500
+# The raid's own marking convention for Termination Matrix adds -- confirmed against every
+# Terminate event across every ingested pull in the database (2026-07), the raid-target marker
+# is always one of these three (Circle/Diamond/Triangle) and no other. When a wave's 3 adds
+# include exactly one that never gets marked at all, and the other two account for exactly two
+# of these three markers, the unmarked one has to be the third by elimination -- the raid simply
+# never called it out, not that it could plausibly be any other marker.
+TERMINATE_MARKER_POOL = frozenset({2, 3, 4})
 
 
 def spaced_class_name(sub_type: str | None) -> str | None:
@@ -372,52 +385,212 @@ def _cooldown_status(
     return status
 
 
-def terminate_add_context(
+def _resolve_terminate_cast_attempts(
+    wave_casts: list[dict[str, Any]],
+    wave_buffs: list[dict[str, Any]],
+    total_adds: int,
+) -> list[dict[str, Any]]:
+    """Resolve every Terminate cast attempt in one wave to a specific add "track" and an
+    outcome -- "kicked" (a stack-decrement landed before the add's next cast began), "landed"
+    (the add began its next cast with no stack-decrement in between, so the previous one
+    connected uninterrupted), or "pending" (the wave's data ran out before this cast resolved
+    either way -- still a valid landed-death candidate, since nothing else in the data explains
+    a death during its window).
+
+    No per-instance actor id exists on these events (WCL collapses every concurrent Termination
+    Matrix add onto one shared actor id), so a track is just "whichever pending cast this event
+    most plausibly belongs to": resolved by raid-target marker whenever one's known, otherwise
+    by FIFO order among the tracks currently missing one. A track's marker is applied to *all*
+    of its attempts (even ones recorded before the marker was known) rather than only attempts
+    from the point it was learned onward -- confirmed against the live API that a freshly marked
+    add's opening cast is often marker-less on every event (Buffs/Casts/Interrupts alike) while
+    its very next cast reliably carries the marker, so waiting to backfill would otherwise leave
+    that opening cast permanently unidentified even once its identity becomes knowable.
+
+    WCL's `"cast"` event (the cast actually firing, as opposed to `"begincast"` starting it) is
+    used as an explicit, precisely-timed "this pending attempt just landed" signal whenever it's
+    present. Without it, "landed" can only be inferred retroactively once the *next* begincast
+    shows up, which leaves a track wrongly marked "still mid-cast" for the whole gap in between --
+    confirmed against a real pull where an add that's marker-less for the entire fight (the raid
+    never called it) sat "busy" through that gap, so the next marker-less begincast got handed to
+    a *different*, already-idle-but-marked track instead of correctly continuing this one.
+    """
+    begincasts = sorted(
+        (e for e in wave_casts if e["type"] == "begincast"),
+        key=lambda e: e["timestamp"],
+    )
+    cast_fires = sorted(
+        (e for e in wave_casts if e["type"] == "cast"), key=lambda e: e["timestamp"]
+    )
+    kicks = sorted(
+        (e for e in wave_buffs if e["type"] in ("removebuffstack", "removebuff")),
+        key=lambda e: e["timestamp"],
+    )
+    if not begincasts:
+        return []
+
+    tracks: list[dict[str, Any]] = []
+
+    def pick_for_begincast(marker: int | None) -> dict[str, Any]:
+        if marker is not None:
+            for t in tracks:
+                if t["marker"] == marker and not t["dead"]:
+                    return t
+        idle = [t for t in tracks if t["pending_start_ts"] is None and not t["dead"]]
+        idle_unmarked = [t for t in idle if t["marker"] is None]
+        pool = idle_unmarked or idle
+        if pool:
+            return min(pool, key=lambda t: t["idle_since"] or 0)
+        if len(tracks) < total_adds:
+            track = {
+                "marker": marker,
+                "pending_start_ts": None,
+                "idle_since": None,
+                "dead": False,
+                "attempts": [],
+            }
+            tracks.append(track)
+            return track
+        # More distinct casts observed than total_adds -- a data anomaly. Fall back to whichever
+        # live track has been idle longest rather than crashing or silently dropping the cast.
+        alive = [t for t in tracks if not t["dead"]] or tracks
+        return min(alive, key=lambda t: t["idle_since"] or 0)
+
+    def pick_pending(marker: int | None) -> dict[str, Any] | None:
+        """Used by both kicks and cast-fire events: both resolve *some* currently mid-cast
+        track, preferring a marker match, then FIFO among the marker-less pending ones."""
+        pending = [
+            t for t in tracks if t["pending_start_ts"] is not None and not t["dead"]
+        ]
+        if marker is not None:
+            for t in pending:
+                if t["marker"] == marker:
+                    return t
+        pending_unmarked = [t for t in pending if t["marker"] is None]
+        pool = pending_unmarked or pending
+        return min(pool, key=lambda t: t["pending_start_ts"]) if pool else None
+
+    events = sorted(
+        [
+            (e["timestamp"], "kick", e.get("targetMarker"), e["type"] == "removebuff")
+            for e in kicks
+        ]
+        + [(e["timestamp"], "cast", e.get("sourceMarker"), False) for e in cast_fires]
+        + [
+            (e["timestamp"], "begincast", e.get("sourceMarker"), False)
+            for e in begincasts
+        ],
+        # Same-timestamp ties: a kick must resolve before a cast/begincast at that instant can be
+        # considered, and a cast-fire (closing out the attempt it belongs to) before the
+        # begincast that immediately follows it opens a new one.
+        key=lambda x: (x[0], {"kick": 0, "cast": 1, "begincast": 2}[x[1]]),
+    )
+
+    for ts, kind, marker, full_clear in events:
+        if kind == "begincast":
+            target = pick_for_begincast(marker)
+            if marker is not None and target["marker"] is None:
+                target["marker"] = marker
+            if target["pending_start_ts"] is not None:
+                # No "cast" fire event closed this out first -- fall back to inferring landed
+                # from the next begincast's mere existence (see docstring).
+                target["attempts"].append(
+                    {
+                        "start_ts": target["pending_start_ts"],
+                        "outcome": "landed",
+                        "resolved_ts": ts,
+                    }
+                )
+            target["pending_start_ts"] = ts
+            target["idle_since"] = None
+        elif kind == "cast":
+            target = pick_pending(marker)
+            if target is None:
+                continue
+            if marker is not None and target["marker"] is None:
+                target["marker"] = marker
+            target["attempts"].append(
+                {
+                    "start_ts": target["pending_start_ts"],
+                    "outcome": "landed",
+                    "resolved_ts": ts,
+                }
+            )
+            target["pending_start_ts"] = None
+            target["idle_since"] = ts
+        else:
+            target = pick_pending(marker)
+            if target is None:
+                continue
+            if marker is not None and target["marker"] is None:
+                target["marker"] = marker
+            # A full-stack clear (not just one stack removed) means this add is defeated and
+            # will never cast again -- confirmed against a real pull where a cleared add's
+            # marker never appeared again, yet without this it stayed "idle" and eligible, so a
+            # later marker-less begincast that actually belonged to a different, still-active
+            # add got wrongly reassigned to the dead one instead.
+            if full_clear:
+                target["dead"] = True
+            target["attempts"].append(
+                {
+                    "start_ts": target["pending_start_ts"],
+                    "outcome": "kicked",
+                    "resolved_ts": ts,
+                }
+            )
+            target["pending_start_ts"] = None
+            target["idle_since"] = ts
+
+    for t in tracks:
+        if t["pending_start_ts"] is not None:
+            t["attempts"].append(
+                {
+                    "start_ts": t["pending_start_ts"],
+                    "outcome": "pending",
+                    "resolved_ts": None,
+                }
+            )
+
+    # A wave's 3 adds are always drawn from TERMINATE_MARKER_POOL -- if exactly one track never
+    # got marked and the other two account for exactly two of the pool's three markers, name the
+    # unmarked one by elimination rather than leaving it permanently unresolvable. Flagged via
+    # marker_inferred (propagated onto its attempts below) so callers can tell "the raid marked
+    # this" apart from "the log never said, but only one marker was left".
+    if total_adds == len(tracks) == 3:
+        marked = {t["marker"] for t in tracks if t["marker"] is not None}
+        unmarked = [t for t in tracks if t["marker"] is None]
+        missing = TERMINATE_MARKER_POOL - marked
+        if len(unmarked) == 1 and marked <= TERMINATE_MARKER_POOL and len(missing) == 1:
+            unmarked[0]["marker"] = next(iter(missing))
+            unmarked[0]["marker_inferred"] = True
+
+    # Marker applied post-hoc from each track's final (possibly backfilled) identity, not the
+    # identity known at the time each attempt happened -- see docstring. track_id lets a caller
+    # group attempts by physical add even when the marker never resolved (stays None).
+    return [
+        {
+            "track_id": i,
+            "marker": t["marker"],
+            "marker_inferred": t.get("marker_inferred", False),
+            **attempt,
+        }
+        for i, t in enumerate(tracks)
+        for attempt in t["attempts"]
+    ]
+
+
+def _slice_terminate_wave(
     termination_matrix_buffs: list[dict[str, Any]],
     termination_matrix_casts: list[dict[str, Any]],
     termination_matrix_interrupts: list[dict[str, Any]],
     death_ts: int,
-) -> dict[str, Any] | None:
-    """Identify which "wave" of Midnight Falls' Termination Matrix adds killed this death, and
-    (when derivable) which raid-target-marked add it was.
-
-    Each wave starts with 3 adds simultaneously gaining a 4-stack "Terminate" buff (logged as 3
-    duplicate applybuff/applybuffstack event groups sharing one timestamp, since WCL gives all 3
-    concurrent adds the same shared actor id -- no per-instance id to key off, confirmed against
-    the live API on Casts events too). Each successful interrupt removes one stack; an add that
-    reaches 0 stacks (a "removebuff" event) was fully handled. If a raid wipes to this ability,
-    exactly one add per wave usually never clears -- that's the culprit.
-
-    Which one is only knowable via the officer-set raid target marker (sourceMarker/
-    targetMarker), attached by WCL to `Buffs`/`Casts`/`Interrupts` events independently and
-    inconsistently -- none of the three reliably carries it on every event, so all three are
-    merged into one marker signal here. Markers are collected across the *whole* wave, not
-    capped at death_ts: the culprit is very often only marked/kicked for the first time *after*
-    it's already killed someone (the raid keeps trying, it doesn't just stop), so capping marker
-    collection at death_ts would systematically miss it. Only the cleared/kick-count math below
-    stays capped at death_ts -- a clear that happens after this death doesn't retroactively mean
-    that add wasn't the one that just killed someone.
-
-    Elimination (every marker used this wave, minus markers confirmed cleared by death_ts) can
-    still leave more than one candidate -- most commonly exactly 2: either the wave's opening
-    simultaneous cast (marked/unmarked split, confirmed against the live API that the very first
-    kick on a freshly-marked add can have the marker missing from Buffs/Casts/Interrupts
-    simultaneously, since the SET_RAID_TARGET combat-log line hadn't registered yet at that
-    instant), or a marker reused mid-wave once its original add clears (confirmed possible when a
-    kicker's macro retargets and re-marks the next problem add). A definitively-3-or-more-way
-    ambiguity is left fully unresolved (`marker: None`) rather than reported as "could be any of
-    them", which is true but useless. A 2-way ambiguity gets a soft lean, not a coin flip:
-    whichever candidate's most recent activity sits closer to death_ts is more likely the one
-    whose cast just landed -- `marker`/`kicks_landed` is always the likely candidate,
-    `marker_alt`/`kicks_landed_alt` the other. A tie (including both candidates having zero
-    activity yet, e.g. a death on literally the wave's opening cast) has no basis to prefer
-    either, so `marker`/`marker_alt` are picked arbitrarily but kicks_landed still reflects each.
-
-    kicks_landed is counted directly from Buffs decrement events (removebuffstack/removebuff)
-    scoped to the resolved marker, cross-checked against Interrupts events for the same marker --
-    the two should always agree (each interrupt removes exactly one stack), so a mismatch means
-    a marker gap affected this specific count and it's flagged (`kicks_landed_uncertain`) rather
-    than silently trusted.
+) -> (
+    tuple[int, list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], int]
+    | None
+):
+    """Find which Termination Matrix wave `death_ts` falls in and slice each event list down to
+    just that wave. Returns `(wave_index, wave_buffs, wave_casts, wave_interrupts, total_adds)`,
+    or None if there's no wave covering this death.
     """
     if not termination_matrix_buffs:
         return None
@@ -468,26 +641,60 @@ def terminate_add_context(
     if total_adds == 0:
         return None
 
-    buffs_before_death = [e for e in wave_buffs if e["timestamp"] <= death_ts]
-    cleared_events = [e for e in buffs_before_death if e["type"] == "removebuff"]
-    cleared_count = len(cleared_events)
-    if total_adds - cleared_count <= 0:
-        return None
-    cleared_markers = {
-        e["targetMarker"] for e in cleared_events if e.get("targetMarker") is not None
-    }
+    return wave_index, wave_buffs, wave_casts, wave_interrupts, total_adds
 
-    def markers_in(events: list[dict[str, Any]], field: str) -> set[int]:
-        return {e[field] for e in events if e.get(field) is not None}
 
-    all_markers = (
-        markers_in(wave_buffs, "targetMarker")
-        | markers_in(wave_casts, "sourceMarker")
-        | markers_in(wave_interrupts, "targetMarker")
+def terminate_add_context(
+    termination_matrix_buffs: list[dict[str, Any]],
+    termination_matrix_casts: list[dict[str, Any]],
+    termination_matrix_interrupts: list[dict[str, Any]],
+    death_ts: int,
+) -> dict[str, Any] | None:
+    """Identify which "wave" of Midnight Falls' Termination Matrix adds killed this death, and
+    (when derivable) which raid-target-marked add it was.
+
+    Each wave starts with 3 adds simultaneously gaining a 4-stack "Terminate" buff (logged as 3
+    duplicate applybuff/applybuffstack event groups sharing one timestamp, since WCL gives all 3
+    concurrent adds the same shared actor id -- no per-instance id to key off, confirmed against
+    the live API on Casts events too). Each successful interrupt removes one stack; an add that
+    reaches 0 stacks (a "removebuff" event) was fully handled.
+
+    Resolution is primarily per-cast, not per-wave: `_resolve_terminate_cast_attempts` replays
+    every begincast/kick in the wave and figures out, per add "track", which of its individual
+    cast attempts connected uninterrupted ("landed") vs. got kicked. A death's candidates are
+    whichever landed (or still-open/"pending") attempts had `death_ts` fall inside their window
+    -- this resolves early-wave deaths (e.g. a missed kick on an add's 2nd cast) directly, unlike
+    waiting for a full 4-stack clear, which usually hasn't happened yet that early and previously
+    left most early deaths at 3-way "could be any of them" ambiguity (confirmed against real
+    ingested waves).
+
+    Falls back to the older whole-wave elimination (every marker used this wave, minus markers
+    confirmed cleared by death_ts) when there's no Casts data to replay at all -- e.g. an
+    archived report ingested before Casts/Interrupts were captured, and never backfilled.
+
+    A definitively-3-or-more-way ambiguity is left fully unresolved (`marker: None`) rather than
+    reported as "could be any of them", which is true but useless. A 2-way ambiguity gets a soft
+    lean, not a coin flip: whichever candidate's window starts closer to death_ts is more likely
+    the one whose cast just landed -- `marker`/`kicks_landed` is always the likely candidate,
+    `marker_alt`/`kicks_landed_alt` the other.
+
+    kicks_landed is counted directly from Buffs decrement events (removebuffstack/removebuff)
+    scoped to the resolved marker, cross-checked against Interrupts events for the same marker --
+    the two should always agree (each interrupt removes exactly one stack), so a mismatch means
+    a marker gap affected this specific count and it's flagged (`kicks_landed_uncertain`) rather
+    than silently trusted.
+    """
+    sliced = _slice_terminate_wave(
+        termination_matrix_buffs,
+        termination_matrix_casts,
+        termination_matrix_interrupts,
+        death_ts,
     )
-    candidate_markers = sorted(all_markers - cleared_markers)
-    if not candidate_markers:
+    if sliced is None:
         return None
+    wave_index, wave_buffs, wave_casts, wave_interrupts, total_adds = sliced
+
+    buffs_before_death = [e for e in wave_buffs if e["timestamp"] <= death_ts]
 
     def kicks_landed_for(marker: int) -> tuple[int, bool]:
         buff_count = sum(
@@ -515,7 +722,94 @@ def terminate_add_context(
         ]
         return max(timestamps) if timestamps else None
 
-    if len(candidate_markers) > 2:
+    def legacy_candidate_markers() -> list[int] | None:
+        """Whole-wave elimination fallback for waves with no Casts data to replay."""
+        cleared_events = [e for e in buffs_before_death if e["type"] == "removebuff"]
+        if total_adds - len(cleared_events) <= 0:
+            return None
+        cleared_markers = {
+            e["targetMarker"]
+            for e in cleared_events
+            if e.get("targetMarker") is not None
+        }
+
+        def markers_in(events: list[dict[str, Any]], field: str) -> set[int]:
+            return {e[field] for e in events if e.get(field) is not None}
+
+        all_markers = (
+            markers_in(wave_buffs, "targetMarker")
+            | markers_in(wave_casts, "sourceMarker")
+            | markers_in(wave_interrupts, "targetMarker")
+        )
+        return sorted(all_markers - cleared_markers) or None
+
+    resolved_via_attempts = False
+    if termination_matrix_casts:
+        attempts = _resolve_terminate_cast_attempts(wave_casts, wave_buffs, total_adds)
+        # A "landed" attempt's cast is still in flight for the ~2s between start_ts and
+        # resolved_ts (the moment it actually fires, confirmed against the live API: the
+        # recast's own begincast lands at the same timestamp as the "cast" fire event) -- nothing
+        # can have died to it before then, so the window starts at resolved_ts, not start_ts
+        # (confirmed against a real pull: using start_ts let an add's *next* landed cast, whose
+        # real impact was 1.8s later, wrongly appear as a third candidate for an earlier death).
+        # "pending" has no resolved_ts at all (the wave's data just ran out), so start_ts is the
+        # best available lower bound there.
+        window_candidates = [
+            a
+            for a in attempts
+            if (
+                a["outcome"] == "landed"
+                and a["resolved_ts"]
+                <= death_ts
+                <= a["resolved_ts"] + TERMINATE_LANDED_DEATH_GRACE_MS
+            )
+            or (a["outcome"] == "pending" and a["start_ts"] <= death_ts)
+        ]
+        candidate_markers = sorted(
+            {a["marker"] for a in window_candidates if a["marker"] is not None}
+        )
+        # A landed/pending window covering the death with no marker ever resolved for it can't
+        # be named -- but it's still a real candidate, so it forces ambiguity below rather than
+        # being silently dropped.
+        if any(a["marker"] is None for a in window_candidates):
+            candidate_markers.append(-1)
+        if not candidate_markers:
+            candidate_markers = legacy_candidate_markers() or []
+        else:
+            resolved_via_attempts = True
+        inferred_markers = {a["marker"] for a in attempts if a["marker_inferred"]}
+    else:
+        candidate_markers = legacy_candidate_markers() or []
+        inferred_markers = set()
+
+    def kicks_landed_for_resolved(marker: int) -> tuple[int, bool]:
+        """Counts kicks from the resolved attempts list (marker backfilled per track) rather
+        than by literal raw targetMarker match -- a track's early kicks are frequently still
+        marker-less in the raw event (see _resolve_terminate_cast_attempts), so counting by
+        literal match undercounts by however many of those early kicks belong to this marker
+        (confirmed against a real pull: the raid saw 2 stacks left on the culprit at death, i.e.
+        2 kicks landed, but literal-match counting only found 1 -- its opening kick was
+        unmarked in the raw Buffs/Interrupts data and only revealed on its next cast).
+        """
+        kicked_ts = [
+            a["resolved_ts"]
+            for a in attempts
+            if a["marker"] == marker
+            and a["outcome"] == "kicked"
+            and a["resolved_ts"] <= death_ts
+        ]
+        interrupt_ts = [
+            e["timestamp"] for e in wave_interrupts if e["timestamp"] <= death_ts
+        ]
+        matched = sum(
+            1 for ts in kicked_ts if any(abs(ts - its) <= 5 for its in interrupt_ts)
+        )
+        return len(kicked_ts), matched != len(kicked_ts)
+
+    if not candidate_markers:
+        return None
+
+    if len(candidate_markers) > 2 or -1 in candidate_markers:
         return {
             "wave": wave_index + 1,
             "marker": None,
@@ -523,12 +817,19 @@ def terminate_add_context(
             "kicks_landed": None,
             "kicks_landed_alt": None,
             "kicks_landed_uncertain": False,
+            "marker_inferred": False,
+            "marker_alt_inferred": False,
+            "marker_tied": False,
             "total_stacks": 4,
         }
 
+    count_kicks = (
+        kicks_landed_for_resolved if resolved_via_attempts else kicks_landed_for
+    )
+
     if len(candidate_markers) == 1:
         marker = candidate_markers[0]
-        kicks_landed, uncertain = kicks_landed_for(marker)
+        kicks_landed, uncertain = count_kicks(marker)
         return {
             "wave": wave_index + 1,
             "marker": marker,
@@ -536,17 +837,31 @@ def terminate_add_context(
             "kicks_landed": kicks_landed,
             "kicks_landed_alt": None,
             "kicks_landed_uncertain": uncertain,
+            "marker_inferred": marker in inferred_markers,
+            "marker_alt_inferred": False,
+            "marker_tied": False,
             "total_stacks": 4,
         }
 
     a, b = candidate_markers
-    last_a, last_b = last_seen_before_death(a), last_seen_before_death(b)
-    if last_b is None or (last_a is not None and last_a >= last_b):
-        likely, other = a, b
+    if resolved_via_attempts:
+        # Both candidates come from real landed-cast windows that each independently cover
+        # death_ts -- confirmed against a real pull that "closer timestamp to death" is not a
+        # reliable tiebreak here (the further-away candidate was the actual culprit), unlike the
+        # legacy whole-wave elimination path below, where "last seen" is the only signal at all.
+        # Ascending order only, no lean -- marker_tied tells a caller not to render one as more
+        # likely than the other.
+        likely, other = min(a, b), max(a, b)
+        tied = True
     else:
-        likely, other = b, a
-    kicks_landed, uncertain = kicks_landed_for(likely)
-    kicks_landed_alt, uncertain_alt = kicks_landed_for(other)
+        last_a, last_b = last_seen_before_death(a), last_seen_before_death(b)
+        if last_b is None or (last_a is not None and last_a >= last_b):
+            likely, other = a, b
+        else:
+            likely, other = b, a
+        tied = False
+    kicks_landed, uncertain = count_kicks(likely)
+    kicks_landed_alt, uncertain_alt = count_kicks(other)
     return {
         "wave": wave_index + 1,
         "marker": likely,
@@ -554,6 +869,9 @@ def terminate_add_context(
         "kicks_landed": kicks_landed,
         "kicks_landed_alt": kicks_landed_alt,
         "kicks_landed_uncertain": uncertain or uncertain_alt,
+        "marker_inferred": likely in inferred_markers,
+        "marker_alt_inferred": other in inferred_markers,
+        "marker_tied": tied,
         "total_stacks": 4,
     }
 
