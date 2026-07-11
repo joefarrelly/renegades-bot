@@ -16,6 +16,7 @@ just comparing two guesses against each other.
 
 import asyncio
 import csv
+import io
 import sys
 from pathlib import Path
 from typing import Any
@@ -102,7 +103,13 @@ def _load_existing_review(path: Path) -> dict[tuple[str, str, int], dict[str, st
     if not path.exists():
         return {}
     existing: dict[tuple[str, str, int], dict[str, str]] = {}
-    with path.open(newline="", encoding="utf-8") as f:
+    # Excel silently re-saves this file in Windows-1252 once a reviewer types a smart quote
+    # (e.g. an apostrophe in a notes cell) -- fall back to it if the file isn't valid UTF-8.
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        text = path.read_text(encoding="cp1252")
+    with io.StringIO(text) as f:
         for row in csv.DictReader(f):
             seconds = _parse_mmss_to_seconds(row.get("death_time_mmss", ""))
             if seconds is None:

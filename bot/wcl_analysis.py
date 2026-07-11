@@ -26,6 +26,13 @@ HP_SAMPLE_MAX_GAP_MS = 5_000
 # ~300ms. Without this grace, a death landing just after the window's nominal close (the recast's
 # own begincast) would fail to match the landed attempt that actually caused it.
 TERMINATE_LANDED_DEATH_GRACE_MS = 500
+# 4 successful kicks always defeats a Termination Matrix add. WCL doesn't reliably log the
+# resulting full-stack "removebuff" event for this, though (confirmed against a real pull with 4
+# clean "removebuffstack" kicks and no removebuff at all, likely tied to the same marker-reuse
+# behavior noted below -- a kicker's macro retargeting mid-fight can interfere with the log line)
+# -- so a track is counted as dead once it reaches this many kicks, independent of whether the
+# raw event itself was typed removebuffstack or removebuff.
+TERMINATE_TOTAL_STACKS = 4
 # The raid's own marking convention for Termination Matrix adds -- confirmed against every
 # Terminate event across every ingested pull in the database (2026-07), the raid-target marker
 # is always one of these three (Circle/Diamond/Triangle) and no other. When a wave's 3 adds
@@ -470,6 +477,26 @@ def _resolve_terminate_cast_attempts(
         pool = pending_unmarked or pending
         return min(pool, key=lambda t: t["pending_start_ts"]) if pool else None
 
+    def learn_marker(target: dict[str, Any], marker: int | None) -> None:
+        """A raid-target marker is meant to stay fixed on one add for the whole wave -- a macro
+        moving it mid-wave (confirmed to happen in practice) is an operator action, not the log
+        contradicting itself, so once a track has a marker it's never replaced (this only ever
+        sets it the first time, from None). The one exception is backfilling the add's opening
+        cast specifically, whose marker is frequently missing from every event due to
+        SET_RAID_TARGET registration lag, confirmed reliably resolved by its very next cast.
+        That's a data-arrival-order fix, not a real mid-wave reassignment, so it's deliberately
+        scoped to *only* a track's first-ever attempt (`len(attempts) == 1`) rather than
+        whatever's currently last in the list -- confirmed against a real pull where a marker
+        genuinely re-assigned mid-wave (onto a track already several attempts in) would otherwise
+        have wrongly back-dated onto an unrelated, much earlier attempt just because it happened
+        to be last-appended at that point in the replay.
+        """
+        if marker is None or target["marker"] is not None:
+            return
+        target["marker"] = marker
+        if len(target["attempts"]) == 1 and target["attempts"][-1]["marker"] is None:
+            target["attempts"][-1]["marker"] = marker
+
     events = sorted(
         [
             (e["timestamp"], "kick", e.get("targetMarker"), e["type"] == "removebuff")
@@ -489,8 +516,7 @@ def _resolve_terminate_cast_attempts(
     for ts, kind, marker, full_clear in events:
         if kind == "begincast":
             target = pick_for_begincast(marker)
-            if marker is not None and target["marker"] is None:
-                target["marker"] = marker
+            learn_marker(target, marker)
             if target["pending_start_ts"] is not None:
                 # No "cast" fire event closed this out first -- fall back to inferring landed
                 # from the next begincast's mere existence (see docstring).
@@ -499,6 +525,7 @@ def _resolve_terminate_cast_attempts(
                         "start_ts": target["pending_start_ts"],
                         "outcome": "landed",
                         "resolved_ts": ts,
+                        "marker": target["marker"],
                     }
                 )
             target["pending_start_ts"] = ts
@@ -507,13 +534,13 @@ def _resolve_terminate_cast_attempts(
             target = pick_pending(marker)
             if target is None:
                 continue
-            if marker is not None and target["marker"] is None:
-                target["marker"] = marker
+            learn_marker(target, marker)
             target["attempts"].append(
                 {
                     "start_ts": target["pending_start_ts"],
                     "outcome": "landed",
                     "resolved_ts": ts,
+                    "marker": target["marker"],
                 }
             )
             target["pending_start_ts"] = None
@@ -522,22 +549,24 @@ def _resolve_terminate_cast_attempts(
             target = pick_pending(marker)
             if target is None:
                 continue
-            if marker is not None and target["marker"] is None:
-                target["marker"] = marker
-            # A full-stack clear (not just one stack removed) means this add is defeated and
-            # will never cast again -- confirmed against a real pull where a cleared add's
-            # marker never appeared again, yet without this it stayed "idle" and eligible, so a
-            # later marker-less begincast that actually belonged to a different, still-active
-            # add got wrongly reassigned to the dead one instead.
-            if full_clear:
-                target["dead"] = True
+            learn_marker(target, marker)
             target["attempts"].append(
                 {
                     "start_ts": target["pending_start_ts"],
                     "outcome": "kicked",
                     "resolved_ts": ts,
+                    "marker": target["marker"],
                 }
             )
+            # 4 successful kicks (this one included) defeats the add for good -- see
+            # TERMINATE_TOTAL_STACKS. Without this, a track that reached 0 stacks stayed "idle"
+            # and eligible, so a later marker-less begincast that actually belonged to a
+            # different, still-active add got wrongly reassigned to the dead one instead.
+            kicked_count = sum(
+                1 for a in target["attempts"] if a["outcome"] == "kicked"
+            )
+            if full_clear or kicked_count >= TERMINATE_TOTAL_STACKS:
+                target["dead"] = True
             target["pending_start_ts"] = None
             target["idle_since"] = ts
 
@@ -548,32 +577,34 @@ def _resolve_terminate_cast_attempts(
                     "start_ts": t["pending_start_ts"],
                     "outcome": "pending",
                     "resolved_ts": None,
+                    "marker": t["marker"],
                 }
             )
 
-    # A wave's 3 adds are always drawn from TERMINATE_MARKER_POOL -- if exactly one track never
-    # got marked and the other two account for exactly two of the pool's three markers, name the
-    # unmarked one by elimination rather than leaving it permanently unresolvable. Flagged via
-    # marker_inferred (propagated onto its attempts below) so callers can tell "the raid marked
-    # this" apart from "the log never said, but only one marker was left".
+    # A wave's 3 adds are always drawn from TERMINATE_MARKER_POOL -- if only two distinct markers
+    # were ever directly observed across the *whole* wave, any attempt still without one has to
+    # be the third by elimination. Deliberately checked per-attempt (not "does this track have no
+    # marker at all") so a track that starts unmarked and only gets marked later mid-wave (a
+    # marker moved onto it, see learn_marker) still gets its earlier, genuinely-never-marked
+    # attempts named correctly, without that later real marker being treated as covering them.
+    all_attempts = [a for t in tracks for a in t["attempts"]]
     if total_adds == len(tracks) == 3:
-        marked = {t["marker"] for t in tracks if t["marker"] is not None}
-        unmarked = [t for t in tracks if t["marker"] is None]
-        missing = TERMINATE_MARKER_POOL - marked
-        if len(unmarked) == 1 and marked <= TERMINATE_MARKER_POOL and len(missing) == 1:
-            unmarked[0]["marker"] = next(iter(missing))
-            unmarked[0]["marker_inferred"] = True
+        observed = {a["marker"] for a in all_attempts if a["marker"] is not None}
+        missing = TERMINATE_MARKER_POOL - observed
+        if (
+            observed <= TERMINATE_MARKER_POOL
+            and len(observed) == 2
+            and len(missing) == 1
+        ):
+            inferred = next(iter(missing))
+            for a in all_attempts:
+                if a["marker"] is None:
+                    a["marker"] = inferred
+                    a["marker_inferred"] = True
 
-    # Marker applied post-hoc from each track's final (possibly backfilled) identity, not the
-    # identity known at the time each attempt happened -- see docstring. track_id lets a caller
-    # group attempts by physical add even when the marker never resolved (stays None).
+    # track_id lets a caller group attempts by physical add even when the marker never resolved.
     return [
-        {
-            "track_id": i,
-            "marker": t["marker"],
-            "marker_inferred": t.get("marker_inferred", False),
-            **attempt,
-        }
+        {"track_id": i, "marker_inferred": False, **attempt}
         for i, t in enumerate(tracks)
         for attempt in t["attempts"]
     ]
