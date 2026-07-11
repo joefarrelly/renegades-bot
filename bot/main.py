@@ -15,7 +15,7 @@ COGS = [
     "bot.cogs.buff_check",
     "bot.cogs.logs",
     "bot.cogs.mounts",
-    "bot.cogs.roster",
+    "bot.cogs.sync_discord_tags",
     "bot.cogs.sync_kills",
 ]
 

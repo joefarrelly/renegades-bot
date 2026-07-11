@@ -17,9 +17,9 @@
 {% endif %}
 
 {% for mount in mounts %}
-{% set wanting = mount.raider_statuses | selectattr("wants_mount") | selectattr("has_mount", "equalto", false) | list %}
-{% set not_wanting = mount.raider_statuses | selectattr("wants_mount", "equalto", false) | selectattr("has_mount", "equalto", false) | list %}
-{% set having = mount.raider_statuses | selectattr("has_mount") | list %}
+{% set wanting = mount.active_statuses | selectattr("wants_mount") | selectattr("has_mount", "equalto", false) | list %}
+{% set not_wanting = mount.active_statuses | selectattr("wants_mount", "equalto", false) | selectattr("has_mount", "equalto", false) | list %}
+{% set having = mount.active_statuses | selectattr("has_mount") | list %}
 {% set kills_needed = mount.kills_needed() %}
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">

@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% block title %}Raid | RenegadesBot{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-yellow-400 mb-6">Raid</h1>
+
+{% if error %}
+<p class="text-red-400 bg-red-950 border border-red-900 rounded px-4 py-3 mb-6">{{ error }}</p>
+{% endif %}
+
+<div class="flex gap-1 border-b border-gray-800 mb-6" id="raid-tabs">
+  <button type="button" data-tab="upcoming" class="raid-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Upcoming Raids</button>
+  <button type="button" data-tab="roster" class="raid-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Roster</button>
+</div>
+
+<div id="panel-upcoming" class="raid-panel">
+  <div class="flex items-center justify-end mb-6">
+    <form method="post" action="/raid/sync" data-fetch>
+      <button type="submit" data-loading="Syncing…"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+        Sync from wowaudit
+      </button>
+    </form>
+  </div>
+
+  {% if not raids %}
+  <p class="text-gray-500">No upcoming raid days found on wowaudit.</p>
+  {% endif %}
+
+  {% if raids %}
+  <div class="grid grid-cols-2 gap-4">
+    {% for raid in raids %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="font-semibold text-white">{{ raid.date }}</h3>
+          <p class="text-sm text-gray-400">
+            {{ raid.start_time }}-{{ raid.end_time }} · {{ raid.instance }} · {{ raid.difficulty }}
+          </p>
+        </div>
+        <a href="/raid/{{ raid.id }}"
+          class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors text-sm">
+          Detailed view
+        </a>
+      </div>
+
+      {% if raid.selection_grid.rows %}
+      <div class="overflow-x-auto">
+        <table class="text-sm whitespace-nowrap">
+          <thead>
+            <tr>
+              <th class="text-left pr-3 pb-1 font-normal text-gray-500">Raider</th>
+              <th class="text-left pr-3 pb-1 font-normal text-gray-500">Role</th>
+              {% for encounter in raid.selection_grid.encounters %}
+              <th class="px-1.5 pb-1 font-normal text-gray-500" title="{{ encounter.name }}">
+                {{ encounter.name[:3] }}
+              </th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in raid.selection_grid.rows %}
+            <tr class="border-t border-gray-800">
+              <td class="py-1 pr-3 font-medium" style="color: {{ class_colors.get(row.character.class, '#ffffff') }}">
+                {{ row.character.name }}
+              </td>
+              <td class="py-1 pr-3 text-gray-400">{{ row.role }}</td>
+              {% for selected in row.selected %}
+              <td class="px-1.5 py-1 text-center {% if selected %}text-green-400{% else %}text-red-500{% endif %}">
+                {{ '✓' if selected else '×' }}
+              </td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="text-gray-500 text-sm">No boss lineup configured yet for this raid.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<div id="panel-roster" class="raid-panel hidden">
+  <div class="flex items-center justify-between mb-6">
+    <p class="text-sm text-gray-500">
+      {% if show_all %}All raiders (including inactive){% else %}Active raiders{% endif %}
+    </p>
+    <div class="flex gap-2">
+      <a href="/raid/?show_all={{ 'false' if show_all else 'true' }}#roster"
+        class="text-sm px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white hover:border-gray-500">
+        {% if show_all %}Show active only{% else %}Show all{% endif %}
+      </a>
+      <form method="post" action="/raid/roster/sync" data-fetch>
+        <button type="submit" data-loading="Syncing…"
+          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+          Sync from wowaudit
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="flex gap-6 items-start">
+    <!-- Main table -->
+    <div class="flex-1 min-w-0">
+      <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <table class="w-full text-sm table-fixed">
+          <colgroup>
+            <col class="w-32">
+            <col class="w-28">
+            <col class="w-24">
+            <col class="w-80">
+            {% if show_all %}<col class="w-20">{% endif %}
+            <col class="w-20">
+          </colgroup>
+          <thead>
+            <tr class="border-b border-gray-800 text-left text-xs text-gray-500 uppercase tracking-wide">
+              <th class="px-4 py-3">Character</th>
+              <th class="px-4 py-3">Class</th>
+              <th class="px-4 py-3">Role</th>
+              <th class="px-4 py-3">Discord</th>
+              {% if show_all %}<th class="px-4 py-3">Status</th>{% endif %}
+              <th class="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for raider in raiders %}
+            <tr class="border-b border-gray-800 last:border-0 {% if not raider.is_active %}opacity-40{% endif %}">
+              <td class="px-4 py-3 font-medium truncate" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.character_name }}</td>
+              <td class="px-4 py-3 truncate" style="color: {{ class_colors.get(raider.wow_class, '#ffffff') }}">{{ raider.wow_class }}</td>
+              <td class="px-4 py-3">
+                <form method="post" action="/raid/roster/{{ raider.id }}/role" data-fetch>
+                  <select name="role" onchange="this.form.requestSubmit()"
+                    class="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 cursor-pointer">
+                    <option value="tank" {% if raider.role == 'tank' %}selected{% endif %}>Tank</option>
+                    <option value="healer" {% if raider.role == 'healer' %}selected{% endif %}>Healer</option>
+                    <option value="ranged" {% if raider.role == 'ranged' %}selected{% endif %}>Ranged</option>
+                    <option value="melee" {% if raider.role == 'melee' %}selected{% endif %}>Melee</option>
+                  </select>
+                </form>
+              </td>
+              <td class="px-4 py-3">
+                {% if raider.discord_id %}
+                <span class="text-green-400">@{{ raider.discord_tag or raider.discord_id }}</span>
+                {% else %}
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <form method="post" action="/raid/roster/{{ raider.id }}/link-discord" data-fetch>
+                    <button type="submit" data-loading="Linking…"
+                      class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors whitespace-nowrap">
+                      Link via feedback channel
+                    </button>
+                  </form>
+                  <form method="post" action="/raid/roster/{{ raider.id }}/link-discord-manual" data-fetch class="flex items-center gap-1">
+                    <input name="discord_id" placeholder="Discord ID" required
+                      class="w-20 bg-gray-800 border border-gray-700 rounded px-1.5 py-1 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-yellow-500">
+                    <button type="submit"
+                      class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">
+                      Link
+                    </button>
+                  </form>
+                </div>
+                {% endif %}
+              </td>
+              {% if show_all %}
+              <td class="px-4 py-3">
+                {% if raider.is_active %}
+                <span class="text-gray-400">Active</span>
+                {% else %}
+                <span class="text-gray-600">Inactive</span>
+                {% endif %}
+              </td>
+              {% endif %}
+              <td class="px-4 py-3 text-right">
+                <div class="flex gap-1.5 justify-end">
+                  {% if raider.discord_id %}
+                  <form method="post" action="/raid/roster/{{ raider.id }}/unlink" data-fetch>
+                    <button type="submit"
+                      class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">
+                      Unlink
+                    </button>
+                  </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="6" class="px-4 py-6 text-center text-gray-500">
+                {% if show_all %}No raiders found.{% else %}No active raiders. Sync from wowaudit to pull the roster.{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <p class="text-xs text-gray-600 mt-3">{{ raiders | length }} raider{{ 's' if raiders | length != 1 }}</p>
+    </div>
+
+    <!-- Stats sidebar -->
+    <div class="w-44 flex-shrink-0 space-y-3 text-sm">
+      <!-- Composition -->
+      <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <div class="bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-300 uppercase tracking-wide text-center">Composition</div>
+        {% for label, count in stats.composition.items() %}
+        <div class="flex justify-between px-3 py-1.5 border-t border-gray-800 {% if label == 'Total' %}font-semibold text-gray-200{% else %}text-gray-400{% endif %}">
+          <span>{{ label }}</span>
+          <span>{{ count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+
+      <!-- Armor Types -->
+      <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <div class="bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-300 uppercase tracking-wide text-center">Armor Types</div>
+        {% for label, count in stats.armor.items() %}
+        <div class="flex justify-between px-3 py-1.5 border-t border-gray-800 text-gray-400">
+          <span>{{ label }}</span>
+          <span>{{ count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+
+      <!-- Tier Tokens -->
+      <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
+        <div class="bg-gray-800 px-3 py-2 text-xs font-semibold text-gray-300 uppercase tracking-wide text-center">Tier Tokens</div>
+        {% for label, count in stats.tokens.items() %}
+        <div class="flex justify-between px-3 py-1.5 border-t border-gray-800 text-gray-400">
+          <span>{{ label }}</span>
+          <span>{{ count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  function selectRaidTab(tab) {
+    const btn = document.querySelector(`.raid-tab[data-tab="${tab}"]`);
+    if (!btn) return;
+    document.querySelectorAll('.raid-tab').forEach(b => {
+      b.classList.remove('border-yellow-400', 'text-white');
+      b.classList.add('border-transparent', 'text-gray-400');
+    });
+    btn.classList.remove('border-transparent', 'text-gray-400');
+    btn.classList.add('border-yellow-400', 'text-white');
+    document.querySelectorAll('.raid-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById('panel-' + tab).classList.remove('hidden');
+  }
+
+  document.querySelectorAll('.raid-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      history.replaceState(null, '', '#' + btn.dataset.tab);
+      selectRaidTab(btn.dataset.tab);
+    });
+  });
+
+  // Placed at the end of the page (after every .raid-panel) rather than gated behind
+  // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
+  // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
+  selectRaidTab(location.hash.slice(1) || 'upcoming');
+</script>
+{% endblock %}
