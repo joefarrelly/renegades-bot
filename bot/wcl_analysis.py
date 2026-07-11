@@ -809,9 +809,18 @@ def terminate_add_context(
         else:
             resolved_via_attempts = True
         inferred_markers = {a["marker"] for a in attempts if a["marker_inferred"]}
+        # Which specific track is behind each candidate marker for *this* death -- needed so
+        # kicks_landed_for_resolved doesn't blend a different track's kick history into this
+        # one's count just because they happen to share a marker (see below).
+        marker_to_track_id = {
+            a["marker"]: a["track_id"]
+            for a in window_candidates
+            if a["marker"] is not None
+        }
     else:
         candidate_markers = legacy_candidate_markers() or []
         inferred_markers = set()
+        marker_to_track_id = {}
 
     def kicks_landed_for_resolved(marker: int) -> tuple[int, bool]:
         """Counts kicks from the resolved attempts list (marker backfilled per track) rather
@@ -821,11 +830,18 @@ def terminate_add_context(
         (confirmed against a real pull: the raid saw 2 stacks left on the culprit at death, i.e.
         2 kicks landed, but literal-match counting only found 1 -- its opening kick was
         unmarked in the raw Buffs/Interrupts data and only revealed on its next cast).
+
+        Scoped to the specific track behind this death's candidate, not just the marker value --
+        a raid-target mark moved onto a different, already-active track mid-wave (see
+        _resolve_terminate_cast_attempts) would otherwise inherit whatever kick count the
+        previous, unrelated holder of that mark had racked up before it died.
         """
+        track_id = marker_to_track_id.get(marker)
         kicked_ts = [
             a["resolved_ts"]
             for a in attempts
             if a["marker"] == marker
+            and a["track_id"] == track_id
             and a["outcome"] == "kicked"
             and a["resolved_ts"] <= death_ts
         ]
