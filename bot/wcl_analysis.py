@@ -355,7 +355,7 @@ def _cooldown_status(
                 break
             if _ability_name(cast) == item["name"]:
                 last_cast_ts = cast["timestamp"]
-        # A consumable's own icon (captured once when it was added in /setup/) is preferred
+        # A consumable's own icon (captured once when it was added in /settings/) is preferred
         # over the per-fight lookup, since that lookup only sees abilities actually cast in
         # this specific pull -- a consumable nobody used this pull would otherwise show blank.
         icon_info = ability_icon_lookup.get(item["name"], {})

@@ -51,7 +51,7 @@ from shared.models import (
 from web.config import settings
 from web.deps import get_session, require_officer, require_super_admin
 
-router = APIRouter(prefix="/setup", dependencies=[Depends(require_officer)])
+router = APIRouter(prefix="/settings", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
 
 # Mirrors base.html's `class_colors` Jinja global -- duplicated here (not imported from a
@@ -116,7 +116,7 @@ async def setup_index(
         )
     )
     return templates.TemplateResponse(
-        "setup/index.html",
+        "settings/index.html",
         {
             "request": request,
             "user": user,
@@ -138,7 +138,7 @@ async def create_expansion(
 ) -> RedirectResponse:
     session.add(Expansion(name=name, slug=slug))
     await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.get("/expansions/{expansion_id}/edit", response_class=HTMLResponse)
@@ -150,7 +150,7 @@ async def edit_expansion_form(
 ) -> HTMLResponse:
     expansion = await session.get(Expansion, expansion_id)
     return templates.TemplateResponse(
-        "setup/expansion_form.html",
+        "settings/expansion_form.html",
         {"request": request, "user": user, "expansion": expansion},
     )
 
@@ -167,7 +167,7 @@ async def update_expansion(
         expansion.name = name
         expansion.slug = slug
         await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/expansions/{expansion_id}/delete")
@@ -183,10 +183,10 @@ async def delete_expansion(
         except IntegrityError:
             await session.rollback()
             return RedirectResponse(
-                url=_err("/setup/", "Cannot delete: expansion has tiers"),
+                url=_err("/settings/", "Cannot delete: expansion has tiers"),
                 status_code=303,
             )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Tiers ─────────────────────────────────────────────────────────────────────
@@ -205,7 +205,7 @@ async def tiers_index(
         .options(selectinload(Expansion.tiers).selectinload(Tier.bosses))
     )
     return templates.TemplateResponse(
-        "setup/tiers.html",
+        "settings/tiers.html",
         {
             "request": request,
             "user": user,
@@ -235,7 +235,7 @@ async def create_tier(
         )
     )
     await session.commit()
-    return RedirectResponse(url=f"/setup/expansions/{expansion_id}", status_code=303)
+    return RedirectResponse(url=f"/settings/expansions/{expansion_id}", status_code=303)
 
 
 @router.post("/tiers/{tier_id}/edit")
@@ -253,10 +253,10 @@ async def update_tier(
         tier.season = season
         await session.commit()
         return RedirectResponse(
-            url=f"/setup/expansions/{tier.expansion_id}#tier-{tier.id}",
+            url=f"/settings/expansions/{tier.expansion_id}#tier-{tier.id}",
             status_code=303,
         )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/tiers/{tier_id}/delete")
@@ -274,15 +274,15 @@ async def delete_tier(
             await session.rollback()
             return RedirectResponse(
                 url=_err(
-                    f"/setup/expansions/{expansion_id}",
+                    f"/settings/expansions/{expansion_id}",
                     "Cannot delete: tier has bosses",
                 ),
                 status_code=303,
             )
         return RedirectResponse(
-            url=f"/setup/expansions/{expansion_id}", status_code=303
+            url=f"/settings/expansions/{expansion_id}", status_code=303
         )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/tiers/reorder")
@@ -315,7 +315,7 @@ async def create_boss(
         select(Tier.expansion_id).where(Tier.id == tier_id)
     )
     return RedirectResponse(
-        url=f"/setup/expansions/{expansion_id}#tier-{tier_id}", status_code=303
+        url=f"/settings/expansions/{expansion_id}#tier-{tier_id}", status_code=303
     )
 
 
@@ -338,7 +338,7 @@ async def edit_boss_form(
         )
     )
     return templates.TemplateResponse(
-        "setup/boss_form.html",
+        "settings/boss_form.html",
         {
             "request": request,
             "user": user,
@@ -363,10 +363,10 @@ async def update_boss(
             select(Tier.expansion_id).where(Tier.id == boss.tier_id)
         )
         return RedirectResponse(
-            url=f"/setup/expansions/{expansion_id}#tier-{boss.tier_id}",
+            url=f"/settings/expansions/{expansion_id}#tier-{boss.tier_id}",
             status_code=303,
         )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/bosses/{boss_id}/delete")
@@ -387,15 +387,15 @@ async def delete_boss(
             await session.rollback()
             return RedirectResponse(
                 url=_err(
-                    f"/setup/expansions/{expansion_id}#tier-{tier_id}",
+                    f"/settings/expansions/{expansion_id}#tier-{tier_id}",
                     "Cannot delete: boss has kill records",
                 ),
                 status_code=303,
             )
         return RedirectResponse(
-            url=f"/setup/expansions/{expansion_id}#tier-{tier_id}", status_code=303
+            url=f"/settings/expansions/{expansion_id}#tier-{tier_id}", status_code=303
         )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Boss Flagged Abilities (avoidable damage + heal-absorb debuffs) ──────────
@@ -500,7 +500,7 @@ async def _create_flagged_ability(
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     # ability_id is set when the officer picked a search result (see flagged_section's JS) --
     # trust it directly rather than re-resolving by name, since two different spells can share a
     # display name (e.g. Midnight Falls' two "Dark Constellation" ids) and a name-based lookup
@@ -516,7 +516,7 @@ async def _create_flagged_ability(
     if ability_id is None:
         return RedirectResponse(
             url=_err(
-                f"/setup/bosses/{boss_id}/edit",
+                f"/settings/bosses/{boss_id}/edit",
                 f'"{name}" not found in this boss\'s ingested logs -- search and select it '
                 "rather than typing the name (matching now keys off the spell id, since WCL "
                 "sometimes gives two different spells the same display name)",
@@ -534,12 +534,12 @@ async def _create_flagged_ability(
         await session.rollback()
         return RedirectResponse(
             url=_err(
-                f"/setup/bosses/{boss_id}/edit",
+                f"/settings/bosses/{boss_id}/edit",
                 f"{name} is already flagged for this boss",
             ),
             status_code=303,
         )
-    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
 
 
 @router.get("/bosses/{boss_id}/avoidable-abilities/search")
@@ -664,8 +664,8 @@ async def delete_flagged_ability(
         boss_id = ability.boss_id
         await session.delete(ability)
         await session.commit()
-        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
-    return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Boss Position Windows (for the /logs/ position-playback view) ────────────
@@ -687,7 +687,7 @@ async def create_position_window(
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     session.add(
         BossPositionWindow(
             boss_id=boss_id,
@@ -700,7 +700,7 @@ async def create_position_window(
         )
     )
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
 
 
 @router.post(
@@ -720,7 +720,7 @@ async def duplicate_position_window(
     """
     window = await session.get(BossPositionWindow, window_id)
     if window is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     session.add(
         BossPositionWindow(
             boss_id=window.boss_id,
@@ -737,7 +737,9 @@ async def duplicate_position_window(
         )
     )
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+    return RedirectResponse(
+        url=f"/settings/bosses/{window.boss_id}/edit", status_code=303
+    )
 
 
 @router.post(
@@ -774,7 +776,7 @@ async def edit_position_window(
     """
     window = await session.get(BossPositionWindow, window_id)
     if window is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     window.label = label
     window.start_phase_id = start_phase_id
     window.start_offset_ms = start_offset_seconds * 1000
@@ -809,7 +811,9 @@ async def edit_position_window(
         delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
     )
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+    return RedirectResponse(
+        url=f"/settings/bosses/{window.boss_id}/edit", status_code=303
+    )
 
 
 @router.post(
@@ -828,7 +832,7 @@ async def upload_boss_map_image(
     """
     boss = await session.get(Boss, boss_id)
     if boss is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     contents = await image.read()
     with Image.open(BytesIO(contents)) as pil_image:
         width, height = pil_image.size
@@ -843,7 +847,7 @@ async def upload_boss_map_image(
         )
     )
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
 
 
 @router.post(
@@ -856,14 +860,14 @@ async def delete_boss_map_image(
 ) -> RedirectResponse:
     image = await session.get(BossMapImage, image_id)
     if image is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     in_use = await session.scalar(
         select(BossPositionWindow.id).where(BossPositionWindow.map_image_id == image_id)
     )
     if in_use is not None:
         return RedirectResponse(
             url=_err(
-                f"/setup/bosses/{image.boss_id}/edit",
+                f"/settings/bosses/{image.boss_id}/edit",
                 "Can't delete an image still selected by a position window -- "
                 "change those windows to another image (or None) first.",
             ),
@@ -872,7 +876,7 @@ async def delete_boss_map_image(
     boss_id = image.boss_id
     await session.delete(image)
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
 
 
 @router.get(
@@ -900,7 +904,7 @@ async def position_window_calibration_sample(
 ) -> HTMLResponse:
     """Renders the drag/zoom calibration control for a BossPositionWindow against the most
     recently ingested pull that reached it, so officers can line up the map image here in
-    /setup/ against real dots without needing to find and open that pull in /logs/ first.
+    /settings/ against real dots without needing to find and open that pull in /logs/ first.
     """
     window = await session.scalar(
         select(BossPositionWindow)
@@ -932,7 +936,7 @@ async def position_window_calibration_sample(
             example_pull = {"pull_number": pull_number, "report_title": report_title}
 
     return templates.TemplateResponse(
-        "setup/_position_calibration.html",
+        "settings/_position_calibration.html",
         {
             "request": request,
             "user": user,
@@ -962,13 +966,15 @@ async def recalibrate_position_window(
     """
     window = await session.get(BossPositionWindow, window_id)
     if window is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     window.bounding_box = None
     await session.execute(
         delete(FightPositionCapture).where(FightPositionCapture.window_id == window_id)
     )
     await session.commit()
-    return RedirectResponse(url=f"/setup/bosses/{window.boss_id}/edit", status_code=303)
+    return RedirectResponse(
+        url=f"/settings/bosses/{window.boss_id}/edit", status_code=303
+    )
 
 
 @router.post(
@@ -992,8 +998,8 @@ async def delete_position_window(
         )
         await session.delete(window)
         await session.commit()
-        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
-    return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Mounts (standalone) ───────────────────────────────────────────────────────
@@ -1048,7 +1054,7 @@ async def create_mount(
         )
     )
     await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.get("/mounts/{mount_id}/edit", response_class=HTMLResponse)
@@ -1060,7 +1066,7 @@ async def edit_mount_form(
 ) -> HTMLResponse:
     mount = await session.get(Mount, mount_id)
     return templates.TemplateResponse(
-        "setup/mount_form.html",
+        "settings/mount_form.html",
         {"request": request, "user": user, "mount": mount},
     )
 
@@ -1079,7 +1085,7 @@ async def update_mount(
         mount.drops_per_kill = drops_per_kill
         mount.blizzard_mount_id = blizzard_mount_id
         await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/mounts/{mount_id}/delete")
@@ -1095,10 +1101,12 @@ async def delete_mount(
         except IntegrityError:
             await session.rollback()
             return RedirectResponse(
-                url=_err("/setup/", "Cannot delete: mount has raider status records"),
+                url=_err(
+                    "/settings/", "Cannot delete: mount has raider status records"
+                ),
                 status_code=303,
             )
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Ability Display Names (Summary tab only, per-boss) ────────────────────────
@@ -1116,7 +1124,7 @@ async def create_ability_display_name(
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
-        return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url="/settings/", status_code=303)
     # Re-resolve the icon from the boss's own damage_ability_names cache by ability_id --
     # _lookup_boss_ability only matches by name, and the search result already gave us the id.
     icon_row = (
@@ -1147,12 +1155,12 @@ async def create_ability_display_name(
         await session.rollback()
         return RedirectResponse(
             url=_err(
-                f"/setup/bosses/{boss_id}/edit",
+                f"/settings/bosses/{boss_id}/edit",
                 "That ability already has a display name for this boss",
             ),
             status_code=303,
         )
-    return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
 
 
 @router.post(
@@ -1168,8 +1176,8 @@ async def delete_ability_display_name(
         boss_id = entry.boss_id
         await session.delete(entry)
         await session.commit()
-        return RedirectResponse(url=f"/setup/bosses/{boss_id}/edit", status_code=303)
-    return RedirectResponse(url="/setup/", status_code=303)
+        return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Required Buff Groups (checked by /check_buffs) ────────────────────────────
@@ -1185,7 +1193,7 @@ async def create_buff_group(
         RequiredBuffGroup(label=label, ability_ids=_parse_ability_ids(ability_ids))
     )
     await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/buff-groups/{group_id}/edit")
@@ -1200,7 +1208,7 @@ async def update_buff_group(
         group.label = label
         group.ability_ids = _parse_ability_ids(ability_ids)
         await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/buff-groups/{group_id}/delete")
@@ -1212,7 +1220,7 @@ async def delete_buff_group(
     if group:
         await session.delete(group)
         await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 def _parse_ability_ids(raw: str) -> list[int]:
@@ -1299,7 +1307,7 @@ async def bulk_create_tracked_abilities(
     Cooldowns grid without a full-page reload -- that reload would otherwise reset the class
     dropdown and clear whatever else was still being browsed.
     """
-    card_template = templates.get_template("setup/_tracked_ability_card.html")
+    card_template = templates.get_template("settings/_tracked_ability_card.html")
     created = []
     skipped = []
     for name, cooldown_raw in zip(names, cooldown_seconds):
@@ -1358,7 +1366,7 @@ async def import_cooldowns(
     abilities_by_id = parse_cooldown_export(contents)
     if not abilities_by_id:
         return RedirectResponse(
-            url=_err("/setup/", "No cooldown entries found in that file"),
+            url=_err("/settings/", "No cooldown entries found in that file"),
             status_code=303,
         )
 
@@ -1370,7 +1378,7 @@ async def import_cooldowns(
     if updated:
         message += f", updated {len(updated)} already-tracked abilities"
         background_tasks.add_task(spawn_reanalyze_subprocess)
-    return RedirectResponse(url=_err("/setup/", message), status_code=303)
+    return RedirectResponse(url=_err("/settings/", message), status_code=303)
 
 
 @router.post(
@@ -1403,13 +1411,13 @@ async def create_tracked_ability(
     except IntegrityError:
         await session.rollback()
         return RedirectResponse(
-            url=_err("/setup/", f"{name} is already tracked for that class"),
+            url=_err("/settings/", f"{name} is already tracked for that class"),
             status_code=303,
         )
     # Re-applies the new ability to already-ingested pulls (no WCL API calls), not just future
     # ingests -- otherwise an officer adding one wouldn't see it on any pull logged before today.
     background_tasks.add_task(spawn_reanalyze_subprocess)
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post(
@@ -1447,12 +1455,12 @@ async def update_tracked_ability(
     if fragment:
         if not tracked_ability:
             return JSONResponse({"error": "not found"}, status_code=404)
-        card_template = templates.get_template("setup/_tracked_ability_card.html")
+        card_template = templates.get_template("settings/_tracked_ability_card.html")
         html = card_template.module.render_card(
             tracked_ability, CLASS_COLORS, KIND_LABELS_CD, WOW_CLASSES
         )
         return JSONResponse({"wow_class": tracked_ability.wow_class, "html": html})
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post(
@@ -1473,7 +1481,7 @@ async def delete_tracked_ability(
         background_tasks.add_task(spawn_reanalyze_subprocess)
     if fragment:
         return JSONResponse({"ok": True})
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Blizzard Import ───────────────────────────────────────────────────────────
@@ -1516,11 +1524,11 @@ async def import_index(
         expansions = sorted(data.get("tiers", []), key=lambda e: e["name"])
     except httpx.HTTPError as exc:
         return templates.TemplateResponse(
-            "setup/import_expansions.html",
+            "settings/import_expansions.html",
             {"request": request, "user": user, "expansions": [], "error": str(exc)},
         )
     return templates.TemplateResponse(
-        "setup/import_expansions.html",
+        "settings/import_expansions.html",
         {"request": request, "user": user, "expansions": expansions, "error": None},
     )
 
@@ -1548,7 +1556,7 @@ async def import_preview(
             )
     except httpx.HTTPError as exc:
         return templates.TemplateResponse(
-            "setup/import_raids.html",
+            "settings/import_raids.html",
             {
                 "request": request,
                 "user": user,
@@ -1559,7 +1567,7 @@ async def import_preview(
             },
         )
     return templates.TemplateResponse(
-        "setup/import_raids.html",
+        "settings/import_raids.html",
         {
             "request": request,
             "user": user,
@@ -1584,7 +1592,7 @@ async def import_seed(
         exp_data = await _bnet_get(token, f"/data/wow/journal-expansion/{expansion_id}")
     except httpx.HTTPError as exc:
         return RedirectResponse(
-            url=_err("/setup/import/", f"Blizzard API error: {exc}"), status_code=303
+            url=_err("/settings/import/", f"Blizzard API error: {exc}"), status_code=303
         )
 
     exp_name = exp_data.get("name", "")
@@ -1637,4 +1645,4 @@ async def import_seed(
                 )
 
     await session.commit()
-    return RedirectResponse(url="/setup/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)

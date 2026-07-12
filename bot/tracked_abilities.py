@@ -38,7 +38,7 @@ class ExportedAbility:
 # TrackedAbility kinds shown on the per-boss consistency view (web/routers/logs.py) --
 # interrupt/dispel are excluded since they're situational/fight-dependent rather than
 # "press on cooldown" abilities. "death" is never a real TrackedAbility.kind (no officer ever
-# sets it via /setup/ -- deaths need no setup at all, see
+# sets it via /settings/ -- deaths need no setup at all, see
 # web/routers/logs.py:_boss_consistency_context's synthetic Death ability), but is listed here
 # too so the shared ordering/grouping logic in that module can sort it alongside real kinds
 # without a second lookup table.
@@ -110,7 +110,7 @@ def defensive_buffs_filter_expression(tracked_abilities: list[dict[str, Any]]) -
 
 def parse_cooldown_export(text: str) -> dict[int, ExportedAbility]:
     """Parses spellID -> (name, base-cooldown-seconds, class, spec) entries out of a WoW addon
-    SavedVariables file, for the /setup/ Logs tab's cooldown import.
+    SavedVariables file, for the /settings/ Logs tab's cooldown import.
 
     Expects a saved global table shaped like:
         RenegadesExportDB = {
@@ -217,8 +217,8 @@ async def lookup_exported_icon(session: AsyncSession, name: str) -> str | None:
 
 async def backfill_tracked_abilities(session: AsyncSession) -> list[str]:
     """Applies newly available AbilityCooldownExport data onto already-tracked TrackedAbility
-    rows, matching by name. Shared by the /setup/ addon-export upload
-    (web/routers/setup.py:import_cooldowns) and the nightly Blizzard talent-cooldown sync
+    rows, matching by name. Shared by the /settings/ addon-export upload
+    (web/routers/settings.py:import_cooldowns) and the nightly Blizzard talent-cooldown sync
     (bot.wcl_talents.sync_talent_nodes) -- both populate AbilityCooldownExport from different
     sources (client addon export vs. Blizzard's Talent Tree API) and both want the same
     already-tracked rows updated afterwards. cooldown_seconds is overwritten whenever a newly
@@ -253,7 +253,7 @@ async def backfill_tracked_abilities(session: AsyncSession) -> list[str]:
 async def browse_class_abilities(
     session: AsyncSession, wow_class: str, exclude_names: set[str]
 ) -> list[dict[str, Any]]:
-    """Distinct abilities available for `wow_class`, for the /setup/ Logs tab's "browse casts by
+    """Distinct abilities available for `wow_class`, for the /settings/ Logs tab's "browse casts by
     class" picker -- so officers can spot and categorize a class's cooldowns without knowing
     WCL's exact ability spelling up front.
 

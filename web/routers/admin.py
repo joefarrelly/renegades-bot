@@ -110,7 +110,7 @@ async def run_nightly_sync_now(
     """Runs the same steps as the scheduled 1am UTC loop (bot/cogs/sync_kills.py) on demand,
     instead of waiting for it -- e.g. to pick up a boss nerf/tuning pass into the cached
     Position Window phase dropdowns right away. Awaits every I/O-bound step directly (same as
-    the "Sync from Blizzard" button in /kills/) but spawns fight reanalysis as a subprocess
+    the "Sync from Blizzard" button in /checks/) but spawns fight reanalysis as a subprocess
     rather than calling reanalyze_all_fights() in-process, since that step is CPU-bound with no
     `await` in its per-fight loop and would otherwise block the web server for the whole pass.
     """

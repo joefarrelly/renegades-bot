@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% from "setup/_tracked_ability_card.html" import render_card %}
-{% block title %}Setup | RenegadesBot{% endblock %}
+{% block title %}Settings | RenegadesBot{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-yellow-400 mb-6">Setup</h1>
+<h1 class="text-2xl font-bold text-yellow-400 mb-6">Settings</h1>
 
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="setup-tabs">
   <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Expansions & Raids</button>
@@ -16,14 +16,14 @@
 {# ── Expansions ── #}
 <div class="flex items-center justify-between mb-3">
   <h2 class="text-lg font-semibold text-gray-200">Expansions & Raids</h2>
-  <a href="/setup/import/" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+  <a href="/settings/import/" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Import from Blizzard →
   </a>
 </div>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Expansion</h3>
-  <form method="post" action="/setup/expansions" class="flex flex-wrap gap-3 items-end" data-fetch>
+  <form method="post" action="/settings/expansions" class="flex flex-wrap gap-3 items-end" data-fetch>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input name="name" required placeholder="Midnight"
@@ -46,11 +46,11 @@
     <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/expansions/{{ expansion.id }}"
+    <a href="/settings/expansions/{{ expansion.id }}"
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Raids →</a>
-    <a href="/setup/expansions/{{ expansion.id }}/edit"
+    <a href="/settings/expansions/{{ expansion.id }}/edit"
       class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
-    <form method="post" action="/setup/expansions/{{ expansion.id }}/delete" data-fetch>
+    <form method="post" action="/settings/expansions/{{ expansion.id }}/delete" data-fetch>
       <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
         class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
     </form>
@@ -82,7 +82,7 @@
   </div>
   <div id="mount-search-results" class="mb-3 hidden"></div>
 
-  <form method="post" action="/setup/mounts" class="flex flex-wrap gap-3 items-end" data-fetch>
+  <form method="post" action="/settings/mounts" class="flex flex-wrap gap-3 items-end" data-fetch>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input id="mount-name" name="name" required placeholder="Display name on Discord"
@@ -114,7 +114,7 @@
     resultsEl.classList.add('hidden');
     resultsEl.innerHTML = '';
     try {
-      const res = await fetch(`/setup/mounts/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/settings/mounts/search?q=${encodeURIComponent(q)}`);
       const results = await res.json();
       if (results.length === 0) {
         resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matches found.</p>';
@@ -154,9 +154,9 @@
     <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/setup/mounts/{{ mount.id }}/edit"
+    <a href="/settings/mounts/{{ mount.id }}/edit"
       class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
-    <form method="post" action="/setup/mounts/{{ mount.id }}/delete" data-fetch>
+    <form method="post" action="/settings/mounts/{{ mount.id }}/delete" data-fetch>
       <button type="button" onclick="openConfirm('Delete {{ mount.name }}?', () => this.closest('form').requestSubmit())"
         class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
     </form>
@@ -189,7 +189,7 @@
   </div>
   <div id="consumable-search-results" class="mb-3 hidden"></div>
 
-  <form method="post" action="/setup/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
+  <form method="post" action="/settings/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input id="consumable-name" name="name" required placeholder="Exact WCL ability name"
@@ -219,7 +219,7 @@
     resultsEl.classList.add('hidden');
     resultsEl.innerHTML = '';
     try {
-      const res = await fetch(`/setup/tracked-abilities/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/settings/tracked-abilities/search?q=${encodeURIComponent(q)}`);
       const results = await res.json();
       if (results.length === 0) {
         resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities found in ingested logs.</p>';
@@ -274,13 +274,13 @@
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ consumable.id }}')">Edit</button>
-        <form method="post" action="/setup/tracked-abilities/{{ consumable.id }}/delete" data-fetch class="flex items-center">
+        <form method="post" action="/settings/tracked-abilities/{{ consumable.id }}/delete" data-fetch class="flex items-center">
           <button type="button" onclick="openConfirm('Delete {{ consumable.name }}?', () => this.closest('form').requestSubmit())"
             class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
         </form>
       </div>
     </div>
-    <form method="post" action="/setup/tracked-abilities/{{ consumable.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+    <form method="post" action="/settings/tracked-abilities/{{ consumable.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
       <div>
         <label class="block text-xs text-gray-400 mb-1">Name</label>
         <input name="name" value="{{ consumable.name }}" required
@@ -313,7 +313,7 @@
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Import cooldowns from addon export</h3>
   <p class="text-xs text-gray-500 mb-3">Upload a SavedVariables file exported in-game (see addon/README.md) to store real base cooldowns for every known ability. Immediately updates cooldowns on abilities already tracked below, and auto-fills the cooldown for any ability you track later that matches, so you don't need to add it first.</p>
-  <form method="post" action="/setup/tracked-abilities/import-cooldowns" enctype="multipart/form-data" class="flex flex-wrap gap-3 items-end" data-fetch>
+  <form method="post" action="/settings/tracked-abilities/import-cooldowns" enctype="multipart/form-data" class="flex flex-wrap gap-3 items-end" data-fetch>
     <input name="file" type="file" accept=".lua" required
       class="text-sm text-gray-300 file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:bg-gray-700 file:text-gray-200 file:text-sm hover:file:bg-gray-600">
     <button type="submit"
@@ -341,7 +341,7 @@
   <div id="bulk-cooldown-skip-warning" class="hidden bg-red-900 border border-red-700 text-red-200 rounded px-3 py-2 mb-3 text-sm"></div>
   <div id="class-browse-results" class="mb-3 hidden max-h-64 overflow-y-auto"></div>
 
-  <form id="bulk-cooldown-form" method="post" action="/setup/tracked-abilities/bulk"
+  <form id="bulk-cooldown-form" method="post" action="/settings/tracked-abilities/bulk"
     class="hidden mb-4 bg-gray-800/50 border border-gray-700 rounded p-3">
     <input type="hidden" name="wow_class" id="bulk-cooldown-class">
     <div id="bulk-selected-rows" class="flex flex-wrap gap-2 mb-3"></div>
@@ -366,7 +366,7 @@
   </form>
 
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3 mt-4">Add Class Cooldown</h3>
-  <form method="post" action="/setup/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
+  <form method="post" action="/settings/tracked-abilities" class="flex flex-wrap gap-3 items-end" data-fetch>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input id="cooldown-name" name="name" required placeholder="Exact WCL ability name"
@@ -568,7 +568,7 @@
     resultsEl.innerHTML = '';
     bulkForm.classList.add('hidden');
     try {
-      const res = await fetch(`/setup/tracked-abilities/class-casts?wow_class=${encodeURIComponent(wowClass)}`);
+      const res = await fetch(`/settings/tracked-abilities/class-casts?wow_class=${encodeURIComponent(wowClass)}`);
       const results = await res.json();
       if (results.length === 0) {
         resultsEl.innerHTML = '<p class="text-sm text-gray-500">No untracked abilities found for this class.</p>';
@@ -650,7 +650,7 @@
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Buff Group</h3>
-  <form method="post" action="/setup/buff-groups" class="flex flex-wrap gap-3 items-end" data-fetch>
+  <form method="post" action="/settings/buff-groups" class="flex flex-wrap gap-3 items-end" data-fetch>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Label</label>
       <input name="label" required placeholder="Vantus"
@@ -677,13 +677,13 @@
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('buff-group-row-{{ group.id }}')">Edit</button>
-        <form method="post" action="/setup/buff-groups/{{ group.id }}/delete" data-fetch class="flex items-center">
+        <form method="post" action="/settings/buff-groups/{{ group.id }}/delete" data-fetch class="flex items-center">
           <button type="button" onclick="openConfirm('Delete {{ group.label }}?', () => this.closest('form').requestSubmit())"
             class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
         </form>
       </div>
     </div>
-    <form method="post" action="/setup/buff-groups/{{ group.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+    <form method="post" action="/settings/buff-groups/{{ group.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
       <div>
         <label class="block text-xs text-gray-400 mb-1">Label</label>
         <input name="label" value="{{ group.label }}" required
@@ -720,7 +720,7 @@
 </script>
 
 <script>
-  function selectSetupTab(tab) {
+  function selectSettingsTab(tab) {
     const btn = document.querySelector(`.setup-tab[data-tab="${tab}"]`);
     if (!btn) return;
     document.querySelectorAll('.setup-tab').forEach(b => {
@@ -736,14 +736,14 @@
   document.querySelectorAll('.setup-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       history.replaceState(null, '', '#' + btn.dataset.tab);
-      selectSetupTab(btn.dataset.tab);
+      selectSettingsTab(btn.dataset.tab);
     });
   });
 
   // Placed at the end of the page (after every .setup-panel) rather than gated behind
   // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
   // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
-  selectSetupTab(location.hash.slice(1) || 'raids');
+  selectSettingsTab(location.hash.slice(1) || 'raids');
 </script>
 
 {% endblock %}

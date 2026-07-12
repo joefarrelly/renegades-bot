@@ -41,7 +41,7 @@
     </div>
     <div class="group-body hidden px-3 pb-2.5">
       {% if not group.abilities %}
-      <p class="text-xs text-gray-600">None configured yet -- add one in /setup/.</p>
+      <p class="text-xs text-gray-600">None configured yet -- add one in /settings/.</p>
       {% else %}
       <div class="flex flex-wrap gap-1.5">
         {% for ability in group.abilities %}
@@ -166,7 +166,7 @@
   {% if assignment_unmatched_count %}
   <p class="text-xs text-gray-600 px-3 py-1.5 border-b border-gray-800">
     {{ assignment_unmatched_count }} assigned entr{{ 'y is' if assignment_unmatched_count == 1 else 'ies are' }} not shown yet
-    -- the ability isn't tracked in /setup/, or this boss has no cached phase timing to place it on the axis.
+    -- the ability isn't tracked in /settings/, or this boss has no cached phase timing to place it on the axis.
   </p>
   {% endif %}
 

@@ -92,5 +92,5 @@ function RE.ExportCooldowns(_)
         total = total + 1
     end
 
-    print(("RenegadesExport: recorded %d ability cooldowns this run (%d total saved). /reload or log out to save, then upload WTF/Account/<account>/SavedVariables/RenegadesExport.lua in /setup/."):format(count, total))
+    print(("RenegadesExport: recorded %d ability cooldowns this run (%d total saved). /reload or log out to save, then upload WTF/Account/<account>/SavedVariables/RenegadesExport.lua in /settings/."):format(count, total))
 end

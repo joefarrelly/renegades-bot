@@ -1,5 +1,5 @@
 """Refreshes Boss.example_phases from each boss's most recently ingested pull, so the Position
-Windows settings form (web/routers/setup.py) can populate its phase dropdowns straight from the
+Windows settings form (web/routers/settings.py) can populate its phase dropdowns straight from the
 DB instead of a client-side fetch to a live WCL call -- wired into the nightly sync loop
 (bot/cogs/sync_kills.py) rather than fetched on demand, so a boss nerf/tuning pass that shifts
 phase timings is picked up automatically within a day instead of needing an officer to notice
