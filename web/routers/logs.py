@@ -49,7 +49,7 @@ CONSISTENCY_MAX_NIGHTS = 15
 
 # Consumables share one legend section (officers think of them as one "did they pop something"
 # category, not three distinct cooldown types). Every other kind gets its own section, shown
-# even when empty (e.g. "dps" before any dps cooldown has been configured in /setup/ yet) so the
+# even when empty (e.g. "dps" before any dps cooldown has been configured in /settings/ yet) so the
 # category is visibly ready to be filled in rather than silently absent.
 CONSUMABLE_GROUP = {
     "healthstone": "consumables",
@@ -408,7 +408,7 @@ async def _boss_consistency_context(
     for a in abilities:
         abilities_by_group[CONSUMABLE_GROUP.get(a["kind"], a["kind"])].append(a)
     # Every group is shown, even empty (e.g. "dps" before any dps cooldown has been added in
-    # /setup/), so the category is visibly ready to be filled in rather than silently absent.
+    # /settings/), so the category is visibly ready to be filled in rather than silently absent.
     ability_groups = [
         {"kind": group_key, "abilities": abilities_by_group[group_key]}
         for group_key in CONSISTENCY_GROUP_ORDER

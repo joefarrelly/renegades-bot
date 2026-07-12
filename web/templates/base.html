@@ -86,15 +86,14 @@
           {{ label }}
         </a>
       {% endmacro %}
-      {{ navlink('/kills/', 'Kills') }}
+      {{ navlink('/raid/', 'Raid') }}
+      {{ navlink('/checks/', 'Checks') }}
       {% if user is defined and user and user.is_super_admin %}
       {{ navlink('/logs/', 'Logs') }}
       {% endif %}
-      {{ navlink('/mounts/', 'Mounts') }}
       {{ navlink('/boes/', 'BoEs') }}
-      {{ navlink('/raid/', 'Raid') }}
       {{ navlink('/surveys/', 'Surveys') }}
-      {{ navlink('/setup/', 'Setup') }}
+      {{ navlink('/settings/', 'Settings') }}
       {% if user is defined and user and user.is_super_admin %}
       <a href="/admin/"
         class="text-sm {% if path.startswith('/admin/') %}text-yellow-300 border-b border-yellow-400 pb-0.5{% else %}text-yellow-400 hover:text-yellow-300{% endif %}">
@@ -186,7 +185,7 @@
         if (res.url && res.url !== window.location.href) {
           // Response.url always strips any fragment from the redirect target (per the Fetch
           // spec), even though the server's Location header may have included one -- so a
-          // hash-tabbed page (e.g. /setup/#logs) needs its current hash reapplied here, or an
+          // hash-tabbed page (e.g. /settings/#logs) needs its current hash reapplied here, or an
           // ajax action always bounces back to the page's default tab regardless of what the
           // server redirects to.
           const newUrl = new URL(res.url, window.location.href);
@@ -278,7 +277,7 @@
   };
 
   // Global, reusable toast -- used for flash-style messages carried on a redirect (e.g. a
-  // duplicate-flag error from /setup/), and available for any future one-off notification
+  // duplicate-flag error from /settings/), and available for any future one-off notification
   // without needing its own bespoke banner markup.
   function showToast(message, type) {
     type = type || 'error';

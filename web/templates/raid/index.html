@@ -1,7 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Raid | RenegadesBot{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-yellow-400 mb-6">Raid</h1>
+<div class="flex items-center justify-between mb-6">
+  <h1 class="text-2xl font-bold text-yellow-400">Raid</h1>
+  <form method="post" action="/raid/sync-all" data-fetch>
+    <button type="submit" data-loading="Syncing…"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Sync from wowaudit
+    </button>
+  </form>
+</div>
 
 {% if error %}
 <p class="text-red-400 bg-red-950 border border-red-900 rounded px-4 py-3 mb-6">{{ error }}</p>
@@ -13,15 +21,6 @@
 </div>
 
 <div id="panel-upcoming" class="raid-panel">
-  <div class="flex items-center justify-end mb-6">
-    <form method="post" action="/raid/sync" data-fetch>
-      <button type="submit" data-loading="Syncing…"
-        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-        Sync from wowaudit
-      </button>
-    </form>
-  </div>
-
   {% if not raids %}
   <p class="text-gray-500">No upcoming raid days found on wowaudit.</p>
   {% endif %}
@@ -88,18 +87,10 @@
     <p class="text-sm text-gray-500">
       {% if show_all %}All raiders (including inactive){% else %}Active raiders{% endif %}
     </p>
-    <div class="flex gap-2">
-      <a href="/raid/?show_all={{ 'false' if show_all else 'true' }}#roster"
-        class="text-sm px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white hover:border-gray-500">
-        {% if show_all %}Show active only{% else %}Show all{% endif %}
-      </a>
-      <form method="post" action="/raid/roster/sync" data-fetch>
-        <button type="submit" data-loading="Syncing…"
-          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-          Sync from wowaudit
-        </button>
-      </form>
-    </div>
+    <a href="/raid/?show_all={{ 'false' if show_all else 'true' }}#roster"
+      class="text-sm px-3 py-1.5 rounded border border-gray-700 text-gray-400 hover:text-white hover:border-gray-500">
+      {% if show_all %}Show active only{% else %}Show all{% endif %}
+    </a>
   </div>
 
   <div class="flex gap-6 items-start">

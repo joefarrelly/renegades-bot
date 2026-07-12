@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Setup | Raids{% endblock %}
+{% block title %}Settings | Raids{% endblock %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
-  <a href="/setup/" class="text-gray-400 hover:text-white">Expansions</a>
+  <a href="/settings/" class="text-gray-400 hover:text-white">Expansions</a>
   <span class="text-gray-600">›</span>
   <span class="text-white font-semibold text-base">{{ expansion.name }}</span>
 </div>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
   <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Raid</h2>
-  <form method="post" action="/setup/tiers" class="flex flex-wrap gap-3 items-end">
+  <form method="post" action="/settings/tiers" class="flex flex-wrap gap-3 items-end">
     <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
@@ -55,7 +55,7 @@
     <div class="flex items-center gap-4 shrink-0">
       <button type="button" class="tier-edit-btn text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
         data-tier-id="{{ tier.id }}" data-tier-name="{{ tier.name }}" data-tier-slug="{{ tier.slug }}" data-tier-season="{{ tier.season }}">Edit</button>
-      <form method="post" action="/setup/tiers/{{ tier.id }}/delete">
+      <form method="post" action="/settings/tiers/{{ tier.id }}/delete">
         <button type="button" onclick="openConfirm('Delete {{ tier.name }}?', () => this.closest('form').requestSubmit())"
           class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
       </form>
@@ -67,9 +67,9 @@
     <div class="bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 mb-2 flex items-center justify-between">
       <span class="font-semibold text-white text-sm">{{ boss.order }}. {{ boss.name }}</span>
       <div class="flex items-center gap-3">
-        <a href="/setup/bosses/{{ boss.id }}/edit"
+        <a href="/settings/bosses/{{ boss.id }}/edit"
           class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
-        <form method="post" action="/setup/bosses/{{ boss.id }}/delete">
+        <form method="post" action="/settings/bosses/{{ boss.id }}/delete">
           <button type="button" onclick="openConfirm('Delete {{ boss.name }}?', () => this.closest('form').requestSubmit())"
             class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
         </form>
@@ -92,7 +92,7 @@
 <div id="add-boss-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
   <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md shadow-xl">
     <h2 class="text-lg font-semibold text-gray-200 mb-4">Add Boss</h2>
-    <form id="add-boss-form" method="post" action="/setup/bosses" data-fetch class="space-y-4">
+    <form id="add-boss-form" method="post" action="/settings/bosses" data-fetch class="space-y-4">
       <input type="hidden" id="add-boss-tier-id" name="tier_id">
       <div>
         <label class="block text-xs text-gray-400 mb-1">Name</label>
@@ -175,7 +175,7 @@
   }
 
   function openTierEdit(tierId, name, slug, season) {
-    document.getElementById('tier-edit-form').action = `/setup/tiers/${tierId}/edit`;
+    document.getElementById('tier-edit-form').action = `/settings/tiers/${tierId}/edit`;
     document.getElementById('tier-edit-name').value = name;
     document.getElementById('tier-edit-slug').value = slug;
     document.getElementById('tier-edit-season').value = season;
@@ -257,7 +257,7 @@
       row.draggable = false;
       draggingRow = null;
       const tierIds = Array.from(list.querySelectorAll('.tier-row')).map(r => r.dataset.tierId);
-      await fetch('/setup/tiers/reorder', {
+      await fetch('/settings/tiers/reorder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tier_ids: tierIds }),

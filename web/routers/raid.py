@@ -23,6 +23,7 @@ from web.wowaudit_client import (
     fetch_characters,
     fetch_raid_detail,
     fetch_upcoming_raids,
+    slugify_realm,
 )
 
 router = APIRouter(prefix="/raid", dependencies=[Depends(require_officer)])
@@ -144,7 +145,7 @@ def _encounter_rosters(raid: WowAuditRaid, setup_order: dict[str, int]) -> list[
     (selected, sorted tank/healer/melee/ranged then name, padded to a fixed 4x5 grid) and the
     bench (everyone else with a selection entry for that encounter, i.e. signed up but not
     picked for this specific boss). Encounters are ordered by raid.boss_order if an officer has
-    set one for this specific raid night, else by setup_order (Boss.order from /setup/).
+    set one for this specific raid night, else by setup_order (Boss.order from /settings/).
     """
     signup_by_character_id = {s["character"]["id"]: s for s in raid.signups}
 
@@ -265,29 +266,18 @@ async def raid_index(
     )
 
 
-@router.post("/sync", response_model=None)
-async def sync_raids(
-    session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+async def _sync_raids(session: AsyncSession, client: httpx.AsyncClient) -> str:
+    """Upserts WowAuditRaid rows from wowaudit's upcoming-raids API. Returns a summary string,
+    raising httpx.HTTPError on failure so the caller can report it.
+    """
     existing = list(
         await session.scalars(select(WowAuditRaid).order_by(WowAuditRaid.date))
     )
-    async with httpx.AsyncClient(timeout=15) as client:
-        try:
-            upcoming = await fetch_upcoming_raids(client)
-            details = [
-                await fetch_raid_detail(client, raid["id"])
-                for raid in upcoming[:UPCOMING_RAID_DAYS]
-            ]
-        except httpx.HTTPStatusError as exc:
-            error = (
-                f"wowaudit API error: {exc.response.status_code} {exc.response.text}"
-            )
-            return RedirectResponse(_err("/raid/", error), status_code=303)
-        except httpx.HTTPError as exc:
-            return RedirectResponse(
-                _err("/raid/", f"Could not reach wowaudit: {exc}"), status_code=303
-            )
+    upcoming = await fetch_upcoming_raids(client)
+    details = [
+        await fetch_raid_detail(client, raid["id"])
+        for raid in upcoming[:UPCOMING_RAID_DAYS]
+    ]
 
     now = datetime.now(timezone.utc)
     existing_by_wowaudit_id = {row.wowaudit_id: row for row in existing}
@@ -315,49 +305,32 @@ async def sync_raids(
         if row.wowaudit_id not in fetched_ids:
             await session.delete(row)
 
-    await session.commit()
-    return RedirectResponse(
-        _ok(
-            "/raid/",
-            f"Synced {len(details)} upcoming raid{'s' if len(details) != 1 else ''}.",
-        ),
-        status_code=303,
-    )
+    return f"Synced {len(details)} upcoming raid{'s' if len(details) != 1 else ''}."
 
 
-@router.post("/roster/sync", response_model=None)
-async def sync_roster(
-    session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
-    async with httpx.AsyncClient(timeout=15) as client:
-        try:
-            characters = await fetch_characters(client)
-        except httpx.HTTPStatusError as exc:
-            error = (
-                f"wowaudit API error: {exc.response.status_code} {exc.response.text}"
-            )
-            return RedirectResponse(_err("/raid/", error), status_code=303)
-        except httpx.HTTPError as exc:
-            return RedirectResponse(
-                _err("/raid/", f"Could not reach wowaudit: {exc}"), status_code=303
-            )
+async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
+    """Upserts Raider rows from wowaudit's tracked-characters API. Returns a summary string,
+    raising httpx.HTTPError on failure so the caller can report it.
+    """
+    characters = await fetch_characters(client)
 
     existing = list(await session.scalars(select(Raider)))
     existing_by_name = {r.character_name: r for r in existing}
     fetched_names = {c["name"] for c in characters}
 
     for char in characters:
+        realm_slug = slugify_realm(char["realm"])
         raider = existing_by_name.get(char["name"])
         if raider is None:
             raider = Raider(
                 character_name=char["name"],
-                realm_slug=char["realm"],
+                realm_slug=realm_slug,
                 wow_class=char["class"],
                 role=CLASS_DEFAULT_ROLE.get(char["class"], "melee"),
             )
             session.add(raider)
         else:
-            raider.realm_slug = char["realm"]
+            raider.realm_slug = realm_slug
             raider.wow_class = char["class"]
             raider.is_active = True
 
@@ -371,11 +344,32 @@ async def sync_roster(
             raider.discord_tag = None
             deactivated += 1
 
-    await session.commit()
     msg = f"Synced {len(characters)} raiders from wowaudit."
     if deactivated:
         msg += f" {deactivated} deactivated (no longer tracked)."
-    return RedirectResponse(_ok("/raid/", msg), status_code=303)
+    return msg
+
+
+@router.post("/sync-all", response_model=None)
+async def sync_all(
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    async with httpx.AsyncClient(timeout=15) as client:
+        try:
+            raids_msg = await _sync_raids(session, client)
+            roster_msg = await _sync_roster(session, client)
+        except httpx.HTTPStatusError as exc:
+            error = (
+                f"wowaudit API error: {exc.response.status_code} {exc.response.text}"
+            )
+            return RedirectResponse(_err("/raid/", error), status_code=303)
+        except httpx.HTTPError as exc:
+            return RedirectResponse(
+                _err("/raid/", f"Could not reach wowaudit: {exc}"), status_code=303
+            )
+
+    await session.commit()
+    return RedirectResponse(_ok("/raid/", f"{raids_msg} {roster_msg}"), status_code=303)
 
 
 @router.post("/roster/{raider_id}/role")

@@ -4,6 +4,7 @@ Auth is a single team-scoped API key, sent as a raw Authorization header value (
 prefix -- confirmed against the curl example wowaudit's own docs page generates for a key).
 """
 
+import re
 from typing import Any
 
 import httpx
@@ -15,6 +16,16 @@ BASE_URL = "https://wowaudit.com/v1"
 
 def _headers() -> dict[str, str]:
     return {"Authorization": settings.wowaudit_api_key, "Accept": "application/json"}
+
+
+def slugify_realm(realm: str) -> str:
+    """Converts wowaudit's display-name realm (e.g. "Kor'gall", "Aggra (Português)") into
+    Blizzard's URL-slug format, confirmed against the live API: lowercase, apostrophes and
+    parentheses stripped, whitespace collapsed to hyphens -- everything else (including
+    diacritics, which Blizzard's own slugs keep rather than transliterate) left as-is.
+    """
+    slug = realm.lower().replace("'", "").replace("(", "").replace(")", "")
+    return re.sub(r"\s+", "-", slug.strip())
 
 
 async def fetch_upcoming_raids(client: httpx.AsyncClient) -> list[dict[str, Any]]:

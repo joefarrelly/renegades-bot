@@ -31,7 +31,7 @@ def upgrade() -> None:
         sa.Column("ability_ids", sa.JSON(), nullable=False),
     )
     # Seed with the groups previously hardcoded in bot/cogs/buff_check.py:REQUIRED_BUFF_GROUPS,
-    # so /check_buffs keeps working exactly as before until an officer edits them in /setup/.
+    # so /check_buffs keeps working exactly as before until an officer edits them in /settings/.
     op.bulk_insert(
         buff_groups,
         [

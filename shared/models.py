@@ -82,7 +82,7 @@ class Boss(Base):
     )
     # Ordered by phase position rather than creation order, so /logs/'s Positions tab always
     # lays windows out in the order they occur within a pull, regardless of the order an officer
-    # added them in /setup/.
+    # added them in /settings/.
     position_windows: Mapped[list["BossPositionWindow"]] = relationship(
         back_populates="boss",
         cascade="all, delete-orphan",
@@ -130,7 +130,7 @@ class BossMapImage(Base):
 
 class BossFlaggedAbility(Base):
     """An ability officers have flagged as meaningful on a given boss, officer-managed via
-    /setup/.
+    /settings/.
 
     Matched against `Fight.boss_name` by lowercase string comparison, not a foreign key --
     `Fight.boss_name` is captured verbatim from Warcraft Logs at ingest time and has no FK to
@@ -209,7 +209,7 @@ class BossAssignmentNote(Base):
 
 class BossPositionWindow(Base):
     """An officer-configured window of a pull (e.g. "Intermission", "Pre-Knockback") for the
-    position-playback view in /logs/, officer-managed via /setup/.
+    position-playback view in /logs/, officer-managed via /settings/.
 
     Resolved per pull against that pull's own WCL `phaseTransitions` (fetched live, not stored --
     see FightPositionCapture), so a window survives fights of varying length without needing an
@@ -232,7 +232,7 @@ class BossPositionWindow(Base):
     # are uploaded once per boss and selected here rather than uploaded per window, so multiple
     # windows can share one image while each keeps its own zoom/offset framing below. Plain FK
     # (default RESTRICT) so deleting an in-use BossMapImage is rejected at the DB level too --
-    # web/routers/setup.py checks for this first to give a clean error instead of a raw
+    # web/routers/settings.py checks for this first to give a clean error instead of a raw
     # IntegrityError.
     map_image_id: Mapped[int | None] = mapped_column(
         ForeignKey("boss_map_images.id"), nullable=True
@@ -245,7 +245,7 @@ class BossPositionWindow(Base):
     # Computing crop width/height from zoom + the image's real aspect ratio guarantees the
     # cropped region is always a true square in pixels, so stretching it into the square viewBox
     # is a uniform scale with zero distortion. Officers adjust only zoom and x/y offset (drag to
-    # pan, scroll to zoom) via the calibration control in /setup/, against the most recently
+    # pan, scroll to zoom) via the calibration control in /settings/, against the most recently
     # ingested pull that reached this window.
     zoom: Mapped[float] = mapped_column(Float, default=1.0)
     offset_x_pct: Mapped[float] = mapped_column(Float, default=50)
@@ -635,7 +635,7 @@ class FightAbilityUsage(Base):
 class TrackedAbility(Base):
     """Every ability tracked in Warcraft Logs pull analysis: per-class defensive/external/raid
     cooldowns as well as universal healthstone/healing/combat potions. Officer-managed via
-    /setup/ (Logs tab) since both cooldown line-ups and potion names change every tier/expansion
+    /settings/ (Logs tab) since both cooldown line-ups and potion names change every tier/expansion
     and shouldn't require a code deploy.
 
     `wow_class` is null for universal entries (healthstone/healing_potion/combat_potion), which
@@ -756,7 +756,7 @@ class WowAuditRaid(Base):
     signups: Mapped[list] = mapped_column(JSON)
     encounters: Mapped[list] = mapped_column(JSON)
     # Officer-set override of boss display order for this specific raid night, set via the
-    # reorder arrows in /raid/{id} -- falls back to Boss.order from /setup/ when unset,
+    # reorder arrows in /raid/{id} -- falls back to Boss.order from /settings/ when unset,
     # since a raid night's actual pull order can differ from the tier's usual order (e.g.
     # skipping a boss on farm, or doing a progression attempt first). Stored as lowercase
     # encounter names (matching wowaudit's encounter names case-insensitively), not boss ids,
@@ -785,7 +785,7 @@ class RaiderKill(Base):
 class AbilityDisplayName(Base):
     """Officer-given human-readable name for a spell, overriding its raw WCL ability name, for
     one specific boss (an ability's own kill-causing spell is boss-specific, so this is managed
-    from the boss edit page in /setup/, the same as `BossFlaggedAbility`).
+    from the boss edit page in /settings/, the same as `BossFlaggedAbility`).
 
     Only consulted by the Summary tab's first-deaths list in /logs/<report_id>/fights/<pull> --
     every other view (Details, Player, boss consistency) intentionally keeps showing WCL's own
@@ -814,7 +814,7 @@ class RequiredBuffGroup(Base):
     """An officer-configured requirement checked by /check_buffs: every player in the most
     recently ingested pull must have at least one buff from `ability_ids` at some point during
     the pull. Replaces the hardcoded REQUIRED_BUFF_GROUPS list in bot/cogs/buff_check.py so
-    officers can manage it from /setup/ -- read fresh from the database on every command
+    officers can manage it from /settings/ -- read fresh from the database on every command
     invocation, so editing it never requires a bot restart (only a command's name/parameters/
     decorators require one, not the data it reads at runtime).
     """
