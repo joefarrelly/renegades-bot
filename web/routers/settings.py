@@ -1302,7 +1302,7 @@ async def bulk_create_tracked_abilities(
     single manual add with the field cleared.
 
     Returns each created ability's rendered card HTML (from the same
-    `_tracked_ability_card.html` macro `setup/index.html` uses for its initial render) rather
+    `_tracked_ability_card.html` macro `settings/index.html` uses for its initial render) rather
     than redirecting, so the browse picker's JS can drop new cards straight into the Class
     Cooldowns grid without a full-page reload -- that reload would otherwise reset the class
     dropdown and clear whatever else was still being browsed.
@@ -1435,7 +1435,7 @@ async def update_tracked_ability(
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """`fragment=1` (only used by the Class Cooldowns grid's per-card edit form, see
-    setup/_tracked_ability_card.html) returns the freshly-rendered card as JSON instead of
+    settings/_tracked_ability_card.html) returns the freshly-rendered card as JSON instead of
     redirecting, so the browser can patch just that card in place -- a full-page reload would
     otherwise reset the "browse casts by class" picker above it. The consumables list still uses
     the plain redirect (full-page swap via the shared data-fetch pattern), since it doesn't have

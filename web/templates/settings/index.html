@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "setup/_tracked_ability_card.html" import render_card %}
+{% from "settings/_tracked_ability_card.html" import render_card %}
 {% block title %}Settings | RenegadesBot{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Settings</h1>
@@ -456,7 +456,7 @@
     }
   }
 
-  // Class-cooldown cards' Edit/Delete forms (see setup/_tracked_ability_card.html) post to
+  // Class-cooldown cards' Edit/Delete forms (see settings/_tracked_ability_card.html) post to
   // `?fragment=1` instead of using the shared data-fetch pattern (see base.html) -- that swaps
   // the whole <main>, which would reset the "browse casts by class" picker above (class
   // selection, open results) exactly like the bulk-add form did before it got the same
