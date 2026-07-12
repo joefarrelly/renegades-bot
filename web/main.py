@@ -49,6 +49,20 @@ async def forbidden(request: Request, exc: HTTPException) -> HTMLResponse:
     )
 
 
+@app.exception_handler(404)
+async def not_found(request: Request, exc: HTTPException) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "not_found.html", {"request": request}, status_code=404
+    )
+
+
+@app.exception_handler(Exception)
+async def server_error(request: Request, exc: Exception) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "server_error.html", {"request": request}, status_code=500
+    )
+
+
 @app.get("/", response_class=HTMLResponse, response_model=None)
 async def index(request: Request) -> RedirectResponse | HTMLResponse:
     user = get_effective_user(request)
