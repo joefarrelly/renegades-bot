@@ -83,7 +83,7 @@ class BuffCheck(commands.Cog):
 
         if not buff_groups:
             await interaction.followup.send(
-                "No required buff groups configured in /setup/.", ephemeral=True
+                "No required buff groups configured in /settings/.", ephemeral=True
             )
             return
 

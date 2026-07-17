@@ -1,7 +1,7 @@
 # RenegadesExport
 
 Personal-use WoW addon. Currently exports every known ability's base cooldown to a
-SavedVariables file, for bulk import into RenegadesBot's `/setup/` Logs tab instead of typing
+SavedVariables file, for bulk import into RenegadesBot's `/settings/` Logs tab instead of typing
 `cooldown_seconds` values in by hand. May grow other export/interaction features later (e.g.
 BoE trade logging), sharing this same addon folder.
 
@@ -13,7 +13,7 @@ packaged for CurseForge/Wago. Copy the `RenegadesExport` folder itself into
 
 1. Type `/re` in-game (after visiting your spellbook, so all tabs are loaded).
 2. `/reload` or log out so the SavedVariables file is written to disk.
-3. Upload `WTF/Account/<account>/SavedVariables/RenegadesExport.lua` in `/setup/` under
+3. Upload `WTF/Account/<account>/SavedVariables/RenegadesExport.lua` in `/settings/` under
    Logs > Import cooldowns from addon export.
 
 Only the currently active class/spec's spellbook is visible to the addon -- there's no way to

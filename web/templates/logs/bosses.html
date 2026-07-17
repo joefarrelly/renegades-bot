@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Bosses | RenegadesBot{% endblock %}
 {% block content %}
-<div class="mb-2">
-  <a href="/logs/" class="text-xs text-gray-400 hover:text-gray-300">&larr; Logs</a>
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/logs/" class="text-gray-400 hover:text-white">Logs</a>
+  <span class="text-gray-600">›</span>
+  <span class="text-white font-semibold text-base">Bosses</span>
 </div>
 <h1 class="text-2xl font-bold text-yellow-400 mb-2">Bosses</h1>
 <p class="text-sm text-gray-400 mb-6">Ability-usage consistency across every ingested pull of a boss.</p>

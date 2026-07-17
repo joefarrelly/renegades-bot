@@ -13,9 +13,6 @@ class BotSettings(BaseSettings):
     bnet_client_id: str
     bnet_client_secret: str
     bnet_region: str = "eu"
-    bnet_realm_slug: str
-    bnet_guild_slug: str
-    bnet_officer_max_rank: int = 2
 
     discord_apply_channel_id: int | None = None
 

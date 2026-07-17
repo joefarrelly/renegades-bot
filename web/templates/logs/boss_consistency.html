@@ -2,8 +2,12 @@
 {% block title %}{{ boss_name }} consistency | RenegadesBot{% endblock %}
 {% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'battle_res': 'Battle rez', 'consumables': 'Consumables', 'death': 'Deaths'} %}
 {% block content %}
-<div class="mb-2">
-  <a href="/logs/bosses" class="text-xs text-gray-400 hover:text-gray-300">&larr; Bosses</a>
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/logs/" class="text-gray-400 hover:text-white">Logs</a>
+  <span class="text-gray-600">›</span>
+  <a href="/logs/bosses" class="text-gray-400 hover:text-white">Bosses</a>
+  <span class="text-gray-600">›</span>
+  <span class="text-white font-semibold text-base">{{ boss_name }}</span>
 </div>
 <div class="flex items-center gap-3 mb-1">
   <h1 class="text-2xl font-bold text-yellow-400">{{ boss_name }}</h1>
@@ -37,7 +41,7 @@
     </div>
     <div class="group-body hidden px-3 pb-2.5">
       {% if not group.abilities %}
-      <p class="text-xs text-gray-600">None configured yet -- add one in /setup/.</p>
+      <p class="text-xs text-gray-600">None configured yet -- add one in /settings/.</p>
       {% else %}
       <div class="flex flex-wrap gap-1.5">
         {% for ability in group.abilities %}
@@ -162,7 +166,7 @@
   {% if assignment_unmatched_count %}
   <p class="text-xs text-gray-600 px-3 py-1.5 border-b border-gray-800">
     {{ assignment_unmatched_count }} assigned entr{{ 'y is' if assignment_unmatched_count == 1 else 'ies are' }} not shown yet
-    -- the ability isn't tracked in /setup/, or this boss has no cached phase timing to place it on the axis.
+    -- the ability isn't tracked in /settings/, or this boss has no cached phase timing to place it on the axis.
   </p>
   {% endif %}
 

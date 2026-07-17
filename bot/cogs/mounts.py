@@ -234,7 +234,7 @@ class Mounts(commands.Cog):
             )
             if mount is None:
                 await interaction.response.send_message(
-                    f"No mount found matching '{mount_name}'. Add one via the admin panel at /setup/.",
+                    f"No mount found matching '{mount_name}'. Add one via the admin panel at /settings/.",
                     ephemeral=True,
                 )
                 return

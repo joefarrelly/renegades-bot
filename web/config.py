@@ -13,8 +13,19 @@ class WebSettings(BaseSettings):
     bnet_client_id: str
     bnet_client_secret: str
     bnet_region: str = "eu"
-    bnet_officer_max_rank: int = 2
     wowaudit_api_key: str
+
+    discord_token: str
+    discord_guild_id: int
+    discord_officer_role_ids: str = ""  # comma-separated
+    discord_raider_category: str = "Feedbacks"
+
+    def officer_role_id_set(self) -> set[int]:
+        return {
+            int(r.strip())
+            for r in self.discord_officer_role_ids.split(",")
+            if r.strip()
+        }
 
 
 settings = WebSettings()

@@ -7,7 +7,7 @@ Usage (from inside the web container):
     python scripts/seed_raids.py "Midnight"   # seed a specific expansion
 
 Creates Expansion, Tier (one per raid instance), and Boss records.
-Mounts must be added via the web admin at /setup/.
+Mounts must be added via the web admin at /settings/.
 Records are upserted by name so the script is safe to re-run.
 """
 
@@ -188,8 +188,8 @@ async def seed(expansion_name: str | None) -> None:
 
         await session.commit()
 
-    print("\nDone. Set the season (e.g. 'Season 1') on each raid via /setup/")
-    print("Mounts are standalone; add them separately via /setup/")
+    print("\nDone. Set the season (e.g. 'Season 1') on each raid via /settings/")
+    print("Mounts are standalone; add them separately via /settings/")
 
 
 if __name__ == "__main__":

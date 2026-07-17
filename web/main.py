@@ -11,14 +11,12 @@ from web.routers import (
     admin,
     auth,
     boes,
-    kills,
+    checks,
     logs,
-    mounts,
-    roster,
-    setup,
+    raid,
     surveys,
-    wowaudit,
 )
+from web.routers import settings as settings_router
 
 app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
@@ -27,12 +25,10 @@ app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(surveys.router)
 app.include_router(boes.router)
-app.include_router(kills.router)
+app.include_router(checks.router)
 app.include_router(logs.router)
-app.include_router(mounts.router)
-app.include_router(roster.router)
-app.include_router(setup.router)
-app.include_router(wowaudit.router)
+app.include_router(raid.router)
+app.include_router(settings_router.router)
 
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
 
@@ -50,6 +46,20 @@ async def redirect_unauthenticated(
 async def forbidden(request: Request, exc: HTTPException) -> HTMLResponse:
     return templates.TemplateResponse(
         "unauthorized.html", {"request": request}, status_code=403
+    )
+
+
+@app.exception_handler(404)
+async def not_found(request: Request, exc: HTTPException) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "not_found.html", {"request": request}, status_code=404
+    )
+
+
+@app.exception_handler(Exception)
+async def server_error(request: Request, exc: Exception) -> HTMLResponse:
+    return templates.TemplateResponse(
+        "server_error.html", {"request": request}, status_code=500
     )
 
 

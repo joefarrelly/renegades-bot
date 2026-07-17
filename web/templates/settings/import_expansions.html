@@ -2,7 +2,7 @@
 {% block title %}Import | Select Expansion{% endblock %}
 {% block content %}
 <div class="flex items-center gap-3 mb-6">
-  <a href="/setup/" class="text-gray-400 hover:text-white text-sm">← Setup</a>
+  <a href="/settings/" class="text-gray-400 hover:text-white text-sm">← Settings</a>
   <h1 class="text-2xl font-bold text-yellow-400">Import from Blizzard</h1>
 </div>
 
@@ -16,7 +16,7 @@
 
 <div class="grid gap-2">
   {% for expansion in expansions %}
-  <a href="/setup/import/{{ expansion.id }}"
+  <a href="/settings/import/{{ expansion.id }}"
     class="bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg px-5 py-4 flex items-center justify-between transition-colors">
     <span class="font-semibold text-white">{{ expansion.name }}</span>
     <span class="text-gray-500 text-sm">Select →</span>

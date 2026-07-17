@@ -49,7 +49,7 @@ CONSISTENCY_MAX_NIGHTS = 15
 
 # Consumables share one legend section (officers think of them as one "did they pop something"
 # category, not three distinct cooldown types). Every other kind gets its own section, shown
-# even when empty (e.g. "dps" before any dps cooldown has been configured in /setup/ yet) so the
+# even when empty (e.g. "dps" before any dps cooldown has been configured in /settings/ yet) so the
 # category is visibly ready to be filled in rather than silently absent.
 CONSUMABLE_GROUP = {
     "healthstone": "consumables",
@@ -408,7 +408,7 @@ async def _boss_consistency_context(
     for a in abilities:
         abilities_by_group[CONSUMABLE_GROUP.get(a["kind"], a["kind"])].append(a)
     # Every group is shown, even empty (e.g. "dps" before any dps cooldown has been added in
-    # /setup/), so the category is visibly ready to be filled in rather than silently absent.
+    # /settings/), so the category is visibly ready to be filled in rather than silently absent.
     ability_groups = [
         {"kind": group_key, "abilities": abilities_by_group[group_key]}
         for group_key in CONSISTENCY_GROUP_ORDER
@@ -797,7 +797,7 @@ async def latest_pull(
     fight = await session.scalar(
         select(Fight)
         .where(Fight.report_id == report_id)
-        .options(selectinload(Fight.raw_events))
+        .options(selectinload(Fight.raw_events), selectinload(Fight.report))
         .order_by(Fight.pull_number.desc())
         .limit(1)
     )
@@ -811,6 +811,10 @@ async def latest_pull(
             "fight": fight,
             "latest_pull_number": fight.pull_number,
             "is_latest_route": True,
+            "prev_pull_number": fight.pull_number - 1
+            if fight.pull_number > 1
+            else None,
+            "next_pull_number": None,
             **(await _fight_view_context(fight, session)),
         },
     )
@@ -890,7 +894,7 @@ async def fight_detail(
     fight = await session.scalar(
         select(Fight)
         .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
-        .options(selectinload(Fight.raw_events))
+        .options(selectinload(Fight.raw_events), selectinload(Fight.report))
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
@@ -912,6 +916,10 @@ async def fight_detail(
             "latest_pull_number": latest_pull_number,
             "boss_pull_number": _boss_pull_numbers(all_fights)[fight.id],
             "phase_transitions": await _fight_phase_transitions(fight, report_code),
+            "prev_pull_number": pull_number - 1 if pull_number > 1 else None,
+            "next_pull_number": pull_number + 1
+            if pull_number < latest_pull_number
+            else None,
             **(await _fight_view_context(fight, session)),
         },
     )

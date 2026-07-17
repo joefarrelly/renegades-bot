@@ -9,7 +9,7 @@
     {% set crop = window.crop_box() %}
     {% set scale_x = 100 / crop.width_pct %}
     {% set scale_y = 100 / crop.height_pct %}
-    <image class="position-map-image" href="/setup/map-images/{{ window.map_image_id }}"
+    <image class="position-map-image" href="/settings/map-images/{{ window.map_image_id }}"
       x="{{ -crop.x_pct * scale_x }}" y="{{ -crop.y_pct * scale_y }}"
       width="{{ 100 * scale_x }}" height="{{ 100 * scale_y }}"
       preserveAspectRatio="none"></image>
