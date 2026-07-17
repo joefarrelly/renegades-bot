@@ -90,6 +90,34 @@ async def fetch_user_tag(client: httpx.AsyncClient, discord_id: str) -> str | No
     return _user_tag(resp.json())
 
 
+async def fetch_all_guild_member_tags(client: httpx.AsyncClient) -> dict[str, str]:
+    """Return {discord_id: tag} for every member of the guild, paginated via GET
+    /guilds/{id}/members (1000 per page) rather than one GET /users/{id} call per raider --
+    used by the web process's on-demand "Run nightly sync now" to refresh Raider.discord_tag
+    without the gateway member cache bot/discord_tags.py's version relies on. GET /users/{id}
+    shares a low-limit bucket unsuited to bulk use (see fetch_user_tag above); this listing
+    endpoint is a separate, much higher-limit bucket.
+    """
+    tags: dict[str, str] = {}
+    after = "0"
+    while True:
+        resp = await client.get(
+            f"{BASE_URL}/guilds/{settings.discord_guild_id}/members",
+            headers=_headers(),
+            params={"limit": 1000, "after": after},
+        )
+        resp.raise_for_status()
+        members = resp.json()
+        if not members:
+            break
+        for member in members:
+            tags[member["user"]["id"]] = _user_tag(member["user"])
+        if len(members) < 1000:
+            break
+        after = members[-1]["user"]["id"]
+    return tags
+
+
 async def find_feedback_channel_for_member(
     client: httpx.AsyncClient, discord_id: str
 ) -> str | None:
