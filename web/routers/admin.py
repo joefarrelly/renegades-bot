@@ -1,6 +1,7 @@
 import logging
 from datetime import datetime
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -12,9 +13,10 @@ from bot.cogs.sync_kills import sync_kills
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
-from shared.models import OfficerEmail
+from shared.models import OfficerEmail, Raider
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
+from web.discord_client import fetch_all_guild_member_tags
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_real_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
@@ -105,6 +107,7 @@ async def stop_impersonation(
 @router.post("/run-nightly-sync")
 async def run_nightly_sync_now(
     background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     """Runs the same steps as the scheduled 1am UTC loop (bot/cogs/sync_kills.py) on demand,
@@ -113,6 +116,9 @@ async def run_nightly_sync_now(
     the "Sync from Blizzard" button in /checks/) but spawns fight reanalysis as a subprocess
     rather than calling reanalyze_all_fights() in-process, since that step is CPU-bound with no
     `await` in its per-fight loop and would otherwise block the web server for the whole pass.
+    Also refreshes Raider.discord_tag, normally the separate 1:10am UTC loop in
+    bot/cogs/sync_discord_tags.py -- run here via REST (fetch_all_guild_member_tags) instead
+    of that loop's gateway member cache, since the web process has no gateway connection.
     """
     checked, added = await sync_kills()
     log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
@@ -122,5 +128,20 @@ async def run_nightly_sync_now(
     log.info("Talent node sync: %d nodes, %d cooldowns", node_count, cooldown_count)
     checked, updated = await sync_boss_example_phases()
     log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        member_tags = await fetch_all_guild_member_tags(client)
+    raiders = list(
+        await session.scalars(select(Raider).where(Raider.discord_id.is_not(None)))
+    )
+    updated = 0
+    for raider in raiders:
+        tag = member_tags.get(raider.discord_id)
+        if tag is not None and raider.discord_tag != tag:
+            raider.discord_tag = tag
+            updated += 1
+    await session.commit()
+    log.info("Discord tag sync: %d raiders checked, %d updated", len(raiders), updated)
+
     background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse("/admin/", status_code=303)
