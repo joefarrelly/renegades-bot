@@ -7,9 +7,7 @@
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="setup-tabs">
   <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Expansions & Raids</button>
   <button type="button" data-tab="mounts" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
-  {% if user.is_super_admin %}
   <button type="button" data-tab="logs" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Logs</button>
-  {% endif %}
 </div>
 
 <div id="panel-raids" class="setup-panel">
@@ -167,7 +165,6 @@
 {% endfor %}
 </div>
 
-{% if user.is_super_admin %}
 <div id="panel-logs" class="setup-panel hidden">
 {# ── Logs Consumables ── #}
 <h2 class="text-lg font-semibold text-gray-200 mb-3">Logs Consumables</h2>
@@ -707,7 +704,6 @@
 {% endif %}
 
 </div>
-{% endif %}
 
 <script>
   function toggleEdit(rowId) {
