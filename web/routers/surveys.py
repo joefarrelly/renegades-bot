@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.class_data import ARMOR_TYPE, TIER_TOKEN
-from shared.models import SeasonSurvey
+from shared.models import Raider, SeasonSurvey
 from web.deps import get_session, require_officer
 
 router = APIRouter(prefix="/surveys", dependencies=[Depends(require_officer)])
@@ -113,6 +113,18 @@ async def applications_index(
         )
     )
 
+    responded_discord_ids = {s.discord_id for s in surveys}
+    active_raiders = list(
+        await session.scalars(
+            select(Raider)
+            .where(Raider.is_active.is_(True), Raider.discord_id.is_not(None))
+            .order_by(Raider.character_name)
+        )
+    )
+    not_responded = [
+        r for r in active_raiders if r.discord_id not in responded_discord_ids
+    ]
+
     return templates.TemplateResponse(
         "surveys/index.html",
         {
@@ -127,6 +139,7 @@ async def applications_index(
             "flex_rows": flex_rows,
             "wow_classes": WOW_CLASSES,
             "roles": ROLES,
+            "not_responded": not_responded,
         },
     )
 

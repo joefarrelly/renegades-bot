@@ -88,9 +88,7 @@
       {% endmacro %}
       {{ navlink('/raid/', 'Raid') }}
       {{ navlink('/checks/', 'Checks') }}
-      {% if user is defined and user and user.is_super_admin %}
       {{ navlink('/logs/', 'Logs') }}
-      {% endif %}
       {{ navlink('/boes/', 'BoEs') }}
       {{ navlink('/surveys/', 'Surveys') }}
       {{ navlink('/settings/', 'Settings') }}

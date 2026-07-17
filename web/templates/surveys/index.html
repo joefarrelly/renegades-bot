@@ -139,6 +139,22 @@
 </div>
 {% endmacro %}
 
+{% if not_responded %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden mb-4">
+  <div class="bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-200">
+    Not yet responded ({{ not_responded | length }})
+  </div>
+  <div class="p-3 flex flex-wrap gap-2">
+    {% for raider in not_responded %}
+    <span class="inline-flex items-center gap-1.5 bg-gray-800 border border-gray-700 rounded px-2.5 py-1 text-sm">
+      <span class="font-medium" style="color: {{ class_colors.get(raider.wow_class, '#e5e7eb') }}">{{ raider.character_name }}</span>
+      <span class="text-gray-500 text-xs">{{ raider.discord_tag or raider.discord_id }}</span>
+    </span>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <div class="flex gap-4 items-start">
   <!-- Classes breakdown -->
   <div class="w-44 flex-shrink-0">
