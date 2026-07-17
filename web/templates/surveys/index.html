@@ -64,7 +64,10 @@
             class="text-xs text-gray-500 hover:text-blue-400 border border-gray-700 hover:border-blue-700 px-2 py-1 rounded">
             Edit
           </button>
-          <button onclick="confirmDelete({{ survey.id }}, '{{ survey.ingame_name }}')"
+          <button
+            data-delete-id="{{ survey.id }}"
+            data-delete-name="{{ survey.ingame_name }}"
+            onclick="confirmDelete(this.dataset.deleteId, this.dataset.deleteName)"
             class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">
             Delete
           </button>
@@ -355,7 +358,7 @@
     if (!_deleteId) return;
     const res = await fetch(`/surveys/${_deleteId}`, { method: 'DELETE' });
     if (res.ok) {
-      document.querySelector(`button[onclick*="confirmDelete(${_deleteId},"]`)
+      document.querySelector(`button[data-delete-id="${_deleteId}"]`)
         ?.closest('tr')?.remove();
       document.getElementById('expand-' + _deleteId)?.remove();
 
