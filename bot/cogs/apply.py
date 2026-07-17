@@ -57,9 +57,11 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
         self._cog = cog
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+
         pending = self._cog._pending.pop(interaction.user.id, {})
         if not pending.get("wow_class") or not pending.get("role"):
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Something went wrong. Please click the button again.",
                 ephemeral=True,
             )
@@ -83,7 +85,7 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
             await session.commit()
             await session.refresh(survey)
 
-        await interaction.response.send_message(
+        await interaction.followup.send(
             "Thanks, your response has been recorded!", ephemeral=True
         )
 
