@@ -31,17 +31,17 @@ ARMOR_TYPE: dict[str, str] = {
 }
 
 TIER_TOKEN: dict[str, str] = {
-    "Death Knight": "Dreadful",
-    "Demon Hunter": "Dreadful",
+    "Death Knight": "Zenith",
+    "Demon Hunter": "Mystic",
     "Warlock": "Dreadful",
     "Druid": "Mystic",
-    "Mage": "Mystic",
-    "Paladin": "Mystic",
+    "Mage": "Dreadful",
+    "Paladin": "Zenith",
     "Hunter": "Venerated",
-    "Priest": "Venerated",
+    "Priest": "Dreadful",
     "Shaman": "Venerated",
-    "Evoker": "Zenith",
-    "Monk": "Zenith",
-    "Rogue": "Zenith",
+    "Evoker": "Venerated",
+    "Monk": "Mystic",
+    "Rogue": "Mystic",
     "Warrior": "Zenith",
 }
