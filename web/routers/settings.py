@@ -49,7 +49,7 @@ from shared.models import (
     WarcraftLogsReport,
 )
 from web.config import settings
-from web.deps import get_session, require_officer, require_super_admin
+from web.deps import get_session, require_officer
 
 router = APIRouter(prefix="/settings", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -555,7 +555,7 @@ async def search_avoidable_abilities(
         ),
     ),
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_officer),
 ) -> JSONResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
@@ -594,7 +594,7 @@ async def search_avoidable_abilities(
 
 @router.post(
     "/bosses/{boss_id}/avoidable-abilities",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def create_avoidable_ability(
     boss_id: int,
@@ -612,7 +612,7 @@ async def search_heal_absorb_debuffs(
     boss_id: int,
     q: str = Query(""),
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_officer),
 ) -> JSONResponse:
     boss = await session.get(Boss, boss_id)
     if boss is None:
@@ -638,7 +638,7 @@ async def search_heal_absorb_debuffs(
 
 @router.post(
     "/bosses/{boss_id}/heal-absorb-debuffs",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def create_heal_absorb_debuff(
     boss_id: int,
@@ -653,7 +653,7 @@ async def create_heal_absorb_debuff(
 
 @router.post(
     "/flagged-abilities/{flagged_ability_id}/delete",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def delete_flagged_ability(
     flagged_ability_id: int,
@@ -673,7 +673,7 @@ async def delete_flagged_ability(
 
 @router.post(
     "/bosses/{boss_id}/position-windows",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def create_position_window(
     boss_id: int,
@@ -705,7 +705,7 @@ async def create_position_window(
 
 @router.post(
     "/position-windows/{window_id}/duplicate",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def duplicate_position_window(
     window_id: int,
@@ -744,7 +744,7 @@ async def duplicate_position_window(
 
 @router.post(
     "/position-windows/{window_id}/edit",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def edit_position_window(
     window_id: int,
@@ -818,7 +818,7 @@ async def edit_position_window(
 
 @router.post(
     "/bosses/{boss_id}/map-images",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def upload_boss_map_image(
     boss_id: int,
@@ -852,7 +852,7 @@ async def upload_boss_map_image(
 
 @router.post(
     "/map-images/{image_id}/delete",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def delete_boss_map_image(
     image_id: int,
@@ -881,7 +881,7 @@ async def delete_boss_map_image(
 
 @router.get(
     "/map-images/{image_id}",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def boss_map_image(
     image_id: int,
@@ -900,7 +900,7 @@ async def position_window_calibration_sample(
     request: Request,
     window_id: int,
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     """Renders the drag/zoom calibration control for a BossPositionWindow against the most
     recently ingested pull that reached it, so officers can line up the map image here in
@@ -953,7 +953,7 @@ async def position_window_calibration_sample(
 
 @router.post(
     "/position-windows/{window_id}/recalibrate",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def recalibrate_position_window(
     window_id: int,
@@ -979,7 +979,7 @@ async def recalibrate_position_window(
 
 @router.post(
     "/position-windows/{window_id}/delete",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def delete_position_window(
     window_id: int,
@@ -1114,7 +1114,7 @@ async def delete_mount(
 
 @router.post(
     "/bosses/{boss_id}/display-names",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def create_ability_display_name(
     boss_id: int,
@@ -1165,7 +1165,7 @@ async def create_ability_display_name(
 
 @router.post(
     "/display-names/{entry_id}/delete",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def delete_ability_display_name(
     entry_id: int,
@@ -1234,7 +1234,7 @@ def _parse_ability_ids(raw: str) -> list[int]:
 async def search_tracked_abilities(
     q: str = Query(..., min_length=2),
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_officer),
 ) -> JSONResponse:
     """Search ability names that have actually appeared in our own ingested logs (Casts
     events), rather than requiring officers to type/guess the exact WCL spelling.
@@ -1266,7 +1266,7 @@ async def search_tracked_abilities(
 async def class_casts(
     wow_class: str = Query(...),
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_super_admin),
+    user: dict = Depends(require_officer),
 ) -> JSONResponse:
     """Every ability known for `wow_class` that isn't already tracked for that class -- either
     actually cast in our ingested logs, or known from AbilityCooldownExport (addon/Blizzard
@@ -1284,7 +1284,7 @@ async def class_casts(
 
 @router.post(
     "/tracked-abilities/bulk",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def bulk_create_tracked_abilities(
     background_tasks: BackgroundTasks,
@@ -1343,7 +1343,7 @@ async def bulk_create_tracked_abilities(
 
 @router.post(
     "/tracked-abilities/import-cooldowns",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def import_cooldowns(
     background_tasks: BackgroundTasks,
@@ -1383,7 +1383,7 @@ async def import_cooldowns(
 
 @router.post(
     "/tracked-abilities",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def create_tracked_ability(
     background_tasks: BackgroundTasks,
@@ -1422,7 +1422,7 @@ async def create_tracked_ability(
 
 @router.post(
     "/tracked-abilities/{tracked_ability_id}/edit",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def update_tracked_ability(
     background_tasks: BackgroundTasks,
@@ -1465,7 +1465,7 @@ async def update_tracked_ability(
 
 @router.post(
     "/tracked-abilities/{tracked_ability_id}/delete",
-    dependencies=[Depends(require_super_admin)],
+    dependencies=[Depends(require_officer)],
 )
 async def delete_tracked_ability(
     background_tasks: BackgroundTasks,
