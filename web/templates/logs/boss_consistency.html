@@ -74,10 +74,18 @@
     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
     <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
   </svg>
-  Loading...
+  <span id="consistency-loading-text">Loading...</span>
 </div>
 
-<div id="consistency-app" class="hidden">
+{# style="display:none" is a belt-and-braces fallback alongside the "hidden" class -- if
+   Tailwind's CDN script (loaded in base.html's <head>) is slow or blocked for a given visitor,
+   the "hidden" utility class never gets its CSS and this would otherwise render fully visible
+   and interactive before the init script below has finished. Real display:none doesn't depend
+   on Tailwind at all. The nested fieldset[disabled] gives the same guarantee for every button/
+   input inside -- native HTML disabling, not CSS-dependent -- so nothing here is clickable until
+   the init script explicitly re-enables it. #}
+<div id="consistency-app" class="hidden" style="display:none">
+<fieldset id="consistency-fieldset" disabled style="border:0;margin:0;padding:0;min-width:0;">
 
 <div class="flex items-center gap-2 mb-3">
   <button type="button" class="consistency-tab-btn active text-sm font-medium px-3 py-1.5 rounded border border-gray-700 bg-gray-800 text-white transition-colors" data-tab="all">All raiders</button>
@@ -309,6 +317,7 @@
   {% endif %}
 </section>
 
+</fieldset>
 </div>
 
 {% endif %}
@@ -323,6 +332,12 @@
   // top-level `const` here would throw "redeclaration" the next time any form on the page
   // submits, silently killing this whole block (including the ability-chip filter).
   (() => {
+  // Everything below runs synchronously on page load. If anything throws partway through (an
+  // unexpected null, a malformed data attribute, ...) the catch below keeps consistency-app
+  // hidden/disabled and swaps the spinner text to an error rather than either getting stuck on
+  // an infinite spinner or -- worse -- revealing a half-initialized page where some buttons have
+  // listeners and others don't.
+  try {
   // state.tab: which top-level tab is active ('all' overlays every raider, 'player' isolates
   // one). Each tab has its own independent set of ticked ability chips (distinguished by
   // data-scope, since both legends render the full ability_groups list and share ability names)
@@ -445,9 +460,17 @@
   // Reveal now, before any layout measurement below (syncStickyWidths/syncStickyOffsets read
   // getBoundingClientRect(), which returns all-zero for elements still inside a display:none
   // ancestor) -- every chip listener and indicator count above is already in place, so nothing
-  // further needs to run before the real content is safe to show.
+  // further needs to run before the real content is safe to show. Both the "hidden" class and
+  // the inline display:none style are cleared, since consistency-app's initial hidden state uses
+  // both (see the comment above that div). Clearing fieldset's disabled re-enables every button/
+  // input inside in one step.
   document.getElementById('consistency-loading')?.classList.add('hidden');
-  document.getElementById('consistency-app')?.classList.remove('hidden');
+  const app = document.getElementById('consistency-app');
+  if (app) {
+    app.classList.remove('hidden');
+    app.style.display = '';
+  }
+  document.getElementById('consistency-fieldset')?.removeAttribute('disabled');
 
   const tabButtons = document.querySelectorAll('.consistency-tab-btn');
   const tabPanelAll = document.getElementById('tab-panel-all');
@@ -652,6 +675,11 @@
   }
   syncStickyOffsets();
   window.addEventListener('resize', syncStickyOffsets);
+  } catch (err) {
+    console.error('Failed to initialize boss consistency page:', err);
+    const loadingText = document.getElementById('consistency-loading-text');
+    if (loadingText) loadingText.textContent = 'Something went wrong loading this page. Try refreshing.';
+  }
   })();
 </script>
 {% endblock %}

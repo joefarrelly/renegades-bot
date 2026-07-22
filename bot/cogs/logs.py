@@ -70,7 +70,7 @@ TERMINATE_ABILITY_ID = 1284934
 # live, slow before one's been seen and for a quiet period right after a pull lands, since a
 # next pull finishing within a minute of the last is very unlikely.
 PRE_LIVE_POLL_INTERVAL = timedelta(seconds=60)
-LIVE_POLL_INTERVAL = timedelta(seconds=10)
+LIVE_POLL_INTERVAL = timedelta(seconds=5)
 POST_PULL_QUIET_INTERVAL = timedelta(seconds=60)
 
 
