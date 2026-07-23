@@ -60,7 +60,7 @@ async def _kills_context(session: AsyncSession, season: str | None) -> dict:
         await session.scalars(
             select(Raider)
             .where(
-                Raider.is_active == True,  # noqa: E712
+                Raider.is_active == True,
                 Raider.discord_id.is_not(None),
             )
             .order_by(Raider.character_name)
@@ -105,7 +105,7 @@ async def _mounts_context(session: AsyncSession) -> dict:
         await session.scalars(
             select(Raider)
             .where(
-                Raider.is_active == True,  # noqa: E712
+                Raider.is_active == True,
                 Raider.discord_id.is_not(None),
             )
             .order_by(Raider.character_name)

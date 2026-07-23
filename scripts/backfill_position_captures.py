@@ -16,14 +16,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx  # noqa: E402
-from sqlalchemy import func, select  # noqa: E402
-from sqlalchemy.orm import selectinload  # noqa: E402
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.orm import selectinload
 
-from bot.wcl_client import fetch_rate_limit, get_token  # noqa: E402
-from bot.wcl_positions import capture_position_window  # noqa: E402
-from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import (  # noqa: E402
+from bot.wcl_client import fetch_rate_limit, get_token
+from bot.wcl_positions import capture_position_window
+from shared.database import AsyncSessionLocal
+from shared.models import (
     Boss,
     BossPositionWindow,
     Fight,

@@ -233,13 +233,13 @@ async def _index_context(
 
     query = select(Raider).order_by(Raider.character_name)
     if not show_all:
-        query = query.where(Raider.is_active == True)  # noqa: E712
+        query = query.where(Raider.is_active == True)
     raiders = list(await session.scalars(query))
 
     all_raiders = list(
         await session.scalars(
             select(Raider)
-            .where(Raider.is_active == True)  # noqa: E712
+            .where(Raider.is_active == True)
             .order_by(Raider.character_name)
         )
     )

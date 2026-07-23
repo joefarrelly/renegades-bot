@@ -16,11 +16,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import select
 
-from bot.wcl_analysis import distinct_ability_names  # noqa: E402
-from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import FightRawEvents  # noqa: E402
+from bot.wcl_analysis import distinct_ability_names
+from shared.database import AsyncSessionLocal
+from shared.models import FightRawEvents
 
 BATCH_SIZE = 10
 

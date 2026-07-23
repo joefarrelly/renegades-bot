@@ -25,8 +25,8 @@ from sqlalchemy import select
 
 load_dotenv()
 
-from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import Boss, Expansion, Tier  # noqa: E402
+from shared.database import AsyncSessionLocal
+from shared.models import Boss, Expansion, Tier
 
 _BNET_CLIENT_ID = os.environ["BNET_CLIENT_ID"]
 _BNET_CLIENT_SECRET = os.environ["BNET_CLIENT_SECRET"]

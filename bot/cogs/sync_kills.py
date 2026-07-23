@@ -69,7 +69,7 @@ async def sync_kills() -> tuple[int, int]:
         raiders = list(
             await session.scalars(
                 select(Raider).where(
-                    Raider.is_active == True,  # noqa: E712
+                    Raider.is_active == True,
                     Raider.discord_id.is_not(None),
                 )
             )

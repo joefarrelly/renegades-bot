@@ -23,34 +23,37 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx  # noqa: E402
-from sqlalchemy import select  # noqa: E402
-from sqlalchemy.orm import selectinload  # noqa: E402
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
-from bot.cogs.logs import (  # noqa: E402
+from bot.cogs.logs import (
     _annotate_ability_names,
     _group_by_fight,
     _relative_to_fight_start,
 )
-from bot.wcl_analysis import (  # noqa: E402
+from bot.tracked_abilities import (
+    defensive_buffs_filter_expression,
+    load_tracked_abilities,
+)
+from bot.wcl_analysis import (
     DEATH_WINDOW_MS,
     analyze_fight,
     distinct_ability_names,
 )
-from bot.wcl_client import (  # noqa: E402
+from bot.wcl_client import (
     ReportArchivedError,
     fetch_rate_limit,
     fetch_report_events,
     fetch_report_fights,
     get_token,
 )
-from bot.tracked_abilities import (  # noqa: E402
-    defensive_buffs_filter_expression,
-    load_tracked_abilities,
+from bot.wcl_talents import (
+    load_talent_node_names,
+    player_talents_from_details,
 )
-from bot.wcl_talents import load_talent_node_names, player_talents_from_details  # noqa: E402
-from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import Fight, FightRawEvents, WarcraftLogsReport  # noqa: E402
+from shared.database import AsyncSessionLocal
+from shared.models import Fight, FightRawEvents, WarcraftLogsReport
 
 RATE_LIMIT_SAFETY_MARGIN = (
     0.9  # pause once we've used this fraction of the hourly quota
