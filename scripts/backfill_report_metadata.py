@@ -20,13 +20,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx
-from sqlalchemy import select
+import httpx  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
-from bot.cogs.logs import _ingest_report_data
-from bot.wcl_client import get_token
-from shared.database import AsyncSessionLocal
-from shared.models import WarcraftLogsReport
+from bot.cogs.logs import _ingest_report_data  # noqa: E402
+from bot.wcl_client import get_token  # noqa: E402
+from shared.database import AsyncSessionLocal  # noqa: E402
+from shared.models import WarcraftLogsReport  # noqa: E402
 
 
 async def backfill() -> None:

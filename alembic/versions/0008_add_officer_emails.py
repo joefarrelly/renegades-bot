@@ -8,7 +8,6 @@ Create Date: 2026-06-30
 from datetime import datetime
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "0008"

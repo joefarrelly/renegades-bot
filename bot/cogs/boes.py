@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, and_, select
 from sqlalchemy.orm import joinedload
 
 from bot.checks import is_officer
@@ -137,11 +137,11 @@ class Boes(commands.Cog):
                         or_(
                             and_(
                                 BoeItem.sold_at.is_not(None),
-                                BoeItem.notification_sent == False,
+                                BoeItem.notification_sent == False,  # noqa: E712
                             ),
                             and_(
-                                BoeItem.gold_traded == True,
-                                BoeItem.gold_traded_notification_sent == False,
+                                BoeItem.gold_traded == True,  # noqa: E712
+                                BoeItem.gold_traded_notification_sent == False,  # noqa: E712
                             ),
                         )
                     )

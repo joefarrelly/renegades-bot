@@ -4,6 +4,7 @@ from io import BytesIO
 from urllib.parse import quote
 
 import httpx
+from PIL import Image
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -18,7 +19,6 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from PIL import Image
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession

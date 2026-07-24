@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bot.wcl_reanalyze import reanalyze_all_fights
+from bot.wcl_reanalyze import reanalyze_all_fights  # noqa: E402
 
 
 async def main() -> None:

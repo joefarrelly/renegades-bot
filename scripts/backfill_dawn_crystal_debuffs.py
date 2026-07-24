@@ -23,26 +23,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import httpx
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
+import httpx  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+from sqlalchemy.orm import selectinload  # noqa: E402
 
-from bot.cogs.logs import _group_by_fight, _relative_to_fight_start
-from bot.tracked_abilities import load_tracked_abilities
-from bot.wcl_analysis import analyze_fight
-from bot.wcl_client import (
+from bot.cogs.logs import _group_by_fight, _relative_to_fight_start  # noqa: E402
+from bot.wcl_analysis import analyze_fight  # noqa: E402
+from bot.wcl_client import (  # noqa: E402
     ReportArchivedError,
     fetch_rate_limit,
     fetch_report_events,
     fetch_report_fights,
     get_token,
 )
-from bot.wcl_talents import (
-    load_talent_node_names,
-    player_talents_from_details,
-)
-from shared.database import AsyncSessionLocal
-from shared.models import Fight, FightRawEvents, WarcraftLogsReport
+from bot.tracked_abilities import load_tracked_abilities  # noqa: E402
+from bot.wcl_talents import load_talent_node_names, player_talents_from_details  # noqa: E402
+from shared.database import AsyncSessionLocal  # noqa: E402
+from shared.models import Fight, FightRawEvents, WarcraftLogsReport  # noqa: E402
 
 RATE_LIMIT_SAFETY_MARGIN = 0.9
 TOKEN_REFRESH_INTERVAL_S = 50 * 60
