@@ -132,6 +132,13 @@
   </div>
 </div>
 
+{# Raw per-pull use data, read once by the init script to build ability-use markers on demand
+   (see rebuildTimelineForTab()) rather than pre-rendering every use as its own DOM node --
+   array index lines up with each pull row's data-pull-idx above. Embedded as a data attribute
+   (not an inline script) so Jinja's autoescaping can safely round-trip the JSON through HTML
+   entities, the same pattern fight.html uses for position-capture samples. #}
+<div id="consistency-uses-data" class="hidden" data-pulls-uses="{{ pulls_uses_json }}"></div>
+
 <div class="bg-gray-900 border border-gray-800 rounded-lg mb-8">
   <div class="flex items-center gap-2 px-3 py-2 border-b border-gray-800">
     <label for="zoom-slider" class="text-xs text-gray-400">Zoom</label>
@@ -253,29 +260,13 @@
           <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ 'bg-green-500' if pull.kill else 'bg-red-500' }}"></span>
           P{{ pull.pull_number }}
         </span>
-        <div class="relative flex-1 h-4 rounded-sm bg-gray-950">
+        {# Per-use markers are no longer pre-rendered here (see pulls_uses_json below) -- a
+           heavily-farmed boss's full use history rendered as always-present DOM nodes was enough
+           weight on its own to crash the tab on the first click, regardless of what got ticked.
+           data-pull-idx lines this container up with its entry in pulls_uses_json so the init
+           script can append markers into it only for abilities actually ticked. #}
+        <div class="relative flex-1 h-4 rounded-sm bg-gray-950" data-pull-idx="{{ loop.index0 }}">
           <div class="absolute inset-y-0 left-0 rounded-sm bg-gray-800" style="width: {{ pull.alive_pct }}%"></div>
-          {% for use in pull.uses %}
-          <span class="ability-use hidden group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50 cursor-default"
-            data-ability="{{ use.ability }}" data-player="{{ use.player }}" style="left: {{ use.pct }}%">
-            {% if use.ability == 'Death' %}
-            <span class="block text-xs leading-none w-3.5 h-3.5 text-center">&#128128;</span>
-            {% elif use.icon %}
-            <img src="https://wow.zamimg.com/images/wow/icons/small/{{ use.icon }}" class="w-3.5 h-3.5 rounded-full ring-2 ring-gray-950" alt="">
-            {% else %}
-            <span class="block w-2 h-2 rounded-full ring-2 ring-gray-950 bg-gray-400"></span>
-            {% endif %}
-            <span class="tooltip hidden group-hover/tip:flex absolute top-1/2 -translate-y-1/2 {{ 'right-full mr-1.5' if use.pct > 50 else 'left-full ml-1.5' }} items-center gap-1 whitespace-nowrap
-              text-xs px-2 py-1 rounded bg-gray-950 border border-gray-700 shadow-lg">
-              <span class="font-medium" style="color: {{ class_colors.get(use.class, '#ffffff') }}">{{ use.player }}</span>
-              <span class="text-gray-400">
-                - {{ use.ability }}
-                {% if use.target %}on <span class="font-medium" style="color: {{ class_colors.get(use.target_class, '#ffffff') }}">{{ use.target }}</span>{% endif %}
-                at {{ (use.timestamp_ms // 60000) }}:{{ '%02d' | format((use.timestamp_ms // 1000) % 60) }}
-              </span>
-            </span>
-          </span>
-          {% endfor %}
         </div>
       </div>
       {% endfor %}
@@ -372,29 +363,137 @@
     );
   }
 
-  // Full re-derive of every dot's visibility from current tab/player/chip state -- only run on
-  // tab switch or player selection (rare), so an O(all uses) scan is cheap enough.
-  function refreshVisibility() {
+  // The "Plan" row (assignment-note icons) is always small -- one icon per parsed assignment
+  // entry, not per recorded use -- so it's fine to keep pre-rendered and just toggled via the
+  // same hidden-class approach the big timeline used to use.
+  function refreshAssignmentPlanVisibility() {
+    const planArea = document.getElementById('assignment-plan-content');
+    if (!planArea) return;
     if (state.tab === 'all') {
       const active = activeAbilitySet('all');
-      document.querySelectorAll('.ability-use[data-ability]').forEach(use => {
+      planArea.querySelectorAll('.ability-use[data-ability]').forEach(use => {
         use.classList.toggle('hidden', !active.has(use.dataset.ability));
       });
     } else {
       const active = state.player ? activeAbilitySet('player') : new Set();
-      document.querySelectorAll('.ability-use[data-ability]').forEach(use => {
+      planArea.querySelectorAll('.ability-use[data-ability]').forEach(use => {
         use.classList.toggle('hidden', !(active.has(use.dataset.ability) && use.dataset.player === state.player));
       });
     }
   }
 
-  // skipVisibility: when a caller is about to tick/untick several chips at once (kind-select
-  // All/None, or picking a player), doing a full `.ability-use[data-ability=...]` scan per chip
-  // multiplies into dozens of full-document passes -- confirmed this (not the earlier duplicate
-  // refreshVisibility() call) was the real source of the second-or-two lag when selecting a
-  // player auto-ticks ~10 chips. Batch callers pass skipVisibility and run one refreshVisibility()
-  // themselves after the whole batch is applied.
-  function setChipActive(chip, active, skipVisibility) {
+  // Raw per-pull use data (see pulls_uses_json in web/routers/logs.py) -- kept as plain JS data,
+  // not DOM, until an ability is actually ticked. pullsUses[i] lines up with the pull row whose
+  // data-pull-idx is i.
+  const usesDataEl = document.getElementById('consistency-uses-data');
+  const pullsUses = usesDataEl ? JSON.parse(usesDataEl.dataset.pullsUses) : [];
+  const pullContainers = [];
+  document.querySelectorAll('[data-pull-idx]').forEach(el => {
+    pullContainers[Number(el.dataset.pullIdx)] = el;
+  });
+
+  const CLASS_COLORS = {
+    {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}
+  };
+
+  function mmss(ms) {
+    return `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+  }
+
+  function buildAbilityUseEl(use) {
+    const span = document.createElement('span');
+    span.className = 'ability-use group/tip absolute top-1/2 -translate-x-1/2 -translate-y-1/2 z-0 hover:z-50 cursor-default';
+    span.dataset.ability = use.ability;
+    span.dataset.player = use.player;
+    span.style.left = use.pct + '%';
+
+    if (use.ability === 'Death') {
+      const skull = document.createElement('span');
+      skull.className = 'block text-xs leading-none w-3.5 h-3.5 text-center';
+      skull.textContent = '\u{1F480}';
+      span.appendChild(skull);
+    } else if (use.icon) {
+      const img = document.createElement('img');
+      img.src = `https://wow.zamimg.com/images/wow/icons/small/${use.icon}`;
+      img.className = 'w-3.5 h-3.5 rounded-full ring-2 ring-gray-950';
+      img.alt = '';
+      span.appendChild(img);
+    } else {
+      const dot = document.createElement('span');
+      dot.className = 'block w-2 h-2 rounded-full ring-2 ring-gray-950 bg-gray-400';
+      span.appendChild(dot);
+    }
+
+    const tooltip = document.createElement('span');
+    tooltip.className = `tooltip hidden group-hover/tip:flex absolute top-1/2 -translate-y-1/2 ${use.pct > 50 ? 'right-full mr-1.5' : 'left-full ml-1.5'} items-center gap-1 whitespace-nowrap text-xs px-2 py-1 rounded bg-gray-950 border border-gray-700 shadow-lg`;
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'font-medium';
+    nameSpan.style.color = CLASS_COLORS[use.class] || '#ffffff';
+    nameSpan.textContent = use.player;
+    tooltip.appendChild(nameSpan);
+
+    const detail = document.createElement('span');
+    detail.className = 'text-gray-400';
+    detail.append(` - ${use.ability} `);
+    if (use.target) {
+      detail.append('on ');
+      const targetSpan = document.createElement('span');
+      targetSpan.className = 'font-medium';
+      targetSpan.style.color = CLASS_COLORS[use.target_class] || '#ffffff';
+      targetSpan.textContent = use.target;
+      detail.appendChild(targetSpan);
+      detail.append(' ');
+    }
+    detail.append(`at ${mmss(use.timestamp_ms)}`);
+    tooltip.appendChild(detail);
+
+    span.appendChild(tooltip);
+    return span;
+  }
+
+  // renderedByAbility: abilityName -> the elements currently in the timeline for it, so an
+  // untick removes exactly those instead of scanning the whole document.
+  const renderedByAbility = new Map();
+
+  function addAbilityToTimeline(abilityName, playerFilter) {
+    if (renderedByAbility.has(abilityName)) return;
+    const elements = [];
+    for (let i = 0; i < pullsUses.length; i++) {
+      const container = pullContainers[i];
+      if (!container) continue;
+      let frag = null;
+      for (const use of pullsUses[i]) {
+        if (use.ability !== abilityName) continue;
+        if (playerFilter && use.player !== playerFilter) continue;
+        if (!frag) frag = document.createDocumentFragment();
+        const el = buildAbilityUseEl(use);
+        frag.appendChild(el);
+        elements.push(el);
+      }
+      if (frag) container.appendChild(frag);
+    }
+    renderedByAbility.set(abilityName, elements);
+  }
+
+  function clearTimeline() {
+    renderedByAbility.forEach(elements => elements.forEach(el => el.remove()));
+    renderedByAbility.clear();
+  }
+
+  // Rebuilds the plotted timeline from scratch for whichever tab/player is currently active --
+  // bounded by how many abilities are actually ticked (typically a handful), not the boss's
+  // total pull history, so this stays cheap even on a boss with hundreds of pulls.
+  function rebuildTimelineForTab() {
+    clearTimeline();
+    document.querySelectorAll(`.ability-chip[data-scope="${state.tab}"].active`).forEach(chip => {
+      if (chip.classList.contains('hidden')) return;
+      addAbilityToTimeline(chip.dataset.abilityChip, state.tab === 'player' ? state.player : null);
+    });
+    refreshAssignmentPlanVisibility();
+  }
+
+  function setChipActive(chip, active, skipRebuild) {
     chip.classList.toggle('active', active);
     chip.classList.toggle('border-gray-700', !active);
     chip.classList.toggle('text-gray-400', !active);
@@ -405,19 +504,12 @@
     } else {
       updateGroupIndicator(chip);
     }
-    if (skipVisibility) return;
-    const scope = chip.dataset.scope;
-    const abilityName = chip.dataset.abilityChip;
-    // A chip only affects visible dots when its scope matches the active tab -- a chip in the
-    // other tab's (hidden) legend still updates its own indicator above, but recomputing dot
-    // visibility for it is deferred to refreshVisibility() on the next tab switch.
-    if (scope !== state.tab) return;
-    document.querySelectorAll(`.ability-use[data-ability="${CSS.escape(abilityName)}"]`).forEach(use => {
-      const visible = scope === 'all'
-        ? active
-        : active && state.player && use.dataset.player === state.player;
-      use.classList.toggle('hidden', !visible);
-    });
+    if (skipRebuild) return;
+    // A chip only affects the plotted timeline when its scope matches the active tab -- a chip
+    // in the other tab's (hidden) legend still updates its own indicator above, but rebuilding
+    // the timeline for it is deferred to rebuildTimelineForTab() on the next tab switch.
+    if (chip.dataset.scope !== state.tab) return;
+    rebuildTimelineForTab();
   }
 
   document.querySelectorAll('.ability-toggle').forEach(btn => {
@@ -439,7 +531,7 @@
         if (chip.classList.contains('hidden')) return;
         setChipActive(chip, active, true);
       });
-      refreshVisibility();
+      rebuildTimelineForTab();
     });
   });
 
@@ -491,7 +583,7 @@
       tabButtons.forEach(b => setTabButtonStyle(b, b === btn));
       if (tabPanelAll) tabPanelAll.classList.toggle('hidden', tab !== 'all');
       if (tabPanelPlayer) tabPanelPlayer.classList.toggle('hidden', tab !== 'player');
-      refreshVisibility();
+      rebuildTimelineForTab();
     });
   });
 
@@ -513,7 +605,7 @@
       setChipActive(chip, matches, true);
     });
     updatePlayerIndicator();
-    refreshVisibility();
+    rebuildTimelineForTab();
   }
 
   if (playerPicker) {

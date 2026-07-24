@@ -126,9 +126,6 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                     player_talents=player_talents,
                     healing=fight.raw_events.healing,
                     tracked_abilities=tracked_abilities,
-                    termination_matrix_buffs=fight.raw_events.termination_matrix_buffs,
-                    termination_matrix_casts=fight.raw_events.termination_matrix_casts,
-                    termination_matrix_interrupts=fight.raw_events.termination_matrix_interrupts,
                 )
 
                 usage = fight_ability_usage(

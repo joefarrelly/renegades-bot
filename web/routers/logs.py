@@ -442,6 +442,15 @@ async def _boss_consistency_context(
         "roster_players": roster_players,
         **assignment_context,
         "pulls": pulls,
+        # Sent to the client as data, not pre-rendered into ~25k+ DOM nodes -- a heavily-farmed
+        # boss (confirmed: Midnight Falls Mythic alone has 254 pulls / 25,805 recorded uses) made
+        # every use its own always-present `.ability-use` element (with a nested tooltip subtree)
+        # regardless of whether any ability was even ticked, which was enough DOM weight on its
+        # own to crash the tab on a lower-memory machine the moment any chip/tab interaction
+        # touched it. The client now creates a use's element only once its ability is actually
+        # ticked (see rebuildTimelineForTab() in boss_consistency.html), so idle DOM size tracks
+        # what's plotted, not the boss's total history.
+        "pulls_uses_json": json.dumps([pull["uses"] for pull in pulls]),
         "stats": _consistency_stats(pulls, abilities),
     }
 

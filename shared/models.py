@@ -566,34 +566,6 @@ class FightRawEvents(Base):
     # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
     # healing potion.
     debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
-    # Boss-side "Terminate" buff-stack events (WCL Buffs dataType, hostilityType=Enemies,
-    # filtered to ability.name="Terminate") on Midnight Falls' Termination Matrix adds -- empty
-    # for every other boss. Each of the 3 concurrent adds starts at 4 stacks and loses one per
-    # successful interrupt; whichever add still has stacks left when its cast lands is the one
-    # that killed the raid. WCL collapses all 3 adds onto one shared actor id (no per-instance
-    # id to key off), so identifying *which* one requires the officer-set raid target marker
-    # (sourceMarker/targetMarker), captured here whenever WCL happens to include it on an event
-    # -- see bot/wcl_analysis.py:terminate_add_context for how a death is matched back to its
-    # wave/marker/kick-count from this raw stream. Cross-referenced against
-    # termination_matrix_casts/termination_matrix_interrupts below since no single one of the
-    # three event types reliably carries a marker on every event -- confirmed against the live
-    # API that the very first kick on a freshly-marked add can have the marker missing from all
-    # three simultaneously (the SET_RAID_TARGET combat-log line hadn't registered yet at that
-    # instant), so merging sources closes gaps *between* sources but not that one.
-    termination_matrix_buffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # Same Terminate wave, Casts dataType (hostilityType=Enemies, filtered to
-    # ability.name="Terminate") -- every begincast/cast (kicked vs landed) with sourceMarker when
-    # WCL has it. All 3 adds share sourceID with termination_matrix_buffs' shared actor (no
-    # per-instance id here either), so this only ever supplements marker coverage, never
-    # identifies an add on its own.
-    termination_matrix_casts: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # Same Terminate wave, Interrupts dataType (unfiltered; ingestion keeps only entries whose
-    # extraAbilityGameID is Terminate's spell id) -- every successful kick, with targetMarker when
-    # WCL has it. Empty for a kick that lands on an add before it's ever been marked (see
-    # terminate_add_context).
-    termination_matrix_interrupts: Mapped[list | None] = mapped_column(
-        JSON, nullable=True
-    )
     # Midnight Falls-specific: the self-applied "Glimmering" debuff marking who is currently
     # holding a Dawn Crystal (WCL Debuffs dataType, hostilityType=Friendlies, filtered to
     # ability.name="Glimmering") -- empty for every other boss. Self-sourced (source == target),

@@ -1,0 +1,6 @@
+[lint]
+# B008 (flake8-bugbear) flags any function call in a default argument -- but FastAPI's dependency
+# injection idiom (`Depends(...)`, `File(...)`, `Form(...)` as a parameter default) is exactly
+# that pattern by design, used throughout bot/ and web/. Not a real bug, so it's ignored rather
+# than worked around.
+ignore = ["B008"]
