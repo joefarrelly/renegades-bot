@@ -219,20 +219,6 @@
       <span style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
       <span>died to</span>
       {{ ability_link(death.killing_ability_icon, death.killing_ability_id, ability_display_names.get(death.killing_ability_id, death.killing_ability)) }}
-      {% if death.terminate_context and death.terminate_context.marker is not none %}
-      {% set ctx = death.terminate_context %}
-      <span class="inline-flex items-center gap-0.5">
-        <img src="/static/images/target-markers/{{ ctx.marker }}.png" class="w-4 h-4" alt="Marker {{ ctx.marker }}">
-        {% if ctx.marker_alt is not none %}
-        <img src="/static/images/target-markers/{{ ctx.marker_alt }}.png" class="w-3 h-3 opacity-40" alt="Marker {{ ctx.marker_alt }} (also possible)">
-        {% endif %}
-      </span>
-      {% if ctx.marker_alt is not none and ctx.kicks_landed_alt != ctx.kicks_landed %}
-      <span>cast {{ ctx.kicks_landed + 1 }} or {{ ctx.kicks_landed_alt + 1 }}</span>
-      {% else %}
-      <span>cast {{ ctx.kicks_landed + 1 }}</span>
-      {% endif %}
-      {% endif %}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}

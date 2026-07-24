@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from bot.config import settings
+from bot.tracked_abilities import defensive_buffs_filter_expression
 from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight, distinct_ability_names
 from bot.wcl_client import (
     ReportArchivedError,
@@ -33,7 +34,6 @@ from bot.wcl_client import (
     get_token,
 )
 from bot.wcl_positions import capture_position_window
-from bot.tracked_abilities import defensive_buffs_filter_expression
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import (
@@ -61,10 +61,6 @@ POST_RAID_BUFFER = timedelta(hours=1)  # catch the log finishing upload after ra
 DIFFICULTY_NAMES = {1: "LFR", 3: "Normal", 4: "Heroic", 5: "Mythic"}
 
 LIVE_REPORT_STALE_AFTER = timedelta(minutes=20)
-
-# Midnight Falls' Terminate spell id -- Interrupts events carry no ability.name filter on the
-# interrupted spell, so this narrows the unfiltered fetch client-side instead (see below).
-TERMINATE_ABILITY_ID = 1284934
 
 # Adaptive polling cadence for Logs._poll (see below): fast only while a report is actually
 # live, slow before one's been seen and for a quiet period right after a pull lands, since a
@@ -300,55 +296,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 report["endTime"],
                 hostility_type="Friendlies",
             )
-            # Midnight Falls' Termination Matrix adds -- empty for every other boss, cheap
-            # (filtered by ability name) to always fetch rather than gating by boss name. See
-            # FightRawEvents.termination_matrix_buffs for what this feeds.
-            termination_matrix_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client,
-                    token,
-                    code,
-                    "Buffs",
-                    events_start,
-                    report["endTime"],
-                    filter_expression='ability.name = "Terminate"',
-                    hostility_type="Enemies",
-                )
-            )
-            # Casts side of the same wave -- every begincast/cast (kicked vs landed) for
-            # Terminate, with sourceMarker when WCL has it. See
-            # FightRawEvents.termination_matrix_casts for what this feeds.
-            termination_matrix_casts_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client,
-                    token,
-                    code,
-                    "Casts",
-                    events_start,
-                    report["endTime"],
-                    filter_expression='ability.name = "Terminate"',
-                    hostility_type="Enemies",
-                )
-            )
-            # Interrupts dataType has no ability.name filter on the *interrupted* spell (its
-            # own `ability` field is the interrupting spell, e.g. Counter Shot) -- fetched
-            # unfiltered and narrowed client-side by extraAbilityGameID instead. Cheap: a raid
-            # night's total interrupt count across every boss is small. See
-            # FightRawEvents.termination_matrix_interrupts for what this feeds.
-            termination_matrix_interrupts_by_fight = _group_by_fight(
-                [
-                    e
-                    for e in await fetch_report_events(
-                        client,
-                        token,
-                        code,
-                        "Interrupts",
-                        events_start,
-                        report["endTime"],
-                    )
-                    if e.get("extraAbilityGameID") == TERMINATE_ABILITY_ID
-                ]
-            )
             # Midnight Falls' Dawn Crystal holder marker -- empty for every other boss, cheap
             # (filtered by ability name) to always fetch rather than gating by boss name.
             # Self-sourced (the holder applies it to themself), so unlike debuffs_raw below this
@@ -446,15 +393,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 ),
                 ability_lookup,
             )
-            termination_matrix_buffs = _relative_to_fight_start(
-                termination_matrix_by_fight.get(fight["id"], []), fight_start
-            )
-            termination_matrix_casts = _relative_to_fight_start(
-                termination_matrix_casts_by_fight.get(fight["id"], []), fight_start
-            )
-            termination_matrix_interrupts = _relative_to_fight_start(
-                termination_matrix_interrupts_by_fight.get(fight["id"], []), fight_start
-            )
             # Already filtered to exactly "Glimmering" by the query above, so annotated directly
             # rather than via ability_lookup.
             dawn_crystal_debuffs = [
@@ -516,9 +454,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 player_talents,
                 healing,
                 tracked_abilities,
-                termination_matrix_buffs,
-                termination_matrix_casts,
-                termination_matrix_interrupts,
             )
             new_fight = Fight(
                 report_id=db_report.id,
@@ -551,9 +486,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     damage_ability_names=distinct_ability_names(damage_taken),
                     debuff_ability_names=distinct_ability_names(debuffs),
                     debuffs=debuffs,
-                    termination_matrix_buffs=termination_matrix_buffs,
-                    termination_matrix_casts=termination_matrix_casts,
-                    termination_matrix_interrupts=termination_matrix_interrupts,
                     dawn_crystal_debuffs=dawn_crystal_debuffs,
                 )
             )

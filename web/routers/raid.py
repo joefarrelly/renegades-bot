@@ -1,5 +1,6 @@
 from collections import Counter
 from datetime import datetime, timezone
+from itertools import pairwise
 from typing import Any
 from urllib.parse import quote
 
@@ -196,7 +197,7 @@ def _swap_list(rosters: list[dict]) -> list[dict]:
     rosters are displayed in.
     """
     transitions = []
-    for previous, current in zip(rosters, rosters[1:]):
+    for previous, current in pairwise(rosters):
         previous_ids = {c["id"]: c for c in previous["slots"] if c}
         current_ids = {c["id"]: c for c in current["slots"] if c}
         swapped_out = sorted(

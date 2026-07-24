@@ -133,7 +133,6 @@ async def _backfill_report(
                 player_talents,
                 raw.healing,
                 tracked_abilities,
-                raw.termination_matrix_buffs,
             )
             updated += 1
 

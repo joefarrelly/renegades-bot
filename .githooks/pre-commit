@@ -2,9 +2,12 @@
 set -e
 
 # Python: run ruff via uvx (no-op if no .py files)
+# Pinned to match requirements.txt -- an unpinned `uvx ruff` grabs whatever's latest at commit
+# time, which silently reformatted ~70 unrelated files repo-wide (typing syntax, import order,
+# stripped noqa comments) the one time it drifted from the version this repo actually targets.
 if command -v uvx >/dev/null 2>&1; then
-    uvx ruff check --fix . 2>/dev/null || true
-    uvx ruff format . 2>/dev/null || true
+    uvx ruff@0.8.6 check --fix . 2>/dev/null || true
+    uvx ruff@0.8.6 format . 2>/dev/null || true
     git add -u
 fi
 
