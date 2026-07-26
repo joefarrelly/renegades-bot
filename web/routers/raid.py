@@ -75,6 +75,21 @@ TIER_SLOTS = ["head", "shoulder", "chest", "hands", "legs"]
 # breaking on the swap) is a real downgrade, not an equally-good option just because it's "top 3".
 BIS_MATCH_THRESHOLD_PCT = 0.05
 
+# finger1/finger2 and trinket1/trinket2 are interchangeable in-game -- which physical slot a
+# trinket sits in doesn't matter, only that the raider has both of the best two equipped somewhere
+# -- but Droptimizer sims each named slot independently, and its two rankings for a pair can
+# disagree (confirmed real: a spec-reference sim ranked "Emberwing Feather" as trinket2's top pick
+# and a completely different item as trinket1's top pick, with Emberwing Feather nowhere in
+# trinket1's own top 3). Checking a slot's current item only against that same named slot's
+# candidates would wrongly flag a genuinely correct trinket/ring as missing just because the sim
+# happened to rank it under the other slot -- see the bis_item_ids union below.
+_SLOT_PAIRS = {
+    "finger1": "finger2",
+    "finger2": "finger1",
+    "trinket1": "trinket2",
+    "trinket2": "trinket1",
+}
+
 # Standard in-game equipment order, for the BIS tab's per-raider slot table -- matches
 # DroptimizerSim.results[].slot's slugs (see bot/raidbots_client.py).
 SLOT_ORDER = [
@@ -363,6 +378,19 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
     """
     sims = list(await session.scalars(select(DroptimizerSim)))
 
+    # SimcDefaultProfile.filename is the exact profile pasted into Raidbots to produce a
+    # scope="spec" sim -- Raidbots' character-input box picks up the profile's own declared
+    # character name, which Raidbots then reports back as DroptimizerSim.character_name, so
+    # `f"{sim.character_name}.simc"` is an exact match key with no separate link table needed.
+    profiles_by_filename = {
+        p.filename: p
+        for p in await session.scalars(
+            select(SimcDefaultProfile).options(
+                load_only(SimcDefaultProfile.filename, SimcDefaultProfile.updated_at)
+            )
+        )
+    }
+
     spec_sims_by_key: dict[tuple[str, str], list[DroptimizerSim]] = {}
     raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
     for sim in sims:
@@ -372,15 +400,49 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
     spec_top_by_key = {k: _top_bis(v) for k, v in spec_sims_by_key.items()}
 
-    current_gear_rows = (
-        list(
-            await session.scalars(
-                select(RaiderCurrentGear).where(
-                    RaiderCurrentGear.raider_id.in_(raider_sims_by_id)
-                )
+    def _matching_profile(character_name: str) -> SimcDefaultProfile | None:
+        """Raidbots' character-input box reports back the profile's own declared character name
+        as DroptimizerSim.character_name -- for a profile with a hero-talent variant already in
+        its filename (e.g. "MID1_Death_Knight_Frost_Rider.simc") that's an exact match, but a base
+        profile with no hero tree specified (e.g. "MID1_Shaman_Elemental.simc") gets Raidbots' own
+        auto-selected hero tree appended to the reported name instead (confirmed real:
+        character_name "MID1_Shaman_Elemental_Stormbringer" against a stored filename stem of
+        just "MID1_Shaman_Elemental") -- so this matches on prefix, picking the longest (most
+        specific) matching filename stem when more than one profile could match.
+        """
+        candidates = [
+            profile
+            for filename, profile in profiles_by_filename.items()
+            if character_name.startswith(filename.removesuffix(".simc"))
+        ]
+        return max(candidates, key=lambda p: len(p.filename), default=None)
+
+    def _sim_summary(sim: DroptimizerSim) -> dict:
+        summary = {
+            "source": sim.source,
+            "track": sim.track,
+            "simmed_at": sim.simmed_at,
+            "imported_at": sim.imported_at,
+            "profile_outdated": False,
+            "profile_updated_at": None,
+        }
+        if sim.scope == "spec":
+            profile = _matching_profile(sim.character_name)
+            if profile is not None and profile.updated_at > sim.simmed_at:
+                summary["profile_outdated"] = True
+                summary["profile_updated_at"] = profile.updated_at
+        return summary
+
+    # Fetched for every raider being shown, not just ones with an ingested sim -- the BIS tab
+    # still shows a raider's actual current gear (from the nightly Blizzard sync) even before
+    # any Droptimizer report has been pasted for them.
+    current_gear_rows = list(
+        await session.scalars(
+            select(RaiderCurrentGear).where(
+                RaiderCurrentGear.raider_id.in_([r.id for r in raiders])
             )
         )
-        if raider_sims_by_id
+        if raiders
         else []
     )
     current_by_raider: dict[int, dict[str, RaiderCurrentGear]] = {}
@@ -389,15 +451,27 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
 
     raider_bis = []
     for raider in raiders:
-        raider_sims = raider_sims_by_id.get(raider.id)
-        if not raider_sims:
-            raider_bis.append({"raider": raider, "has_sim": False})
-            continue
-
-        wow_class, spec = raider_sims[0].wow_class, raider_sims[0].spec
-        own_top = _top_bis(raider_sims)
-        spec_top = spec_top_by_key.get((wow_class, spec), {})
+        raider_sims = raider_sims_by_id.get(raider.id, [])
+        has_sim = bool(raider_sims)
+        # Without an own sim there's no way to know this raider's actual spec (Raider only
+        # tracks wow_class/role, not spec) -- so no spec-reference sim can be looked up either.
+        # own_top/spec_top/own_baseline_dps all stay empty/None below, which naturally makes
+        # every slot fall back to "current gear only, no BIS comparison available."
+        wow_class = raider_sims[0].wow_class if has_sim else raider.wow_class
+        spec = raider_sims[0].spec if has_sim else None
+        own_top = _top_bis(raider_sims) if has_sim else {}
+        spec_sims = spec_sims_by_key.get((wow_class, spec), []) if spec else []
+        spec_top = spec_top_by_key.get((wow_class, spec), {}) if spec else {}
         current_gear = current_by_raider.get(raider.id, {})
+        current_gear_updated_at = max(
+            (row.updated_at for row in current_gear.values()), default=None
+        )
+        own_sim_summaries = sorted(
+            (_sim_summary(sim) for sim in raider_sims), key=lambda s: s["source"]
+        )
+        spec_sim_summaries = sorted(
+            (_sim_summary(sim) for sim in spec_sims), key=lambda s: s["source"]
+        )
 
         # Confirmed against a real report: Raidbots' own "Current Gear" row sits *inside* the
         # ranked candidate list at its baseline dps, and several candidates in a given slot can
@@ -406,7 +480,11 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         # risks presenting a downgrade as if it were a recommendation. Uses the most recently
         # simmed of the raider's own sims as the baseline, since all of them are snapshots of
         # roughly the same currently-equipped gear.
-        own_baseline_dps = max(raider_sims, key=lambda s: s.simmed_at).baseline_dps
+        own_baseline_dps = (
+            max(raider_sims, key=lambda s: s.simmed_at).baseline_dps
+            if has_sim
+            else None
+        )
 
         # The off-hand options (own and spec-reference) are only relevant if that slot's top
         # main-hand pick is actually one-handed -- otherwise they'd sit right next to a
@@ -434,18 +512,28 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             # the actual top pick. Only the top pick itself, plus anything within
             # BIS_MATCH_THRESHOLD_PCT of it (delta_pct, already computed relative to that slot's
             # own top pick by _top_bis), counts as an acceptable match -- e.g. a +0.02% pick and
-            # the current item it barely edges out are both genuinely fine.
+            # the current item it barely edges out are both genuinely fine. finger/trinket pairs
+            # pull candidates from both paired slots (see _SLOT_PAIRS) since which physical slot
+            # a ring/trinket sits in doesn't matter in-game, only whether it's equipped somewhere.
+            match_candidates = own_options + spec_options
+            if slot in _SLOT_PAIRS:
+                paired_slot = _SLOT_PAIRS[slot]
+                match_candidates += own_top.get(paired_slot, []) + spec_top.get(
+                    paired_slot, []
+                )
             bis_item_ids = {
                 opt["item_id"]
-                for opt in own_options + spec_options
+                for opt in match_candidates
                 if opt["delta_pct"] <= BIS_MATCH_THRESHOLD_PCT
             }
 
-            if current:
+            if current and match_candidates:
                 current_status = (
                     "match" if current.item_id in bis_item_ids else "missing"
                 )
             else:
+                # No own sim and no known spec-reference sim to compare against -- current gear
+                # is shown, but there's nothing to judge it against yet (see has_sim above).
                 current_status = None
 
             rows.append(
@@ -479,11 +567,14 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         raider_bis.append(
             {
                 "raider": raider,
-                "has_sim": True,
+                "has_sim": has_sim,
                 "wow_class": wow_class,
                 "spec": spec,
                 "own_tier_count": own_tier_count,
                 "spec_tier_count": spec_tier_count,
+                "current_gear_updated_at": current_gear_updated_at,
+                "own_sim_summaries": own_sim_summaries,
+                "spec_sim_summaries": spec_sim_summaries,
                 "rows": rows,
             }
         )
