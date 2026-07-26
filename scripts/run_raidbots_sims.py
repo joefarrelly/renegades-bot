@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""Runs a Raidbots Droptimizer sim for every active, Discord-linked raider via a headless
-browser (bot/raidbots_automation.py) and ingests each finished report through the same path as a
-manually pasted report (web/routers/raid.py:_ingest_droptimizer).
+"""Runs a Raidbots Droptimizer sim for every active, Discord-linked raider (or, in one of the
+modes below, every/one SimcDefaultProfile) via a headless browser (bot/raidbots_automation.py)
+and ingests each finished report through the same path as a manually pasted report
+(web/routers/raid.py:_ingest_droptimizer).
 
 Usage (from inside the web container, or standalone -- no FastAPI request needed):
-    python scripts/run_raidbots_sims.py <run_id> [test_raider_name]
+    python scripts/run_raidbots_sims.py <run_id> [mode] [target]
 
-`run_id` is the id of a DroptimizerSimRun row already created by
-web/routers/admin.py:run_raidbots_sims_now (or run_raidbots_sims_test) with status="running" --
-this script only updates that row as it progresses, it doesn't create it (so the admin route can
-render a "started" state immediately on redirect, before the subprocess has even launched a
-browser).
+`run_id` is the id of a DroptimizerSimRun row already created by web/routers/admin.py's
+run_raidbots_sims_now/run_raidbots_sims_test/run_raidbots_spec_sims_now/
+run_raidbots_spec_sims_test with status="running" -- this script only updates that row as it
+progresses, it doesn't create it (so the admin route can render a "started" state immediately on
+redirect, before the subprocess has even launched a browser).
 
-With `test_raider_name` given, runs every job type (bot/raidbots_automation.py:ALL_JOBS -- raid
-Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged variants)
-against just that one raider, for verifying new job types work before wiring them into the real
-all-raiders flow (see /admin/'s "Test a single raider" form). Without it, runs the normal
-all-raiders flow: RAID_MYTHIC_JOB only, for every active/Discord-linked/non-healer raider.
+`mode`/`target` select one of four flows:
+  - (omitted): the normal all-raiders flow -- RAID_MYTHIC_JOB only, for every
+    active/Discord-linked/non-healer raider.
+  - `raider <character_name>`: runs every job type (bot/raidbots_automation.py:ALL_JOBS -- raid
+    Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
+    variants) against just that one raider, for verifying new job types work before wiring them
+    into the real all-raiders flow (see /admin/'s "Test a single raider" form).
+  - `profile-season <season>`: RAID_MYTHIC_JOB only, for every SimcDefaultProfile in that season
+    -- a spec-reference equivalent of the normal all-raiders flow, pasting each profile's
+    raw_text into Raidbots instead of looking up a real character
+    (bot/raidbots_automation.py:submit_spec_profile_job).
+  - `profile <filename>`: ALL_JOBS against just that one SimcDefaultProfile, the spec-reference
+    equivalent of the `raider` test mode.
 
 Submits runs in capped batches (MAX_CONCURRENT_SUBMISSIONS) with a randomized 5-15s stagger
 between each submission (rather than a fixed interval, so submissions don't look scripted),
@@ -35,13 +44,15 @@ import asyncio
 import logging
 import random
 import sys
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from playwright.async_api import async_playwright  # noqa: E402
+from playwright.async_api import Page, async_playwright  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from bot.raidbots_automation import (  # noqa: E402
@@ -53,9 +64,10 @@ from bot.raidbots_automation import (  # noqa: E402
     SimFailedError,
     is_report_ready,
     submit_job,
+    submit_spec_profile_job,
 )
 from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import DroptimizerSimRun, Raider  # noqa: E402
+from shared.models import DroptimizerSimRun, Raider, SimcDefaultProfile  # noqa: E402
 from web.routers.raid import _ingest_droptimizer  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -183,25 +195,90 @@ async def _resolve_ready(run_id: int, pending: list[dict]) -> list[dict]:
     return still_pending
 
 
-async def main(run_id: int, test_raider_name: str | None = None) -> None:
+class WorkItem(NamedTuple):
+    """One (subject, job) submission -- `label` is a raider's character_name or a
+    SimcDefaultProfile's filename stem, `job_key` distinguishes multiple jobs against the same
+    subject in a "test" mode (None in the two "run everything with RAID_MYTHIC_JOB" modes, where
+    the label alone is already unique). `submit` closes over whichever of Raider/SimcDefaultProfile
+    this item is for, so the submission loop below doesn't need to know which kind it's driving.
+    """
+
+    label: str
+    job_key: str | None
+    submit: Callable[[Page], Awaitable[str]]
+
+
+def _raider_work_items(
+    raiders: list[Raider], jobs: list[DroptimizerJob], keyed: bool
+) -> list[WorkItem]:
+    return [
+        WorkItem(
+            raider.character_name,
+            job.key if keyed else None,
+            lambda page, r=raider, j=job: submit_job(page, r, j),
+        )
+        for raider in raiders
+        for job in jobs
+    ]
+
+
+def _profile_work_items(
+    profiles: list[SimcDefaultProfile], jobs: list[DroptimizerJob], keyed: bool
+) -> list[WorkItem]:
+    return [
+        WorkItem(
+            profile.filename.removesuffix(".simc"),
+            job.key if keyed else None,
+            lambda page, p=profile, j=job: submit_spec_profile_job(
+                page, p.filename, p.raw_text, j
+            ),
+        )
+        for profile in profiles
+        for job in jobs
+    ]
+
+
+async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
         if run is None:
             log.error("DroptimizerSimRun %s not found.", run_id)
             return
 
-        if test_raider_name:
+        if mode == "raider":
             raider = await session.scalar(
-                select(Raider).where(Raider.character_name == test_raider_name)
+                select(Raider).where(Raider.character_name == target)
             )
             if raider is None:
-                log.error("Test raider %r not found.", test_raider_name)
+                log.error("Test raider %r not found.", target)
                 run.status = "failed"
                 await session.commit()
                 return
-            work_items: list[tuple[Raider, DroptimizerJob]] = [
-                (raider, job) for job in ALL_JOBS
-            ]
+            work_items = _raider_work_items([raider], ALL_JOBS, keyed=True)
+        elif mode == "profile":
+            profile = await session.scalar(
+                select(SimcDefaultProfile).where(SimcDefaultProfile.filename == target)
+            )
+            if profile is None:
+                log.error("Spec profile %r not found.", target)
+                run.status = "failed"
+                await session.commit()
+                return
+            work_items = _profile_work_items([profile], ALL_JOBS, keyed=True)
+        elif mode == "profile-season":
+            profiles = list(
+                await session.scalars(
+                    select(SimcDefaultProfile)
+                    .where(SimcDefaultProfile.season == target)
+                    .order_by(SimcDefaultProfile.label)
+                )
+            )
+            if not profiles:
+                log.error("No SimcDefaultProfiles found for season %r.", target)
+                run.status = "failed"
+                await session.commit()
+                return
+            work_items = _profile_work_items(profiles, [RAID_MYTHIC_JOB], keyed=False)
         else:
             # Healers excluded -- a single-target Patchwerk DPS sim isn't a meaningful BIS check
             # for a healer's actual role.
@@ -214,7 +291,7 @@ async def main(run_id: int, test_raider_name: str | None = None) -> None:
                     )
                 )
             )
-            work_items = [(raider, RAID_MYTHIC_JOB) for raider in raiders]
+            work_items = _raider_work_items(raiders, [RAID_MYTHIC_JOB], keyed=False)
 
         run.total = len(work_items)
         await session.commit()
@@ -229,15 +306,9 @@ async def main(run_id: int, test_raider_name: str | None = None) -> None:
             )
             page = await context.new_page()
 
-            for raider, job in work_items:
-                # In test mode (one raider, many jobs) the job key distinguishes each
-                # submission; in the normal all-raiders flow (one job per raider) the raider's
-                # own name is enough on its own, so job_key stays None.
-                job_key = job.key if test_raider_name else None
-                label = (
-                    f"{raider.character_name} ({job_key})"
-                    if job_key
-                    else raider.character_name
+            for item in work_items:
+                display = (
+                    f"{item.label} ({item.job_key})" if item.job_key else item.label
                 )
                 while len(pending) >= MAX_CONCURRENT_SUBMISSIONS:
                     await _set_status(
@@ -248,35 +319,30 @@ async def main(run_id: int, test_raider_name: str | None = None) -> None:
                     if len(pending) >= MAX_CONCURRENT_SUBMISSIONS:
                         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
-                await _set_status(run_id, f"Submitting {label}")
+                await _set_status(run_id, f"Submitting {display}")
                 try:
-                    report_id = await submit_job(page, raider, job)
+                    report_id = await item.submit(page)
                 except NoDroptimizerCandidatesError as exc:
                     await _record_result(
-                        run_id,
-                        raider.character_name,
-                        job_key,
-                        False,
-                        str(exc),
-                        benign=True,
+                        run_id, item.label, item.job_key, False, str(exc), benign=True
                     )
                 except SimFailedError as exc:
                     await _record_result(
-                        run_id, raider.character_name, job_key, False, str(exc)
+                        run_id, item.label, item.job_key, False, str(exc)
                     )
                 except Exception as exc:  # noqa: BLE001 - one job's failure must not abort the run
                     await _record_result(
                         run_id,
-                        raider.character_name,
-                        job_key,
+                        item.label,
+                        item.job_key,
                         False,
                         f"Unexpected error: {exc}",
                     )
                 else:
                     pending.append(
                         {
-                            "raider_name": raider.character_name,
-                            "job_key": job_key,
+                            "raider_name": item.label,
+                            "job_key": item.job_key,
                             "report_id": report_id,
                             "submitted_at": asyncio.get_running_loop().time(),
                         }
@@ -315,5 +381,6 @@ async def main(run_id: int, test_raider_name: str | None = None) -> None:
 
 
 if __name__ == "__main__":
-    test_raider_name = sys.argv[2] if len(sys.argv) > 2 else None
-    asyncio.run(main(int(sys.argv[1]), test_raider_name))
+    arg_mode = sys.argv[2] if len(sys.argv) > 2 else None
+    arg_target = sys.argv[3] if len(sys.argv) > 3 else None
+    asyncio.run(main(int(sys.argv[1]), arg_mode, arg_target))

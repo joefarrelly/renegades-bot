@@ -39,6 +39,7 @@ import re
 from dataclasses import dataclass
 
 import httpx
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
 
 from bot.raidbots_client import REPORT_ID_RE
@@ -111,6 +112,24 @@ class NoDroptimizerCandidatesError(SimFailedError):
     `except SimFailedError` handling still catches it, while callers that want to distinguish
     "nothing to sim here" from a real failure (e.g. for clearer results display) can catch this
     specifically."""
+
+
+class SimcProfileRejectedError(SimFailedError):
+    """Raised when Raidbots shows SIMC_REJECTED_TEXT after submitting a pasted SimC profile --
+    the profile itself is broken (e.g. a stale SimulationCraft default profile referencing a
+    talent-gated buff no longer valid for its build), not an automation problem. A subclass of
+    SimFailedError for the same reason as NoDroptimizerCandidatesError above."""
+
+
+BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
+
+# Shown (in place of the source-selection tiles) when Raidbots actually simulates a pasted SimC
+# profile and finds something wrong with it -- confirmed real on a SimulationCraft default
+# profile referencing a talent-gated buff no longer valid for its build this season. Distinct
+# from RAIDBOTS_WEIRD_ERROR_TEXT (no upgrade candidates for an otherwise-valid character), and
+# only reachable via the pasted-SimC-text flow (submit_job's real-character flow never hits it,
+# since Raidbots' own armory lookup can't produce an invalid actor).
+SIMC_REJECTED_TEXT = "SimulationCraft rejected this input"
 
 
 def _droptimizer_url(raider: Raider) -> str:
@@ -279,6 +298,100 @@ async def is_report_ready(report_id: str) -> bool:
     return resp.status_code == 200 and len(resp.content) > 1000
 
 
+async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
+    """Clicks the source (and dungeon/level) tile(s) for `job` and sets its upgrade options.
+    Shared by submit_job (real character, looked up via Raidbots' armory integration) and
+    submit_spec_profile_job (a pasted SimC profile, no real character) -- once a character or
+    profile is loaded, Raidbots' source-selection UI is identical either way.
+
+    `force=True` on every tile click for the same reason as submit_spec_profile_job's editor
+    click: confirmed real that reusing one page/context across many submissions (as
+    scripts/run_raidbots_sims.py does) leaves the previous job's item-icon grid and tooltips
+    rendered underneath the freshly-clicked-through tiles, intercepting the click point until
+    Playwright's actionability check times out -- observed on a dungeon tile specifically
+    (`Locator.click: Timeout ... waiting for get_by_text("Algeth'ar Academy")`) even though the
+    source tile clicked immediately before it succeeded, so all three tile clicks get the same
+    treatment rather than guessing which one is safe.
+
+    `.first` on the level tile specifically -- a bare item-level number like "295" is short
+    enough that it also appears throughout the "Items to Sim" candidate list once a source has
+    ever been configured on this page/context before (each candidate item's own item-level badge
+    reads the same "295"/"285"/etc.), confirmed real to throw a strict-mode "resolved to N
+    elements" error rather than a timeout. The real level tile always renders above that
+    candidate list in DOM order, so `.first` reliably picks it over any leftover candidate badge.
+    """
+    try:
+        await page.get_by_text(job.source_label, exact=False).click(force=True)
+        if job.dungeon_label:
+            await page.get_by_text(job.dungeon_label, exact=False).click(force=True)
+        await _verify_sim_defaults(page)
+        if job.level_label:
+            await page.get_by_text(job.level_label, exact=False).first.click(force=True)
+            await _configure_fixed_level_options(page)
+        else:
+            await page.get_by_text("Upgrade up to", exact=False).wait_for(
+                state="visible", timeout=PAGE_LOAD_TIMEOUT_MS
+            )
+            await _configure_default_upgrade_options(page)
+    except PlaywrightError as exc:
+        # Catches PlaywrightTimeoutError (a subclass) too -- a bare "295"/"285" level-tile match
+        # can also raise a strict-mode "resolved to N elements" Error rather than timing out (see
+        # the `.first` note above), which deserves the same "could not set sim options" wrapping
+        # rather than falling through to the caller's generic "Unexpected error" handling.
+        raise SimFailedError(f"Could not set sim options: {exc}") from exc
+
+
+async def _click_run_and_wait_for_queue(
+    page: Page, error_texts: dict[str, type[SimFailedError]]
+) -> str:
+    """Clicks 'Run Droptimizer' to actually submit the configured sim, then races the redirect
+    to a queued report page against every text in `error_texts` (each mapped to the exception to
+    raise if that text appears instead), returning the report id as soon as the run is queued --
+    does NOT wait for the sim to actually finish computing (see is_report_ready).
+    """
+    try:
+        await page.get_by_role("button", name="Run Droptimizer", exact=False).click(
+            force=True
+        )
+    except PlaywrightTimeoutError as exc:
+        raise SimFailedError(f"Could not click 'Run Droptimizer': {exc}") from exc
+
+    # This only confirms the run was queued (Raidbots redirects here immediately, to show live
+    # progress) -- it does NOT mean the sim has finished. See is_report_ready. Raced against
+    # every known error banner rather than waiting out the full timeout for a run that already
+    # failed instantly.
+    url_wait = asyncio.ensure_future(
+        page.wait_for_url(
+            re.compile(r"/simbot/report/"), timeout=QUEUE_CONFIRM_TIMEOUT_MS
+        )
+    )
+    error_waits = {
+        text: asyncio.ensure_future(
+            page.get_by_text(text, exact=False).wait_for(
+                state="visible", timeout=QUEUE_CONFIRM_TIMEOUT_MS
+            )
+        )
+        for text in error_texts
+    }
+    all_tasks = [url_wait, *error_waits.values()]
+    try:
+        done, _ = await asyncio.wait(all_tasks, return_when=asyncio.FIRST_COMPLETED)
+        for text, task in error_waits.items():
+            if task in done and task.exception() is None:
+                raise error_texts[text](f"Raidbots reported: {text}")
+        if url_wait not in done or url_wait.exception() is not None:
+            raise SimFailedError("Run was never queued.")
+    finally:
+        for task in all_tasks:
+            if not task.done():
+                task.cancel()
+
+    match = REPORT_ID_RE.search(page.url)
+    if match is None:
+        raise SimFailedError(f"Queued run URL had no report id: {page.url}")
+    return match.group(1)
+
+
 async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
     """Configures and submits one Droptimizer run for `raider` per `job`'s (source, dungeon,
     level) combination, returning its report id as soon as the run is queued -- does NOT wait
@@ -301,62 +414,68 @@ async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
             f"Character never loaded on Raidbots ({raider.realm_slug})."
         ) from exc
 
-    try:
-        await page.get_by_text(job.source_label, exact=False).click()
-        if job.dungeon_label:
-            await page.get_by_text(job.dungeon_label, exact=False).click()
-        await _verify_sim_defaults(page)
-        if job.level_label:
-            await page.get_by_text(job.level_label, exact=False).click()
-            await _configure_fixed_level_options(page)
-        else:
-            await page.get_by_text("Upgrade up to", exact=False).wait_for(
-                state="visible", timeout=PAGE_LOAD_TIMEOUT_MS
-            )
-            await _configure_default_upgrade_options(page)
-    except PlaywrightTimeoutError as exc:
-        raise SimFailedError(f"Could not set sim options: {exc}") from exc
-
-    try:
-        await page.get_by_role("button", name="Run Droptimizer", exact=False).click(
-            force=True
-        )
-    except PlaywrightTimeoutError as exc:
-        raise SimFailedError(f"Could not click 'Run Droptimizer': {exc}") from exc
-
-    # This only confirms the run was queued (Raidbots redirects here immediately, to show live
-    # progress) -- it does NOT mean the sim has finished. See is_report_ready. Raced against
-    # Raidbots' own "something weird happened" error banner (see RAIDBOTS_WEIRD_ERROR_TEXT)
-    # rather than waiting out the full timeout for a run that already failed instantly.
-    url_wait = asyncio.ensure_future(
-        page.wait_for_url(
-            re.compile(r"/simbot/report/"), timeout=QUEUE_CONFIRM_TIMEOUT_MS
-        )
+    await _select_source_and_configure(page, job)
+    return await _click_run_and_wait_for_queue(
+        page, {RAIDBOTS_WEIRD_ERROR_TEXT: NoDroptimizerCandidatesError}
     )
-    error_wait = asyncio.ensure_future(
-        page.get_by_text(RAIDBOTS_WEIRD_ERROR_TEXT, exact=False).wait_for(
-            state="visible", timeout=QUEUE_CONFIRM_TIMEOUT_MS
-        )
-    )
-    try:
-        done, _ = await asyncio.wait(
-            [url_wait, error_wait], return_when=asyncio.FIRST_COMPLETED
-        )
-        if error_wait in done and error_wait.exception() is None:
-            raise NoDroptimizerCandidatesError(
-                "No upgrade candidates available. Raidbots had nothing to sim from this source."
-            )
-        if url_wait not in done or url_wait.exception() is not None:
-            raise SimFailedError("Run was never queued.")
-    finally:
-        for task in (url_wait, error_wait):
-            if not task.done():
-                task.cancel()
 
-    match = REPORT_ID_RE.search(page.url)
-    if match is None:
-        raise SimFailedError(f"Queued run URL had no report id: {page.url}")
-    return match.group(1)
+
+async def submit_spec_profile_job(
+    page: Page, profile_label: str, raw_text: str, job: DroptimizerJob
+) -> str:
+    """Same as submit_job, but for a SimcDefaultProfile's raw_text pasted into Raidbots' "SimC
+    Addon" input tab instead of a real roster character looked up by name/realm -- for running a
+    genuine spec-reference Droptimizer sim with no real character needed (see
+    SimcDefaultProfile's docstring). `profile_label` is used only in error messages, so this
+    module still takes no DB-model dependency beyond the plain str/Raider types it already needs.
+
+    Unlike the armory flow, there's no "Loading character" step to wait out (no Blizzard lookup
+    happens): the source-selection tiles _select_source_and_configure clicks next simply render
+    a few seconds after the profile text is pasted, and Playwright's normal actionability waits
+    on that first tile click are enough to cover it -- confirmed real no separate "reveal" click
+    of "Run Droptimizer" is needed (or wanted; see below) first.
+
+    Raidbots' SimC input box is a CodeMirror editor, not a plain `<textarea>` -- located via its
+    `.cm-content` class (confirmed the only contenteditable element on the page) and filled via
+    `page.keyboard.insert_text` after focusing it, rather than `.fill()`, since CodeMirror doesn't
+    reliably accept a value set the way a native form control does.
+
+    Confirmed real that Raidbots auto-restores the previously-submitted profile (and its
+    already-chosen source/difficulty/upgrade-level) from browser storage on a fresh visit to
+    BLANK_DROPTIMIZER_URL, rather than showing a genuinely blank form, whenever a page/context is
+    reused across more than one submission (as scripts/run_raidbots_sims.py does) -- so `force`
+    is needed on the editor click (the restored page's item-icon grid and hover tooltips
+    otherwise intercept the click point until Playwright's actionability check times out), and
+    the editor's existing content must be selected before inserting `raw_text`, or the new text
+    would just land at the old cursor position inside the previous profile instead of replacing
+    it. Both are no-ops on a genuinely first-time-empty editor, so this is safe either way. This
+    auto-restore is also exactly why there's no "Run Droptimizer" reveal click here despite one
+    existing in an earlier version of this function: confirmed real that when a previous job's
+    full config was auto-restored, "Run Droptimizer" is already the *real* submit button the
+    moment the page loads (not a tile-reveal step), so clicking it before re-selecting this job's
+    own source/dungeon/level tiles silently resubmitted the *previous* job's leftover
+    configuration under the newly-pasted text instead of this one's.
+    """
+    await page.goto(BLANK_DROPTIMIZER_URL, timeout=PAGE_LOAD_TIMEOUT_MS)
+
+    try:
+        await page.get_by_role("button", name="SIMC ADDON", exact=False).click()
+        await page.locator(".cm-content").click(force=True)
+        await page.keyboard.press("Control+A")
+        await page.keyboard.insert_text(raw_text)
+    except PlaywrightTimeoutError as exc:
+        raise SimFailedError(
+            f"Profile {profile_label!r} never loaded on Raidbots."
+        ) from exc
+
+    await _select_source_and_configure(page, job)
+    return await _click_run_and_wait_for_queue(
+        page,
+        {
+            RAIDBOTS_WEIRD_ERROR_TEXT: NoDroptimizerCandidatesError,
+            SIMC_REJECTED_TEXT: SimcProfileRejectedError,
+        },
+    )
 
 
 async def submit_droptimizer_sim(page: Page, raider: Raider) -> str:
