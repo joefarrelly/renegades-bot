@@ -12,6 +12,11 @@ _COLLECTIONS_URL = (
     "/profile/wow/character/{realm}/{name}/collections/mounts"
     "?namespace=profile-{region}&locale=en_US"
 )
+_EQUIPMENT_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/equipment"
+    "?namespace=profile-{region}&locale=en_US"
+)
 
 
 async def get_token() -> str:
@@ -45,3 +50,39 @@ async def fetch_character_mount_ids(
     except httpx.HTTPStatusError:
         return set()
     return {entry["mount"]["id"] for entry in resp.json().get("mounts", [])}
+
+
+async def fetch_character_equipment(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Return this character's equipped items, each as {"slot": <Blizzard slot enum, e.g.
+    "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
+    "tier": <bool>}. `name` comes straight off the equipment response (confirmed present on
+    every entry, no second per-item lookup needed); `item_level` is under `level.value` when
+    present. `tier` is whether the entry has a `set` key at all (confirmed real: present only on
+    genuine class tier-set pieces, e.g. `set.item_set.id`), not whether it happens to be from
+    the *current* tier -- matches DroptimizerSim.results[].tier's same "is this a set piece"
+    semantics (see bot/raidbots_client.py).
+    """
+    url = _EQUIPMENT_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    return [
+        {
+            "slot": entry["slot"]["type"],
+            "item_id": entry["item"]["id"],
+            "name": entry["name"],
+            "item_level": entry.get("level", {}).get("value"),
+            "tier": "set" in entry,
+        }
+        for entry in resp.json().get("equipped_items", [])
+    ]

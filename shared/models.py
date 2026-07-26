@@ -782,6 +782,157 @@ class AbilityDisplayName(Base):
         return f"<AbilityDisplayName {self.ability_id} -> {self.display_name}>"
 
 
+class DroptimizerSim(Base):
+    """One ingested Raidbots Droptimizer report (https://www.raidbots.com), officer-pasted via
+    /raid/'s BIS tab. Answers two loot-council questions: which item is the biggest simmed
+    upgrade per slot (best-in-slot), and whether a specific drop is actually worth taking over
+    what a raider already has.
+
+    `scope="spec"` is a shared reference sim for a class/spec, not tied to any one raider;
+    `scope="raider"` is a specific raider's own sim (raider_id set). `source` is `"raid"`,
+    `"mythicplus"`, or `"crafted"` (Raidbots' "Epic Profession Items" category, confirmed via a
+    real report: `difficulty` starts with `"profession"` rather than `"raid-"`/`"dungeon-"`, and
+    its `instanceLibrary` "encounters" are actual profession names like Blacksmithing/Tailoring).
+
+    `track` distinguishes multiple loot tracks *within* the same source -- confirmed real:
+    raid's `difficulty` is `"raid-mythic"` or `"raid-voidforged-myth"`; Mythic+'s is
+    `"dungeon-mythic10"`, `"dungeon-mythic-weekly10"`, or `"dungeon-voidforged-myth"`; crafted's
+    is `"professionMidnightEpic-285"` vs `"-295"` (different named catalyst tiers). Stored
+    verbatim as Raidbots' own `difficulty` string rather than a derived display label --
+    `simbot.publicTitle` was tried first and rejected, since its last segment is sometimes a
+    boss-kill-progress suffix (e.g. "Myth 6/6") that changes week to week rather than
+    identifying the track, which would make re-running the same track accumulate as a "new"
+    track instead of cleanly replacing the old one. A raider/spec can have one active sim per
+    (source, track) at once (see the replace-on-ingest logic in web/routers/raid.py) --
+    without `track`, ingesting a second track of the same source would silently replace the
+    first instead of both contributing to the same merged best-in-slot list.
+
+    Deliberately has no tier/raid-instance FK -- a single Droptimizer report already spans every
+    raid instance released so far in the current season at once (confirmed: a real raid report's
+    own `instanceLibrary` listed multiple separate raid instances together), so there's no single
+    `Tier` row one sim could correctly be scoped to.
+
+    `results` is fully resolved at ingest time (name/icon/item_level/source_label), not a raw
+    copy of Raidbots' payload -- every Droptimizer report embeds its own item and source data
+    (`simbot.meta.itemLibrary`/`instanceLibrary`) that resolves an item id straight to a real
+    boss/dungeon name (e.g. "The Voidspire / Lightblinded Vanguard"), confirmed working even for
+    Raidbots' combined "all dungeons at once" Mythic+ mode, which the profileset result's own
+    `.name` string alone cannot (its leading fields are unreliable and inconsistent between raid
+    and M+ formats). See bot/raidbots_client.py:parse_droptimizer_report.
+
+    `results` also includes one synthetic `is_current=True` entry per equipped slot (from
+    `sim.players[0].gear`, not the profileset candidates -- Raidbots never tests "keep this slot
+    as-is" as a swap candidate, confirmed real by cross-referencing a raider's actual equipped
+    item ids against their own report's results and finding zero matches), at `dps=baseline_dps`,
+    mirroring Raidbots' own report page showing a "Current Gear" row inline in every slot's ranked
+    list. Without this, the currently-equipped item could never legitimately rank as the top pick
+    even when it genuinely is best (e.g. a tier piece whose 4-set bonus outweighs every non-tier
+    alternative by several percent, confirmed real). When an identity has more than one active sim
+    (raid + M+ + crafted), only the most-recently-simmed sim's `is_current` entries are used when
+    merging (see web/routers/raid.py:_rank_candidates) -- each sim's `is_current` dps is anchored
+    to that sim's own baseline_dps, which drifts by a few hundred dps between independent report
+    runs even for identical gear, so blending them would let a stale sim's entry outrank a genuine
+    upgrade purely from that drift.
+    """
+
+    __tablename__ = "droptimizer_sims"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[str] = mapped_column(String(30), unique=True)
+    scope: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(12))
+    track: Mapped[str] = mapped_column(String(50))
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    raider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("raiders.id", ondelete="CASCADE"), nullable=True
+    )
+    character_name: Mapped[str] = mapped_column(String(50))
+    baseline_dps: Mapped[float] = mapped_column(Float)
+    simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # [{item_id, name, icon, item_level, slot, dps, source_label, two_handed, tier, is_current}, ...]
+    results: Mapped[list] = mapped_column(JSON)
+
+    raider: Mapped["Raider | None"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerSim {self.character_name} ({self.scope}/{self.source})>"
+
+
+class RaiderCurrentGear(Base):
+    """One row per (raider, slot), overwritten every night by the Blizzard armory gear sync
+    (see bot/cogs/sync_kills.py:sync_gear) -- a live snapshot of what's actually equipped right
+    now, not a history. `name` is captured directly from Blizzard's equipment API response
+    (confirmed present on every equipped-item entry, no second per-item lookup needed); no icon
+    is stored since Blizzard's equipment endpoint only gives a media *link*, not the icon
+    filename itself, and this repo's icon+Wowhead-link UI convention already falls back to plain
+    text when no icon is available.
+
+    Used on /raid/'s BIS tab to show what a raider actually has equipped in a slot next to their
+    Droptimizer BIS picks, and to flag whether their current item already matches one of them.
+
+    `tier` (from Blizzard's equipment response having a `set` key at all, confirmed real) only
+    drives the "tier" badge shown next to a current-gear item on the BIS tab (informational --
+    Droptimizer only ever tests one slot swap at a time, so its per-slot dps numbers can't tell us
+    whether a *set* of picks would keep the class's 4-set bonus; see the "Own sim"/"Spec
+    reference" tier-piece counts on the BIS tab for that caveat). It does not affect the
+    match/missing check itself -- that's a pure dps-threshold comparison (see
+    web/routers/raid.py:BIS_MATCH_THRESHOLD_PCT) against both this raider's own sim and the spec
+    reference sim, which correctly resolves a tier slot on its own since a tier piece's 4-set-bonus
+    value now shows up directly as that slot's `is_current` candidate outscoring every non-tier
+    alternative (see DroptimizerSim's `is_current` entries above).
+    """
+
+    __tablename__ = "raider_current_gear"
+    __table_args__ = (UniqueConstraint("raider_id", "slot"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    slot: Mapped[str] = mapped_column(String(20))
+    item_id: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(200))
+    item_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tier: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<RaiderCurrentGear raider={self.raider_id} ({self.slot}) {self.name}>"
+
+
+class SimcDefaultProfile(Base):
+    """A default per-class/spec Droptimizer-ready character profile maintained by the
+    SimulationCraft project itself (github.com/simulationcraft/simc, `profiles/<season>/`) -- a
+    theorycrafted reference gear/talent setup with no real player attached. Refreshed nightly
+    from every season folder present in the repo (see
+    bot/simc_default_profiles.py:fetch_default_profiles) -- deliberately not just the "current"
+    one, since the repo keeps an upcoming season's folder alongside the live one well before it
+    ships (confirmed: a barely-started "MID2" coexisted with the fully-populated live "MID1"),
+    so there's no reliable way to auto-pick just one.
+
+    Officers copy `raw_text` and paste it directly into Raidbots' character-input box (which
+    accepts either an Armory lookup or pasted `/simc`-format text, confirmed via Raidbots'
+    Droptimizer docs) to run a genuine spec-reference Droptimizer sim without needing to find or
+    use a real character. Keyed by `filename` since a spec can have more than one variant profile
+    (e.g. `MID1_Death_Knight_Frost.simc` vs `MID1_Death_Knight_Frost_Rider.simc`).
+    """
+
+    __tablename__ = "simc_default_profiles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(100), unique=True)
+    label: Mapped[str] = mapped_column(String(100))
+    season: Mapped[str] = mapped_column(String(20))
+    raw_text: Mapped[str] = mapped_column(Text)
+    source_url: Mapped[str] = mapped_column(String(300))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<SimcDefaultProfile {self.season} {self.label}>"
+
+
 class RequiredBuffGroup(Base):
     """An officer-configured requirement checked by /check_buffs: every player in the most
     recently ingested pull must have at least one buff from `ability_ids` at some point during

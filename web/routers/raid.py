@@ -8,12 +8,27 @@ import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
+from bot.raidbots_client import (
+    NotADroptimizerError,
+    ReportNotFoundError,
+    extract_report_id,
+    fetch_droptimizer_report,
+    parse_droptimizer_report,
+)
 from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, TIER_TOKEN
-from shared.models import Raider, Tier, WowAuditRaid
+from shared.models import (
+    DroptimizerSim,
+    Raider,
+    RaiderCurrentGear,
+    SimcDefaultProfile,
+    Tier,
+    WowAuditRaid,
+)
+from web.config import settings
 from web.deps import get_session, require_officer
 from web.discord_client import (
     fetch_user_tag,
@@ -50,6 +65,36 @@ ROLE_ORDER = {"Tank": 0, "Heal": 1, "Melee": 2, "Ranged": 3}
 # Mythic raid size -- the in-game raid frame this view mirrors is a fixed 4x5 grid regardless of
 # how many are actually selected, so unfilled slots render as empty rather than the grid shrinking.
 RAID_FRAME_SIZE = 20
+
+# The 5 armor slots a class tier set can drop in -- 4 of these 5 are needed for the 4-set bonus.
+TIER_SLOTS = ["head", "shoulder", "chest", "hands", "legs"]
+
+# How close (as a percentage behind that slot's own top pick) a candidate has to be to count as
+# a genuinely viable alternative for the "current gear matches BIS" check -- e.g. two items 0.02%
+# apart are both fine, but a tier slot's #2 pick trailing #1 by several percent (the 4-set bonus
+# breaking on the swap) is a real downgrade, not an equally-good option just because it's "top 3".
+BIS_MATCH_THRESHOLD_PCT = 0.05
+
+# Standard in-game equipment order, for the BIS tab's per-raider slot table -- matches
+# DroptimizerSim.results[].slot's slugs (see bot/raidbots_client.py).
+SLOT_ORDER = [
+    "head",
+    "neck",
+    "shoulder",
+    "back",
+    "chest",
+    "wrist",
+    "hands",
+    "waist",
+    "legs",
+    "feet",
+    "finger1",
+    "finger2",
+    "trinket1",
+    "trinket2",
+    "main_hand",
+    "off_hand",
+]
 
 
 def _roster_stats(raiders: list[Raider]) -> dict:
@@ -220,6 +265,235 @@ def _swap_list(rosters: list[dict]) -> list[dict]:
     return transitions
 
 
+def _raidbots_droptimizer_url(raider: Raider) -> str:
+    """Deep-links to Raidbots' Droptimizer with this raider's armory character pre-filled
+    (region/realm/name -- documented on raidbots.com/developers as working on any Raidbots tool),
+    so an officer only has to pick the source/difficulty once they land on the page. Raidbots has
+    no way to pre-select those from a URL, and no API to submit a sim at all -- see
+    bot/raidbots_client.py.
+    """
+    return (
+        "https://www.raidbots.com/simbot/droptimizer"
+        f"?region={settings.bnet_region}&realm={raider.realm_slug}&name={raider.character_name}"
+    )
+
+
+def _rank_candidates(sims: list[DroptimizerSim]) -> dict[str, list[dict]]:
+    """Returns {slot: [candidates sorted by dps desc]}, deduped by item_id per slot (keeping the
+    higher-dps entry if the same item appears more than once for a slot).
+
+    An identity (raider or spec reference) commonly has more than one active sim at once (raid +
+    M+ + crafted, or two different M+ tracks) -- each sim's `is_current` "keep this slot as-is"
+    entries (see bot/raidbots_client.py) are anchored to *that sim's own* baseline_dps, which
+    drifts by a few hundred dps between independent report runs even for identical gear (RNG/fight
+    style differences), confirmed real. Blending is_current entries from more than one sim into
+    one ranking would compare those mismatched scales directly, letting a stale sim's "current
+    gear" entry outrank a genuine upgrade purely from that drift -- so only the most-recently-simmed
+    sim's is_current entries are kept; every sim still contributes its real swap-candidate
+    (non-current) results.
+    """
+    latest_sim = max(sims, key=lambda s: s.simmed_at) if sims else None
+    by_slot: dict[str, dict[int, dict]] = {}
+    for sim in sims:
+        for result in sim.results:
+            if result.get("is_current") and sim is not latest_sim:
+                continue
+            slot_items = by_slot.setdefault(result["slot"], {})
+            item_id = result["item_id"]
+            if item_id not in slot_items or result["dps"] > slot_items[item_id]["dps"]:
+                slot_items[item_id] = result
+    return {
+        slot: sorted(items.values(), key=lambda r: r["dps"], reverse=True)
+        for slot, items in by_slot.items()
+    }
+
+
+def _annotate_upgrade(item: dict, baseline_dps: float) -> dict:
+    """Adds is_upgrade/dps_gain/dps_gain_pct to a candidate, comparing it against the identity's
+    (raider's or reference sim's) own baseline_dps -- the "keep everything as currently equipped"
+    number every Droptimizer report computes for itself. A candidate never beats a strictly higher
+    baseline just by being the top-ranked option among the tested alternatives (see own_baseline_dps
+    below), so this same check applies to spec-reference candidates too, not just a raider's own.
+    """
+    dps_gain = item["dps"] - baseline_dps
+    return {
+        **item,
+        "is_upgrade": dps_gain > 0,
+        "dps_gain": dps_gain,
+        "dps_gain_pct": (dps_gain / baseline_dps) * 100,
+    }
+
+
+def _top_bis(sims: list[DroptimizerSim], n: int = 3) -> dict[str, list[dict]]:
+    """Top-`n` distinct candidates per slot (deduped by item_id, keeping the higher-dps entry if
+    the same item appears more than once for a slot), each annotated with `delta`/`delta_pct`
+    (dps/pct behind that slot's own top pick) -- every slot's list is independently informative,
+    so this doesn't attempt any cross-slot resolution (e.g. the same ring/trinket legitimately
+    topping both of its paired slots, or a two-handed weapon pick sitting next to off-hand
+    options); an officer browsing the list can already see both and judge which loadout to go for.
+
+    Callers needing an upgrade-over-baseline check (see own_baseline_dps in _bis_context) apply
+    _annotate_upgrade to this function's output themselves -- not baked in here, since the
+    reference sim's own baseline_dps is a different value from a raider's own sim.
+    """
+    ranked = _rank_candidates(sims)
+    top: dict[str, list[dict]] = {}
+    for slot, candidates in ranked.items():
+        best_dps = candidates[0]["dps"]
+        top[slot] = [
+            {
+                **candidate,
+                "delta": best_dps - candidate["dps"],
+                "delta_pct": (best_dps - candidate["dps"]) / best_dps * 100,
+            }
+            for candidate in candidates[:n]
+        ]
+    return top
+
+
+async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str, Any]:
+    """Best-in-slot comparison data for /raid/'s BIS tab, one raider at a time (like /logs/'s
+    Player tab) rather than one big everyone-at-once table -- what an officer actually wants is
+    "how does this specific raider compare," not a wall of every raider in a spec.
+
+    Not scoped to any raid `Tier` -- a single Droptimizer report already spans every raid
+    instance released so far in the current season at once (see DroptimizerSim's docstring), so
+    there's no single tier one sim could correctly be filed under. A newer sim of the same source
+    just replaces the previous one for that identity, so whatever's stored is already "current."
+    """
+    sims = list(await session.scalars(select(DroptimizerSim)))
+
+    spec_sims_by_key: dict[tuple[str, str], list[DroptimizerSim]] = {}
+    raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
+    for sim in sims:
+        if sim.scope == "spec":
+            spec_sims_by_key.setdefault((sim.wow_class, sim.spec), []).append(sim)
+        elif sim.raider_id is not None:
+            raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
+    spec_top_by_key = {k: _top_bis(v) for k, v in spec_sims_by_key.items()}
+
+    current_gear_rows = (
+        list(
+            await session.scalars(
+                select(RaiderCurrentGear).where(
+                    RaiderCurrentGear.raider_id.in_(raider_sims_by_id)
+                )
+            )
+        )
+        if raider_sims_by_id
+        else []
+    )
+    current_by_raider: dict[int, dict[str, RaiderCurrentGear]] = {}
+    for row in current_gear_rows:
+        current_by_raider.setdefault(row.raider_id, {})[row.slot] = row
+
+    raider_bis = []
+    for raider in raiders:
+        raider_sims = raider_sims_by_id.get(raider.id)
+        if not raider_sims:
+            raider_bis.append({"raider": raider, "has_sim": False})
+            continue
+
+        wow_class, spec = raider_sims[0].wow_class, raider_sims[0].spec
+        own_top = _top_bis(raider_sims)
+        spec_top = spec_top_by_key.get((wow_class, spec), {})
+        current_gear = current_by_raider.get(raider.id, {})
+
+        # Confirmed against a real report: Raidbots' own "Current Gear" row sits *inside* the
+        # ranked candidate list at its baseline dps, and several candidates in a given slot can
+        # score below it (a slot with no real upgrade available at all) -- so picking the
+        # highest-dps candidate per slot without checking it against the raider's own baseline
+        # risks presenting a downgrade as if it were a recommendation. Uses the most recently
+        # simmed of the raider's own sims as the baseline, since all of them are snapshots of
+        # roughly the same currently-equipped gear.
+        own_baseline_dps = max(raider_sims, key=lambda s: s.simmed_at).baseline_dps
+
+        # The off-hand options (own and spec-reference) are only relevant if that slot's top
+        # main-hand pick is actually one-handed -- otherwise they'd sit right next to a
+        # two-handed weapon and read as "recommends both a staff and an off-hand."
+        spec_main_hand_options = spec_top.get("main_hand", [])
+        spec_uses_two_hander = bool(
+            spec_main_hand_options and spec_main_hand_options[0]["two_handed"]
+        )
+        own_main_hand_options = own_top.get("main_hand", [])
+        own_uses_two_hander = bool(
+            own_main_hand_options and own_main_hand_options[0]["two_handed"]
+        )
+
+        rows = []
+        for slot in SLOT_ORDER:
+            own_options = [
+                _annotate_upgrade(item, own_baseline_dps)
+                for item in own_top.get(slot, [])
+            ]
+            spec_options = spec_top.get(slot, [])
+            current = current_gear.get(slot)
+            # A slot's top-3 list can span a wide dps range (a tier slot's #2/#3 pick can trail
+            # the #1 pick by several percent purely from the 4-set bonus breaking, confirmed
+            # real) -- being merely "in the top 3" doesn't make an item a viable substitute for
+            # the actual top pick. Only the top pick itself, plus anything within
+            # BIS_MATCH_THRESHOLD_PCT of it (delta_pct, already computed relative to that slot's
+            # own top pick by _top_bis), counts as an acceptable match -- e.g. a +0.02% pick and
+            # the current item it barely edges out are both genuinely fine.
+            bis_item_ids = {
+                opt["item_id"]
+                for opt in own_options + spec_options
+                if opt["delta_pct"] <= BIS_MATCH_THRESHOLD_PCT
+            }
+
+            if current:
+                current_status = (
+                    "match" if current.item_id in bis_item_ids else "missing"
+                )
+            else:
+                current_status = None
+
+            rows.append(
+                {
+                    "slot": slot,
+                    "current": current,
+                    "current_status": current_status,
+                    "own_options": own_options,
+                    "own_baseline_dps": own_baseline_dps,
+                    "spec_options": spec_options,
+                    "offhand_caveat": slot == "off_hand" and spec_uses_two_hander,
+                    "own_offhand_caveat": slot == "off_hand" and own_uses_two_hander,
+                }
+            )
+
+        # Droptimizer only ever tests one slot swap at a time against the currently-equipped
+        # baseline, so independently picking the highest-dps item per tier slot doesn't
+        # guarantee the resulting set of picks still hits the class's 4-set bonus -- flagged
+        # here rather than silently trusted, since the per-item dps numbers alone don't capture
+        # that tradeoff.
+        own_tier_count = sum(
+            1 for slot in TIER_SLOTS if (own_top.get(slot) or [{}])[0].get("tier")
+        )
+        spec_options_per_tier_slot = [spec_top.get(slot, []) for slot in TIER_SLOTS]
+        spec_tier_count = sum(
+            1
+            for options in spec_options_per_tier_slot
+            if options and options[0]["tier"]
+        )
+
+        raider_bis.append(
+            {
+                "raider": raider,
+                "has_sim": True,
+                "wow_class": wow_class,
+                "spec": spec,
+                "own_tier_count": own_tier_count,
+                "spec_tier_count": spec_tier_count,
+                "rows": rows,
+            }
+        )
+
+    return {
+        "raider_bis": raider_bis,
+        "bis_match_threshold_pct": BIS_MATCH_THRESHOLD_PCT,
+    }
+
+
 async def _index_context(
     request: Request,
     session: AsyncSession,
@@ -236,12 +510,35 @@ async def _index_context(
     if not show_all:
         query = query.where(Raider.is_active == True)  # noqa: E712
     raiders = list(await session.scalars(query))
+    for raider in raiders:
+        raider.sim_url = _raidbots_droptimizer_url(raider)
 
     all_raiders = list(
         await session.scalars(
             select(Raider)
             .where(Raider.is_active == True)  # noqa: E712
             .order_by(Raider.character_name)
+        )
+    )
+
+    # Ascending season order (e.g. "MID1" before "MID2") -- matches what the template's
+    # `groupby('season')` filter produces anyway, since Jinja's groupby sorts by the grouping
+    # key itself before grouping. `raw_text` is deliberately excluded here (confirmed: 52
+    # profiles average ~13.6KB of raw text each, ~700KB total) -- embedding it on every page
+    # load regardless of whether this section is even opened is the same DOM/payload-weight
+    # mistake the boss-consistency view already had to be redesigned around. Fetched lazily
+    # per-profile on "Copy" click instead (see get_simc_profile_text below).
+    simc_profiles = list(
+        await session.scalars(
+            select(SimcDefaultProfile)
+            .options(
+                load_only(
+                    SimcDefaultProfile.label,
+                    SimcDefaultProfile.season,
+                    SimcDefaultProfile.source_url,
+                )
+            )
+            .order_by(SimcDefaultProfile.season, SimcDefaultProfile.label)
         )
     )
 
@@ -252,6 +549,8 @@ async def _index_context(
         "raiders": raiders,
         "show_all": show_all,
         "stats": _roster_stats(all_raiders),
+        "simc_profiles": simc_profiles,
+        **await _bis_context(session, all_raiders),
     }
 
 
@@ -510,6 +809,143 @@ async def raid_detail(
             "swaps": _swap_list(rosters),
         },
     )
+
+
+async def _ingest_droptimizer(
+    session: AsyncSession,
+    report_url: str,
+) -> RedirectResponse:
+    report_id = extract_report_id(report_url)
+    if report_id is None:
+        return RedirectResponse(
+            _err("/raid/#bis", "Could not parse a report id from that URL."),
+            status_code=303,
+        )
+
+    async with httpx.AsyncClient() as client:
+        try:
+            data = await fetch_droptimizer_report(client, report_id)
+        except ReportNotFoundError as exc:
+            return RedirectResponse(_err("/raid/#bis", str(exc)), status_code=303)
+        except httpx.HTTPError as exc:
+            return RedirectResponse(
+                _err("/raid/#bis", f"Could not reach Raidbots: {exc}"), status_code=303
+            )
+
+    try:
+        parsed = parse_droptimizer_report(data)
+    except NotADroptimizerError as exc:
+        return RedirectResponse(_err("/raid/#bis", str(exc)), status_code=303)
+
+    # Attribute automatically from the report's own character name rather than asking the
+    # officer to pick from a dropdown -- a match against the roster is a raider-scoped sim, a
+    # non-match (an alt, a reference character not on the roster) falls back to a spec-wide
+    # reference sim instead.
+    matched_raider = await session.scalar(
+        select(Raider).where(Raider.character_name.ilike(parsed["character_name"]))
+    )
+    raider_id = matched_raider.id if matched_raider else None
+    scope = "raider" if raider_id is not None else "spec"
+    if scope == "raider":
+        identity_filter = DroptimizerSim.raider_id == raider_id
+    else:
+        identity_filter = (DroptimizerSim.wow_class == parsed["wow_class"]) & (
+            DroptimizerSim.spec == parsed["spec"]
+        )
+
+    # Replace any sim that's either the exact same Raidbots report (report_id is globally
+    # unique) or the previous active sim for this identity+source+track -- so re-pasting a
+    # report replaces it, while a raider's raid/M+/crafted sims, and multiple loot tracks within
+    # one of those sources (confirmed real: M+ has both "Mythic 10" and "Voidforged (Myth)";
+    # crafted has "Myth Dawncrest" and "Ascendant Voidcore"), all coexist instead of clobbering
+    # each other.
+    existing_rows = list(
+        await session.scalars(
+            select(DroptimizerSim).where(
+                or_(
+                    DroptimizerSim.report_id == report_id,
+                    (DroptimizerSim.scope == scope)
+                    & (DroptimizerSim.source == parsed["source"])
+                    & (DroptimizerSim.track == parsed["track"])
+                    & identity_filter,
+                )
+            )
+        )
+    )
+    for row in existing_rows:
+        await session.delete(row)
+    if existing_rows:
+        await session.flush()
+
+    session.add(
+        DroptimizerSim(
+            report_id=report_id,
+            scope=scope,
+            source=parsed["source"],
+            track=parsed["track"],
+            wow_class=parsed["wow_class"],
+            spec=parsed["spec"],
+            raider_id=raider_id,
+            character_name=parsed["character_name"],
+            baseline_dps=parsed["baseline_dps"],
+            simmed_at=parsed["simmed_at"],
+            imported_at=datetime.now(timezone.utc),
+            results=parsed["results"],
+        )
+    )
+    await session.commit()
+    attribution = (
+        f"raider sim for {parsed['character_name']}"
+        if scope == "raider"
+        else f"spec reference sim ({parsed['character_name']} isn't a rostered raider)"
+    )
+    return RedirectResponse(
+        _ok(
+            "/raid/#bis",
+            f"Ingested {parsed['source']} ({parsed['track']}) {attribution}, "
+            f"{parsed['wow_class']} {parsed['spec']}.",
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/bis/ingest", response_model=None)
+async def ingest_sim(
+    report_url: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    return await _ingest_droptimizer(session, report_url)
+
+
+@router.post("/bis/{sim_id}/delete")
+async def delete_bis_sim(
+    sim_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    sim = await session.get(DroptimizerSim, sim_id)
+    if sim is None:
+        raise HTTPException(status_code=404, detail="Sim not found")
+    await session.delete(sim)
+    await session.commit()
+    return RedirectResponse(_ok("/raid/#bis", "Removed sim."), status_code=303)
+
+
+@router.get("/bis/simc-profiles/{profile_id}")
+async def get_simc_profile_text(
+    profile_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    """Lazily fetches one profile's raw text on "Copy" click, rather than embedding every
+    profile's text (confirmed ~700KB total) into every /raid/ page load regardless of whether
+    this section is even opened.
+    """
+    profile = await session.get(
+        SimcDefaultProfile, profile_id, options=[load_only(SimcDefaultProfile.raw_text)]
+    )
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    return JSONResponse({"raw_text": profile.raw_text})
 
 
 @router.post("/{raid_id}/boss-order")
