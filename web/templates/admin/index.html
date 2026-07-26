@@ -68,4 +68,184 @@
     </button>
   </form>
 </div>
+
+{% if droptimizer_automation_enabled %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
+  <h2 class="text-lg font-semibold text-white mb-1">Raidbots Droptimizer <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Runs a raid Droptimizer for every active, Discord-linked non-healer raider via
+    headless-browser automation (Patchwerk, 1 Boss, 5 minutes, gear upgraded to the max
+    available track), submitted in batches, and ingests each finished report the same as a
+    manually pasted one on /raid/'s BIS tab.
+  </p>
+
+  <div id="droptimizer-status-box"
+    class="mb-4 bg-gray-800 rounded px-3 py-2 text-sm text-gray-300 space-y-2"
+    {% if not latest_sim_run %}style="display:none"{% endif %}>
+    {% if latest_sim_run %}
+    {% if latest_sim_run.status == "running" %}
+    <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
+    {% if latest_sim_run.pending %}
+    <div class="text-xs text-gray-400">
+      <p class="mb-1">Submitted, waiting on Raidbots:</p>
+      {% for raider_name, items in latest_sim_run.pending | groupby("raider") %}
+      {% set jobs = items | map(attribute="job") | select | list %}
+      <p class="ml-2">{{ raider_name }}{% if jobs %}: {{ jobs | join(", ") }}{% endif %}</p>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% elif latest_sim_run.status == "failed" %}
+    <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed.</p>
+    {% else %}
+    <p>Last run finished {{ latest_sim_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_sim_run.finished_at else "" }}: {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed.</p>
+    {% endif %}
+    {% set failures = latest_sim_run.results | rejectattr("ok") | list %}
+    {% if failures %}
+    <div class="text-xs text-gray-500">
+      {% for raider_name, items in failures | groupby("raider") %}
+      <div class="mb-1">
+        <span class="font-medium text-gray-400">{{ raider_name }}</span>
+        <ul class="ml-3 list-disc list-inside">
+          {% for item in items %}
+          <li>{% if item.job %}{{ item.job }}: {% endif %}{{ item.error }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <form method="post" action="/admin/run-raidbots-sims" data-fetch>
+    <button type="submit" id="droptimizer-run-btn" data-loading="Starting&hellip;"
+      {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
+      class="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
+      Run Droptimizer now
+    </button>
+  </form>
+
+  <div class="mt-4 pt-4 border-t border-gray-800">
+    <p class="text-xs text-gray-500 mb-2">
+      Test every job type (raid Mythic, raid Voidforged, both profession levels, all 8 dungeons'
+      vault/Voidforged variants) against a single raider, without touching the full roster.
+    </p>
+    <form method="post" action="/admin/run-raidbots-sims-test" class="flex gap-2" data-fetch>
+      <select name="raider_id" required
+        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
+        <option value="" disabled selected>Select a raider&hellip;</option>
+        {% for raider in droptimizer_test_raiders %}
+        <option value="{{ raider.id }}">{{ raider.character_name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" data-loading="Starting&hellip;"
+        {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
+        Test raider (all jobs)
+      </button>
+    </form>
+  </div>
+</div>
+<script>
+  // Polls /admin/raidbots-sim-status every 5s while a run is in progress, so an officer
+  // watching the page sees live completed/failed counts instead of having to keep reloading --
+  // same rationale/pattern as base.html's startPullPoller for /logs/. This <script> lives inside
+  // the Droptimizer card (not base.html) since it only applies when that card is rendered, and
+  // base.html's ajax swap handler already re-executes any <script> inside a swapped <main>.
+  (function () {
+    function groupByRaider(items) {
+      const groups = new Map();
+      for (const item of items) {
+        if (!groups.has(item.raider)) groups.set(item.raider, []);
+        groups.get(item.raider).push(item);
+      }
+      return groups;
+    }
+
+    function renderDroptimizerStatus(data) {
+      const box = document.getElementById('droptimizer-status-box');
+      const btn = document.getElementById('droptimizer-run-btn');
+      if (!box || !btn) return;
+      if (!data.status) {
+        box.style.display = 'none';
+        btn.disabled = false;
+        return;
+      }
+      box.style.display = '';
+      box.innerHTML = '';
+      const summary = document.createElement('p');
+      if (data.status === 'running') {
+        summary.textContent = `Running: ${data.completed + data.failed} of ${data.total} jobs done.` +
+          (data.current_raider_name ? ` ${data.current_raider_name}.` : '');
+      } else if (data.status === 'failed') {
+        summary.className = 'text-red-400';
+        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed.`;
+      } else {
+        summary.textContent = `Last run finished ${data.finished_at || ''}: ${data.completed} succeeded, ${data.failed} failed.`;
+      }
+      box.appendChild(summary);
+
+      if (data.pending && data.pending.length) {
+        const wrap = document.createElement('div');
+        wrap.className = 'text-xs text-gray-400';
+        const label = document.createElement('p');
+        label.className = 'mb-1';
+        label.textContent = 'Submitted, waiting on Raidbots:';
+        wrap.appendChild(label);
+        for (const [raiderName, items] of groupByRaider(data.pending)) {
+          const line = document.createElement('p');
+          line.className = 'ml-2';
+          const jobs = items.map((i) => i.job).filter(Boolean);
+          line.textContent = raiderName + (jobs.length ? `: ${jobs.join(', ')}` : '');
+          wrap.appendChild(line);
+        }
+        box.appendChild(wrap);
+      }
+
+      const failures = (data.results || []).filter((r) => !r.ok);
+      if (failures.length) {
+        const wrap = document.createElement('div');
+        wrap.className = 'text-xs text-gray-500';
+        for (const [raiderName, items] of groupByRaider(failures)) {
+          const raiderBlock = document.createElement('div');
+          raiderBlock.className = 'mb-1';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'font-medium text-gray-400';
+          nameEl.textContent = raiderName;
+          raiderBlock.appendChild(nameEl);
+          const ul = document.createElement('ul');
+          ul.className = 'ml-3 list-disc list-inside';
+          for (const item of items) {
+            const li = document.createElement('li');
+            li.textContent = (item.job ? `${item.job}: ` : '') + item.error;
+            ul.appendChild(li);
+          }
+          raiderBlock.appendChild(ul);
+          wrap.appendChild(raiderBlock);
+        }
+        box.appendChild(wrap);
+      }
+
+      btn.disabled = data.status === 'running';
+    }
+
+    function pollDroptimizerStatus() {
+      const intervalId = setInterval(async () => {
+        try {
+          const res = await fetch('/admin/raidbots-sim-status');
+          if (!res.ok) return;
+          const data = await res.json();
+          renderDroptimizerStatus(data);
+          if (data.status !== 'running') clearInterval(intervalId);
+        } catch {
+          // Network blip -- just try again on the next tick.
+        }
+      }, 5000);
+    }
+
+    const runningBtn = document.getElementById('droptimizer-run-btn');
+    if (runningBtn && runningBtn.disabled) pollDroptimizerStatus();
+  })();
+</script>
+{% endif %}
 {% endblock %}

@@ -18,6 +18,10 @@ _EQUIPMENT_URL = (
     "?namespace=profile-{region}&locale=en_US"
 )
 
+# Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
+# fetch_character_equipment's docstring.
+_TIER_ARMOR_SLOTS = {"HEAD", "SHOULDER", "CHEST", "HANDS", "LEGS"}
+
 
 async def get_token() -> str:
     credentials = b64encode(
@@ -59,10 +63,10 @@ async def fetch_character_equipment(
     "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
     "tier": <bool>}. `name` comes straight off the equipment response (confirmed present on
     every entry, no second per-item lookup needed); `item_level` is under `level.value` when
-    present. `tier` is whether the entry has a `set` key at all (confirmed real: present only on
-    genuine class tier-set pieces, e.g. `set.item_set.id`), not whether it happens to be from
-    the *current* tier -- matches DroptimizerSim.results[].tier's same "is this a set piece"
-    semantics (see bot/raidbots_client.py).
+    present. `tier` is whether the entry has a `set` key at all, restricted to the 5 armor slots
+    the class tier set can actually drop in -- confirmed real that Blizzard also puts a `set` key
+    on some non-tier items (e.g. a paired-ring bonus), so `"set" in entry` alone isn't enough,
+    same issue and same fix as DroptimizerSim.results[].tier (see bot/raidbots_client.py).
     """
     url = _EQUIPMENT_URL.format(
         region=settings.bnet_region,
@@ -82,7 +86,7 @@ async def fetch_character_equipment(
             "item_id": entry["item"]["id"],
             "name": entry["name"],
             "item_level": entry.get("level", {}).get("value"),
-            "tier": "set" in entry,
+            "tier": "set" in entry and entry["slot"]["type"] in _TIER_ARMOR_SLOTS,
         }
         for entry in resp.json().get("equipped_items", [])
     ]

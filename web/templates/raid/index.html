@@ -235,7 +235,7 @@
     <p class="text-xs text-gray-500 mb-3">
       Pick a raider below to open Raidbots with their character pre-filled, run a Droptimizer
       there (raid or M+), then paste the resulting report URL here. Sims are attributed
-      automatically by matching the report's character name against the roster -- if it doesn't
+      automatically by matching the report's character name against the roster. If it doesn't
       match anyone, it's stored as a spec-wide reference instead. Adding a newer sim of the same
       type (raid/M+) for the same raider or spec replaces the previous one.
     </p>
@@ -318,7 +318,7 @@
         {{ rb.raider.character_name }} - {{ rb.wow_class }}{{ ' ' + rb.spec if rb.spec }}
       </h3>
       {% if not rb.has_sim %}
-      <p class="text-xs text-gray-400 mb-3">No Droptimizer sim ingested yet -- showing current gear only.</p>
+      <p class="text-xs text-gray-400 mb-3">No Droptimizer sim ingested yet. Showing current gear only.</p>
       {% endif %}
       {% if rb.has_sim %}
       <details class="bg-gray-950 border border-gray-800 rounded-lg px-4 py-2 mb-3">
@@ -332,9 +332,13 @@
           </div>
           <div>
             <div class="text-gray-500 uppercase tracking-wide mb-1">{{ rb.raider.character_name }}'s sims</div>
+            <p class="text-gray-600 italic mb-1">Report links stop working after about 4 weeks. Raidbots doesn't keep reports longer than that.</p>
             <div class="space-y-0.5">
               {% for s in rb.own_sim_summaries %}
-              <div class="text-gray-400">{{ s.source }} ({{ s.track }}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}</div>
+              <div class="text-gray-400">
+                {{ s.source }} ({{ s.track }}{% if s.dungeon %}, {{ s.dungeon }}{% endif %}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}
+                &middot; <a href="https://www.raidbots.com/simbot/report/{{ s.report_id }}" target="_blank" rel="noopener" class="text-blue-400 hover:text-blue-300">View report</a>
+              </div>
               {% endfor %}
             </div>
           </div>
@@ -343,7 +347,8 @@
             <div class="space-y-0.5">
               {% for s in rb.spec_sim_summaries %}
               <div class="{{ 'text-yellow-400' if s.profile_outdated else 'text-gray-400' }}">
-                {{ s.source }} ({{ s.track }}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}
+                {{ s.source }} ({{ s.track }}{% if s.dungeon %}, {{ s.dungeon }}{% endif %}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}
+                &middot; <a href="https://www.raidbots.com/simbot/report/{{ s.report_id }}" target="_blank" rel="noopener" class="text-blue-400 hover:text-blue-300">View report</a>
                 {%- if s.profile_outdated %}<br>a newer default profile has been published since ({{ s.profile_updated_at.strftime('%d %b %Y') }}), consider re-simming{% endif %}
               </div>
               {% endfor %}
@@ -353,20 +358,20 @@
       </details>
       <p class="text-xs mb-3">
         <span class="{{ 'text-gray-400' if rb.own_tier_count >= 4 else 'text-yellow-400' }}">
-          Own sim: {{ rb.own_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus -- see note)' if rb.own_tier_count < 4 }}
+          Own sim: {{ rb.own_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus, see note)' if rb.own_tier_count < 4 }}
         </span>
         <span class="text-gray-600 mx-1">·</span>
         <span class="{{ 'text-gray-400' if rb.spec_tier_count >= 4 else 'text-yellow-400' }}">
-          Spec reference: {{ rb.spec_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus -- see note)' if rb.spec_tier_count < 4 }}
+          Spec reference: {{ rb.spec_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus, see note)' if rb.spec_tier_count < 4 }}
         </span>
       </p>
       <p class="text-xs text-gray-400 italic mb-3">
         Each slot's dps is tested independently against the currently-equipped baseline, so the
-        picks above aren't guaranteed to add up to the class's 4-set bonus -- check the tier tag
+        picks above aren't guaranteed to add up to the class's 4-set bonus. Check the tier tag
         on head/shoulder/chest/hands/legs picks below.
       </p>
       <p class="text-xs text-gray-400 italic mb-3">
-        Spec reference is from a separate reference sim/character -- not comparable to the dps/%
+        Spec reference is from a separate reference sim/character, not comparable to the dps/%
         figures in the columns to the left.
       </p>
       <p class="text-xs text-gray-400 italic mb-3">

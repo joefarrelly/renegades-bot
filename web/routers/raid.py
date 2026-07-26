@@ -306,13 +306,30 @@ def _rank_candidates(sims: list[DroptimizerSim]) -> dict[str, list[dict]]:
     gear" entry outrank a genuine upgrade purely from that drift -- so only the most-recently-simmed
     sim's is_current entries are kept; every sim still contributes its real swap-candidate
     (non-current) results.
+
+    Whether an is_current entry is correctly flagged `tier` depends on that report's own
+    itemLibrary happening to include the equipped item -- confirmed real that a narrow report
+    (e.g. one of the individually-simmed Mythic+ dungeons) doesn't embed data for a raid tier
+    piece the raider has equipped from an unrelated source, so bot/raidbots_client.py can't
+    resolve it and reports tier=False even though the item genuinely is tier. Since a real item's
+    tier status is a fixed fact (not something that legitimately differs report to report, unlike
+    baseline_dps), it's patched back in from *any* of the raider's sims that did resolve it,
+    rather than only trusting whichever sim happened to be simmed most recently.
     """
     latest_sim = max(sims, key=lambda s: s.simmed_at) if sims else None
+    tier_by_item_id = {
+        result["item_id"]
+        for sim in sims
+        for result in sim.results
+        if result.get("is_current") and result.get("tier")
+    }
     by_slot: dict[str, dict[int, dict]] = {}
     for sim in sims:
         for result in sim.results:
             if result.get("is_current") and sim is not latest_sim:
                 continue
+            if result.get("is_current") and result["item_id"] in tier_by_item_id:
+                result = {**result, "tier": True}
             slot_items = by_slot.setdefault(result["slot"], {})
             item_id = result["item_id"]
             if item_id not in slot_items or result["dps"] > slot_items[item_id]["dps"]:
@@ -421,8 +438,10 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         summary = {
             "source": sim.source,
             "track": sim.track,
+            "dungeon": sim.dungeon,
             "simmed_at": sim.simmed_at,
             "imported_at": sim.imported_at,
+            "report_id": sim.report_id,
             "profile_outdated": False,
             "profile_updated_at": None,
         }
@@ -467,10 +486,12 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             (row.updated_at for row in current_gear.values()), default=None
         )
         own_sim_summaries = sorted(
-            (_sim_summary(sim) for sim in raider_sims), key=lambda s: s["source"]
+            (_sim_summary(sim) for sim in raider_sims),
+            key=lambda s: (s["source"], s["track"], s["dungeon"] or ""),
         )
         spec_sim_summaries = sorted(
-            (_sim_summary(sim) for sim in spec_sims), key=lambda s: s["source"]
+            (_sim_summary(sim) for sim in spec_sims),
+            key=lambda s: (s["source"], s["track"], s["dungeon"] or ""),
         )
 
         # Confirmed against a real report: Raidbots' own "Current Gear" row sits *inside* the
@@ -945,11 +966,13 @@ async def _ingest_droptimizer(
         )
 
     # Replace any sim that's either the exact same Raidbots report (report_id is globally
-    # unique) or the previous active sim for this identity+source+track -- so re-pasting a
-    # report replaces it, while a raider's raid/M+/crafted sims, and multiple loot tracks within
+    # unique) or the previous active sim for this identity+source+track+dungeon -- so re-pasting
+    # a report replaces it, while a raider's raid/M+/crafted sims, multiple loot tracks within
     # one of those sources (confirmed real: M+ has both "Mythic 10" and "Voidforged (Myth)";
-    # crafted has "Myth Dawncrest" and "Ascendant Voidcore"), all coexist instead of clobbering
-    # each other.
+    # crafted has "Myth Dawncrest" and "Ascendant Voidcore"), and -- since `dungeon` is part of
+    # this match -- each of the 8 individually-simmed Mythic+ dungeons, all coexist instead of
+    # clobbering each other (`dungeon` is None for raid/crafted sims, so this comparison is a
+    # no-op for those).
     existing_rows = list(
         await session.scalars(
             select(DroptimizerSim).where(
@@ -958,6 +981,7 @@ async def _ingest_droptimizer(
                     (DroptimizerSim.scope == scope)
                     & (DroptimizerSim.source == parsed["source"])
                     & (DroptimizerSim.track == parsed["track"])
+                    & (DroptimizerSim.dungeon == parsed["dungeon"])
                     & identity_filter,
                 )
             )
@@ -974,6 +998,7 @@ async def _ingest_droptimizer(
             scope=scope,
             source=parsed["source"],
             track=parsed["track"],
+            dungeon=parsed["dungeon"],
             wow_class=parsed["wow_class"],
             spec=parsed["spec"],
             raider_id=raider_id,
@@ -990,10 +1015,15 @@ async def _ingest_droptimizer(
         if scope == "raider"
         else f"spec reference sim ({parsed['character_name']} isn't a rostered raider)"
     )
+    track_label = (
+        f"{parsed['track']}, {parsed['dungeon']}"
+        if parsed["dungeon"]
+        else parsed["track"]
+    )
     return RedirectResponse(
         _ok(
             "/raid/#bis",
-            f"Ingested {parsed['source']} ({parsed['track']}) {attribution}, "
+            f"Ingested {parsed['source']} ({track_label}) {attribution}, "
             f"{parsed['wow_class']} {parsed['spec']}.",
         ),
         status_code=303,

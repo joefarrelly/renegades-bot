@@ -803,9 +803,21 @@ class DroptimizerSim(Base):
     boss-kill-progress suffix (e.g. "Myth 6/6") that changes week to week rather than
     identifying the track, which would make re-running the same track accumulate as a "new"
     track instead of cleanly replacing the old one. A raider/spec can have one active sim per
-    (source, track) at once (see the replace-on-ingest logic in web/routers/raid.py) --
+    (source, track, dungeon) at once (see the replace-on-ingest logic in web/routers/raid.py) --
     without `track`, ingesting a second track of the same source would silently replace the
     first instead of both contributing to the same merged best-in-slot list.
+
+    `dungeon` is only ever set for `source="mythicplus"` -- Raidbots' Mythic+ `difficulty`
+    string alone (`dungeon-mythic-weekly10`/`dungeon-voidforged-myth`) doesn't distinguish which
+    dungeon was simmed, since we sim each of the 8 current-season dungeons individually rather
+    than in one combined report (their "All Dungeons" option requires Raidbots Premium, which we
+    don't have). Confirmed real: `rawFormData.droptimizer.encounter` holds a Blizzard journal
+    encounter id resolving to a real dungeon name via the report's own `instanceLibrary` (the
+    same library `results`' source labels already resolve against), and is `-1` for a raid/
+    crafted sim or a hypothetical combined "All Dungeons" M+ report -- so `dungeon` is `None` in
+    both of those cases and a real dungeon name only for one of our individual per-dungeon sims.
+    Included in the replace-on-ingest identity match so 8 dungeons' worth of sims per track
+    coexist instead of clobbering down to one row per track.
 
     Deliberately has no tier/raid-instance FK -- a single Droptimizer report already spans every
     raid instance released so far in the current season at once (confirmed: a real raid report's
@@ -842,6 +854,7 @@ class DroptimizerSim(Base):
     scope: Mapped[str] = mapped_column(String(10))
     source: Mapped[str] = mapped_column(String(12))
     track: Mapped[str] = mapped_column(String(50))
+    dungeon: Mapped[str | None] = mapped_column(String(50), nullable=True)
     wow_class: Mapped[str] = mapped_column(String(30))
     spec: Mapped[str] = mapped_column(String(30))
     raider_id: Mapped[int | None] = mapped_column(
@@ -858,6 +871,42 @@ class DroptimizerSim(Base):
 
     def __repr__(self) -> str:
         return f"<DroptimizerSim {self.character_name} ({self.scope}/{self.source})>"
+
+
+class DroptimizerSimRun(Base):
+    """One row per invocation of the /admin/ "Run Raidbots sims" button (bot/raidbots_automation.py,
+    scripts/run_raidbots_sims.py) -- updated in place as the run progresses (not one row per
+    raider) so /admin/ can show live-ish status by reading the single most recent row.
+    Experimental and self-contained by design: see the "Explicit strip-out list" in this
+    feature's plan for every other file this touches.
+
+    `status` is "running", "done", or "failed" (the run itself errored out, not an individual
+    raider). `results` is a JSON list of `{raider, ok, error}` appended to as each raider
+    finishes, so a partial run's per-raider outcome is visible even before the run as a whole
+    completes. `pending` is a JSON list of raider names currently submitted to Raidbots and
+    awaiting a finished report (see scripts/run_raidbots_sims.py's batched-submit-then-poll
+    design) -- without it, `completed`/`failed` alone stay at 0 for a long stretch right after a
+    batch is submitted, even though most of the batch is already running on Raidbots, which read
+    as the run being stuck rather than progressing.
+    """
+
+    __tablename__ = "droptimizer_sim_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    status: Mapped[str] = mapped_column(String(10))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_raider_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    pending: Mapped[list] = mapped_column(JSON, default=list)
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerSimRun {self.status} {self.completed}/{self.total}>"
 
 
 class RaiderCurrentGear(Base):
