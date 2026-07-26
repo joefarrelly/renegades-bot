@@ -845,6 +845,16 @@ class DroptimizerSim(Base):
     to that sim's own baseline_dps, which drifts by a few hundred dps between independent report
     runs even for identical gear, so blending them would let a stale sim's entry outrank a genuine
     upgrade purely from that drift.
+
+    `hero_subtree_id` is Raidbots' `character.talentLoadouts[].talents.activeSubtrees` id (the
+    active loadout's hero-talent tree, e.g. Voidweaver vs Archon for Shadow Priest) -- present on
+    both a real raider's own sim and a `scope="spec"` reference sim, since a spec-reference
+    profile always tests one specific hero tree even when its filename doesn't say which
+    (Raidbots auto-picks one and reports it back). Used by web/routers/raid.py:_bis_context to
+    prefer a spec-reference sim whose hero tree actually matches the raider's own, since the two
+    hero trees can meaningfully change which items are BIS; falls back to any hero tree (flagged
+    to the officer rather than silently mismatched) when no same-hero-tree reference sim exists
+    yet. Nullable since it isn't backfilled onto sims ingested before this column existed.
     """
 
     __tablename__ = "droptimizer_sims"
@@ -857,6 +867,7 @@ class DroptimizerSim(Base):
     dungeon: Mapped[str | None] = mapped_column(String(50), nullable=True)
     wow_class: Mapped[str] = mapped_column(String(30))
     spec: Mapped[str] = mapped_column(String(30))
+    hero_subtree_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     raider_id: Mapped[int | None] = mapped_column(
         ForeignKey("raiders.id", ondelete="CASCADE"), nullable=True
     )
