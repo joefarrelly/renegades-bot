@@ -408,14 +408,26 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         )
     }
 
+    # Keyed both by (class, spec) alone (a fallback -- mixes every hero tree together, the
+    # original behavior) and by (class, spec, hero_subtree_id) (preferred -- see
+    # DroptimizerSim.hero_subtree_id for why a raider's own hero tree can meaningfully change
+    # which items are BIS).
     spec_sims_by_key: dict[tuple[str, str], list[DroptimizerSim]] = {}
+    spec_sims_by_key_and_hero: dict[tuple[str, str, int], list[DroptimizerSim]] = {}
     raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
     for sim in sims:
         if sim.scope == "spec":
             spec_sims_by_key.setdefault((sim.wow_class, sim.spec), []).append(sim)
+            if sim.hero_subtree_id is not None:
+                spec_sims_by_key_and_hero.setdefault(
+                    (sim.wow_class, sim.spec, sim.hero_subtree_id), []
+                ).append(sim)
         elif sim.raider_id is not None:
             raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
     spec_top_by_key = {k: _top_bis(v) for k, v in spec_sims_by_key.items()}
+    spec_top_by_key_and_hero = {
+        k: _top_bis(v) for k, v in spec_sims_by_key_and_hero.items()
+    }
 
     def _matching_profile(character_name: str) -> SimcDefaultProfile | None:
         """Raidbots' character-input box reports back the profile's own declared character name
@@ -479,8 +491,31 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         wow_class = raider_sims[0].wow_class if has_sim else raider.wow_class
         spec = raider_sims[0].spec if has_sim else None
         own_top = _top_bis(raider_sims) if has_sim else {}
+        # All hero trees' spec-reference sims, for the "Spec reference" sim-summary list (an
+        # officer browsing sim history wants to see everything ingested, not just the
+        # currently-preferred hero tree).
         spec_sims = spec_sims_by_key.get((wow_class, spec), []) if spec else []
-        spec_top = spec_top_by_key.get((wow_class, spec), {}) if spec else {}
+        latest_own_sim = (
+            max(raider_sims, key=lambda s: s.simmed_at) if has_sim else None
+        )
+        raider_hero_subtree_id = (
+            latest_own_sim.hero_subtree_id if latest_own_sim else None
+        )
+        # Prefer a spec-reference sim whose hero tree matches this raider's own (see
+        # DroptimizerSim.hero_subtree_id); fall back to every hero tree combined when no
+        # same-hero-tree reference sim exists yet, flagging the mismatch so the template can
+        # warn rather than silently comparing across two different hero trees.
+        spec_top = {}
+        spec_hero_tree_mismatch = False
+        if spec and raider_hero_subtree_id is not None:
+            spec_top = spec_top_by_key_and_hero.get(
+                (wow_class, spec, raider_hero_subtree_id), {}
+            )
+        if spec and not spec_top:
+            spec_top = spec_top_by_key.get((wow_class, spec), {})
+            spec_hero_tree_mismatch = (
+                bool(spec_top) and raider_hero_subtree_id is not None
+            )
         current_gear = current_by_raider.get(raider.id, {})
         current_gear_updated_at = max(
             (row.updated_at for row in current_gear.values()), default=None
@@ -501,11 +536,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         # risks presenting a downgrade as if it were a recommendation. Uses the most recently
         # simmed of the raider's own sims as the baseline, since all of them are snapshots of
         # roughly the same currently-equipped gear.
-        own_baseline_dps = (
-            max(raider_sims, key=lambda s: s.simmed_at).baseline_dps
-            if has_sim
-            else None
-        )
+        own_baseline_dps = latest_own_sim.baseline_dps if latest_own_sim else None
 
         # The off-hand options (own and spec-reference) are only relevant if that slot's top
         # main-hand pick is actually one-handed -- otherwise they'd sit right next to a
@@ -596,6 +627,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                 "current_gear_updated_at": current_gear_updated_at,
                 "own_sim_summaries": own_sim_summaries,
                 "spec_sim_summaries": spec_sim_summaries,
+                "spec_hero_tree_mismatch": spec_hero_tree_mismatch,
                 "rows": rows,
             }
         )
@@ -1001,6 +1033,7 @@ async def _ingest_droptimizer(
             dungeon=parsed["dungeon"],
             wow_class=parsed["wow_class"],
             spec=parsed["spec"],
+            hero_subtree_id=parsed["hero_subtree_id"],
             raider_id=raider_id,
             character_name=parsed["character_name"],
             baseline_dps=parsed["baseline_dps"],

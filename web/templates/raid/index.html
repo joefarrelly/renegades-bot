@@ -320,6 +320,12 @@
       {% if not rb.has_sim %}
       <p class="text-xs text-gray-400 mb-3">No Droptimizer sim ingested yet. Showing current gear only.</p>
       {% endif %}
+      {% if rb.spec_hero_tree_mismatch %}
+      <p class="text-xs text-yellow-400 mb-3">
+        No spec reference sim matches {{ rb.raider.character_name }}'s hero talent tree yet -- showing
+        a reference sim from a different hero tree, which can pick different items as BIS.
+      </p>
+      {% endif %}
       {% if rb.has_sim %}
       <details class="bg-gray-950 border border-gray-800 rounded-lg px-4 py-2 mb-3">
         <summary class="text-xs text-gray-400 cursor-pointer">Sim &amp; sync details</summary>
