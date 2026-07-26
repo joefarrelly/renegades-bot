@@ -25,6 +25,13 @@ _ENCODED_ITEM_ID_RE = re.compile(r",id=(\d+)")
 # real report ("shoulders"/"wrists" vs "shoulder"/"wrist" elsewhere).
 _GEAR_SLOT_ALIASES = {"shoulders": "shoulder", "wrists": "wrist"}
 
+# The 5 armor slots a class 4/5-piece tier set can drop in -- confirmed real that Blizzard also
+# assigns a non-null itemSetId to some non-tier items (e.g. a paired-ring bonus), so `itemSetId
+# is not None` alone isn't enough to mean "this is the class tier set"; results.tier is only ever
+# True for one of these 5 slots. Duplicated here rather than imported from web/routers/raid.py's
+# TIER_SLOTS to keep this module free of any dependency on the web package.
+_TIER_ARMOR_SLOTS = {"head", "shoulder", "chest", "hands", "legs"}
+
 
 class ReportNotFoundError(Exception):
     """Raised when a Raidbots report doesn't exist or has expired (reports are only kept ~4
@@ -133,7 +140,8 @@ def _currently_equipped_results(
                     else "Currently equipped"
                 ),
                 "two_handed": bool(item and item.get("inventoryType") == 17),
-                "tier": bool(item and item.get("itemSetId") is not None),
+                "tier": bool(item and item.get("itemSetId") is not None)
+                and slot in _TIER_ARMOR_SLOTS,
                 "is_current": True,
             }
         )
@@ -185,6 +193,28 @@ def parse_droptimizer_report(data: dict) -> dict:
     instance_lib = meta.get("instanceLibrary", [])
     baseline_dps = data["sim"]["players"][0]["collected_data"]["dps"]["mean"]
 
+    # Only meaningful for source="mythicplus": we sim each of the 8 current-season dungeons
+    # individually (Raidbots' combined "All Dungeons" option requires Premium), and `track`
+    # alone (`dungeon-mythic-weekly10`/`dungeon-voidforged-myth`) doesn't distinguish which one
+    # was simmed -- confirmed real that `rawFormData.droptimizer.encounter` is a Blizzard journal
+    # encounter id resolving to the real dungeon name via instanceLibrary, and is -1 for a raid/
+    # crafted sim or a hypothetical combined M+ report, so `dungeon` stays None in both of those.
+    dungeon = None
+    encounter_id = raw_form.get("droptimizer", {}).get("encounter", -1)
+    if source == "mythicplus" and encounter_id != -1:
+        for instance in instance_lib:
+            match = next(
+                (
+                    e["name"]
+                    for e in instance.get("encounters", [])
+                    if e["id"] == encounter_id
+                ),
+                None,
+            )
+            if match:
+                dungeon = match
+                break
+
     results = []
     for entry in data["sim"]["profilesets"]["results"]:
         fields = entry["name"].split("/")
@@ -207,13 +237,14 @@ def parse_droptimizer_report(data: dict) -> dict:
                 # too, so BIS display needs to know not to show an independent off-hand item
                 # alongside it.
                 "two_handed": item.get("inventoryType") == 17,
-                # Non-null only on genuine class tier-set pieces (confirmed against a real
-                # itemLibrary entry: populated on a tier chest, null on ordinary items) -- since
+                # Non-null itemSetId isn't unique to the class tier set (confirmed real: some
+                # non-tier items, e.g. a paired-ring bonus, also carry one), so this is also
+                # restricted to the 5 armor slots the tier set can actually drop in -- since
                 # Droptimizer only ever tests one slot swap at a time against the currently
                 # equipped baseline, its per-slot DPS numbers don't know whether the *set* of
                 # independently-best picks across head/shoulder/chest/hands/legs would actually
                 # keep the class's 4-set bonus, so BIS display flags this separately.
-                "tier": item.get("itemSetId") is not None,
+                "tier": item.get("itemSetId") is not None and slot in _TIER_ARMOR_SLOTS,
                 "is_current": False,
             }
         )
@@ -226,6 +257,7 @@ def parse_droptimizer_report(data: dict) -> dict:
         "spec": data["simbot"]["spec"],
         "source": source,
         "track": track,
+        "dungeon": dungeon,
         "character_name": raw_form["character"]["name"],
         "baseline_dps": baseline_dps,
         "simmed_at": datetime.fromtimestamp(

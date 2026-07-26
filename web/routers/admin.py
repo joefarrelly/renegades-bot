@@ -1,5 +1,7 @@
+import asyncio
 import logging
-from datetime import datetime
+import sys
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
@@ -13,7 +15,7 @@ from bot.cogs.sync_kills import sync_kills
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
-from shared.models import OfficerEmail, Raider
+from shared.models import DroptimizerSimRun, OfficerEmail, Raider
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
@@ -32,6 +34,16 @@ async def admin_index(
     officers = list(
         await session.scalars(select(OfficerEmail).order_by(OfficerEmail.email))
     )
+    latest_sim_run = await session.scalar(
+        select(DroptimizerSimRun).order_by(DroptimizerSimRun.id.desc()).limit(1)
+    )
+    droptimizer_test_raiders = list(
+        await session.scalars(
+            select(Raider)
+            .where(Raider.is_active.is_(True))
+            .order_by(Raider.character_name)
+        )
+    )
     return templates.TemplateResponse(
         "admin/index.html",
         {
@@ -39,6 +51,9 @@ async def admin_index(
             "user": user,
             "officers": officers,
             "super_admin_email": settings.super_admin_email.lower(),
+            "droptimizer_automation_enabled": settings.droptimizer_automation_enabled,
+            "latest_sim_run": latest_sim_run,
+            "droptimizer_test_raiders": droptimizer_test_raiders,
         },
     )
 
@@ -145,3 +160,138 @@ async def run_nightly_sync_now(
 
     background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse("/admin/", status_code=303)
+
+
+async def _spawn_raidbots_sim_subprocess(
+    run_id: int, test_raider_name: str | None = None
+) -> None:
+    """Runs scripts/run_raidbots_sims.py in a separate OS process, same rationale and shape as
+    spawn_reanalyze_subprocess above: a Playwright browser session driving one Raidbots sim
+    after another can run for a long time (minutes per raider), so it must not tie up the web
+    server's event loop or the request that triggered it.
+
+    `test_raider_name`, if given, is passed straight through as the script's optional second
+    argv -- see run_raidbots_sims_test below.
+    """
+    args = [sys.executable, "scripts/run_raidbots_sims.py", str(run_id)]
+    if test_raider_name:
+        args.append(test_raider_name)
+    process = await asyncio.create_subprocess_exec(
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    if process.returncode != 0:
+        log.error(
+            "run_raidbots_sims.py exited %s: %s",
+            process.returncode,
+            stderr.decode(errors="replace").strip(),
+        )
+    elif stdout:
+        log.info(stdout.decode(errors="replace").strip())
+
+
+@router.post("/run-raidbots-sims")
+async def run_raidbots_sims_now(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: starts a Raidbots Droptimizer sim for every active, Discord-linked raider
+    via headless-browser automation (bot/raidbots_automation.py, scripts/run_raidbots_sims.py),
+    submitted in capped batches rather than one at a time -- see that script's module docstring
+    for why (Raidbots runs multiple non-premium submissions in parallel, so there's no need to
+    wait out each raider's several-minutes-long sim before starting the next). Gated by
+    settings.droptimizer_automation_enabled as a quick kill switch, and refuses to start a
+    second *button-triggered run* while one is already in progress, so two invocations of the
+    script can't race each other and double-submit the same raiders.
+    """
+    if not settings.droptimizer_automation_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    already_running = await session.scalar(
+        select(DroptimizerSimRun).where(DroptimizerSimRun.status == "running").limit(1)
+    )
+    if already_running is not None:
+        return RedirectResponse(
+            "/admin/?msg=A+Raidbots+sim+run+is+already+in+progress.", status_code=303
+        )
+
+    run = DroptimizerSimRun(
+        status="running", started_at=datetime.now(timezone.utc), results=[]
+    )
+    session.add(run)
+    await session.commit()
+
+    background_tasks.add_task(_spawn_raidbots_sim_subprocess, run.id)
+    return RedirectResponse("/admin/", status_code=303)
+
+
+@router.post("/run-raidbots-sims-test")
+async def run_raidbots_sims_test(
+    background_tasks: BackgroundTasks,
+    raider_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: runs every Droptimizer job type (bot/raidbots_automation.py:ALL_JOBS --
+    raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
+    variants) against a single named raider, for verifying new job types work before wiring them
+    into run_raidbots_sims_now's real all-raiders flow. Shares the same DroptimizerSimRun
+    tracking/subprocess/one-run-at-a-time guard as that route.
+    """
+    if not settings.droptimizer_automation_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    already_running = await session.scalar(
+        select(DroptimizerSimRun).where(DroptimizerSimRun.status == "running").limit(1)
+    )
+    if already_running is not None:
+        return RedirectResponse(
+            "/admin/?msg=A+Raidbots+sim+run+is+already+in+progress.", status_code=303
+        )
+
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+
+    run = DroptimizerSimRun(
+        status="running", started_at=datetime.now(timezone.utc), results=[]
+    )
+    session.add(run)
+    await session.commit()
+
+    background_tasks.add_task(
+        _spawn_raidbots_sim_subprocess, run.id, raider.character_name
+    )
+    return RedirectResponse("/admin/", status_code=303)
+
+
+@router.get("/raidbots-sim-status")
+async def raidbots_sim_status(
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> dict:
+    """Cheap poll target (same pattern as web/routers/logs.py:latest_pull_id) for the /admin/
+    page's Raidbots Droptimizer card, which otherwise only reflected the run state as of the
+    last full page load -- a run can take many minutes, so without this an officer had to keep
+    manually reloading to see progress.
+    """
+    run = await session.scalar(
+        select(DroptimizerSimRun).order_by(DroptimizerSimRun.id.desc()).limit(1)
+    )
+    if run is None:
+        return {"status": None}
+    return {
+        "status": run.status,
+        "total": run.total,
+        "completed": run.completed,
+        "failed": run.failed,
+        "current_raider_name": run.current_raider_name,
+        "finished_at": run.finished_at.strftime("%Y-%m-%d %H:%M UTC")
+        if run.finished_at
+        else None,
+        "results": run.results,
+        "pending": run.pending,
+    }
