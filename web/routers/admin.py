@@ -238,11 +238,13 @@ async def run_raidbots_sims_now(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    """Experimental: starts a Raidbots Droptimizer sim for every active, Discord-linked raider
-    via headless-browser automation (bot/raidbots_automation.py, scripts/run_raidbots_sims.py),
-    submitted in capped batches rather than one at a time -- see that script's module docstring
-    for why (Raidbots runs multiple non-premium submissions in parallel, so there's no need to
-    wait out each raider's several-minutes-long sim before starting the next). Gated by
+    """Experimental: starts every Droptimizer job type (bot/raidbots_automation.py:ALL_JOBS --
+    raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
+    variants) for every active, Discord-linked, non-healer raider via headless-browser automation
+    (bot/raidbots_automation.py, scripts/run_raidbots_sims.py), submitted in capped batches rather
+    than one at a time -- see that script's module docstring for why (Raidbots runs multiple
+    non-premium submissions in parallel, so there's no need to wait out each job's
+    several-minutes-long sim before starting the next). Gated by
     settings.droptimizer_automation_enabled as a quick kill switch.
     """
     if not settings.droptimizer_automation_enabled:
@@ -282,11 +284,11 @@ async def run_raidbots_spec_sims_now(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    """Experimental: the spec-reference equivalent of run_raidbots_sims_now -- starts a raid
-    Mythic Droptimizer sim for every SimcDefaultProfile in `season`, pasting each profile's
-    raw_text into Raidbots instead of looking up a real character
+    """Experimental: the spec-reference equivalent of run_raidbots_sims_now -- starts every
+    Droptimizer job type (ALL_JOBS) for every SimcDefaultProfile in `season`, pasting each
+    profile's raw_text into Raidbots instead of looking up a real character
     (bot/raidbots_automation.py:submit_spec_profile_job), so BIS reference data stays current
-    without an officer manually pasting ~50 reports one at a time. Shares the same
+    without an officer manually pasting reports one at a time. Shares the same
     DroptimizerSimRun tracking/subprocess/one-run-at-a-time guard as run_raidbots_sims_now.
     """
     if not settings.droptimizer_automation_enabled:

@@ -73,10 +73,10 @@
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
   <h2 class="text-lg font-semibold text-white mb-1">Raidbots Droptimizer <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
   <p class="text-sm text-gray-500 mb-4">
-    Runs a raid Droptimizer for every active, Discord-linked non-healer raider via
-    headless-browser automation (Patchwerk, 1 Boss, 5 minutes, gear upgraded to the max
-    available track), submitted in batches, and ingests each finished report the same as a
-    manually pasted one on /raid/'s BIS tab.
+    Runs every job type (raid Mythic, raid Voidforged, both profession levels, all 8 dungeons'
+    vault/Voidforged variants) for every active, Discord-linked non-healer raider via
+    headless-browser automation, submitted in batches, and ingests each finished report the same
+    as a manually pasted one on /raid/'s BIS tab.
   </p>
 
   <div id="droptimizer-status-box"
@@ -149,8 +149,7 @@
   <div class="mt-4 pt-4 border-t border-gray-800">
     <p class="text-xs text-gray-500 mb-2">
       Same as above, but for spec reference sims: pastes each default profile's SimC text into
-      Raidbots instead of looking up a real character (raid Mythic only, gear upgraded to the
-      max available track).
+      Raidbots instead of looking up a real character.
     </p>
     <form method="post" action="/admin/run-raidbots-spec-sims" class="flex gap-2" data-fetch>
       <select name="season" required
