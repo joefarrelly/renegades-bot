@@ -14,15 +14,15 @@ progresses, it doesn't create it (so the admin route can render a "started" stat
 redirect, before the subprocess has even launched a browser).
 
 `mode`/`target` select one of four flows:
-  - (omitted): the normal all-raiders flow -- RAID_MYTHIC_JOB only, for every
-    active/Discord-linked/non-healer raider.
-  - `raider <character_name>`: runs every job type (bot/raidbots_automation.py:ALL_JOBS -- raid
-    Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
-    variants) against just that one raider, for verifying new job types work before wiring them
-    into the real all-raiders flow (see /admin/'s "Test a single raider" form).
-  - `profile-season <season>`: RAID_MYTHIC_JOB only, for every SimcDefaultProfile in that season
-    -- a spec-reference equivalent of the normal all-raiders flow, pasting each profile's
-    raw_text into Raidbots instead of looking up a real character
+  - (omitted): the normal all-raiders flow -- every job type (bot/raidbots_automation.py:ALL_JOBS
+    -- raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
+    variants) for every active/Discord-linked/non-healer raider.
+  - `raider <character_name>`: ALL_JOBS against just that one raider, for verifying new job types
+    work before wiring them into the real all-raiders flow (see /admin/'s "Test a single raider"
+    form).
+  - `profile-season <season>`: ALL_JOBS for every SimcDefaultProfile in that season -- a
+    spec-reference equivalent of the normal all-raiders flow, pasting each profile's raw_text
+    into Raidbots instead of looking up a real character
     (bot/raidbots_automation.py:submit_spec_profile_job).
   - `profile <filename>`: ALL_JOBS against just that one SimcDefaultProfile, the spec-reference
     equivalent of the `raider` test mode.
@@ -33,8 +33,8 @@ instead of fully waiting out one raider's run before starting the next -- confir
 bot/raidbots_automation.py's module docstring) that Raidbots runs multiple non-premium
 submissions in parallel rather than queuing them behind each other, so there's no reason to pay
 each raider's several-minutes-long sim time serially. The cap is a courtesy limit on a free
-community tool, set generously (50, comfortably above today's ~26-raider roster) to leave room
-for adding Mythic+ sims alongside raid sims later without needing to revisit this number.
+community tool, set generously (50) since the normal all-raiders flow now submits every job type
+per raider (~26 raiders x 20 jobs) rather than just one.
 
 Experimental and self-contained: see bot/raidbots_automation.py's module docstring for what to
 delete to remove this feature.
@@ -57,7 +57,6 @@ from sqlalchemy import select  # noqa: E402
 
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
-    RAID_MYTHIC_JOB,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
     NoDroptimizerCandidatesError,
@@ -116,10 +115,9 @@ async def _record_result(
     error: str | None,
     benign: bool = False,
 ) -> None:
-    """`job_key` is None in the normal all-raiders flow (one job per raider, so the raider name
-    alone identifies the entry); set to a DroptimizerJob.key in test-raider mode, where many jobs
-    run against the same raider and need their own identity. Kept as a separate field (not
-    baked into a combined display string) so /admin/ can group results by raider itself.
+    """`job_key` is a DroptimizerJob.key distinguishing multiple jobs run against the same
+    raider/profile. Kept as a separate field (not baked into a combined display string) so
+    /admin/ can group results by raider itself.
     """
     log_label = f"{raider_name} ({job_key})" if job_key else raider_name
     async with AsyncSessionLocal() as session:
@@ -150,8 +148,8 @@ async def _set_status(run_id: int, current_raider_name: str) -> None:
 
 async def _sync_pending(run_id: int, pending: list[dict]) -> None:
     """Writes the current in-memory pending list's raider/job identity to the DB, so /admin/ can
-    show which raiders (and, in test mode, which jobs) are submitted-and-running rather than
-    just a count that doesn't move while a whole batch is mid-flight.
+    show which raiders and jobs are submitted-and-running rather than just a count that doesn't
+    move while a whole batch is mid-flight.
     """
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
@@ -198,9 +196,8 @@ async def _resolve_ready(run_id: int, pending: list[dict]) -> list[dict]:
 class WorkItem(NamedTuple):
     """One (subject, job) submission -- `label` is a raider's character_name or a
     SimcDefaultProfile's filename stem, `job_key` distinguishes multiple jobs against the same
-    subject in a "test" mode (None in the two "run everything with RAID_MYTHIC_JOB" modes, where
-    the label alone is already unique). `submit` closes over whichever of Raider/SimcDefaultProfile
-    this item is for, so the submission loop below doesn't need to know which kind it's driving.
+    subject. `submit` closes over whichever of Raider/SimcDefaultProfile this item is for, so the
+    submission loop below doesn't need to know which kind it's driving.
     """
 
     label: str
@@ -209,12 +206,12 @@ class WorkItem(NamedTuple):
 
 
 def _raider_work_items(
-    raiders: list[Raider], jobs: list[DroptimizerJob], keyed: bool
+    raiders: list[Raider], jobs: list[DroptimizerJob]
 ) -> list[WorkItem]:
     return [
         WorkItem(
             raider.character_name,
-            job.key if keyed else None,
+            job.key,
             lambda page, r=raider, j=job: submit_job(page, r, j),
         )
         for raider in raiders
@@ -223,12 +220,12 @@ def _raider_work_items(
 
 
 def _profile_work_items(
-    profiles: list[SimcDefaultProfile], jobs: list[DroptimizerJob], keyed: bool
+    profiles: list[SimcDefaultProfile], jobs: list[DroptimizerJob]
 ) -> list[WorkItem]:
     return [
         WorkItem(
             profile.filename.removesuffix(".simc"),
-            job.key if keyed else None,
+            job.key,
             lambda page, p=profile, j=job: submit_spec_profile_job(
                 page, p.filename, p.raw_text, j
             ),
@@ -254,7 +251,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            work_items = _raider_work_items([raider], ALL_JOBS, keyed=True)
+            work_items = _raider_work_items([raider], ALL_JOBS)
         elif mode == "profile":
             profile = await session.scalar(
                 select(SimcDefaultProfile).where(SimcDefaultProfile.filename == target)
@@ -264,7 +261,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            work_items = _profile_work_items([profile], ALL_JOBS, keyed=True)
+            work_items = _profile_work_items([profile], ALL_JOBS)
         elif mode == "profile-season":
             profiles = list(
                 await session.scalars(
@@ -278,10 +275,12 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            work_items = _profile_work_items(profiles, [RAID_MYTHIC_JOB], keyed=False)
+            work_items = _profile_work_items(profiles, ALL_JOBS)
         else:
             # Healers excluded -- a single-target Patchwerk DPS sim isn't a meaningful BIS check
-            # for a healer's actual role.
+            # for a healer's actual role, and questionablyepic.com/live already covers healer
+            # simming, so M+/profession jobs are skipped for them too rather than only the raid
+            # jobs.
             raiders = list(
                 await session.scalars(
                     select(Raider).where(
@@ -291,7 +290,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     )
                 )
             )
-            work_items = _raider_work_items(raiders, [RAID_MYTHIC_JOB], keyed=False)
+            work_items = _raider_work_items(raiders, ALL_JOBS)
 
         run.total = len(work_items)
         await session.commit()
