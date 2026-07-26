@@ -37,11 +37,14 @@
       border-radius: 0.5rem !important;
       box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6) !important;
       padding: 0.25rem 0.4rem !important;
-      /* Experimental nudge: the widget anchors to the hovered link's bounding box rather
-         than the cursor, landing noticeably up-and-right of it on our fixed-width timeline
-         labels. Margin still applies to position:absolute elements after their top/left is
-         set, so this pulls it back toward the link without fighting the inline styles. */
-      margin-left: -160px !important;
+      /* A previous "margin-left: -160px" nudge here (tuned only for the boss-consistency
+         timeline's narrow icon links) was global, not scoped to that view -- it also shifted
+         every other Wowhead tooltip site-wide, including /raid/'s BIS tab, which is where it
+         surfaced as a flicker (the tooltip landing on top of the very link being hovered,
+         triggering a mouseenter/mouseleave loop). Removed rather than re-scoped: the widget
+         appends its tooltip at the document level, not nested under the trigger link, so a
+         plain CSS descendant selector can't target just one view's links anyway.
+      */
     }
     .wowhead-tooltip table,
     .wowhead-tooltip tr,

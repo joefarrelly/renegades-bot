@@ -7,14 +7,43 @@ import httpx
 from discord.ext import commands, tasks
 from sqlalchemy import select
 
-from bot.blizzard import get_token
+from bot.blizzard import fetch_character_equipment, get_token
 from bot.cogs.mounts import sync_mounts
 from bot.config import settings
+from bot.simc_default_profiles import fetch_default_profiles
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import reanalyze_all_fights
 from bot.wcl_talents import sync_talent_nodes
 from shared.database import AsyncSessionLocal
-from shared.models import Boss, Raider, RaiderKill
+from shared.models import (
+    Boss,
+    Raider,
+    RaiderCurrentGear,
+    RaiderKill,
+    SimcDefaultProfile,
+)
+
+# Blizzard's equipment-slot enum -> the lowercase slug Raidbots uses in a Droptimizer report's
+# profileset results (see bot/raidbots_client.py) -- shared vocabulary so RaiderSeenItem rows
+# line up against DroptimizerSim.results[].slot with no further translation at read time.
+_SLOT_SLUGS = {
+    "HEAD": "head",
+    "NECK": "neck",
+    "SHOULDER": "shoulder",
+    "BACK": "back",
+    "CHEST": "chest",
+    "WRIST": "wrist",
+    "HANDS": "hands",
+    "WAIST": "waist",
+    "LEGS": "legs",
+    "FEET": "feet",
+    "FINGER_1": "finger1",
+    "FINGER_2": "finger2",
+    "TRINKET_1": "trinket1",
+    "TRINKET_2": "trinket2",
+    "MAIN_HAND": "main_hand",
+    "OFF_HAND": "off_hand",
+}
 
 TALENT_SYNC_WEEKDAY = 0  # Monday; talent trees rarely change, so weekly is plenty
 
@@ -107,6 +136,99 @@ async def sync_kills() -> tuple[int, int]:
     return len(raiders), kills_added
 
 
+async def sync_gear() -> tuple[int, int]:
+    """Syncs every active raider's currently-equipped gear into RaiderCurrentGear -- a live
+    per-slot snapshot, overwritten each night, feeding the "current gear" column on /raid/'s BIS
+    tab. Not filtered to discord_id IS NOT NULL like sync_kills/sync_mounts -- gear-checking
+    doesn't need Discord for anything. Returns (raiders_checked, items_touched).
+    """
+    try:
+        token = await get_token()
+    except httpx.HTTPError as exc:
+        log.error("Failed to get Blizzard token for gear sync: %s", exc)
+        return 0, 0
+
+    async with AsyncSessionLocal() as session:
+        raiders = list(
+            await session.scalars(
+                select(Raider).where(Raider.is_active == True)  # noqa: E712
+            )
+        )
+        now = datetime.datetime.now(tz=datetime.timezone.utc)
+        items_touched = 0
+        async with httpx.AsyncClient(timeout=15) as client:
+            for raider in raiders:
+                equipped = await fetch_character_equipment(
+                    client, token, raider.realm_slug, raider.character_name
+                )
+                for entry in equipped:
+                    slot = _SLOT_SLUGS.get(entry["slot"])
+                    if slot is None:
+                        continue
+                    existing = await session.scalar(
+                        select(RaiderCurrentGear).where(
+                            RaiderCurrentGear.raider_id == raider.id,
+                            RaiderCurrentGear.slot == slot,
+                        )
+                    )
+                    if existing is None:
+                        existing = RaiderCurrentGear(raider_id=raider.id, slot=slot)
+                        session.add(existing)
+                    existing.item_id = entry["item_id"]
+                    existing.name = entry["name"]
+                    existing.item_level = entry["item_level"]
+                    existing.tier = entry["tier"]
+                    existing.updated_at = now
+                    items_touched += 1
+
+        await session.commit()
+
+    return len(raiders), items_touched
+
+
+async def sync_simc_default_profiles() -> tuple[int, int]:
+    """Refreshes SimcDefaultProfile from the SimulationCraft repo's current-tier profiles
+    folder (see bot/simc_default_profiles.py). Returns (fetched, updated) -- cheap enough
+    (~1 request per profile, ~35 total) to run unconditionally every night rather than gating it
+    like the weekly talent-node sync.
+    """
+    async with httpx.AsyncClient(timeout=30) as client:
+        try:
+            profiles = await fetch_default_profiles(client)
+        except httpx.HTTPError as exc:
+            log.error("Failed to fetch SimC default profiles: %s", exc)
+            return 0, 0
+    if not profiles:
+        return 0, 0
+
+    now = datetime.datetime.now(tz=datetime.timezone.utc)
+    async with AsyncSessionLocal() as session:
+        existing = list(await session.scalars(select(SimcDefaultProfile)))
+        existing_by_filename = {row.filename: row for row in existing}
+        fetched_filenames = {p["filename"] for p in profiles}
+
+        for profile in profiles:
+            row = existing_by_filename.get(profile["filename"])
+            if row is None:
+                row = SimcDefaultProfile(filename=profile["filename"])
+                session.add(row)
+            row.label = profile["label"]
+            row.season = profile["season"]
+            row.raw_text = profile["raw_text"]
+            row.source_url = profile["source_url"]
+            row.updated_at = now
+
+        # Prune profiles no longer in the repo (e.g. a variant build removed, or the tier
+        # folder itself rolled over) rather than leaving stale rows behind.
+        for row in existing:
+            if row.filename not in fetched_filenames:
+                await session.delete(row)
+
+        await session.commit()
+
+    return len(profiles), len(profiles)
+
+
 async def run_nightly_sync(include_talents: bool = False) -> None:
     """Runs every step of the nightly sync in sequence: Blizzard kills/mounts, talent nodes
     (only weekly from the scheduled loop, but always when include_talents=True), cached boss
@@ -126,6 +248,12 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
 
     checked, updated = await sync_boss_example_phases()
     log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
+
+    checked, touched = await sync_gear()
+    log.info("Gear sync: %d raiders checked, %d items touched", checked, touched)
+
+    fetched, updated = await sync_simc_default_profiles()
+    log.info("SimC default profiles: %d fetched, %d updated", fetched, updated)
 
     # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
     # since the last run and backfills them onto already-ingested pulls.
