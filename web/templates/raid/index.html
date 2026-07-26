@@ -166,10 +166,6 @@
               {% endif %}
               <td class="px-4 py-3 text-right">
                 <div class="flex gap-1.5 justify-end">
-                  <a href="{{ raider.sim_url }}" target="_blank" rel="noopener"
-                    class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors whitespace-nowrap">
-                    Sim on Raidbots
-                  </a>
                   {% if raider.discord_id %}
                   <form method="post" action="/raid/roster/{{ raider.id }}/unlink" data-fetch>
                     <button type="submit"
@@ -317,19 +313,44 @@
 
   {% for rb in raider_bis %}
   <div class="bis-panel {{ 'hidden' if not loop.first }}" data-raider-id="{{ rb.raider.id }}">
-    {% if not rb.has_sim %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 text-center">
-      <p class="text-gray-400 mb-3">No Droptimizer sim ingested yet for {{ rb.raider.character_name }}.</p>
-      <a href="{{ rb.raider.sim_url }}" target="_blank" rel="noopener"
-        class="inline-block bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-        Sim {{ rb.raider.character_name }} on Raidbots
-      </a>
-    </div>
-    {% else %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6 overflow-x-auto">
       <h3 class="font-semibold mb-1" style="color: {{ class_colors.get(rb.wow_class, '#ffffff') }}">
-        {{ rb.raider.character_name }} - {{ rb.wow_class }} {{ rb.spec }}
+        {{ rb.raider.character_name }} - {{ rb.wow_class }}{{ ' ' + rb.spec if rb.spec }}
       </h3>
+      {% if not rb.has_sim %}
+      <p class="text-xs text-gray-400 mb-3">No Droptimizer sim ingested yet -- showing current gear only.</p>
+      {% endif %}
+      {% if rb.has_sim %}
+      <details class="bg-gray-950 border border-gray-800 rounded-lg px-4 py-2 mb-3">
+        <summary class="text-xs text-gray-400 cursor-pointer">Sim &amp; sync details</summary>
+        <div class="mt-3 mb-1 space-y-3 text-xs">
+          <div>
+            <div class="text-gray-500 uppercase tracking-wide mb-1">Current gear</div>
+            <div class="text-gray-400">
+              Synced {{ rb.current_gear_updated_at.strftime('%d %b %Y %H:%M') if rb.current_gear_updated_at else 'never' }} (nightly)
+            </div>
+          </div>
+          <div>
+            <div class="text-gray-500 uppercase tracking-wide mb-1">{{ rb.raider.character_name }}'s sims</div>
+            <div class="space-y-0.5">
+              {% for s in rb.own_sim_summaries %}
+              <div class="text-gray-400">{{ s.source }} ({{ s.track }}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}</div>
+              {% endfor %}
+            </div>
+          </div>
+          <div>
+            <div class="text-gray-500 uppercase tracking-wide mb-1">Spec reference sims</div>
+            <div class="space-y-0.5">
+              {% for s in rb.spec_sim_summaries %}
+              <div class="{{ 'text-yellow-400' if s.profile_outdated else 'text-gray-400' }}">
+                {{ s.source }} ({{ s.track }}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}
+                {%- if s.profile_outdated %}<br>a newer default profile has been published since ({{ s.profile_updated_at.strftime('%d %b %Y') }}), consider re-simming{% endif %}
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </details>
       <p class="text-xs mb-3">
         <span class="{{ 'text-gray-400' if rb.own_tier_count >= 4 else 'text-yellow-400' }}">
           Own sim: {{ rb.own_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus -- see note)' if rb.own_tier_count < 4 }}
@@ -354,6 +375,7 @@
         or the spec reference sim; <span class="text-red-400 not-italic">✗</span> means it's further
         behind than that in both.
       </p>
+      {% endif %}
       <table class="text-sm whitespace-nowrap">
         <thead>
           <tr class="text-left text-xs text-gray-500 uppercase tracking-wide">
@@ -440,7 +462,6 @@
         </tbody>
       </table>
     </div>
-    {% endif %}
   </div>
   {% endfor %}
   {% endif %}
