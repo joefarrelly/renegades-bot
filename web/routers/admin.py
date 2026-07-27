@@ -177,11 +177,14 @@ async def run_nightly_sync_now(
 
 def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     """One row per raider/profile the run has touched so far, in the order each was first seen
-    across `results` then `pending`, with counts of ingested/failed/still-pending jobs -- lets
-    the admin page show at a glance which subjects are fully done (and how many sims were
+    across `results` then `pending`, with counts of ingested/failed/skipped/still-pending jobs --
+    lets the admin page show at a glance which subjects are fully done (and how many sims were
     actually ingested) vs still running, since `results`/`pending` alone are just flat per-job
     lists with no per-subject rollup. Shared between the index route's initial render and the
     `/raidbots-sim-status` poll target so both use the same grouping.
+
+    A `benign=True` result (see DroptimizerSimRun's docstring) counts toward `skipped`, not
+    `failed` -- Raidbots genuinely had nothing to sim for that job, not an automation problem.
     """
     order: list[str] = []
     counts: dict[str, dict[str, int]] = {}
@@ -189,11 +192,17 @@ def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     def _bucket(name: str) -> dict[str, int]:
         if name not in counts:
             order.append(name)
-            counts[name] = {"ingested": 0, "failed": 0, "pending": 0}
+            counts[name] = {"ingested": 0, "failed": 0, "skipped": 0, "pending": 0}
         return counts[name]
 
     for item in run.results:
-        _bucket(item["raider"])["ingested" if item["ok"] else "failed"] += 1
+        if item["ok"]:
+            key = "ingested"
+        elif item.get("benign"):
+            key = "skipped"
+        else:
+            key = "failed"
+        _bucket(item["raider"])[key] += 1
     for item in run.pending:
         _bucket(item["raider"])["pending"] += 1
 
@@ -305,6 +314,26 @@ async def run_raidbots_sims_test(
     )
 
 
+@router.post("/run-raidbots-sims-retry-failed")
+async def run_raidbots_sims_retry_failed(
+    background_tasks: BackgroundTasks,
+    source_run_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: re-submits only the (raider/profile, job) pairs that failed on a previous
+    Raidbots sim run (see scripts/run_raidbots_sims.py:_retry_work_items), instead of re-running
+    that run's every raider's full ALL_JOBS just to retry a handful of flaky jobs. Shares the
+    same DroptimizerSimRun tracking/subprocess/one-run-at-a-time guard as run_raidbots_sims_now.
+    """
+    if not settings.droptimizer_automation_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    return await _start_raidbots_run(
+        background_tasks, session, "retry", str(source_run_id)
+    )
+
+
 @router.post("/run-raidbots-spec-sims")
 async def run_raidbots_spec_sims_now(
     background_tasks: BackgroundTasks,
@@ -375,10 +404,12 @@ async def raidbots_sim_status(
     if run is None:
         return {"status": None}
     return {
+        "run_id": run.id,
         "status": run.status,
         "total": run.total,
         "completed": run.completed,
         "failed": run.failed,
+        "skipped": run.skipped,
         "current_raider_name": run.current_raider_name,
         "finished_at": run.finished_at.strftime("%Y-%m-%d %H:%M UTC")
         if run.finished_at

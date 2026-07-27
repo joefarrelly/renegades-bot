@@ -383,6 +383,26 @@ def _top_bis(sims: list[DroptimizerSim], n: int = 3) -> dict[str, list[dict]]:
     return top
 
 
+def _bis_item_ids_for_slot(
+    slot: str, own_top: dict[str, list[dict]], spec_top: dict[str, list[dict]]
+) -> set[int]:
+    """Item ids counted as BIS for `slot` -- itself plus its paired slot (see _SLOT_PAIRS) --
+    from own-sim and/or spec-reference candidates within BIS_MATCH_THRESHOLD_PCT of that slot's
+    own top pick. Shared by _bis_context (per-raider BIS tab) and _raider_bis_drops (boss-loot
+    tab's per-item raider counts) so both views' notion of "BIS" never drifts apart. Pass an
+    empty spec_top to compare against a raider's own sim only, with no spec-reference fallback.
+    """
+    match_candidates = own_top.get(slot, []) + spec_top.get(slot, [])
+    if slot in _SLOT_PAIRS:
+        paired = _SLOT_PAIRS[slot]
+        match_candidates += own_top.get(paired, []) + spec_top.get(paired, [])
+    return {
+        opt["item_id"]
+        for opt in match_candidates
+        if opt["delta_pct"] <= BIS_MATCH_THRESHOLD_PCT
+    }
+
+
 async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str, Any]:
     """Best-in-slot comparison data for /raid/'s BIS tab, one raider at a time (like /logs/'s
     Player tab) rather than one big everyone-at-once table -- what an officer actually wants is
@@ -567,19 +587,15 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             # the current item it barely edges out are both genuinely fine. finger/trinket pairs
             # pull candidates from both paired slots (see _SLOT_PAIRS) since which physical slot
             # a ring/trinket sits in doesn't matter in-game, only whether it's equipped somewhere.
-            match_candidates = own_options + spec_options
-            if slot in _SLOT_PAIRS:
-                paired_slot = _SLOT_PAIRS[slot]
-                match_candidates += own_top.get(paired_slot, []) + spec_top.get(
-                    paired_slot, []
+            bis_item_ids = _bis_item_ids_for_slot(slot, own_top, spec_top)
+            has_candidates = bool(own_options or spec_options) or (
+                slot in _SLOT_PAIRS
+                and bool(
+                    own_top.get(_SLOT_PAIRS[slot]) or spec_top.get(_SLOT_PAIRS[slot])
                 )
-            bis_item_ids = {
-                opt["item_id"]
-                for opt in match_candidates
-                if opt["delta_pct"] <= BIS_MATCH_THRESHOLD_PCT
-            }
+            )
 
-            if current and match_candidates:
+            if current and has_candidates:
                 current_status = (
                     "match" if current.item_id in bis_item_ids else "missing"
                 )
@@ -638,11 +654,239 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
     }
 
 
+def _source_label_parts(source_label: str) -> tuple[str, str | None] | None:
+    """Splits a DroptimizerSim result's source_label (built by
+    bot/raidbots_client.py:_resolve_source_label) into (instance_name, boss_name) -- boss_name is
+    None for a general/unattributed source ("<Instance> (general)"). Returns None for
+    "Unknown source"/"Currently equipped", which have no instance to attribute at all.
+    """
+    if " / " in source_label:
+        instance, boss = source_label.split(" / ", 1)
+        return instance, boss
+    if source_label.endswith(" (general)"):
+        return source_label[: -len(" (general)")], None
+    return None
+
+
+def _raider_slot_bis_entries(
+    raider: Raider,
+    slot: str,
+    own_top: dict[str, list[dict]],
+    current_gear: dict[str, RaiderCurrentGear],
+) -> list[tuple[int, dict]]:
+    """For one raider/slot, returns [(item_id, item_metadata_and_raider_entry), ...] for every
+    candidate within BIS_MATCH_THRESHOLD_PCT of that slot's top pick (own sim only -- no
+    spec-reference fallback, since the boss-loot view only counts raiders who've actually been
+    simmed). `own_top` is the raider's full per-slot ranking so paired slots (finger1/finger2,
+    trinket1/trinket2, see _SLOT_PAIRS) are considered together, same as _bis_context.
+    """
+    candidates = own_top.get(slot, [])
+    bis_ids = _bis_item_ids_for_slot(slot, own_top, {})
+    current = current_gear.get(slot)
+    entries = []
+    for candidate in candidates:
+        if candidate["item_id"] not in bis_ids:
+            continue
+        alternatives = [
+            c for c in candidates[:3] if c["item_id"] != candidate["item_id"]
+        ][:2]
+        entries.append(
+            (
+                candidate["item_id"],
+                {
+                    "item": candidate,
+                    "raider_entry": {
+                        "raider": raider,
+                        "slot": slot,
+                        "is_equipped": bool(current)
+                        and current.item_id == candidate["item_id"],
+                        "alternatives": alternatives,
+                    },
+                },
+            )
+        )
+    return entries
+
+
+def _raider_bis_drops(
+    raiders: list[Raider],
+    raider_sims_by_id: dict[int, list[DroptimizerSim]],
+    current_by_raider: dict[int, dict[str, RaiderCurrentGear]],
+) -> dict[int, dict]:
+    """Item id -> {item metadata, raiders: [...]} for every (raider, slot) whose own Mythic raid
+    sim puts an item within BIS_MATCH_THRESHOLD_PCT of that slot's top pick -- the reverse of
+    _bis_context's per-raider view, used by /raid/'s Boss Loot tab to answer "who is this item
+    BIS for."
+    """
+    items_by_id: dict[int, dict] = {}
+    seen_raider_items: set[tuple[int, int]] = set()
+    for raider in raiders:
+        raider_sims = raider_sims_by_id.get(raider.id, [])
+        if not raider_sims:
+            continue
+        own_top = _top_bis(raider_sims)
+        current_gear = current_by_raider.get(raider.id, {})
+        for slot in own_top:
+            for item_id, entry in _raider_slot_bis_entries(
+                raider, slot, own_top, current_gear
+            ):
+                # A slot-paired item (finger1/finger2, trinket1/trinket2) can independently clear
+                # the threshold under both named slots -- dedup so the same raider doesn't get
+                # listed twice under the same item.
+                key = (raider.id, item_id)
+                if key in seen_raider_items:
+                    continue
+                seen_raider_items.add(key)
+                item = entry["item"]
+                bucket = items_by_id.setdefault(
+                    item_id,
+                    {
+                        "item_id": item_id,
+                        "name": item["name"],
+                        "icon": item.get("icon"),
+                        "item_level": item.get("item_level"),
+                        "slot": item["slot"],
+                        "source_label": item["source_label"],
+                        "two_handed": item.get("two_handed", False),
+                        "tier": item.get("tier", False),
+                        "raiders": [],
+                    },
+                )
+                bucket["raiders"].append(entry["raider_entry"])
+    return items_by_id
+
+
+def _bucket_items_by_boss(
+    tiers: list[Tier], items_by_id: dict[int, dict]
+) -> list[dict]:
+    """Groups items_by_id (from _raider_bis_drops) into per-tier boss/other_drops buckets, for
+    each tier in `tiers`, keyed by matching the instance half of an item's source_label against
+    Tier.name (same case-insensitive idiom as _setup_boss_order above). An item whose instance
+    doesn't match any of `tiers` is skipped for this season entirely -- expected and common, since
+    a single Droptimizer report spans every raid instance released so far, most of which belong
+    to other seasons.
+    """
+    sections = []
+    for tier in tiers:
+        boss_by_name = {b.name.lower(): b for b in tier.bosses}
+        items_by_boss_id: dict[int, list[dict]] = {b.id: [] for b in tier.bosses}
+        other_drops: list[dict] = []
+        for item in items_by_id.values():
+            parts = _source_label_parts(item["source_label"])
+            if parts is None:
+                continue
+            instance_name, boss_name = parts
+            if instance_name.strip().lower() != tier.name.strip().lower():
+                continue
+            boss = boss_by_name.get(boss_name.lower()) if boss_name else None
+            if boss is not None:
+                items_by_boss_id[boss.id].append(item)
+            else:
+                other_drops.append(item)
+
+        bosses = []
+        for boss in tier.bosses:
+            boss_items = sorted(
+                items_by_boss_id[boss.id],
+                key=lambda i: (-len(i["raiders"]), i["name"]),
+            )
+            if not boss_items:
+                continue
+            bosses.append(
+                {
+                    "boss": boss,
+                    "items": boss_items,
+                    "bis_slot_count": sum(len(i["raiders"]) for i in boss_items),
+                }
+            )
+        other_drops.sort(key=lambda i: (-len(i["raiders"]), i["name"]))
+        sections.append({"tier": tier, "bosses": bosses, "other_drops": other_drops})
+    return sections
+
+
+async def _boss_loot_context(
+    session: AsyncSession, season: str | None
+) -> dict[str, Any]:
+    """Data for /raid/'s Boss Loot tab -- one raid tier/season at a time, defaulting to the
+    highest season, same pattern as checks.py:_kills_context.
+    """
+    all_seasons = list(
+        await session.scalars(select(Tier.season).distinct().order_by(Tier.season))
+    )
+    if not all_seasons:
+        return {
+            "loot_all_seasons": [],
+            "loot_current_season": None,
+            "loot_tier_sections": [],
+        }
+    if season is None or season not in all_seasons:
+        season = all_seasons[-1]
+
+    tiers = list(
+        await session.scalars(
+            select(Tier)
+            .where(Tier.season == season)
+            .options(selectinload(Tier.bosses))
+            .order_by(Tier.order, Tier.name)
+        )
+    )
+
+    raiders = list(
+        await session.scalars(
+            select(Raider)
+            .where(Raider.is_active == True)  # noqa: E712
+            .order_by(Raider.character_name)
+        )
+    )
+    raider_ids = [r.id for r in raiders]
+
+    sims = (
+        list(
+            await session.scalars(
+                select(DroptimizerSim).where(
+                    DroptimizerSim.scope == "raider",
+                    DroptimizerSim.source == "raid",
+                    DroptimizerSim.track.ilike("%mythic%"),
+                    DroptimizerSim.raider_id.in_(raider_ids),
+                )
+            )
+        )
+        if raiders
+        else []
+    )
+    raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
+    for sim in sims:
+        raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
+
+    current_gear_rows = (
+        list(
+            await session.scalars(
+                select(RaiderCurrentGear).where(
+                    RaiderCurrentGear.raider_id.in_(raider_ids)
+                )
+            )
+        )
+        if raiders
+        else []
+    )
+    current_by_raider: dict[int, dict[str, RaiderCurrentGear]] = {}
+    for row in current_gear_rows:
+        current_by_raider.setdefault(row.raider_id, {})[row.slot] = row
+
+    items_by_id = _raider_bis_drops(raiders, raider_sims_by_id, current_by_raider)
+    return {
+        "loot_all_seasons": all_seasons,
+        "loot_current_season": season,
+        "loot_tier_sections": _bucket_items_by_boss(tiers, items_by_id),
+    }
+
+
 async def _index_context(
     request: Request,
     session: AsyncSession,
     user: dict,
     show_all: bool = False,
+    season: str | None = None,
 ) -> dict[str, Any]:
     raids = list(
         await session.scalars(select(WowAuditRaid).order_by(WowAuditRaid.date))
@@ -695,6 +939,7 @@ async def _index_context(
         "stats": _roster_stats(all_raiders),
         "simc_profiles": simc_profiles,
         **await _bis_context(session, all_raiders),
+        **await _boss_loot_context(session, season),
     }
 
 
@@ -702,11 +947,13 @@ async def _index_context(
 async def raid_index(
     request: Request,
     show_all: bool = False,
+    season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     return templates.TemplateResponse(
-        "raid/index.html", await _index_context(request, session, user, show_all)
+        "raid/index.html",
+        await _index_context(request, session, user, show_all, season),
     )
 
 

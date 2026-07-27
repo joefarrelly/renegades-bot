@@ -97,6 +97,25 @@ RAIDBOTS_WEIRD_ERROR_TEXT = (
     "Something weird happened, try clearing and re-entering your SimC input"
 )
 
+# A character's live spec (read off the loaded Armory page, not Raider.role -- which is a
+# manually-set, coarse tank/healer/ranged/melee category that's never auto-corrected and can go
+# stale, e.g. a raider whose role says "ranged" but who logged out in a healer offspec last) can
+# be a spec Raidbots genuinely supports that we still don't want DPS-simmed by policy: a
+# single-target Patchwerk sim isn't a meaningful BIS check for a healer's actual role (see
+# run_raidbots_sims.py's healer exclusion). The exact 7 healer specs in the game, unlike the raid
+# roster, essentially never change, so a static name list is safe here. Not filtered on the
+# yellow "Tank/Healer" chip Raidbots itself shows instead, since that also (correctly) shows for
+# tanks, which Raidbots does support and which we do want simmed.
+HEALER_SPEC_NAMES = {
+    "Restoration Druid",
+    "Restoration Shaman",
+    "Holy Priest",
+    "Discipline Priest",
+    "Holy Paladin",
+    "Mistweaver Monk",
+    "Preservation Evoker",
+}
+
 
 class SimFailedError(Exception):
     """Raised when a Droptimizer run doesn't reach a finished report page within
@@ -119,6 +138,18 @@ class SimcProfileRejectedError(SimFailedError):
     the profile itself is broken (e.g. a stale SimulationCraft default profile referencing a
     talent-gated buff no longer valid for its build), not an automation problem. A subclass of
     SimFailedError for the same reason as NoDroptimizerCandidatesError above."""
+
+
+class HealerSpecError(SimFailedError):
+    """Raised when the loaded character's live spec matches HEALER_SPEC_NAMES -- Raidbots can
+    sim these specs fine, we just don't want a single-target DPS sim run against a healer's
+    actual role (see run_raidbots_sims.py's healer exclusion, which normally filters this out via
+    Raider.role before ever reaching Raidbots). Exists as a second, live check because
+    Raider.role can be stale. Checked immediately after the character/profile loads, before
+    attempting to click any source tile, so every job for that raider fails fast instead of each
+    one separately timing out or misbehaving against a page that never reaches the normal
+    source-selection state. A subclass of SimFailedError for the same reason as
+    NoDroptimizerCandidatesError above."""
 
 
 BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
@@ -225,17 +256,35 @@ async def _select_highest_upgrade_track(page: Page) -> None:
     if combobox_id is None:
         raise SimFailedError("Could not find the 'Upgrade up to' dropdown.")
     option_prefix = combobox_id.removesuffix("-input")
+    highest_option = page.locator(f'[id^="{option_prefix}-option-"]').nth(1)
 
     # force=True, NOT the JS-dispatched click _click_tile uses elsewhere: confirmed real that a
     # JS-dispatched .click() never opens this react-select combobox at all -- it needs a genuine
-    # mouse event, not just a DOM click. So this keeps the coordinate-based force=True click
-    # despite carrying the same sticky "Run Droptimizer" bar risk described on _click_tile
-    # (confirmed real the bar can overlap this control for some characters/scroll positions) --
-    # no failure has actually been observed here (unlike the tile clicks _click_tile fixes), and
-    # switching it over trades a real fix for an introduced regression.
-    await combobox.click(force=True)
-    highest_option = page.locator(f'[id^="{option_prefix}-option-"]').nth(1)
-    await highest_option.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS)
+    # mouse event, not just a DOM click. force=True dispatches that mouse event at the element's
+    # literal on-screen coordinates without Playwright's usual "is anything covering this point"
+    # check -- which is exactly the failure mode _click_tile's docstring documents for Raidbots'
+    # sticky "Run Droptimizer" bar: if it happens to overlap the combobox at the current scroll
+    # position, the click silently lands on the bar instead, and the dropdown never opens.
+    #
+    # A scroll-to-center-then-click-force variant of this was tried and made things measurably
+    # worse (100% failure on a live run, vs. this plain retry's much lower baseline flake rate) --
+    # left unexplained (no live access to confirm why; leading theory is Raidbots setting CSS
+    # `scroll-behavior: smooth`, which scrollIntoView() doesn't wait out, so the click fires
+    # mid-animation at a stale coordinate) -- reverted rather than layering another unverified fix
+    # on top. Just retries the plain click instead: confirmed real that the click occasionally
+    # doesn't register at all, leaving no options in the DOM and the wait below timing out. Each
+    # attempt gets half the original timeout so a genuine miss still fails within roughly the
+    # original budget rather than doubling it.
+    for attempt in range(2):
+        await combobox.click(force=True)
+        try:
+            await highest_option.wait_for(
+                state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2
+            )
+            break
+        except PlaywrightTimeoutError:
+            if attempt == 1:
+                raise
     await highest_option.click(force=True)
 
 
@@ -333,9 +382,23 @@ async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
     reads the same "295"/"285"/etc.), confirmed real to throw a strict-mode "resolved to N
     elements" error rather than a timeout. The real level tile always renders above that
     candidate list in DOM order, so `.first` reliably picks it over any leftover candidate badge.
+
+    `exact=True` on the source tile specifically -- confirmed real that when a prior job on the
+    same page/context found a spec had no loot from a given source, Raidbots leaves a
+    "This spec has no loot from Mythic+ Dungeons -- <dungeon>" message on screen, which survives
+    into the next job's page (same restore-from-storage behavior noted on submit_spec_profile_job
+    below). A substring match (exact=False) against MPLUS_SOURCE_LABEL then resolves to both the
+    real "Mythic+ Dungeons" tile and that leftover message (which contains the same phrase), a
+    strict-mode violation that wedges every later job for that raider/profile in the run, not
+    just this one. `exact=True` only matches an element whose full text equals the label, which
+    the leftover message never does, so the real tile resolves cleanly regardless of what's left
+    over from a previous job. Not applied to the dungeon/level tiles: no equivalent collision has
+    been observed for a dungeon name, and the level tile can't use it anyway (its "295"/"285"
+    collision above is against an equally exact duplicate, not a superstring, which is why it
+    needs `.first` instead).
     """
     try:
-        await _click_tile(page.get_by_text(job.source_label, exact=False))
+        await _click_tile(page.get_by_text(job.source_label, exact=True))
         if job.dungeon_label:
             await _click_tile(page.get_by_text(job.dungeon_label, exact=False))
         await _verify_sim_defaults(page)
@@ -406,6 +469,59 @@ async def _click_run_and_wait_for_queue(
     return match.group(1)
 
 
+# How long to wait for a character's spec chip (HEALER_SPEC_NAMES) to render after "Loading
+# character" hides before concluding it's genuinely absent -- confirmed real via a live timed
+# test against raidbots.com that the chip takes ~2s to appear, so this leaves a safety margin.
+SPEC_CHIP_CHECK_TIMEOUT_MS = 5 * 1000
+
+
+async def _first_visible_text(
+    page: Page, candidates: list[str], timeout_ms: int
+) -> str | None:
+    """Checks whether any of `candidates` (exact-text match, e.g. HEALER_SPEC_NAMES) becomes
+    visible within `timeout_ms`, returning whichever matched first, or None if none did.
+
+    Deliberately NOT raced against the caller's own next-step locator (e.g. the source tile it's
+    about to click) the way _click_run_and_wait_for_queue races redirect-vs-error-banner --
+    confirmed real via a live timed test that a character's spec chip and the first source tile
+    both resolve to "visible" within about the same ~2s window regardless of whether the chip is
+    actually present, so racing them is close to a coin flip rather than a reliable signal (an
+    instant `.count()` check right after load has the same problem in the opposite direction --
+    the chip can still be a moment from rendering, so it can find nothing even when one is
+    genuinely about to appear). Paying a fixed SPEC_CHIP_CHECK_TIMEOUT_MS wait on every job is a
+    real but modest cost, worth it to reliably catch a misclassified healer spec before wasting a
+    whole cascade of slow job attempts on it instead.
+    """
+    waits = {
+        text: asyncio.ensure_future(
+            page.get_by_text(text, exact=True).wait_for(
+                state="visible", timeout=timeout_ms
+            )
+        )
+        for text in candidates
+    }
+    # Each task already carries its own timeout_ms deadline, so looping FIRST_COMPLETED bounds
+    # total wait to timeout_ms regardless of candidate count -- returns as soon as any candidate
+    # matches (the common case resolves in ~2s, well under the 5s budget) rather than always
+    # waiting out the full timeout for every job, which asyncio.wait's default ALL_COMPLETED
+    # behavior would do (confirmed real: a job whose spec matched still took the full 5s before
+    # this loop was added).
+    pending = set(waits.values())
+    try:
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_COMPLETED
+            )
+            for text, task in waits.items():
+                if task in done and task.exception() is None:
+                    return text
+        return None
+    finally:
+        for task in waits.values():
+            if not task.done():
+                task.cancel()
+
+
 async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
     """Configures and submits one Droptimizer run for `raider` per `job`'s (source, dungeon,
     level) combination, returning its report id as soon as the run is queued -- does NOT wait
@@ -427,6 +543,15 @@ async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
         raise SimFailedError(
             f"Character never loaded on Raidbots ({raider.realm_slug})."
         ) from exc
+
+    matched = await _first_visible_text(
+        page, list(HEALER_SPEC_NAMES), SPEC_CHIP_CHECK_TIMEOUT_MS
+    )
+    if matched is not None:
+        raise HealerSpecError(
+            f"{raider.character_name} is currently {matched} (healer) -- not simmed "
+            "for DPS BIS."
+        )
 
     await _select_source_and_configure(page, job)
     return await _click_run_and_wait_for_queue(
