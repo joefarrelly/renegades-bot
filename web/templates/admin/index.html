@@ -84,24 +84,30 @@
     {% if not latest_sim_run %}style="display:none"{% endif %}>
     {% if latest_sim_run %}
     {% if latest_sim_run.status == "running" %}
-    <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
-    {% if latest_sim_run.pending %}
-    <div class="text-xs text-gray-400">
-      <p class="mb-1">Submitted, waiting on Raidbots:</p>
-      {% for raider_name, items in latest_sim_run.pending | groupby("raider") %}
-      {% set jobs = items | map(attribute="job") | select | list %}
-      <p class="ml-2">{{ raider_name }}{% if jobs %}: {{ jobs | join(", ") }}{% endif %}</p>
-      {% endfor %}
-    </div>
-    {% endif %}
+    <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} Currently on: {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
     {% elif latest_sim_run.status == "failed" %}
     <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed.</p>
     {% else %}
     <p>Last run finished {{ latest_sim_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_sim_run.finished_at else "" }}: {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed.</p>
     {% endif %}
+    {% if sim_run_subjects %}
+    <div id="droptimizer-subjects" class="text-xs divide-y divide-gray-800/60">
+      {% for subject in sim_run_subjects %}
+      <div class="flex items-center justify-between gap-2 py-1">
+        <span class="text-gray-300">{{ subject.name }}</span>
+        <span class="flex items-center gap-2">
+          {% if subject.pending %}<span class="text-yellow-400">{{ subject.pending }} pending</span>{% endif %}
+          {% if subject.ingested %}<span class="text-green-400">{{ subject.ingested }} ingested</span>{% endif %}
+          {% if subject.failed %}<span class="text-red-400">{{ subject.failed }} failed</span>{% endif %}
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
     {% set failures = latest_sim_run.results | rejectattr("ok") | list %}
     {% if failures %}
     <div class="text-xs text-gray-500">
+      <p class="mb-1 text-gray-400">Failure details:</p>
       {% for raider_name, items in failures | groupby("raider") %}
       <div class="mb-1">
         <span class="font-medium text-gray-400">{{ raider_name }}</span>
@@ -222,7 +228,7 @@
       const summary = document.createElement('p');
       if (data.status === 'running') {
         summary.textContent = `Running: ${data.completed + data.failed} of ${data.total} jobs done.` +
-          (data.current_raider_name ? ` ${data.current_raider_name}.` : '');
+          (data.current_raider_name ? ` Currently on: ${data.current_raider_name}.` : '');
       } else if (data.status === 'failed') {
         summary.className = 'text-red-400';
         summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed.`;
@@ -231,19 +237,39 @@
       }
       box.appendChild(summary);
 
-      if (data.pending && data.pending.length) {
+      if (data.subjects && data.subjects.length) {
         const wrap = document.createElement('div');
-        wrap.className = 'text-xs text-gray-400';
-        const label = document.createElement('p');
-        label.className = 'mb-1';
-        label.textContent = 'Submitted, waiting on Raidbots:';
-        wrap.appendChild(label);
-        for (const [raiderName, items] of groupByRaider(data.pending)) {
-          const line = document.createElement('p');
-          line.className = 'ml-2';
-          const jobs = items.map((i) => i.job).filter(Boolean);
-          line.textContent = raiderName + (jobs.length ? `: ${jobs.join(', ')}` : '');
-          wrap.appendChild(line);
+        wrap.id = 'droptimizer-subjects';
+        wrap.className = 'text-xs divide-y divide-gray-800/60';
+        for (const subject of data.subjects) {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2 py-1';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'text-gray-300';
+          nameEl.textContent = subject.name;
+          row.appendChild(nameEl);
+          const counts = document.createElement('span');
+          counts.className = 'flex items-center gap-2';
+          if (subject.pending) {
+            const el = document.createElement('span');
+            el.className = 'text-yellow-400';
+            el.textContent = `${subject.pending} pending`;
+            counts.appendChild(el);
+          }
+          if (subject.ingested) {
+            const el = document.createElement('span');
+            el.className = 'text-green-400';
+            el.textContent = `${subject.ingested} ingested`;
+            counts.appendChild(el);
+          }
+          if (subject.failed) {
+            const el = document.createElement('span');
+            el.className = 'text-red-400';
+            el.textContent = `${subject.failed} failed`;
+            counts.appendChild(el);
+          }
+          row.appendChild(counts);
+          wrap.appendChild(row);
         }
         box.appendChild(wrap);
       }
@@ -252,6 +278,10 @@
       if (failures.length) {
         const wrap = document.createElement('div');
         wrap.className = 'text-xs text-gray-500';
+        const label = document.createElement('p');
+        label.className = 'mb-1 text-gray-400';
+        label.textContent = 'Failure details:';
+        wrap.appendChild(label);
         for (const [raiderName, items] of groupByRaider(failures)) {
           const raiderBlock = document.createElement('div');
           raiderBlock.className = 'mb-1';

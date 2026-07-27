@@ -61,6 +61,9 @@ async def admin_index(
             "super_admin_email": settings.super_admin_email.lower(),
             "droptimizer_automation_enabled": settings.droptimizer_automation_enabled,
             "latest_sim_run": latest_sim_run,
+            "sim_run_subjects": _sim_run_subjects(latest_sim_run)
+            if latest_sim_run
+            else [],
             "droptimizer_test_raiders": droptimizer_test_raiders,
             "spec_profiles": spec_profiles,
             "spec_profile_seasons": spec_profile_seasons,
@@ -170,6 +173,31 @@ async def run_nightly_sync_now(
 
     background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse("/admin/", status_code=303)
+
+
+def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
+    """One row per raider/profile the run has touched so far, in the order each was first seen
+    across `results` then `pending`, with counts of ingested/failed/still-pending jobs -- lets
+    the admin page show at a glance which subjects are fully done (and how many sims were
+    actually ingested) vs still running, since `results`/`pending` alone are just flat per-job
+    lists with no per-subject rollup. Shared between the index route's initial render and the
+    `/raidbots-sim-status` poll target so both use the same grouping.
+    """
+    order: list[str] = []
+    counts: dict[str, dict[str, int]] = {}
+
+    def _bucket(name: str) -> dict[str, int]:
+        if name not in counts:
+            order.append(name)
+            counts[name] = {"ingested": 0, "failed": 0, "pending": 0}
+        return counts[name]
+
+    for item in run.results:
+        _bucket(item["raider"])["ingested" if item["ok"] else "failed"] += 1
+    for item in run.pending:
+        _bucket(item["raider"])["pending"] += 1
+
+    return [{"name": name, **counts[name]} for name in order]
 
 
 async def _spawn_raidbots_sim_subprocess(
@@ -357,4 +385,5 @@ async def raidbots_sim_status(
         else None,
         "results": run.results,
         "pending": run.pending,
+        "subjects": _sim_run_subjects(run),
     }
