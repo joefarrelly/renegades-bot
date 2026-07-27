@@ -19,6 +19,7 @@
   <button type="button" data-tab="upcoming" class="raid-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Upcoming Raids</button>
   <button type="button" data-tab="roster" class="raid-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Roster</button>
   <button type="button" data-tab="bis" class="raid-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">BIS</button>
+  <button type="button" data-tab="loot" class="raid-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Boss Loot</button>
 </div>
 
 <div id="panel-upcoming" class="raid-panel">
@@ -474,6 +475,70 @@
       </table>
     </div>
   </div>
+  {% endfor %}
+  {% endif %}
+</div>
+
+<div id="panel-loot" class="raid-panel hidden">
+  <p class="text-sm text-gray-500 mb-6">
+    Mythic raid drops that are best-in-slot (within {{ '%.2f' | format(bis_match_threshold_pct) }}%
+    dps of the top pick) for at least one raider's own Droptimizer sim. No spec-reference
+    fallback here, unlike the BIS tab -- only raiders who've actually been simmed are counted.
+  </p>
+
+  {% if not loot_tier_sections %}
+  <p class="text-gray-500">No raid tiers configured yet. Add them via <a href="/settings/" class="text-blue-400 hover:text-blue-300">Settings</a>.</p>
+  {% else %}
+
+  <div class="flex gap-2 mb-6 flex-wrap">
+    {% for s in loot_all_seasons | reverse %}
+    <a href="/raid/?season={{ s | replace(' ', '%20') }}#loot"
+      class="px-4 py-1.5 rounded text-sm font-medium border
+      {% if s == loot_current_season %}bg-yellow-500 text-gray-900 border-yellow-500
+      {% else %}bg-gray-800 text-gray-300 border-gray-700 hover:border-gray-500{% endif %}">
+      {{ s }}
+    </a>
+    {% endfor %}
+  </div>
+
+  {% for section in loot_tier_sections %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-3 uppercase tracking-wide">{{ section.tier.name }}</h2>
+
+    {% if not section.bosses and not section.other_drops %}
+    <p class="text-gray-600 text-sm">No BIS drops found for this tier yet.</p>
+    {% endif %}
+
+    {% for boss_entry in section.bosses %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+      <div class="flex items-center gap-2 mb-3">
+        <h3 class="font-semibold text-white">{{ boss_entry.boss.name }}</h3>
+        <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
+          {{ boss_entry.bis_slot_count }} BIS slot{{ 's' if boss_entry.bis_slot_count != 1 }}
+        </span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for item in boss_entry.items %}
+        {% include "raid/_loot_item_card.html" %}
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+
+    {% if section.other_drops %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+      <div class="flex items-center gap-2 mb-3">
+        <h3 class="font-semibold text-gray-400">Other drops</h3>
+        <span class="text-xs text-gray-500">Not attributed to a specific boss by Raidbots.</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for item in section.other_drops %}
+        {% include "raid/_loot_item_card.html" %}
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </section>
   {% endfor %}
   {% endif %}
 </div>

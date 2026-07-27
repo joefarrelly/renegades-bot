@@ -892,13 +892,21 @@ class DroptimizerSimRun(Base):
     feature's plan for every other file this touches.
 
     `status` is "running", "done", or "failed" (the run itself errored out, not an individual
-    raider). `results` is a JSON list of `{raider, ok, error}` appended to as each raider
-    finishes, so a partial run's per-raider outcome is visible even before the run as a whole
-    completes. `pending` is a JSON list of raider names currently submitted to Raidbots and
+    raider). `results` is a JSON list of `{raider, job, ok, error, benign}` appended to as each
+    raider finishes, so a partial run's per-raider outcome is visible even before the run as a
+    whole completes. `pending` is a JSON list of raider names currently submitted to Raidbots and
     awaiting a finished report (see scripts/run_raidbots_sims.py's batched-submit-then-poll
     design) -- without it, `completed`/`failed` alone stay at 0 for a long stretch right after a
     batch is submitted, even though most of the batch is already running on Raidbots, which read
     as the run being stuck rather than progressing.
+
+    `skipped` counts jobs where Raidbots genuinely had nothing to sim (a source/dungeon selection
+    with no upgrade candidates -- the raider already has the best possible item in every relevant
+    slot from that source, `bot/raidbots_automation.py:NoDroptimizerCandidatesError`) -- a
+    separate bucket from `failed` since it's an expected outcome, not something wrong with the
+    automation. The matching `results` entry has `ok=False` (nothing was ingested) but
+    `benign=True`, so `/admin/`'s "Failure details"/retry-failed flow can tell the two apart:
+    retrying a benign skip would just reproduce the same no-op every time.
     """
 
     __tablename__ = "droptimizer_sim_runs"
@@ -913,6 +921,7 @@ class DroptimizerSimRun(Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     completed: Mapped[int] = mapped_column(Integer, default=0)
     failed: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
     results: Mapped[list] = mapped_column(JSON, default=list)
     pending: Mapped[list] = mapped_column(JSON, default=list)
 

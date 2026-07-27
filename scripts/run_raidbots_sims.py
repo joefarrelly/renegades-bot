@@ -13,7 +13,7 @@ run_raidbots_spec_sims_test with status="running" -- this script only updates th
 progresses, it doesn't create it (so the admin route can render a "started" state immediately on
 redirect, before the subprocess has even launched a browser).
 
-`mode`/`target` select one of four flows:
+`mode`/`target` select one of five flows:
   - (omitted): the normal all-raiders flow -- every job type (bot/raidbots_automation.py:ALL_JOBS
     -- raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
     variants) for every active/Discord-linked/non-healer raider.
@@ -26,6 +26,12 @@ redirect, before the subprocess has even launched a browser).
     (bot/raidbots_automation.py:submit_spec_profile_job).
   - `profile <filename>`: ALL_JOBS against just that one SimcDefaultProfile, the spec-reference
     equivalent of the `raider` test mode.
+  - `retry <source_run_id>`: re-submits only the `(raider/profile, job)` pairs that failed
+    (`results[].ok is False`) on a previous run, instead of re-running that run's every raider's
+    full ALL_JOBS just to retry a handful of flaky jobs (see /admin/'s "Retry failed jobs"
+    button). `raider` is looked up by character_name first, falling back to a SimcDefaultProfile
+    matched by filename stem -- a failed result doesn't record which of the two it came from, but
+    a real raider's character name and a profile's filename stem are never expected to collide.
 
 Submits one raider/profile's jobs at a time: every job for the current subject is submitted
 back-to-back with a randomized 5-15s stagger (so submissions don't look scripted), then the
@@ -53,11 +59,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from playwright.async_api import Page, async_playwright  # noqa: E402
 from sqlalchemy import select  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
+    HealerSpecError,
     NoDroptimizerCandidatesError,
     SimFailedError,
     is_report_ready,
@@ -116,22 +124,38 @@ async def _record_result(
     """`job_key` is a DroptimizerJob.key distinguishing multiple jobs run against the same
     raider/profile. Kept as a separate field (not baked into a combined display string) so
     /admin/ can group results by raider itself.
+
+    `benign=True` (NoDroptimizerCandidatesError -- Raidbots had no upgrade candidates to offer;
+    or HealerSpecError -- the character's live spec is a healer spec, not simmed by policy --
+    neither an automation problem) counts toward `run.skipped` instead of `run.failed`, and is
+    flagged in the stored result so /admin/'s Failure details/retry-failed flow can exclude it --
+    retrying a benign skip would just reproduce the same no-op every time.
     """
     log_label = f"{raider_name} ({job_key})" if job_key else raider_name
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
         run.completed += 1 if ok else 0
-        run.failed += 0 if ok else 1
+        if not ok:
+            if benign:
+                run.skipped += 1
+            else:
+                run.failed += 1
         run.results = [
             *run.results,
-            {"raider": raider_name, "job": job_key, "ok": ok, "error": error},
+            {
+                "raider": raider_name,
+                "job": job_key,
+                "ok": ok,
+                "error": error,
+                "benign": benign,
+            },
         ]
         await session.commit()
     if not error:
         log.info("%s: sim ingested.", log_label)
     elif benign:
-        # NoDroptimizerCandidatesError -- Raidbots genuinely had nothing to sim, not a real
-        # problem, so this doesn't need the same attention as an actual failure.
+        # NoDroptimizerCandidatesError/HealerSpecError -- Raidbots genuinely had nothing to sim,
+        # not a real problem, so this doesn't need the same attention as an actual failure.
         log.info("%s: %s", log_label, error)
     else:
         log.warning("%s: %s", log_label, error)
@@ -233,6 +257,76 @@ def _profile_work_items(
     ]
 
 
+async def _retry_work_items(
+    session: AsyncSession, source_run_id: int
+) -> list[WorkItem]:
+    """Rebuilds WorkItems for just the failed `(raider/profile, job)` pairs from a previous run
+    (DroptimizerSimRun.results, source_run_id) -- see this module's docstring for why `raider` is
+    looked up as a real Raider first, falling back to a SimcDefaultProfile by filename stem.
+    Excludes `benign=True` entries (see DroptimizerSimRun's docstring) -- Raidbots genuinely had
+    no upgrade candidates for that job, which retrying won't change.
+
+    Sorted by label before returning so main()'s itertools.groupby (which requires same-label
+    items to already be consecutive) groups correctly regardless of the original results order --
+    unlike _raider_work_items/_profile_work_items, which are naturally grouped by construction,
+    failures can in principle interleave across subjects if a future change ever processes more
+    than one subject's jobs concurrently.
+    """
+    source_run = await session.get(DroptimizerSimRun, source_run_id)
+    if source_run is None:
+        log.error("Source run %s not found.", source_run_id)
+        return []
+
+    job_by_key = {job.key: job for job in ALL_JOBS}
+    work_items = []
+    for entry in source_run.results:
+        if entry["ok"] or entry.get("benign"):
+            continue
+        job = job_by_key.get(entry["job"])
+        if job is None:
+            log.warning(
+                "Unknown job key %r for %s, skipping.", entry["job"], entry["raider"]
+            )
+            continue
+
+        raider = await session.scalar(
+            select(Raider).where(Raider.character_name == entry["raider"])
+        )
+        if raider is not None:
+            work_items.append(
+                WorkItem(
+                    raider.character_name,
+                    job.key,
+                    lambda page, r=raider, j=job: submit_job(page, r, j),
+                )
+            )
+            continue
+
+        profile = await session.scalar(
+            select(SimcDefaultProfile).where(
+                SimcDefaultProfile.filename == f"{entry['raider']}.simc"
+            )
+        )
+        if profile is not None:
+            work_items.append(
+                WorkItem(
+                    profile.filename.removesuffix(".simc"),
+                    job.key,
+                    lambda page, p=profile, j=job: submit_spec_profile_job(
+                        page, p.filename, p.raw_text, j
+                    ),
+                )
+            )
+            continue
+
+        log.warning(
+            "Could not resolve identity %r for retry, skipping.", entry["raider"]
+        )
+
+    work_items.sort(key=lambda item: item.label)
+    return work_items
+
+
 async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
@@ -274,6 +368,14 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
             work_items = _profile_work_items(profiles, ALL_JOBS)
+        elif mode == "retry":
+            source_run_id = int(target)
+            work_items = await _retry_work_items(session, source_run_id)
+            if not work_items:
+                log.error("No retryable failures found for run %s.", source_run_id)
+                run.status = "failed"
+                await session.commit()
+                return
         else:
             # Healers excluded -- a single-target Patchwerk DPS sim isn't a meaningful BIS check
             # for a healer's actual role, and questionablyepic.com/live already covers healer
@@ -313,7 +415,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     await _set_status(run_id, f"Submitting {display}")
                     try:
                         report_id = await item.submit(page)
-                    except NoDroptimizerCandidatesError as exc:
+                    except (NoDroptimizerCandidatesError, HealerSpecError) as exc:
                         await _record_result(
                             run_id,
                             item.label,

@@ -1,0 +1,46 @@
+{# Expects `item` in scope: {item_id, name, icon, item_level, slot, source_label, two_handed,
+   tier, raiders: [{raider, slot, is_equipped, alternatives}]} -- see
+   web/routers/raid.py:_raider_bis_drops. #}
+<div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
+  <div class="flex items-center justify-between gap-2 mb-2">
+    <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">
+      {% if item.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ item.icon }}.jpg" class="w-6 h-6 rounded">{% endif %}
+      <span class="text-white font-medium">{{ item.name }}</span>
+      {% if item.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
+    </a>
+    <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5 flex-shrink-0">
+      {{ item.raiders | length }} raider{{ 's' if item.raiders | length != 1 }}
+    </span>
+  </div>
+  <div class="text-xs text-gray-400 mb-2">
+    {{ item.slot }}{{ ' (2H)' if item.two_handed }}{% if item.item_level %} &middot; ilvl {{ item.item_level }}{% endif %}
+  </div>
+  <div class="space-y-2">
+    {% for entry in item.raiders %}
+    <div class="border-t border-gray-800 pt-2">
+      <div class="flex items-center gap-2">
+        <span class="font-medium" style="color: {{ class_colors.get(entry.raider.wow_class, '#ffffff') }}">{{ entry.raider.character_name }}</span>
+        <span class="text-xs text-gray-500">{{ entry.slot }}</span>
+        {% if entry.is_equipped %}
+        <span class="text-xs text-green-400 border border-green-900 bg-green-950 rounded px-1.5 py-0.5">Equipped</span>
+        {% else %}
+        <span class="text-xs text-red-400 border border-red-900 bg-red-950 rounded px-1.5 py-0.5">Missing</span>
+        {% endif %}
+      </div>
+      {% if entry.alternatives %}
+      <div class="mt-1 space-y-1">
+        {% for alt in entry.alternatives %}
+        <div class="text-xs text-gray-400">
+          <a href="https://www.wowhead.com/item={{ alt.item_id }}" class="inline-flex items-center gap-1 hover:text-white">
+            {% if alt.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ alt.icon }}.jpg" class="w-4 h-4 rounded">{% endif %}
+            {{ alt.name }}
+          </a>
+          <span class="text-red-400">-{{ alt.delta | round | int }} dps (-{{ '%.2f' | format(alt.delta_pct) }}%) behind top pick</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>

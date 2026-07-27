@@ -84,11 +84,11 @@
     {% if not latest_sim_run %}style="display:none"{% endif %}>
     {% if latest_sim_run %}
     {% if latest_sim_run.status == "running" %}
-    <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} Currently on: {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
+    <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed + latest_sim_run.skipped }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} Currently on: {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
     {% elif latest_sim_run.status == "failed" %}
-    <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed.</p>
+    <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped (no upgrades available).</p>
     {% else %}
-    <p>Last run finished {{ latest_sim_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_sim_run.finished_at else "" }}: {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed.</p>
+    <p>Last run finished {{ latest_sim_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_sim_run.finished_at else "" }}: {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped (no upgrades available).</p>
     {% endif %}
     {% if sim_run_subjects %}
     <div id="droptimizer-subjects" class="text-xs divide-y divide-gray-800/60">
@@ -99,12 +99,13 @@
           {% if subject.pending %}<span class="text-yellow-400">{{ subject.pending }} pending</span>{% endif %}
           {% if subject.ingested %}<span class="text-green-400">{{ subject.ingested }} ingested</span>{% endif %}
           {% if subject.failed %}<span class="text-red-400">{{ subject.failed }} failed</span>{% endif %}
+          {% if subject.skipped %}<span class="text-gray-400">{{ subject.skipped }} skipped</span>{% endif %}
         </span>
       </div>
       {% endfor %}
     </div>
     {% endif %}
-    {% set failures = latest_sim_run.results | rejectattr("ok") | list %}
+    {% set failures = latest_sim_run.results | rejectattr("ok") | rejectattr("benign") | list %}
     {% if failures %}
     <div class="text-xs text-gray-500">
       <p class="mb-1 text-gray-400">Failure details:</p>
@@ -119,6 +120,15 @@
       </div>
       {% endfor %}
     </div>
+    {% if latest_sim_run.status != "running" %}
+    <form method="post" action="/admin/run-raidbots-sims-retry-failed" data-fetch class="mt-2">
+      <input type="hidden" name="source_run_id" value="{{ latest_sim_run.id }}">
+      <button type="submit" data-loading="Starting&hellip;"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors">
+        Retry {{ failures | length }} failed job{{ 's' if failures | length != 1 }}
+      </button>
+    </form>
+    {% endif %}
     {% endif %}
     {% endif %}
   </div>
@@ -227,13 +237,13 @@
       box.innerHTML = '';
       const summary = document.createElement('p');
       if (data.status === 'running') {
-        summary.textContent = `Running: ${data.completed + data.failed} of ${data.total} jobs done.` +
+        summary.textContent = `Running: ${data.completed + data.failed + data.skipped} of ${data.total} jobs done.` +
           (data.current_raider_name ? ` Currently on: ${data.current_raider_name}.` : '');
       } else if (data.status === 'failed') {
         summary.className = 'text-red-400';
-        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed.`;
+        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped (no upgrades available).`;
       } else {
-        summary.textContent = `Last run finished ${data.finished_at || ''}: ${data.completed} succeeded, ${data.failed} failed.`;
+        summary.textContent = `Last run finished ${data.finished_at || ''}: ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped (no upgrades available).`;
       }
       box.appendChild(summary);
 
@@ -268,13 +278,19 @@
             el.textContent = `${subject.failed} failed`;
             counts.appendChild(el);
           }
+          if (subject.skipped) {
+            const el = document.createElement('span');
+            el.className = 'text-gray-400';
+            el.textContent = `${subject.skipped} skipped`;
+            counts.appendChild(el);
+          }
           row.appendChild(counts);
           wrap.appendChild(row);
         }
         box.appendChild(wrap);
       }
 
-      const failures = (data.results || []).filter((r) => !r.ok);
+      const failures = (data.results || []).filter((r) => !r.ok && !r.benign);
       if (failures.length) {
         const wrap = document.createElement('div');
         wrap.className = 'text-xs text-gray-500';
@@ -300,6 +316,26 @@
           wrap.appendChild(raiderBlock);
         }
         box.appendChild(wrap);
+
+        if (data.status !== 'running') {
+          const form = document.createElement('form');
+          form.method = 'post';
+          form.action = '/admin/run-raidbots-sims-retry-failed';
+          form.dataset.fetch = '';
+          form.className = 'mt-2';
+          const hidden = document.createElement('input');
+          hidden.type = 'hidden';
+          hidden.name = 'source_run_id';
+          hidden.value = data.run_id;
+          form.appendChild(hidden);
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'submit';
+          retryBtn.dataset.loading = 'Starting…';
+          retryBtn.className = 'bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors';
+          retryBtn.textContent = `Retry ${failures.length} failed job${failures.length !== 1 ? 's' : ''}`;
+          form.appendChild(retryBtn);
+          box.appendChild(form);
+        }
       }
 
       btn.disabled = data.status === 'running';
