@@ -27,20 +27,19 @@ redirect, before the subprocess has even launched a browser).
   - `profile <filename>`: ALL_JOBS against just that one SimcDefaultProfile, the spec-reference
     equivalent of the `raider` test mode.
 
-Submits runs in capped batches (MAX_CONCURRENT_SUBMISSIONS) with a randomized 5-15s stagger
-between each submission (rather than a fixed interval, so submissions don't look scripted),
-instead of fully waiting out one raider's run before starting the next -- confirmed real (see
-bot/raidbots_automation.py's module docstring) that Raidbots runs multiple non-premium
-submissions in parallel rather than queuing them behind each other, so there's no reason to pay
-each raider's several-minutes-long sim time serially. The cap is a courtesy limit on a free
-community tool, set generously (50) since the normal all-raiders flow now submits every job type
-per raider (~26 raiders x 20 jobs) rather than just one.
+Submits one raider/profile's jobs at a time: every job for the current subject is submitted
+back-to-back with a randomized 5-15s stagger (so submissions don't look scripted), then the
+script waits for all of that subject's reports to finish (or time out) before moving on to the
+next subject -- deliberately serial across raiders/profiles, so the run looks like one person
+working through Raidbots for one character before starting the next, rather than dozens of
+raiders' jobs interleaved in flight at once.
 
 Experimental and self-contained: see bot/raidbots_automation.py's module docstring for what to
 delete to remove this feature.
 """
 
 import asyncio
+import itertools
 import logging
 import random
 import sys
@@ -72,7 +71,6 @@ from web.routers.raid import _ingest_droptimizer  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
-MAX_CONCURRENT_SUBMISSIONS = 50
 SUBMIT_STAGGER_MIN_SECONDS = 5
 SUBMIT_STAGGER_MAX_SECONDS = 15
 POLL_INTERVAL_SECONDS = 60
@@ -295,7 +293,6 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         run.total = len(work_items)
         await session.commit()
 
-    pending: list[dict] = []
     run_status = "done"
     try:
         async with async_playwright() as playwright:
@@ -305,61 +302,64 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             )
             page = await context.new_page()
 
-            for item in work_items:
-                display = (
-                    f"{item.label} ({item.job_key})" if item.job_key else item.label
-                )
-                while len(pending) >= MAX_CONCURRENT_SUBMISSIONS:
-                    await _set_status(
-                        run_id, f"{len(pending)} pending, waiting for a slot"
+            for label, group_iter in itertools.groupby(
+                work_items, key=lambda item: item.label
+            ):
+                pending: list[dict] = []
+                for item in group_iter:
+                    display = (
+                        f"{item.label} ({item.job_key})" if item.job_key else item.label
                     )
+                    await _set_status(run_id, f"Submitting {display}")
+                    try:
+                        report_id = await item.submit(page)
+                    except NoDroptimizerCandidatesError as exc:
+                        await _record_result(
+                            run_id,
+                            item.label,
+                            item.job_key,
+                            False,
+                            str(exc),
+                            benign=True,
+                        )
+                    except SimFailedError as exc:
+                        await _record_result(
+                            run_id, item.label, item.job_key, False, str(exc)
+                        )
+                    except Exception as exc:  # noqa: BLE001 - one job's failure must not abort the run
+                        await _record_result(
+                            run_id,
+                            item.label,
+                            item.job_key,
+                            False,
+                            f"Unexpected error: {exc}",
+                        )
+                    else:
+                        pending.append(
+                            {
+                                "raider_name": item.label,
+                                "job_key": item.job_key,
+                                "report_id": report_id,
+                                "submitted_at": asyncio.get_running_loop().time(),
+                            }
+                        )
+                        await _sync_pending(run_id, pending)
+                    await asyncio.sleep(
+                        random.uniform(
+                            SUBMIT_STAGGER_MIN_SECONDS, SUBMIT_STAGGER_MAX_SECONDS
+                        )
+                    )
+
+                # Don't start the next raider/profile until every one of this subject's
+                # jobs has finished (or timed out) -- keeps submissions from ever
+                # overlapping across subjects.
+                while pending:
+                    await _set_status(run_id, f"{label}: {len(pending)} pending")
+                    await asyncio.sleep(POLL_INTERVAL_SECONDS)
                     pending = await _resolve_ready(run_id, pending)
                     await _sync_pending(run_id, pending)
-                    if len(pending) >= MAX_CONCURRENT_SUBMISSIONS:
-                        await asyncio.sleep(POLL_INTERVAL_SECONDS)
-
-                await _set_status(run_id, f"Submitting {display}")
-                try:
-                    report_id = await item.submit(page)
-                except NoDroptimizerCandidatesError as exc:
-                    await _record_result(
-                        run_id, item.label, item.job_key, False, str(exc), benign=True
-                    )
-                except SimFailedError as exc:
-                    await _record_result(
-                        run_id, item.label, item.job_key, False, str(exc)
-                    )
-                except Exception as exc:  # noqa: BLE001 - one job's failure must not abort the run
-                    await _record_result(
-                        run_id,
-                        item.label,
-                        item.job_key,
-                        False,
-                        f"Unexpected error: {exc}",
-                    )
-                else:
-                    pending.append(
-                        {
-                            "raider_name": item.label,
-                            "job_key": item.job_key,
-                            "report_id": report_id,
-                            "submitted_at": asyncio.get_running_loop().time(),
-                        }
-                    )
-                    await _sync_pending(run_id, pending)
-                await asyncio.sleep(
-                    random.uniform(
-                        SUBMIT_STAGGER_MIN_SECONDS, SUBMIT_STAGGER_MAX_SECONDS
-                    )
-                )
 
             await browser.close()
-
-        while pending:
-            await _set_status(run_id, f"{len(pending)} pending")
-            await asyncio.sleep(POLL_INTERVAL_SECONDS)
-            pending = await _resolve_ready(run_id, pending)
-            await _sync_pending(run_id, pending)
     except Exception:
         log.exception("Raidbots sim run %s failed", run_id)
         run_status = "failed"

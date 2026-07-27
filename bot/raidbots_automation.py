@@ -40,7 +40,7 @@ from dataclasses import dataclass
 
 import httpx
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import Locator, Page, TimeoutError as PlaywrightTimeoutError
 
 from bot.raidbots_client import REPORT_ID_RE
 from shared.models import Raider
@@ -226,11 +226,13 @@ async def _select_highest_upgrade_track(page: Page) -> None:
         raise SimFailedError("Could not find the 'Upgrade up to' dropdown.")
     option_prefix = combobox_id.removesuffix("-input")
 
-    # force=True: confirmed real that Raidbots' sticky "Run Droptimizer" bar (fixed to the
-    # bottom of the viewport) overlaps this control for some characters/scroll positions,
-    # which Playwright's normal actionability check correctly refuses to click through --
-    # bypassed the same way as the checkboxes above, since the sticky bar doesn't actually
-    # block the click landing on the real target underneath it.
+    # force=True, NOT the JS-dispatched click _click_tile uses elsewhere: confirmed real that a
+    # JS-dispatched .click() never opens this react-select combobox at all -- it needs a genuine
+    # mouse event, not just a DOM click. So this keeps the coordinate-based force=True click
+    # despite carrying the same sticky "Run Droptimizer" bar risk described on _click_tile
+    # (confirmed real the bar can overlap this control for some characters/scroll positions) --
+    # no failure has actually been observed here (unlike the tile clicks _click_tile fixes), and
+    # switching it over trades a real fix for an introduced regression.
     await combobox.click(force=True)
     highest_option = page.locator(f'[id^="{option_prefix}-option-"]').nth(1)
     await highest_option.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS)
@@ -298,20 +300,32 @@ async def is_report_ready(report_id: str) -> bool:
     return resp.status_code == 200 and len(resp.content) > 1000
 
 
+async def _click_tile(locator: Locator) -> None:
+    """Waits for a source/dungeon/level tile to be visible, then dispatches a real DOM `.click()`
+    on it via JS (`Locator.evaluate`) instead of a coordinate-based Playwright click.
+
+    Confirmed real (by inspecting `document.elementFromPoint()` at the tile's own bounding-box
+    center) that Raidbots' sticky bottom bar (`.submit-sticky-bar`, holding "Run Droptimizer" and
+    "High Precision") can end up overlapping a tile once it's scrolled near the bottom of the
+    viewport -- observed specifically on the "Mythic+ Dungeons" tile (the first tile of the
+    second source-tile row) after configuring a Profession-source job right before it. A
+    coordinate click there (even with `force=True`, which skips Playwright's own interception
+    check but still dispatches at that literal point) silently lands on the sticky bar instead of
+    the tile: no exception, no network request, no state change -- and since every later job in
+    the same run reuses this same page and reloads to the same obstructed layout, one such click
+    landing on the bar wedges every job after it, not just this one. Dispatching the click via
+    the DOM API directly sidesteps hit-testing/coordinates entirely, so an overlapping element
+    can't intercept it.
+    """
+    await locator.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS)
+    await locator.evaluate("el => el.click()")
+
+
 async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
     """Clicks the source (and dungeon/level) tile(s) for `job` and sets its upgrade options.
     Shared by submit_job (real character, looked up via Raidbots' armory integration) and
     submit_spec_profile_job (a pasted SimC profile, no real character) -- once a character or
     profile is loaded, Raidbots' source-selection UI is identical either way.
-
-    `force=True` on every tile click for the same reason as submit_spec_profile_job's editor
-    click: confirmed real that reusing one page/context across many submissions (as
-    scripts/run_raidbots_sims.py does) leaves the previous job's item-icon grid and tooltips
-    rendered underneath the freshly-clicked-through tiles, intercepting the click point until
-    Playwright's actionability check times out -- observed on a dungeon tile specifically
-    (`Locator.click: Timeout ... waiting for get_by_text("Algeth'ar Academy")`) even though the
-    source tile clicked immediately before it succeeded, so all three tile clicks get the same
-    treatment rather than guessing which one is safe.
 
     `.first` on the level tile specifically -- a bare item-level number like "295" is short
     enough that it also appears throughout the "Items to Sim" candidate list once a source has
@@ -321,12 +335,12 @@ async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
     candidate list in DOM order, so `.first` reliably picks it over any leftover candidate badge.
     """
     try:
-        await page.get_by_text(job.source_label, exact=False).click(force=True)
+        await _click_tile(page.get_by_text(job.source_label, exact=False))
         if job.dungeon_label:
-            await page.get_by_text(job.dungeon_label, exact=False).click(force=True)
+            await _click_tile(page.get_by_text(job.dungeon_label, exact=False))
         await _verify_sim_defaults(page)
         if job.level_label:
-            await page.get_by_text(job.level_label, exact=False).first.click(force=True)
+            await _click_tile(page.get_by_text(job.level_label, exact=False).first)
             await _configure_fixed_level_options(page)
         else:
             await page.get_by_text("Upgrade up to", exact=False).wait_for(
