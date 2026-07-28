@@ -39,6 +39,8 @@ from shared.models import (
     BossFlaggedAbility,
     BossMapImage,
     BossPositionWindow,
+    DroptimizerConsumableOption,
+    DroptimizerConsumablePreset,
     Expansion,
     Fight,
     FightPositionCapture,
@@ -115,6 +117,27 @@ async def setup_index(
             select(RequiredBuffGroup).order_by(RequiredBuffGroup.label)
         )
     )
+    droptimizer_consumable_options = list(
+        await session.scalars(
+            select(DroptimizerConsumableOption).order_by(
+                DroptimizerConsumableOption.kind, DroptimizerConsumableOption.label
+            )
+        )
+    )
+    droptimizer_consumable_presets = list(
+        await session.scalars(
+            select(DroptimizerConsumablePreset)
+            .options(
+                selectinload(DroptimizerConsumablePreset.flask),
+                selectinload(DroptimizerConsumablePreset.food),
+                selectinload(DroptimizerConsumablePreset.potion),
+            )
+            .order_by(
+                DroptimizerConsumablePreset.wow_class,
+                DroptimizerConsumablePreset.spec,
+            )
+        )
+    )
     return templates.TemplateResponse(
         "settings/index.html",
         {
@@ -126,6 +149,8 @@ async def setup_index(
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
             "buff_groups": buff_groups,
+            "droptimizer_consumable_options": droptimizer_consumable_options,
+            "droptimizer_consumable_presets": droptimizer_consumable_presets,
         },
     )
 
@@ -1225,6 +1250,158 @@ async def delete_buff_group(
 
 def _parse_ability_ids(raw: str) -> list[int]:
     return [int(part.strip()) for part in raw.split(",") if part.strip()]
+
+
+# ── Droptimizer Consumable Options ────────────────────────────────────────────
+
+
+@router.post("/droptimizer-consumable-options")
+async def create_droptimizer_consumable_option(
+    kind: str = Form(...),
+    label: str = Form(...),
+    slug: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(DroptimizerConsumableOption(kind=kind, label=label, slug=slug))
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/settings/", f"A {kind} with slug {slug!r} already exists"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumable-options/{option_id}/edit")
+async def update_droptimizer_consumable_option(
+    option_id: int,
+    kind: str = Form(...),
+    label: str = Form(...),
+    slug: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    option = await session.get(DroptimizerConsumableOption, option_id)
+    if option:
+        option.kind = kind
+        option.label = label
+        option.slug = slug
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err("/settings/", f"A {kind} with slug {slug!r} already exists"),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumable-options/{option_id}/delete")
+async def delete_droptimizer_consumable_option(
+    option_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    option = await session.get(DroptimizerConsumableOption, option_id)
+    if option is None:
+        return RedirectResponse(url="/settings/", status_code=303)
+    in_use = await session.scalar(
+        select(DroptimizerConsumablePreset.id).where(
+            (DroptimizerConsumablePreset.flask_id == option_id)
+            | (DroptimizerConsumablePreset.food_id == option_id)
+            | (DroptimizerConsumablePreset.potion_id == option_id)
+        )
+    )
+    if in_use is not None:
+        return RedirectResponse(
+            url=_err(
+                "/settings/",
+                f"Can't delete {option.label} -- still used by a consumable preset",
+            ),
+            status_code=303,
+        )
+    await session.delete(option)
+    await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── Droptimizer Consumable Presets ────────────────────────────────────────────
+
+
+def _preset_option_id(raw: str) -> int | None:
+    return int(raw) if raw.strip() else None
+
+
+@router.post("/droptimizer-consumables")
+async def create_droptimizer_consumable_preset(
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    flask_id: str = Form(""),
+    food_id: str = Form(""),
+    potion_id: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        DroptimizerConsumablePreset(
+            wow_class=wow_class,
+            spec=spec,
+            flask_id=_preset_option_id(flask_id),
+            food_id=_preset_option_id(food_id),
+            potion_id=_preset_option_id(potion_id),
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/settings/", f"A preset for {wow_class} {spec} already exists"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumables/{preset_id}/edit")
+async def update_droptimizer_consumable_preset(
+    preset_id: int,
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    flask_id: str = Form(""),
+    food_id: str = Form(""),
+    potion_id: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(DroptimizerConsumablePreset, preset_id)
+    if preset:
+        preset.wow_class = wow_class
+        preset.spec = spec
+        preset.flask_id = _preset_option_id(flask_id)
+        preset.food_id = _preset_option_id(food_id)
+        preset.potion_id = _preset_option_id(potion_id)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err(
+                    "/settings/", f"A preset for {wow_class} {spec} already exists"
+                ),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumables/{preset_id}/delete")
+async def delete_droptimizer_consumable_preset(
+    preset_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(DroptimizerConsumablePreset, preset_id)
+    if preset:
+        await session.delete(preset)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Tracked Abilities (class cooldowns + universal consumables) ──────────────

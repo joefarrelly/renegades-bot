@@ -65,6 +65,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from playwright.async_api import Page, async_playwright  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
+from sqlalchemy.orm import selectinload  # noqa: E402
 
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
@@ -78,7 +79,12 @@ from bot.raidbots_automation import (  # noqa: E402
     submit_spec_profile_job,
 )
 from shared.database import AsyncSessionLocal  # noqa: E402
-from shared.models import DroptimizerSimRun, Raider, SimcDefaultProfile  # noqa: E402
+from shared.models import (  # noqa: E402
+    DroptimizerConsumablePreset,
+    DroptimizerSimRun,
+    Raider,
+    SimcDefaultProfile,
+)
 from web.routers.raid import _ingest_droptimizer  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -221,6 +227,24 @@ async def _resolve_ready(run_id: int, pending: list[dict]) -> list[dict]:
     return still_pending
 
 
+async def _all_consumable_presets(
+    session: AsyncSession,
+) -> list[DroptimizerConsumablePreset]:
+    """Eager-loads flask/food/potion (see bot/raidbots_automation.py:_apply_consumable_preset)
+    since the DB session that fetches these closes before the Playwright automation loop below
+    runs -- a lazy-loaded relationship accessed after that point would fail.
+    """
+    return list(
+        await session.scalars(
+            select(DroptimizerConsumablePreset).options(
+                selectinload(DroptimizerConsumablePreset.flask),
+                selectinload(DroptimizerConsumablePreset.food),
+                selectinload(DroptimizerConsumablePreset.potion),
+            )
+        )
+    )
+
+
 class WorkItem(NamedTuple):
     """One (subject, job) submission -- `label` is a raider's character_name or a
     SimcDefaultProfile's filename stem, `job_key` distinguishes multiple jobs against the same
@@ -234,13 +258,15 @@ class WorkItem(NamedTuple):
 
 
 def _raider_work_items(
-    raiders: list[Raider], jobs: list[DroptimizerJob]
+    raiders: list[Raider],
+    jobs: list[DroptimizerJob],
+    consumable_presets: list[DroptimizerConsumablePreset],
 ) -> list[WorkItem]:
     return [
         WorkItem(
             raider.character_name,
             job.key,
-            lambda page, r=raider, j=job: submit_job(page, r, j),
+            lambda page, r=raider, j=job: submit_job(page, r, j, consumable_presets),
         )
         for raider in raiders
         for job in jobs
@@ -283,6 +309,7 @@ async def _retry_work_items(
         log.error("Source run %s not found.", source_run_id)
         return []
 
+    consumable_presets = await _all_consumable_presets(session)
     job_by_key = {job.key: job for job in ALL_JOBS}
     work_items = []
     for entry in source_run.results:
@@ -303,7 +330,9 @@ async def _retry_work_items(
                 WorkItem(
                     raider.character_name,
                     job.key,
-                    lambda page, r=raider, j=job: submit_job(page, r, j),
+                    lambda page, r=raider, j=job: submit_job(
+                        page, r, j, consumable_presets
+                    ),
                 )
             )
             continue
@@ -358,6 +387,8 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             log.error("DroptimizerSimRun %s not found.", run_id)
             return
 
+        consumable_presets = await _all_consumable_presets(session)
+
         if mode == "raider":
             raider = await session.scalar(
                 select(Raider).where(Raider.character_name == target)
@@ -367,7 +398,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            work_items = _raider_work_items([raider], ALL_JOBS)
+            work_items = _raider_work_items([raider], ALL_JOBS, consumable_presets)
         elif mode == "job":
             job_by_key = {job.key: job for job in ALL_JOBS}
             job = job_by_key.get(target)
@@ -377,7 +408,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
             raiders = await _active_linked_non_healer_raiders(session)
-            work_items = _raider_work_items(raiders, [job])
+            work_items = _raider_work_items(raiders, [job], consumable_presets)
         elif mode == "profile":
             profile = await session.scalar(
                 select(SimcDefaultProfile).where(SimcDefaultProfile.filename == target)
@@ -412,7 +443,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 return
         else:
             raiders = await _active_linked_non_healer_raiders(session)
-            work_items = _raider_work_items(raiders, ALL_JOBS)
+            work_items = _raider_work_items(raiders, ALL_JOBS, consumable_presets)
 
         run.total = len(work_items)
         await session.commit()
