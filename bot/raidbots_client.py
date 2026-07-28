@@ -234,6 +234,14 @@ def parse_droptimizer_report(data: dict) -> dict:
                 dungeon = match
                 break
 
+    # Only meaningful for source="raid" -- see DroptimizerSim.raid_instance_id. -91 is Raidbots'
+    # sentinel for the combined "Season N Raids" source tile; a raid simmed via its own separate
+    # tile (confirmed real for a raid added mid-season, not yet folded into that combined tile)
+    # reports its real positive Blizzard instance id here instead.
+    raid_instance_id = (
+        raw_form.get("droptimizer", {}).get("instance") if source == "raid" else None
+    )
+
     results = []
     for entry in data["sim"]["profilesets"]["results"]:
         fields = entry["name"].split("/")
@@ -277,6 +285,7 @@ def parse_droptimizer_report(data: dict) -> dict:
         "source": source,
         "track": track,
         "dungeon": dungeon,
+        "raid_instance_id": raid_instance_id,
         "character_name": raw_form["character"]["name"],
         "hero_subtree_id": _active_hero_subtree_id(raw_form),
         "baseline_dps": baseline_dps,
