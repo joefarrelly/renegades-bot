@@ -1015,6 +1015,77 @@ class SimcDefaultProfile(Base):
         return f"<SimcDefaultProfile {self.season} {self.label}>"
 
 
+class DroptimizerConsumableOption(Base):
+    """One selectable flask/food/potion value, officer-added via /settings/'s Loot tab before
+    it can be picked on a DroptimizerConsumablePreset -- `slug` is the exact SimC option value
+    (e.g. "flask_of_tempered_swiftness_3"), sourced by picking the value from Raidbots' own
+    Food/Flask/Potion dropdown once and copying the slug it writes into the Custom APL box;
+    `label` is the friendly display name shown in the preset dropdown/list. A flat pool shared
+    across all classes/specs (not per-class), since the same tier flask/food/potion items apply
+    regardless of which spec picks them.
+    """
+
+    __tablename__ = "droptimizer_consumable_options"
+    __table_args__ = (UniqueConstraint("kind", "slug"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # "flask" | "food" | "potion"
+    label: Mapped[str] = mapped_column(String(100))
+    slug: Mapped[str] = mapped_column(String(100))
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerConsumableOption {self.kind} {self.label}>"
+
+
+class DroptimizerConsumablePreset(Base):
+    """Officer-configured flask/food/potion override for one (wow_class, spec), applied by
+    bot/raidbots_automation.py's automated Droptimizer runs via Raidbots' "Custom APL and SimC
+    Options" box instead of leaving Raidbots on its own "SimC Default" -- confirmed real that
+    default reads from the class's SimC APL module rather than the character's own gear, and is
+    often the wrong flask for a given spec. `spec` is free text (e.g. "Frost"), matched at
+    runtime against Raidbots' own spec-chip label combined with class (f"{spec} {wow_class}",
+    e.g. "Frost Death Knight") -- same free-string convention as DroptimizerSim.spec, since no
+    canonical spec enum exists anywhere in this codebase. One preset per (wow_class, spec); no
+    support yet for multiple presets per spec (e.g. different talent builds).
+
+    `flask`/`food`/`potion` are FKs into DroptimizerConsumableOption (picked from a dropdown in
+    /settings/ rather than typed freehand, so a preset can only ever reference a value an officer
+    has already vetted) -- deliberately no `ondelete`, so deleting an in-use option is rejected
+    at the DB level (same convention as BossMapImage, which a BossPositionWindow can't delete out
+    from under); web/routers/settings.py also checks this at the app layer first for a clean
+    error message.
+    """
+
+    __tablename__ = "droptimizer_consumable_presets"
+    __table_args__ = (UniqueConstraint("wow_class", "spec"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    flask_id: Mapped[int | None] = mapped_column(
+        ForeignKey("droptimizer_consumable_options.id"), nullable=True
+    )
+    food_id: Mapped[int | None] = mapped_column(
+        ForeignKey("droptimizer_consumable_options.id"), nullable=True
+    )
+    potion_id: Mapped[int | None] = mapped_column(
+        ForeignKey("droptimizer_consumable_options.id"), nullable=True
+    )
+
+    flask: Mapped["DroptimizerConsumableOption | None"] = relationship(
+        foreign_keys=[flask_id]
+    )
+    food: Mapped["DroptimizerConsumableOption | None"] = relationship(
+        foreign_keys=[food_id]
+    )
+    potion: Mapped["DroptimizerConsumableOption | None"] = relationship(
+        foreign_keys=[potion_id]
+    )
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerConsumablePreset {self.wow_class} {self.spec}>"
+
+
 class RequiredBuffGroup(Base):
     """An officer-configured requirement checked by /check_buffs: every player in the most
     recently ingested pull must have at least one buff from `ability_ids` at some point during

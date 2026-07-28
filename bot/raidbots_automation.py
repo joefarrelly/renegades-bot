@@ -43,7 +43,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page, TimeoutError as PlaywrightTimeoutError
 
 from bot.raidbots_client import REPORT_ID_RE
-from shared.models import Raider
+from shared.models import DroptimizerConsumablePreset, Raider
 from web.config import settings
 
 log = logging.getLogger(__name__)
@@ -563,13 +563,61 @@ async def _first_visible_text(
                 task.cancel()
 
 
-async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
+async def _apply_consumable_preset(
+    page: Page, preset: DroptimizerConsumablePreset
+) -> None:
+    """Types this preset's flask/food/potion overrides into Raidbots' "Custom APL and SimC
+    Options" box as plain SimC options (e.g. `flask=flask_of_...`) -- the same syntax Raidbots
+    itself writes there when a value is picked from the Food/Flask/Potion dropdowns (confirmed
+    real by inspecting the box's contents after picking a dropdown value), so typing the option
+    lines directly is equivalent to using those dropdowns without needing to drive whatever
+    widget type they turn out to be (a react-select combobox like "Upgrade up to" would need the
+    same kind of force-click/retry workarounds documented above).
+
+    Uses the same CodeMirror-interaction pattern as submit_spec_profile_job's SimC Addon paste
+    (`.cm-content`, `force=True` click, `Control+A` then `insert_text`) -- safe to select
+    `.cm-content` unqualified here since submit_job's flow never opens the "SIMC ADDON" paste
+    tab, so this is the only CodeMirror editor present on the page at this point.
+
+    A no-op if `preset` has no fields set at all (each of flask/food/potion is an optional FK to
+    a DroptimizerConsumableOption, left on Raidbots' "SimC Default" when unset).
+    """
+    lines = [
+        f"{option}={value.slug}"
+        for option, value in (
+            ("flask", preset.flask),
+            ("food", preset.food),
+            ("potion", preset.potion),
+        )
+        if value
+    ]
+    if not lines:
+        return
+    editor = page.locator(".cm-content")
+    await editor.click(force=True)
+    await page.keyboard.press("Control+A")
+    await page.keyboard.insert_text("\n".join(lines))
+
+
+async def submit_job(
+    page: Page,
+    raider: Raider,
+    job: DroptimizerJob,
+    consumable_presets: list[DroptimizerConsumablePreset] | None = None,
+) -> str:
     """Configures and submits one Droptimizer run for `raider` per `job`'s (source, dungeon,
     level) combination, returning its report id as soon as the run is queued -- does NOT wait
     for the sim to actually finish computing (see is_report_ready). Since Raidbots runs multiple
     non-premium submissions in parallel rather than queuing them behind each other (see the
     module docstring), scripts/run_raidbots_sims.py calls this once per (raider, job) pair in
     quick succession rather than waiting out each one in turn.
+
+    `consumable_presets`, if given, is matched against the raider's class and live-loaded spec
+    (read off the page the same way the healer/non-DPS check below does, since a raider's actual
+    spec isn't known ahead of time -- only Raider.wow_class is) to apply a
+    DroptimizerConsumablePreset override via _apply_consumable_preset. This module takes no DB
+    session of its own (see the module docstring); callers fetch presets themselves and pass the
+    already-loaded rows in, the same way they already pass in a Raider instance.
 
     Raises SimFailedError if the character fails to load, or the source/dungeon/level tile or a
     form field can't be found/set.
@@ -595,6 +643,20 @@ async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
         )
 
     await _select_source_and_configure(page, job)
+
+    # Applied last, after the source/dungeon/level tile clicks above -- those trigger a page
+    # re-render that would otherwise wipe out anything already typed into the Custom APL box.
+    class_presets = [
+        p for p in (consumable_presets or []) if p.wow_class == raider.wow_class
+    ]
+    if class_presets:
+        candidates = {f"{p.spec} {raider.wow_class}": p for p in class_presets}
+        matched_spec = await _first_visible_text(
+            page, list(candidates), SPEC_CHIP_CHECK_TIMEOUT_MS
+        )
+        if matched_spec is not None:
+            await _apply_consumable_preset(page, candidates[matched_spec])
+
     return await _click_run_and_wait_for_queue(
         page, {RAIDBOTS_WEIRD_ERROR_TEXT: NoDroptimizerCandidatesError}
     )
@@ -666,7 +728,10 @@ async def submit_droptimizer_sim(page: Page, raider: Raider) -> str:
 
 
 async def run_droptimizer_sim(
-    page: Page, raider: Raider, job: DroptimizerJob = RAID_MYTHIC_JOB
+    page: Page,
+    raider: Raider,
+    job: DroptimizerJob = RAID_MYTHIC_JOB,
+    consumable_presets: list[DroptimizerConsumablePreset] | None = None,
 ) -> str:
     """Submits one Droptimizer run for `raider` per `job` and blocks until it's actually
     finished, returning the report id. Convenience wrapper around submit_job + is_report_ready
@@ -674,7 +739,7 @@ async def run_droptimizer_sim(
     change, per the module docstring) -- scripts/run_raidbots_sims.py uses the two separately
     instead, so it can submit many raiders without blocking on each one in turn.
     """
-    report_id = await submit_job(page, raider, job)
+    report_id = await submit_job(page, raider, job, consumable_presets)
     deadline = asyncio.get_running_loop().time() + RUN_TIMEOUT_MS / 1000
     while asyncio.get_running_loop().time() < deadline:
         if await is_report_ready(report_id):

@@ -8,6 +8,7 @@
   <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Expansions & Raids</button>
   <button type="button" data-tab="mounts" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
   <button type="button" data-tab="logs" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Logs</button>
+  <button type="button" data-tab="loot" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Loot</button>
 </div>
 
 <div id="panel-raids" class="setup-panel">
@@ -701,6 +702,197 @@
 </div>
 {% else %}
 <p class="text-gray-500 mb-8">No buff groups configured yet.</p>
+{% endif %}
+
+</div>
+
+<div id="panel-loot" class="setup-panel hidden">
+
+{# ── Consumable Options ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3">Consumable Options</h2>
+<p class="text-sm text-gray-500 mb-4">The pool of flask/food/potion values available to pick from below. Pick the value from Raidbots' own Food/Flask/Potion dropdown once and copy the exact slug it writes into the Custom APL box (e.g. flask_of_tempered_swiftness_3).</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Consumable Option</h3>
+  <form method="post" action="/settings/droptimizer-consumable-options" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Kind</label>
+      <select name="kind" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        <option value="flask">Flask</option>
+        <option value="food">Food</option>
+        <option value="potion">Potion</option>
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Label</label>
+      <input name="label" required placeholder="Flask of Tempered Swiftness"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">SimC slug</label>
+      <input name="slug" required placeholder="flask_of_tempered_swiftness_3"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% set kind_labels_consumable = {'flask': 'Flask', 'food': 'Food', 'potion': 'Potion'} %}
+{% if droptimizer_consumable_options %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
+  {% for option in droptimizer_consumable_options %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="consumable-option-row-{{ option.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <span class="text-gray-500 text-xs shrink-0">{{ kind_labels_consumable.get(option.kind, option.kind) }}</span>
+        <span class="font-semibold text-white text-sm truncate block">{{ option.label }}</span>
+        <span class="text-gray-500 text-xs block truncate">{{ option.slug }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('consumable-option-row-{{ option.id }}')">Edit</button>
+        <form method="post" action="/settings/droptimizer-consumable-options/{{ option.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete {{ option.label }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/settings/droptimizer-consumable-options/{{ option.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Kind</label>
+        <select name="kind" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          <option value="flask" {{ 'selected' if option.kind == 'flask' }}>Flask</option>
+          <option value="food" {{ 'selected' if option.kind == 'food' }}>Food</option>
+          <option value="potion" {{ 'selected' if option.kind == 'potion' }}>Potion</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Label</label>
+        <input name="label" value="{{ option.label }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">SimC slug</label>
+        <input name="slug" value="{{ option.slug }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('consumable-option-row-{{ option.id }}')">Cancel</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No consumable options configured yet.</p>
+{% endif %}
+
+{# ── Droptimizer Consumable Presets ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Droptimizer Consumables by Spec</h2>
+<p class="text-sm text-gray-500 mb-4">Flask/food/potion overrides applied by automated Droptimizer runs, one per class + spec. Raidbots defaults to "SimC Default" (the class's SimC APL module choice), which is often wrong for a spec. Leave a dropdown on "SimC Default" to leave that one alone.</p>
+
+{% macro option_select(name, options, kind, selected_id) %}
+<select name="{{ name }}" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
+  <option value="">SimC Default</option>
+  {% for option in options if option.kind == kind %}
+  <option value="{{ option.id }}" {{ 'selected' if selected_id == option.id }}>{{ option.label }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Preset</h3>
+  <form method="post" action="/settings/droptimizer-consumables" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Class</label>
+      <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        {% for cls in wow_classes %}
+        <option value="{{ cls }}">{{ cls }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Spec</label>
+      <input name="spec" required placeholder="Frost"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Flask</label>
+      {{ option_select('flask_id', droptimizer_consumable_options, 'flask', none) }}
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Food</label>
+      {{ option_select('food_id', droptimizer_consumable_options, 'food', none) }}
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Potion</label>
+      {{ option_select('potion_id', droptimizer_consumable_options, 'potion', none) }}
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% if droptimizer_consumable_presets %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
+  {% for preset in droptimizer_consumable_presets %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="consumable-preset-row-{{ preset.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <span class="font-semibold text-white text-sm truncate">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
+        <span class="text-gray-500 text-xs block truncate">
+          {%- set parts = [] -%}
+          {%- if preset.flask -%}{{ parts.append('Flask: ' ~ preset.flask.label) or '' }}{%- endif -%}
+          {%- if preset.food -%}{{ parts.append('Food: ' ~ preset.food.label) or '' }}{%- endif -%}
+          {%- if preset.potion -%}{{ parts.append('Potion: ' ~ preset.potion.label) or '' }}{%- endif -%}
+          {{ parts | join(', ') if parts else 'No overrides set' }}
+        </span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('consumable-preset-row-{{ preset.id }}')">Edit</button>
+        <form method="post" action="/settings/droptimizer-consumables/{{ preset.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete the {{ preset.wow_class }} {{ preset.spec }} preset?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/settings/droptimizer-consumables/{{ preset.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Class</label>
+        <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          {% for cls in wow_classes %}
+          <option value="{{ cls }}" {{ 'selected' if cls == preset.wow_class }}>{{ cls }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spec</label>
+        <input name="spec" value="{{ preset.spec }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Flask</label>
+        {{ option_select('flask_id', droptimizer_consumable_options, 'flask', preset.flask_id) }}
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Food</label>
+        {{ option_select('food_id', droptimizer_consumable_options, 'food', preset.food_id) }}
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Potion</label>
+        {{ option_select('potion_id', droptimizer_consumable_options, 'potion', preset.potion_id) }}
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('consumable-preset-row-{{ preset.id }}')">Cancel</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No Droptimizer consumable presets configured yet.</p>
 {% endif %}
 
 </div>
