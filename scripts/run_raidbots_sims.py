@@ -13,13 +13,18 @@ run_raidbots_spec_sims_test with status="running" -- this script only updates th
 progresses, it doesn't create it (so the admin route can render a "started" state immediately on
 redirect, before the subprocess has even launched a browser).
 
-`mode`/`target` select one of five flows:
+`mode`/`target` select one of six flows:
   - (omitted): the normal all-raiders flow -- every job type (bot/raidbots_automation.py:ALL_JOBS
     -- raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
     variants) for every active/Discord-linked/non-healer raider.
   - `raider <character_name>`: ALL_JOBS against just that one raider, for verifying new job types
     work before wiring them into the real all-raiders flow (see /admin/'s "Test a single raider"
     form).
+  - `job <job_key>`: just one job (bot/raidbots_automation.py:ALL_JOBS, matched by
+    DroptimizerJob.key) against every active/Discord-linked/non-healer raider -- the same raider
+    selection as the normal all-raiders flow, but without re-running every other job type for
+    everyone (e.g. `job raid-sporefall-mythic` to backfill a newly added job for the whole roster
+    without re-simming raid/M+/profession jobs that are already current).
   - `profile-season <season>`: ALL_JOBS for every SimcDefaultProfile in that season -- a
     spec-reference equivalent of the normal all-raiders flow, pasting each profile's raw_text
     into Raidbots instead of looking up a real character
@@ -65,7 +70,7 @@ from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
-    HealerSpecError,
+    NonDpsSpecError,
     NoDroptimizerCandidatesError,
     SimFailedError,
     is_report_ready,
@@ -126,8 +131,9 @@ async def _record_result(
     /admin/ can group results by raider itself.
 
     `benign=True` (NoDroptimizerCandidatesError -- Raidbots had no upgrade candidates to offer;
-    or HealerSpecError -- the character's live spec is a healer spec, not simmed by policy --
-    neither an automation problem) counts toward `run.skipped` instead of `run.failed`, and is
+    or NonDpsSpecError -- the character's live spec isn't simmed by policy (healer, or
+    Augmentation Evoker) -- neither an automation problem) counts toward `run.skipped` instead of
+    `run.failed`, and is
     flagged in the stored result so /admin/'s Failure details/retry-failed flow can exclude it --
     retrying a benign skip would just reproduce the same no-op every time.
     """
@@ -154,7 +160,7 @@ async def _record_result(
     if not error:
         log.info("%s: sim ingested.", log_label)
     elif benign:
-        # NoDroptimizerCandidatesError/HealerSpecError -- Raidbots genuinely had nothing to sim,
+        # NoDroptimizerCandidatesError/NonDpsSpecError -- Raidbots genuinely had nothing to sim,
         # not a real problem, so this doesn't need the same attention as an actual failure.
         log.info("%s: %s", log_label, error)
     else:
@@ -327,6 +333,24 @@ async def _retry_work_items(
     return work_items
 
 
+async def _active_linked_non_healer_raiders(session: AsyncSession) -> list[Raider]:
+    """Healers excluded -- a single-target Patchwerk DPS sim isn't a meaningful BIS check for a
+    healer's actual role, and questionablyepic.com/live already covers healer simming, so M+/
+    profession jobs are skipped for them too rather than only the raid jobs. Shared by the normal
+    all-raiders flow and the `job` mode (see module docstring), so both flows always agree on who
+    counts as a real roster member to sim.
+    """
+    return list(
+        await session.scalars(
+            select(Raider).where(
+                Raider.is_active.is_(True),
+                Raider.discord_id.is_not(None),
+                Raider.role != "healer",
+            )
+        )
+    )
+
+
 async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
@@ -344,6 +368,16 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
             work_items = _raider_work_items([raider], ALL_JOBS)
+        elif mode == "job":
+            job_by_key = {job.key: job for job in ALL_JOBS}
+            job = job_by_key.get(target)
+            if job is None:
+                log.error("Job key %r not found in ALL_JOBS.", target)
+                run.status = "failed"
+                await session.commit()
+                return
+            raiders = await _active_linked_non_healer_raiders(session)
+            work_items = _raider_work_items(raiders, [job])
         elif mode == "profile":
             profile = await session.scalar(
                 select(SimcDefaultProfile).where(SimcDefaultProfile.filename == target)
@@ -377,19 +411,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
         else:
-            # Healers excluded -- a single-target Patchwerk DPS sim isn't a meaningful BIS check
-            # for a healer's actual role, and questionablyepic.com/live already covers healer
-            # simming, so M+/profession jobs are skipped for them too rather than only the raid
-            # jobs.
-            raiders = list(
-                await session.scalars(
-                    select(Raider).where(
-                        Raider.is_active.is_(True),
-                        Raider.discord_id.is_not(None),
-                        Raider.role != "healer",
-                    )
-                )
-            )
+            raiders = await _active_linked_non_healer_raiders(session)
             work_items = _raider_work_items(raiders, ALL_JOBS)
 
         run.total = len(work_items)
@@ -415,7 +437,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     await _set_status(run_id, f"Submitting {display}")
                     try:
                         report_id = await item.submit(page)
-                    except (NoDroptimizerCandidatesError, HealerSpecError) as exc:
+                    except (NoDroptimizerCandidatesError, NonDpsSpecError) as exc:
                         await _record_result(
                             run_id,
                             item.label,

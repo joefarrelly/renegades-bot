@@ -819,6 +819,18 @@ class DroptimizerSim(Base):
     Included in the replace-on-ingest identity match so 8 dungeons' worth of sims per track
     coexist instead of clobbering down to one row per track.
 
+    `raid_instance_id` is the `source="raid"` equivalent of `dungeon` -- only meaningful for raid
+    sims. Confirmed real: a raid newly released mid-season doesn't automatically fold into
+    Raidbots' combined "Season N Raids" source tile, so it needs its own separate top-level
+    source tile and its own DroptimizerJob (see bot/raidbots_automation.py:SPOREFALL_MYTHIC_JOB),
+    but `track` alone (`difficulty="raid-mythic"`) is identical between that tile and the combined
+    one -- without a further distinguishing field, ingesting one would silently replace the other
+    instead of both contributing to the same merged best-in-slot list. `rawFormData.droptimizer
+    .instance` supplies that: `-91` (a sentinel, confirmed real) for the combined "Season N Raids"
+    tile, or a real positive Blizzard instance id for a raid simmed via its own separate tile.
+    `None` for non-raid sources. Included in the replace-on-ingest identity match, same as
+    `dungeon`.
+
     Deliberately has no tier/raid-instance FK -- a single Droptimizer report already spans every
     raid instance released so far in the current season at once (confirmed: a real raid report's
     own `instanceLibrary` listed multiple separate raid instances together), so there's no single
@@ -865,6 +877,7 @@ class DroptimizerSim(Base):
     source: Mapped[str] = mapped_column(String(12))
     track: Mapped[str] = mapped_column(String(50))
     dungeon: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    raid_instance_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     wow_class: Mapped[str] = mapped_column(String(30))
     spec: Mapped[str] = mapped_column(String(30))
     hero_subtree_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -481,9 +481,10 @@
 
 <div id="panel-loot" class="raid-panel hidden">
   <p class="text-sm text-gray-500 mb-6">
-    Mythic raid drops that are best-in-slot (within {{ '%.2f' | format(bis_match_threshold_pct) }}%
-    dps of the top pick) for at least one raider's own Droptimizer sim. No spec-reference
-    fallback here, unlike the BIS tab -- only raiders who've actually been simmed are counted.
+    Raid and Mythic+ drops that are a real upgrade (within {{ '%.2f' | format(bis_match_threshold_pct) }}%
+    dps of the top pick, and not already covered by something equal-or-better a raider already has)
+    for at least one raider's own Droptimizer sim. No spec-reference fallback here, unlike the BIS
+    tab -- only raiders who've actually been simmed are counted.
   </p>
 
   {% if not loot_tier_sections %}
@@ -510,36 +511,60 @@
     {% endif %}
 
     {% for boss_entry in section.bosses %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
-      <div class="flex items-center gap-2 mb-3">
+    <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+      <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
+        <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
         <h3 class="font-semibold text-white">{{ boss_entry.boss.name }}</h3>
         <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
           {{ boss_entry.bis_slot_count }} BIS slot{{ 's' if boss_entry.bis_slot_count != 1 }}
         </span>
-      </div>
+      </summary>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {% for item in boss_entry.items %}
+        {% for item in boss_entry['items'] %}
         {% include "raid/_loot_item_card.html" %}
         {% endfor %}
       </div>
-    </div>
+    </details>
     {% endfor %}
 
     {% if section.other_drops %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
-      <div class="flex items-center gap-2 mb-3">
+    <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+      <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
+        <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
         <h3 class="font-semibold text-gray-400">Other drops</h3>
         <span class="text-xs text-gray-500">Not attributed to a specific boss by Raidbots.</span>
-      </div>
+      </summary>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         {% for item in section.other_drops %}
         {% include "raid/_loot_item_card.html" %}
         {% endfor %}
       </div>
-    </div>
+    </details>
     {% endif %}
   </section>
   {% endfor %}
+
+  <h2 class="text-base font-semibold text-gray-300 mb-3 uppercase tracking-wide mt-10">Mythic+ Dungeons</h2>
+  {% if not loot_dungeon_sections %}
+  <p class="text-gray-600 text-sm">No Mythic+ BIS drops found yet.</p>
+  {% else %}
+  {% for section in loot_dungeon_sections %}
+  <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+    <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
+      <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+      <h3 class="font-semibold text-white">{{ section.dungeon }}</h3>
+      <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
+        {{ section.bis_slot_count }} BIS slot{{ 's' if section.bis_slot_count != 1 }}
+      </span>
+    </summary>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {% for item in section['items'] %}
+      {% include "raid/_loot_item_card.html" %}
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+  {% endif %}
   {% endif %}
 </div>
 

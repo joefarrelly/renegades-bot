@@ -52,6 +52,10 @@ log = logging.getLogger(__name__)
 # source" tile grid on the Droptimizer form) -- update when a new raid tier releases and gets
 # its own tile.
 RAID_SOURCE_LABEL = "Season 1 Raids"
+# Confirmed real: Sporefall (Season 1's newest raid) hasn't been folded into the "Season 1 Raids"
+# umbrella tile -- it's its own separate source tile, so it needs its own job to be simmed at all
+# (see SPOREFALL_JOB below). Update/remove this once Raidbots merges it into RAID_SOURCE_LABEL.
+SPOREFALL_SOURCE_LABEL = "Sporefall"
 PROFESSION_SOURCE_LABEL = "Epic Profession Items"
 MPLUS_SOURCE_LABEL = "Mythic+ Dungeons"
 
@@ -116,6 +120,14 @@ HEALER_SPEC_NAMES = {
     "Preservation Evoker",
 }
 
+# Same reasoning as HEALER_SPEC_NAMES, different mechanism: Augmentation Evoker deals almost no
+# personal damage by design (its kit buffs other raid members' damage instead), so a solo
+# Patchwerk sim's "personal dps" is a near-meaningless number for it too -- confirmed real: an
+# ingested Augmentation sim showed baseline (currently-equipped) dps around 14x lower than every
+# swap candidate, making Droptimizer recommend abandoning the class's whole tier set for
+# essentially any item. Combined with HEALER_SPEC_NAMES for the live spec check below.
+NON_DPS_SPEC_NAMES = HEALER_SPEC_NAMES | {"Augmentation Evoker"}
+
 
 class SimFailedError(Exception):
     """Raised when a Droptimizer run doesn't reach a finished report page within
@@ -140,16 +152,18 @@ class SimcProfileRejectedError(SimFailedError):
     SimFailedError for the same reason as NoDroptimizerCandidatesError above."""
 
 
-class HealerSpecError(SimFailedError):
-    """Raised when the loaded character's live spec matches HEALER_SPEC_NAMES -- Raidbots can
-    sim these specs fine, we just don't want a single-target DPS sim run against a healer's
-    actual role (see run_raidbots_sims.py's healer exclusion, which normally filters this out via
-    Raider.role before ever reaching Raidbots). Exists as a second, live check because
-    Raider.role can be stale. Checked immediately after the character/profile loads, before
-    attempting to click any source tile, so every job for that raider fails fast instead of each
-    one separately timing out or misbehaving against a page that never reaches the normal
-    source-selection state. A subclass of SimFailedError for the same reason as
-    NoDroptimizerCandidatesError above."""
+class NonDpsSpecError(SimFailedError):
+    """Raised when the loaded character's live spec matches NON_DPS_SPEC_NAMES -- Raidbots can
+    sim these specs fine, we just don't want a single-target DPS sim run against a spec whose
+    personal-damage number isn't a meaningful BIS signal (a healer's actual role, or Augmentation
+    Evoker's near-zero personal damage; see run_raidbots_sims.py's healer exclusion, which
+    normally filters healers out via Raider.role before ever reaching Raidbots -- Augmentation
+    has no equivalent Raider.role value to pre-filter on, so it's caught here instead). Exists as
+    a second, live check because Raider.role can be stale. Checked immediately after the
+    character/profile loads, before attempting to click any source tile, so every job for that
+    raider fails fast instead of each one separately timing out or misbehaving against a page
+    that never reaches the normal source-selection state. A subclass of SimFailedError for the
+    same reason as NoDroptimizerCandidatesError above."""
 
 
 BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
@@ -183,11 +197,19 @@ class DroptimizerJob:
     Mythic+ dungeon level) -- selecting a Voidforged or Great Vault tile instead fixes the item
     level outright and removes the "Upgrade up to" dropdown from the DOM entirely (confirmed
     real), so those jobs set `level_label` to that tile's own text instead.
+
+    `difficulty_label` is only needed for a raid source that shows its own "Raid Difficulty" tile
+    grid (confirmed real for Sporefall: Raid Finder/Normal/Heroic/Mythic, each paired with a
+    "Sporefused: <tier>" gear-track caption) -- unlike "Season 1 Raids", which reaches the
+    "Upgrade up to" dropdown with no difficulty tile click at all, presumably because Raidbots
+    already knows those raids' difficulty from the character's own raid progress. A newly added
+    raid apparently needs it picked explicitly.
     """
 
     key: str
     source_label: str
     dungeon_label: str | None = None
+    difficulty_label: str | None = None
     level_label: str | None = None
 
 
@@ -196,6 +218,11 @@ RAID_VOIDFORGED_JOB = DroptimizerJob(
     key="raid-voidforged-myth",
     source_label=RAID_SOURCE_LABEL,
     level_label="Voidforged (Myth)",
+)
+SPOREFALL_MYTHIC_JOB = DroptimizerJob(
+    key="raid-sporefall-mythic",
+    source_label=SPOREFALL_SOURCE_LABEL,
+    difficulty_label="Mythic",
 )
 PROFESSION_JOBS = [
     DroptimizerJob(
@@ -218,7 +245,13 @@ MPLUS_JOBS = [
         ("voidforged-myth", "Voidforged (Myth)"),
     )
 ]
-ALL_JOBS = [RAID_MYTHIC_JOB, RAID_VOIDFORGED_JOB, *PROFESSION_JOBS, *MPLUS_JOBS]
+ALL_JOBS = [
+    RAID_MYTHIC_JOB,
+    RAID_VOIDFORGED_JOB,
+    SPOREFALL_MYTHIC_JOB,
+    *PROFESSION_JOBS,
+    *MPLUS_JOBS,
+]
 
 
 async def _set_checkbox_by_name(page: Page, name: str, checked: bool) -> None:
@@ -401,9 +434,17 @@ async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
         await _click_tile(page.get_by_text(job.source_label, exact=True))
         if job.dungeon_label:
             await _click_tile(page.get_by_text(job.dungeon_label, exact=False))
+        if job.difficulty_label:
+            await _click_tile(page.get_by_text(job.difficulty_label, exact=True))
         await _verify_sim_defaults(page)
         if job.level_label:
             await _click_tile(page.get_by_text(job.level_label, exact=False).first)
+            await _configure_fixed_level_options(page)
+        elif job.difficulty_label:
+            # Confirmed real for Sporefall: picking a Raid Difficulty tile (unlike the older
+            # "Season 1 Raids" flow, which needs no difficulty click at all) lands directly on
+            # the fully-configured "Items to Sim" list with no "Upgrade up to" dropdown -- that
+            # raid's Mythic drops apparently have no separate upgrade track to set.
             await _configure_fixed_level_options(page)
         else:
             await page.get_by_text("Upgrade up to", exact=False).wait_for(
@@ -545,12 +586,12 @@ async def submit_job(page: Page, raider: Raider, job: DroptimizerJob) -> str:
         ) from exc
 
     matched = await _first_visible_text(
-        page, list(HEALER_SPEC_NAMES), SPEC_CHIP_CHECK_TIMEOUT_MS
+        page, list(NON_DPS_SPEC_NAMES), SPEC_CHIP_CHECK_TIMEOUT_MS
     )
     if matched is not None:
-        raise HealerSpecError(
-            f"{raider.character_name} is currently {matched} (healer) -- not simmed "
-            "for DPS BIS."
+        raise NonDpsSpecError(
+            f"{raider.character_name} is currently {matched} -- personal dps isn't a "
+            "meaningful BIS signal for this spec, not simmed."
         )
 
     await _select_source_and_configure(page, job)

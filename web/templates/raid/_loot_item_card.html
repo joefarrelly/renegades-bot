@@ -1,6 +1,20 @@
 {# Expects `item` in scope: {item_id, name, icon, item_level, slot, source_label, two_handed,
-   tier, raiders: [{raider, slot, is_equipped, alternatives}]} -- see
-   web/routers/raid.py:_raider_bis_drops. #}
+   tier, raiders: [{raider, slot, current, is_exact_match, alternatives}]} -- see
+   web/routers/raid.py:_raider_bis_drops. `raiders` only lists raiders whose current gear doesn't
+   already cover this item's dps (a raider who already has this item, or something else
+   equal-or-better, e.g. from Mythic+, is left out entirely -- this view is about who has a real
+   upgrade available). Items with nobody in `raiders` are dropped entirely before reaching this
+   template (see _bucket_items_by_boss/_bucket_items_by_dungeon), so every card here always has at
+   least one raider to show -- no "missing" badge needed since that's the only state left.
+
+   `entry.current` (when present) is the raider's actual equipped item for this slot, with
+   delta/delta_pct always filled in (looked up from the raider's full, untruncated candidate
+   ranking -- see _top_bis(n=None) -- since the equipped item itself is always present there, even
+   when it doesn't rank near the top). `entry.alternatives` runs from the top of the slot's own
+   ranking down through (and one past) wherever the equipped item sits -- see
+   _raider_slot_bis_entries:_alternatives_through_equipped -- so it's already one of
+   `entry.alternatives` in the normal case, and the Equipped badge renders inline on that row
+   instead of as a separate one. #}
 <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
   <div class="flex items-center justify-between gap-2 mb-2">
     <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">
@@ -21,23 +35,34 @@
       <div class="flex items-center gap-2">
         <span class="font-medium" style="color: {{ class_colors.get(entry.raider.wow_class, '#ffffff') }}">{{ entry.raider.character_name }}</span>
         <span class="text-xs text-gray-500">{{ entry.slot }}</span>
-        {% if entry.is_equipped %}
-        <span class="text-xs text-green-400 border border-green-900 bg-green-950 rounded px-1.5 py-0.5">Equipped</span>
-        {% else %}
-        <span class="text-xs text-red-400 border border-red-900 bg-red-950 rounded px-1.5 py-0.5">Missing</span>
-        {% endif %}
       </div>
-      {% if entry.alternatives %}
+      {% set alt_ids = entry.alternatives | map(attribute='item_id') | list %}
+      {% if entry.alternatives or entry.current %}
       <div class="mt-1 space-y-1">
         {% for alt in entry.alternatives %}
-        <div class="text-xs text-gray-400">
+        <div class="text-xs text-gray-400 flex items-center gap-1.5">
           <a href="https://www.wowhead.com/item={{ alt.item_id }}" class="inline-flex items-center gap-1 hover:text-white">
             {% if alt.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ alt.icon }}.jpg" class="w-4 h-4 rounded">{% endif %}
             {{ alt.name }}
           </a>
-          <span class="text-red-400">-{{ alt.delta | round | int }} dps (-{{ '%.2f' | format(alt.delta_pct) }}%) behind top pick</span>
+          {% if entry.current and alt.item_id == entry.current.item_id %}
+          <span class="text-xs text-green-400 border border-green-900 bg-green-950 rounded px-1 py-0.5">Equipped</span>
+          {% endif %}
+          <span class="text-red-400">-{{ alt.delta | round | int }} dps (-{{ '%.2f' | format(alt.delta_pct) }}%)</span>
         </div>
         {% endfor %}
+        {% if entry.current and entry.current.item_id not in alt_ids %}
+        <div class="text-xs text-gray-400 flex items-center gap-1.5">
+          <a href="https://www.wowhead.com/item={{ entry.current.item_id }}" class="inline-flex items-center gap-1 hover:text-white">
+            {% if entry.current.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ entry.current.icon }}.jpg" class="w-4 h-4 rounded">{% endif %}
+            {{ entry.current.name }}
+          </a>
+          <span class="text-xs text-green-400 border border-green-900 bg-green-950 rounded px-1 py-0.5">Equipped</span>
+          {% if entry.current.delta is not none %}
+          <span class="text-red-400">-{{ entry.current.delta | round | int }} dps (-{{ '%.2f' | format(entry.current.delta_pct) }}%)</span>
+          {% endif %}
+        </div>
+        {% endif %}
       </div>
       {% endif %}
     </div>
