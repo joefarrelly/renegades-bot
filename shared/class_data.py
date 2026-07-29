@@ -30,6 +30,22 @@ ARMOR_TYPE: dict[str, str] = {
     "Warrior": "Plate",
 }
 
+CLASS_SPECS: dict[str, list[str]] = {
+    "Death Knight": ["Blood", "Frost", "Unholy"],
+    "Demon Hunter": ["Havoc", "Vengeance", "Devourer"],
+    "Druid": ["Balance", "Feral", "Guardian", "Restoration"],
+    "Evoker": ["Devastation", "Preservation", "Augmentation"],
+    "Hunter": ["Beast Mastery", "Marksmanship", "Survival"],
+    "Mage": ["Arcane", "Fire", "Frost"],
+    "Monk": ["Brewmaster", "Mistweaver", "Windwalker"],
+    "Paladin": ["Holy", "Protection", "Retribution"],
+    "Priest": ["Discipline", "Holy", "Shadow"],
+    "Rogue": ["Assassination", "Outlaw", "Subtlety"],
+    "Shaman": ["Elemental", "Enhancement", "Restoration"],
+    "Warlock": ["Affliction", "Demonology", "Destruction"],
+    "Warrior": ["Arms", "Fury", "Protection"],
+}
+
 TIER_TOKEN: dict[str, str] = {
     "Death Knight": "Zenith",
     "Demon Hunter": "Mystic",

@@ -104,6 +104,7 @@
             <col class="w-32">
             <col class="w-28">
             <col class="w-24">
+            <col class="w-32">
             <col class="w-80">
             {% if show_all %}<col class="w-20">{% endif %}
             <col class="w-20">
@@ -113,6 +114,7 @@
               <th class="px-4 py-3">Character</th>
               <th class="px-4 py-3">Class</th>
               <th class="px-4 py-3">Role</th>
+              <th class="px-4 py-3">Sim Spec</th>
               <th class="px-4 py-3">Discord</th>
               {% if show_all %}<th class="px-4 py-3">Status</th>{% endif %}
               <th class="px-4 py-3"></th>
@@ -131,6 +133,17 @@
                     <option value="healer" {% if raider.role == 'healer' %}selected{% endif %}>Healer</option>
                     <option value="ranged" {% if raider.role == 'ranged' %}selected{% endif %}>Ranged</option>
                     <option value="melee" {% if raider.role == 'melee' %}selected{% endif %}>Melee</option>
+                  </select>
+                </form>
+              </td>
+              <td class="px-4 py-3">
+                <form method="post" action="/raid/roster/{{ raider.id }}/sim-spec" data-fetch>
+                  <select name="sim_spec" onchange="this.form.requestSubmit()"
+                    class="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 cursor-pointer">
+                    <option value="" {% if not raider.sim_spec %}selected{% endif %}>-</option>
+                    {% for spec in class_specs.get(raider.wow_class, []) %}
+                    <option value="{{ spec }}" {% if raider.sim_spec == spec %}selected{% endif %}>{{ spec }}</option>
+                    {% endfor %}
                   </select>
                 </form>
               </td>
@@ -180,7 +193,7 @@
             </tr>
             {% else %}
             <tr>
-              <td colspan="6" class="px-4 py-6 text-center text-gray-500">
+              <td colspan="7" class="px-4 py-6 text-center text-gray-500">
                 {% if show_all %}No raiders found.{% else %}No active raiders. Sync from wowaudit to pull the roster.{% endif %}
               </td>
             </tr>

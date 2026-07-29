@@ -19,7 +19,7 @@ from bot.raidbots_client import (
     fetch_droptimizer_report,
     parse_droptimizer_report,
 )
-from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, TIER_TOKEN
+from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, CLASS_SPECS, TIER_TOKEN
 from shared.models import (
     DroptimizerSim,
     Raider,
@@ -1125,6 +1125,7 @@ async def _index_context(
         "raids": raids,
         "raiders": raiders,
         "show_all": show_all,
+        "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
         "simc_profiles": simc_profiles,
         **await _bis_context(session, all_raiders),
@@ -1265,6 +1266,23 @@ async def update_role(
     if raider is None:
         raise HTTPException(status_code=404, detail="Raider not found")
     raider.role = role
+    await session.commit()
+    return RedirectResponse("/raid/", status_code=303)
+
+
+@router.post("/roster/{raider_id}/sim-spec")
+async def update_sim_spec(
+    raider_id: int,
+    sim_spec: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    if sim_spec and sim_spec not in CLASS_SPECS.get(raider.wow_class, []):
+        raise HTTPException(status_code=422, detail="Invalid spec for this class")
+    raider.sim_spec = sim_spec or None
     await session.commit()
     return RedirectResponse("/raid/", status_code=303)
 

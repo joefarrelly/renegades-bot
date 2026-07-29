@@ -33,6 +33,7 @@ from bot.tracked_abilities import (
     store_cooldown_export,
 )
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
+from shared.class_data import CLASS_SPECS
 from shared.models import (
     AbilityDisplayName,
     Boss,
@@ -46,6 +47,7 @@ from shared.models import (
     FightPositionCapture,
     Mount,
     RequiredBuffGroup,
+    SimcTalentPreset,
     Tier,
     TrackedAbility,
     WarcraftLogsReport,
@@ -138,6 +140,13 @@ async def setup_index(
             )
         )
     )
+    simc_talent_presets = list(
+        await session.scalars(
+            select(SimcTalentPreset).order_by(
+                SimcTalentPreset.wow_class, SimcTalentPreset.spec
+            )
+        )
+    )
     return templates.TemplateResponse(
         "settings/index.html",
         {
@@ -148,9 +157,11 @@ async def setup_index(
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
+            "class_specs": CLASS_SPECS,
             "buff_groups": buff_groups,
             "droptimizer_consumable_options": droptimizer_consumable_options,
             "droptimizer_consumable_presets": droptimizer_consumable_presets,
+            "simc_talent_presets": simc_talent_presets,
         },
     )
 
@@ -1398,6 +1409,73 @@ async def delete_droptimizer_consumable_preset(
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     preset = await session.get(DroptimizerConsumablePreset, preset_id)
+    if preset:
+        await session.delete(preset)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── SimC Talent Presets ───────────────────────────────────────────────────────
+
+
+@router.post("/simc-talent-presets")
+async def create_simc_talent_preset(
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    talent_string: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        SimcTalentPreset(
+            wow_class=wow_class, spec=spec, talent_string=talent_string.strip()
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err(
+                "/settings/", f"A talent preset for {wow_class} {spec} already exists"
+            ),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/simc-talent-presets/{preset_id}/edit")
+async def update_simc_talent_preset(
+    preset_id: int,
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    talent_string: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(SimcTalentPreset, preset_id)
+    if preset:
+        preset.wow_class = wow_class
+        preset.spec = spec
+        preset.talent_string = talent_string.strip()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err(
+                    "/settings/",
+                    f"A talent preset for {wow_class} {spec} already exists",
+                ),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/simc-talent-presets/{preset_id}/delete")
+async def delete_simc_talent_preset(
+    preset_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(SimcTalentPreset, preset_id)
     if preset:
         await session.delete(preset)
         await session.commit()
