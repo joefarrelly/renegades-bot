@@ -806,7 +806,7 @@
   <form method="post" action="/settings/droptimizer-consumables" class="flex flex-wrap gap-3 items-end" data-fetch>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Class</label>
-      <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
         {% for cls in wow_classes %}
         <option value="{{ cls }}">{{ cls }}</option>
         {% endfor %}
@@ -814,8 +814,7 @@
     </div>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Spec</label>
-      <input name="spec" required placeholder="Frost"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+      <select name="spec" required class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
     </div>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Flask</label>
@@ -860,7 +859,7 @@
     <form method="post" action="/settings/droptimizer-consumables/{{ preset.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
       <div>
         <label class="block text-xs text-gray-400 mb-1">Class</label>
-        <select name="wow_class" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
           {% for cls in wow_classes %}
           <option value="{{ cls }}" {{ 'selected' if cls == preset.wow_class }}>{{ cls }}</option>
           {% endfor %}
@@ -868,8 +867,7 @@
       </div>
       <div>
         <label class="block text-xs text-gray-400 mb-1">Spec</label>
-        <input name="spec" value="{{ preset.spec }}" required
-          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+        <select name="spec" required data-initial="{{ preset.spec }}" class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
       </div>
       <div>
         <label class="block text-xs text-gray-400 mb-1">Flask</label>
@@ -895,9 +893,105 @@
 <p class="text-gray-500 mb-8">No Droptimizer consumable presets configured yet.</p>
 {% endif %}
 
+{# ── SimC Talent Presets ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">SimC Talents by Spec</h2>
+<p class="text-sm text-gray-500 mb-4">The talent loadout string used for that class/spec by the SimC Export tool (/admin/simc-export/), since the armory has no way to expose it. Paste an in-game "Copy Loadout" export's talents= value (just the encoded string, no "talents=" prefix needed).</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Talent Preset</h3>
+  <form method="post" action="/settings/simc-talent-presets" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Class</label>
+      <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
+        {% for cls in wow_classes %}
+        <option value="{{ cls }}">{{ cls }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Spec</label>
+      <select name="spec" required class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
+    </div>
+    <div class="flex-1 min-w-64">
+      <label class="block text-xs text-gray-400 mb-1">Talent string</label>
+      <input name="talent_string" required placeholder="CkGA8cL7tpvige..."
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-full font-mono">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% if simc_talent_presets %}
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-2 mb-8">
+  {% for preset in simc_talent_presets %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="talent-preset-row-{{ preset.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <span class="font-semibold text-white text-sm truncate">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
+        <span class="text-gray-500 text-xs block truncate font-mono">{{ preset.talent_string }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('talent-preset-row-{{ preset.id }}')">Edit</button>
+        <form method="post" action="/settings/simc-talent-presets/{{ preset.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete the {{ preset.wow_class }} {{ preset.spec }} talent preset?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/settings/simc-talent-presets/{{ preset.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Class</label>
+        <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
+          {% for cls in wow_classes %}
+          <option value="{{ cls }}" {{ 'selected' if cls == preset.wow_class }}>{{ cls }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spec</label>
+        <select name="spec" required data-initial="{{ preset.spec }}" class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
+      </div>
+      <div class="flex-1 min-w-64">
+        <label class="block text-xs text-gray-400 mb-1">Talent string</label>
+        <input name="talent_string" value="{{ preset.talent_string }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-full font-mono">
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('talent-preset-row-{{ preset.id }}')">Cancel</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No SimC talent presets configured yet.</p>
+{% endif %}
+
 </div>
 
 <script>
+  const CLASS_SPECS = {{ class_specs | tojson }};
+
+  // Populates a `.spec-select` sibling from its `.spec-class-select`'s current value, keeping
+  // whatever spec is already selected (or the select's `data-initial`, set on an edit form's
+  // freshly-rendered spec select before JS has run) if it's still valid for the new class.
+  function updateSpecOptions(classSelect) {
+    const form = classSelect.closest('form');
+    const specSelect = form.querySelector('.spec-select');
+    const keep = specSelect.dataset.initial || specSelect.value;
+    const specs = CLASS_SPECS[classSelect.value] || [];
+    specSelect.innerHTML = specs.map(s => `<option value="${s}">${s}</option>`).join('');
+    if (specs.includes(keep)) specSelect.value = keep;
+    delete specSelect.dataset.initial;
+  }
+
+  // Runs on initial page load and again after every ajax data-fetch swap (see base.html), same
+  // as selectSettingsTab below -- a freshly rendered class select otherwise leaves its spec
+  // select empty until the class is manually changed.
+  document.querySelectorAll('.spec-class-select').forEach(updateSpecOptions);
+
   function toggleEdit(rowId) {
     const row = document.getElementById(rowId);
     row.querySelector('.view-mode').classList.toggle('hidden');

@@ -17,6 +17,11 @@ _EQUIPMENT_URL = (
     "/profile/wow/character/{realm}/{name}/equipment"
     "?namespace=profile-{region}&locale=en_US"
 )
+_PROFILE_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}"
+    "?namespace=profile-{region}&locale=en_US"
+)
 
 # Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
 # fetch_character_equipment's docstring.
@@ -90,3 +95,67 @@ async def fetch_character_equipment(
         }
         for entry in resp.json().get("equipped_items", [])
     ]
+
+
+async def fetch_character_profile_summary(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> dict | None:
+    """Returns {"name", "level", "race_name", "class_name", "spec_name"} for the /admin/
+    SimC-export tool, or None if the character isn't found. `spec_name` is None if Blizzard
+    hasn't computed an active spec for this character yet.
+    """
+    url = _PROFILE_URL.format(
+        region=settings.bnet_region, realm=realm, name=name.lower()
+    )
+    resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    data = resp.json()
+    return {
+        "name": data["name"],
+        "level": data["level"],
+        "race_name": data["race"]["name"],
+        "class_name": data["character_class"]["name"],
+        "spec_name": data.get("active_spec", {}).get("name"),
+    }
+
+
+async def fetch_character_equipment_full(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns this character's equipped items for the /admin/ SimC-export tool, each as
+    {"slot", "item_id", "name", "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
+    "enchant_id": <int | None>}. Kept separate from fetch_character_equipment above (used by the
+    nightly RaiderCurrentGear sync, which only needs item_id/name/item_level/tier) since a SimC
+    profile string additionally needs bonus/gem/enchant ids that sync has no use for.
+    """
+    url = _EQUIPMENT_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+    if resp.status_code == 404:
+        return []
+    resp.raise_for_status()
+    items = []
+    for entry in resp.json().get("equipped_items", []):
+        enchantments = entry.get("enchantments", [])
+        items.append(
+            {
+                "slot": entry["slot"]["type"],
+                "item_id": entry["item"]["id"],
+                "name": entry["name"],
+                "bonus_ids": entry.get("bonus_list", []),
+                "gem_ids": [
+                    socket["item"]["id"]
+                    for socket in entry.get("sockets", [])
+                    if "item" in socket
+                ],
+                "enchant_id": enchantments[0]["enchantment_id"]
+                if enchantments
+                else None,
+            }
+        )
+    return items

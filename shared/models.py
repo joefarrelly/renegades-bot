@@ -366,6 +366,15 @@ class Raider(Base):
     discord_tag: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role: Mapped[str] = mapped_column(String(10), default="melee")
+    # Set once per raider in /raid/'s Roster tab (shared/class_data.py:CLASS_SPECS), separate
+    # from `role` (too coarse to pick a talent preset or a spec-reference sim -- "healer" alone
+    # doesn't distinguish Restoration from Preservation) and from Blizzard's armory active_spec
+    # (whatever this character was last logged out as, which may not be the spec they actually
+    # raid as -- e.g. flexing back to their off-role's leveling spec between raids). Used by
+    # web/routers/simc_export.py to pick a SimcTalentPreset and, eventually, by
+    # bot/raidbots_automation.py to know which spec to sim a real raider as without relying on
+    # Raidbots' own armory lookup.
+    sim_spec: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
     boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
@@ -1084,6 +1093,28 @@ class DroptimizerConsumablePreset(Base):
 
     def __repr__(self) -> str:
         return f"<DroptimizerConsumablePreset {self.wow_class} {self.spec}>"
+
+
+class SimcTalentPreset(Base):
+    """Officer-configured SimC talent loadout string for one (wow_class, spec), applied by
+    web/routers/simc_export.py's SimC Export tool when generating a profile for that class/spec
+    -- pasted once via /settings/'s Loot tab (an in-game 'Copy Loadout' export, the same string
+    the armory itself can't expose, see BossPositionWindow-adjacent note in SimC Export's own
+    docstring) and reused for every subsequent export instead of officers pasting a placeholder
+    by hand each time. One preset per (wow_class, spec); no support yet for multiple builds per
+    spec (e.g. single-target vs AoE).
+    """
+
+    __tablename__ = "simc_talent_presets"
+    __table_args__ = (UniqueConstraint("wow_class", "spec"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    talent_string: Mapped[str] = mapped_column(Text)
+
+    def __repr__(self) -> str:
+        return f"<SimcTalentPreset {self.wow_class} {self.spec}>"
 
 
 class RequiredBuffGroup(Base):
