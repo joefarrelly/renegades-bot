@@ -24,7 +24,7 @@ _PROFILE_URL = (
 )
 
 # Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
-# fetch_character_equipment's docstring.
+# fetch_character_equipment_full's docstring.
 _TIER_ARMOR_SLOTS = {"HEAD", "SHOULDER", "CHEST", "HANDS", "LEGS"}
 
 
@@ -61,42 +61,6 @@ async def fetch_character_mount_ids(
     return {entry["mount"]["id"] for entry in resp.json().get("mounts", [])}
 
 
-async def fetch_character_equipment(
-    client: httpx.AsyncClient, token: str, realm: str, name: str
-) -> list[dict]:
-    """Return this character's equipped items, each as {"slot": <Blizzard slot enum, e.g.
-    "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
-    "tier": <bool>}. `name` comes straight off the equipment response (confirmed present on
-    every entry, no second per-item lookup needed); `item_level` is under `level.value` when
-    present. `tier` is whether the entry has a `set` key at all, restricted to the 5 armor slots
-    the class tier set can actually drop in -- confirmed real that Blizzard also puts a `set` key
-    on some non-tier items (e.g. a paired-ring bonus), so `"set" in entry` alone isn't enough,
-    same issue and same fix as DroptimizerSim.results[].tier (see bot/raidbots_client.py).
-    """
-    url = _EQUIPMENT_URL.format(
-        region=settings.bnet_region,
-        realm=realm,
-        name=name.lower(),
-    )
-    try:
-        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
-        if resp.status_code == 404:
-            return []
-        resp.raise_for_status()
-    except httpx.HTTPStatusError:
-        return []
-    return [
-        {
-            "slot": entry["slot"]["type"],
-            "item_id": entry["item"]["id"],
-            "name": entry["name"],
-            "item_level": entry.get("level", {}).get("value"),
-            "tier": "set" in entry and entry["slot"]["type"] in _TIER_ARMOR_SLOTS,
-        }
-        for entry in resp.json().get("equipped_items", [])
-    ]
-
-
 async def fetch_character_profile_summary(
     client: httpx.AsyncClient, token: str, realm: str, name: str
 ) -> dict | None:
@@ -124,21 +88,32 @@ async def fetch_character_profile_summary(
 async def fetch_character_equipment_full(
     client: httpx.AsyncClient, token: str, realm: str, name: str
 ) -> list[dict]:
-    """Returns this character's equipped items for the /admin/ SimC-export tool, each as
-    {"slot", "item_id", "name", "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
-    "enchant_id": <int | None>}. Kept separate from fetch_character_equipment above (used by the
-    nightly RaiderCurrentGear sync, which only needs item_id/name/item_level/tier) since a SimC
-    profile string additionally needs bonus/gem/enchant ids that sync has no use for.
+    """Returns this character's equipped items, each as {"slot": <Blizzard slot enum, e.g.
+    "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
+    "tier": <bool>, "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
+    "enchant_id": <int | None>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
+    item_level/tier) and SimC profile generation (bonus_ids/gem_ids/enchant_id, needed for an
+    accurate sim -- see web/routers/simc_export.py and shared/simc_profile.py), so both read off
+    one Blizzard call instead of two. `name` comes straight off the equipment response (confirmed
+    present on every entry, no second per-item lookup needed); `item_level` is under
+    `level.value` when present. `tier` is whether the entry has a `set` key at all, restricted to
+    the 5 armor slots the class tier set can actually drop in -- confirmed real that Blizzard
+    also puts a `set` key on some non-tier items (e.g. a paired-ring bonus), so `"set" in entry`
+    alone isn't enough, same issue and same fix as DroptimizerSim.results[].tier (see
+    bot/raidbots_client.py).
     """
     url = _EQUIPMENT_URL.format(
         region=settings.bnet_region,
         realm=realm,
         name=name.lower(),
     )
-    resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
-    if resp.status_code == 404:
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
         return []
-    resp.raise_for_status()
     items = []
     for entry in resp.json().get("equipped_items", []):
         enchantments = entry.get("enchantments", [])
@@ -147,6 +122,8 @@ async def fetch_character_equipment_full(
                 "slot": entry["slot"]["type"],
                 "item_id": entry["item"]["id"],
                 "name": entry["name"],
+                "item_level": entry.get("level", {}).get("value"),
+                "tier": "set" in entry and entry["slot"]["type"] in _TIER_ARMOR_SLOTS,
                 "bonus_ids": entry.get("bonus_list", []),
                 "gem_ids": [
                     socket["item"]["id"]

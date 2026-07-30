@@ -346,8 +346,12 @@
         <div class="mt-3 mb-1 space-y-3 text-xs">
           <div>
             <div class="text-gray-500 uppercase tracking-wide mb-1">Current gear</div>
-            <div class="text-gray-400">
-              Synced {{ rb.current_gear_updated_at.strftime('%d %b %Y %H:%M') if rb.current_gear_updated_at else 'never' }} (nightly)
+            <div class="text-gray-400 flex items-center gap-2">
+              <span>Synced {{ rb.current_gear_updated_at.strftime('%d %b %Y %H:%M') if rb.current_gear_updated_at else 'never' }} (nightly)</span>
+              <form method="post" action="/raid/roster/{{ rb.raider.id }}/refresh-gear" data-fetch>
+                <button type="submit" data-loading="Refreshing…"
+                  class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Refresh Gear</button>
+              </form>
             </div>
           </div>
           <div>

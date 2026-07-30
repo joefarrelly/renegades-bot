@@ -4,6 +4,14 @@ modes below, every/one SimcDefaultProfile) via a headless browser (bot/raidbots_
 and ingests each finished report through the same path as a manually pasted report
 (web/routers/raid.py:_ingest_droptimizer).
 
+Every submission pastes an already-built SimC profile string into Raidbots' SimC Addon input
+(bot/raidbots_automation.py:submit_paste_job) rather than looking a character up by name/realm --
+for a real raider, this script builds that profile itself (_raider_simc_text) from
+RaiderCurrentGear/Raider.race/Raider.level (all synced nightly, see bot/cogs/sync_kills.py) and
+Raider.sim_spec, with no live Blizzard call needed. A raider with no sim_spec configured, or
+whose sim_spec is a non-DPS spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), is skipped as a
+benign result (_submit_raider_job) before a browser page is ever opened for them.
+
 Usage (from inside the web container, or standalone -- no FastAPI request needed):
     python scripts/run_raidbots_sims.py <run_id> [mode] [target]
 
@@ -16,19 +24,20 @@ redirect, before the subprocess has even launched a browser).
 `mode`/`target` select one of six flows:
   - (omitted): the normal all-raiders flow -- every job type (bot/raidbots_automation.py:ALL_JOBS
     -- raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
-    variants) for every active/Discord-linked/non-healer raider.
+    variants) for every active, Discord-linked raider (non-DPS specs skipped per-raider, see
+    above).
   - `raider <character_name>`: ALL_JOBS against just that one raider, for verifying new job types
     work before wiring them into the real all-raiders flow (see /admin/'s "Test a single raider"
     form).
   - `job <job_key>`: just one job (bot/raidbots_automation.py:ALL_JOBS, matched by
-    DroptimizerJob.key) against every active/Discord-linked/non-healer raider -- the same raider
-    selection as the normal all-raiders flow, but without re-running every other job type for
-    everyone (e.g. `job raid-sporefall-mythic` to backfill a newly added job for the whole roster
-    without re-simming raid/M+/profession jobs that are already current).
+    DroptimizerJob.key) against every active/Discord-linked raider -- the same raider selection
+    as the normal all-raiders flow, but without re-running every other job type for everyone
+    (e.g. `job raid-sporefall-mythic` to backfill a newly added job for the whole roster without
+    re-simming raid/M+/profession jobs that are already current).
   - `profile-season <season>`: ALL_JOBS for every SimcDefaultProfile in that season -- a
     spec-reference equivalent of the normal all-raiders flow, pasting each profile's raw_text
-    into Raidbots instead of looking up a real character
-    (bot/raidbots_automation.py:submit_spec_profile_job).
+    into Raidbots instead of a real character's generated profile
+    (bot/raidbots_automation.py:submit_paste_job).
   - `profile <filename>`: ALL_JOBS against just that one SimcDefaultProfile, the spec-reference
     equivalent of the `raider` test mode.
   - `retry <source_run_id>`: re-submits only the `(raider/profile, job)` pairs that failed
@@ -69,22 +78,28 @@ from sqlalchemy.orm import selectinload  # noqa: E402
 
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
+    NON_DPS_SPEC_NAMES,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
+    MissingSimSpecError,
+    MissingTalentPresetError,
     NonDpsSpecError,
     NoDroptimizerCandidatesError,
     SimFailedError,
     is_report_ready,
-    submit_job,
-    submit_spec_profile_job,
+    submit_paste_job,
 )
 from shared.database import AsyncSessionLocal  # noqa: E402
 from shared.models import (  # noqa: E402
     DroptimizerConsumablePreset,
     DroptimizerSimRun,
     Raider,
+    RaiderCurrentGear,
     SimcDefaultProfile,
+    SimcTalentPreset,
 )
+from shared.simc_profile import build_simc_text  # noqa: E402
+from web.config import settings  # noqa: E402
 from web.routers.raid import _ingest_droptimizer  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
@@ -137,11 +152,12 @@ async def _record_result(
     /admin/ can group results by raider itself.
 
     `benign=True` (NoDroptimizerCandidatesError -- Raidbots had no upgrade candidates to offer;
-    or NonDpsSpecError -- the character's live spec isn't simmed by policy (healer, or
-    Augmentation Evoker) -- neither an automation problem) counts toward `run.skipped` instead of
-    `run.failed`, and is
-    flagged in the stored result so /admin/'s Failure details/retry-failed flow can exclude it --
-    retrying a benign skip would just reproduce the same no-op every time.
+    NonDpsSpecError -- the raider's sim_spec isn't simmed by policy (healer, or Augmentation
+    Evoker); MissingSimSpecError -- no sim_spec configured at all; or MissingTalentPresetError --
+    no SimcTalentPreset for that class/spec -- none of these are an automation problem) counts
+    toward `run.skipped` instead of `run.failed`, and is flagged in
+    the stored result so /admin/'s Failure details/retry-failed flow can exclude it -- retrying a
+    benign skip would just reproduce the same no-op every time.
     """
     log_label = f"{raider_name} ({job_key})" if job_key else raider_name
     async with AsyncSessionLocal() as session:
@@ -245,6 +261,65 @@ async def _all_consumable_presets(
     )
 
 
+async def _gear_by_raider(
+    session: AsyncSession, raider_ids: list[int]
+) -> dict[int, list[RaiderCurrentGear]]:
+    """Loads every RaiderCurrentGear row for `raider_ids` up front, grouped by raider_id, so
+    _raider_simc_text below never needs its own DB access -- same rationale as
+    _all_consumable_presets (the session closes before the Playwright loop runs).
+    """
+    rows = list(
+        await session.scalars(
+            select(RaiderCurrentGear).where(RaiderCurrentGear.raider_id.in_(raider_ids))
+        )
+    )
+    by_raider: dict[int, list[RaiderCurrentGear]] = {}
+    for row in rows:
+        by_raider.setdefault(row.raider_id, []).append(row)
+    return by_raider
+
+
+async def _talent_by_class_spec(session: AsyncSession) -> dict[tuple[str, str], str]:
+    """(wow_class, spec) -> talent_string, for every configured SimcTalentPreset."""
+    presets = list(await session.scalars(select(SimcTalentPreset)))
+    return {(p.wow_class, p.spec): p.talent_string for p in presets}
+
+
+def _raider_simc_text(
+    raider: Raider, gear_rows: list[RaiderCurrentGear], talent_string: str | None
+) -> str:
+    """Builds a SimC profile for `raider` entirely from the DB (Raider.race/level +
+    RaiderCurrentGear, both kept current by the nightly sync) -- no live Blizzard call needed at
+    sim-submission time. `gear_rows` are already simc-slug keyed (RaiderCurrentGear.slot), so no
+    slot translation is needed here unlike web/routers/simc_export.py's Blizzard-armory path.
+    """
+    profile = {
+        "name": raider.character_name,
+        "level": raider.level,
+        "race_name": raider.race,
+        "class_name": raider.wow_class,
+    }
+    items = [
+        {
+            "slot": row.slot,
+            "item_id": row.item_id,
+            "name": row.name,
+            "bonus_ids": row.bonus_ids or [],
+            "gem_ids": row.gem_ids or [],
+            "enchant_id": row.enchant_id,
+        }
+        for row in gear_rows
+    ]
+    return build_simc_text(
+        profile,
+        items,
+        raider.realm_slug,
+        settings.bnet_region,
+        raider.sim_spec,
+        talent_string,
+    )
+
+
 class WorkItem(NamedTuple):
     """One (subject, job) submission -- `label` is a raider's character_name or a
     SimcDefaultProfile's filename stem, `job_key` distinguishes multiple jobs against the same
@@ -257,16 +332,66 @@ class WorkItem(NamedTuple):
     submit: Callable[[Page], Awaitable[str]]
 
 
+async def _submit_raider_job(
+    page: Page,
+    raider: Raider,
+    job: DroptimizerJob,
+    gear_rows: list[RaiderCurrentGear],
+    talent_string: str | None,
+    consumable_preset: DroptimizerConsumablePreset | None,
+) -> str:
+    """Validates `raider` has everything needed to build a SimC profile, then submits via
+    submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
+    to (or can't) sim, so these show up as a benign skip in the run report exactly like a
+    NoDroptimizerCandidatesError would, without wasting a real Playwright page load on them.
+    """
+    spec_name = raider.sim_spec
+    if spec_name is None:
+        raise MissingSimSpecError(
+            f"{raider.character_name} has no Sim Spec set -- configure one in "
+            "/raid/'s Roster tab."
+        )
+    if f"{spec_name} {raider.wow_class}" in NON_DPS_SPEC_NAMES:
+        raise NonDpsSpecError(
+            f"{raider.character_name} is {spec_name} {raider.wow_class} -- personal dps isn't "
+            "a meaningful BIS signal for this spec, not simmed."
+        )
+    if raider.race is None or raider.level is None or not gear_rows:
+        raise SimFailedError(
+            f"{raider.character_name} has no synced gear/profile data yet -- wait for the "
+            "nightly sync or use Refresh Gear on /raid/'s BIS tab."
+        )
+    if talent_string is None:
+        raise MissingTalentPresetError(
+            f"No SimcTalentPreset configured for {spec_name} {raider.wow_class} -- add one in "
+            "/settings/'s Loot tab before simming this spec."
+        )
+    raw_text = _raider_simc_text(raider, gear_rows, talent_string)
+    return await submit_paste_job(
+        page, raider.character_name, raw_text, job, consumable_preset
+    )
+
+
 def _raider_work_items(
     raiders: list[Raider],
     jobs: list[DroptimizerJob],
     consumable_presets: list[DroptimizerConsumablePreset],
+    gear_by_raider: dict[int, list[RaiderCurrentGear]],
+    talent_by_class_spec: dict[tuple[str, str], str],
 ) -> list[WorkItem]:
+    preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     return [
         WorkItem(
             raider.character_name,
             job.key,
-            lambda page, r=raider, j=job: submit_job(page, r, j, consumable_presets),
+            lambda page, r=raider, j=job: _submit_raider_job(
+                page,
+                r,
+                j,
+                gear_by_raider.get(r.id, []),
+                talent_by_class_spec.get((r.wow_class, r.sim_spec)),
+                preset_by_class_spec.get((r.wow_class, r.sim_spec)),
+            ),
         )
         for raider in raiders
         for job in jobs
@@ -280,7 +405,7 @@ def _profile_work_items(
         WorkItem(
             profile.filename.removesuffix(".simc"),
             job.key,
-            lambda page, p=profile, j=job: submit_spec_profile_job(
+            lambda page, p=profile, j=job: submit_paste_job(
                 page, p.filename, p.raw_text, j
             ),
         )
@@ -310,6 +435,8 @@ async def _retry_work_items(
         return []
 
     consumable_presets = await _all_consumable_presets(session)
+    preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
+    talent_by_class_spec = await _talent_by_class_spec(session)
     job_by_key = {job.key: job for job in ALL_JOBS}
     work_items = []
     for entry in source_run.results:
@@ -326,12 +453,18 @@ async def _retry_work_items(
             select(Raider).where(Raider.character_name == entry["raider"])
         )
         if raider is not None:
+            gear_rows = (await _gear_by_raider(session, [raider.id])).get(raider.id, [])
             work_items.append(
                 WorkItem(
                     raider.character_name,
                     job.key,
-                    lambda page, r=raider, j=job: submit_job(
-                        page, r, j, consumable_presets
+                    lambda page, r=raider, j=job, g=gear_rows: _submit_raider_job(
+                        page,
+                        r,
+                        j,
+                        g,
+                        talent_by_class_spec.get((r.wow_class, r.sim_spec)),
+                        preset_by_class_spec.get((r.wow_class, r.sim_spec)),
                     ),
                 )
             )
@@ -347,7 +480,7 @@ async def _retry_work_items(
                 WorkItem(
                     profile.filename.removesuffix(".simc"),
                     job.key,
-                    lambda page, p=profile, j=job: submit_spec_profile_job(
+                    lambda page, p=profile, j=job: submit_paste_job(
                         page, p.filename, p.raw_text, j
                     ),
                 )
@@ -362,19 +495,21 @@ async def _retry_work_items(
     return work_items
 
 
-async def _active_linked_non_healer_raiders(session: AsyncSession) -> list[Raider]:
-    """Healers excluded -- a single-target Patchwerk DPS sim isn't a meaningful BIS check for a
-    healer's actual role, and questionablyepic.com/live already covers healer simming, so M+/
-    profession jobs are skipped for them too rather than only the raid jobs. Shared by the normal
-    all-raiders flow and the `job` mode (see module docstring), so both flows always agree on who
-    counts as a real roster member to sim.
+async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
+    """Every active, Discord-linked raider -- healers and Augmentation Evoker are still excluded
+    from real DPS sims (questionablyepic.com/live already covers healer simming separately), but
+    now per-raider via Raider.sim_spec once each raider's job actually runs
+    (bot.raidbots_automation.NON_DPS_SPEC_NAMES, checked in _submit_raider_job) rather than the
+    coarse Raider.role field here -- role is manually set and can go stale in exactly the way
+    sim_spec doesn't (see Raider.sim_spec's own docstring). Shared by the normal all-raiders flow
+    and the `job` mode (see module docstring), so both flows always agree on who counts as a real
+    roster member to consider.
     """
     return list(
         await session.scalars(
             select(Raider).where(
                 Raider.is_active.is_(True),
                 Raider.discord_id.is_not(None),
-                Raider.role != "healer",
             )
         )
     )
@@ -388,6 +523,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             return
 
         consumable_presets = await _all_consumable_presets(session)
+        talent_by_class_spec = await _talent_by_class_spec(session)
 
         if mode == "raider":
             raider = await session.scalar(
@@ -398,7 +534,14 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            work_items = _raider_work_items([raider], ALL_JOBS, consumable_presets)
+            gear_by_raider = await _gear_by_raider(session, [raider.id])
+            work_items = _raider_work_items(
+                [raider],
+                ALL_JOBS,
+                consumable_presets,
+                gear_by_raider,
+                talent_by_class_spec,
+            )
         elif mode == "job":
             job_by_key = {job.key: job for job in ALL_JOBS}
             job = job_by_key.get(target)
@@ -407,8 +550,11 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            raiders = await _active_linked_non_healer_raiders(session)
-            work_items = _raider_work_items(raiders, [job], consumable_presets)
+            raiders = await _active_linked_raiders(session)
+            gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
+            work_items = _raider_work_items(
+                raiders, [job], consumable_presets, gear_by_raider, talent_by_class_spec
+            )
         elif mode == "profile":
             profile = await session.scalar(
                 select(SimcDefaultProfile).where(SimcDefaultProfile.filename == target)
@@ -442,8 +588,15 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
         else:
-            raiders = await _active_linked_non_healer_raiders(session)
-            work_items = _raider_work_items(raiders, ALL_JOBS, consumable_presets)
+            raiders = await _active_linked_raiders(session)
+            gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
+            work_items = _raider_work_items(
+                raiders,
+                ALL_JOBS,
+                consumable_presets,
+                gear_by_raider,
+                talent_by_class_spec,
+            )
 
         run.total = len(work_items)
         await session.commit()
@@ -468,7 +621,12 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     await _set_status(run_id, f"Submitting {display}")
                     try:
                         report_id = await item.submit(page)
-                    except (NoDroptimizerCandidatesError, NonDpsSpecError) as exc:
+                    except (
+                        NoDroptimizerCandidatesError,
+                        NonDpsSpecError,
+                        MissingSimSpecError,
+                        MissingTalentPresetError,
+                    ) as exc:
                         await _record_result(
                             run_id,
                             item.label,

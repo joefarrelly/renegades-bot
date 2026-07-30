@@ -343,10 +343,10 @@ async def run_raidbots_spec_sims_now(
 ) -> RedirectResponse:
     """Experimental: the spec-reference equivalent of run_raidbots_sims_now -- starts every
     Droptimizer job type (ALL_JOBS) for every SimcDefaultProfile in `season`, pasting each
-    profile's raw_text into Raidbots instead of looking up a real character
-    (bot/raidbots_automation.py:submit_spec_profile_job), so BIS reference data stays current
-    without an officer manually pasting reports one at a time. Shares the same
-    DroptimizerSimRun tracking/subprocess/one-run-at-a-time guard as run_raidbots_sims_now.
+    profile's raw_text into Raidbots (bot/raidbots_automation.py:submit_paste_job), so BIS
+    reference data stays current without an officer manually pasting reports one at a time.
+    Shares the same DroptimizerSimRun tracking/subprocess/one-run-at-a-time guard as
+    run_raidbots_sims_now.
     """
     if not settings.droptimizer_automation_enabled:
         raise HTTPException(status_code=404, detail="Not found")

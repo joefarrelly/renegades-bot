@@ -6,8 +6,13 @@ import logging
 import httpx
 from discord.ext import commands, tasks
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.blizzard import fetch_character_equipment, get_token
+from bot.blizzard import (
+    fetch_character_equipment_full,
+    fetch_character_profile_summary,
+    get_token,
+)
 from bot.cogs.mounts import sync_mounts
 from bot.config import settings
 from bot.simc_default_profiles import fetch_default_profiles
@@ -136,11 +141,66 @@ async def sync_kills() -> tuple[int, int]:
     return len(raiders), kills_added
 
 
+async def sync_raider_gear_and_profile(
+    client: httpx.AsyncClient,
+    token: str,
+    session: AsyncSession,
+    raider: Raider,
+) -> int:
+    """Syncs one raider's currently-equipped gear into RaiderCurrentGear (a live per-slot
+    snapshot feeding /raid/'s BIS tab, now also carrying bonus_ids/gem_ids/enchant_id so a SimC
+    profile can be built straight from the DB -- see shared/simc_profile.py) and their
+    race/level onto Raider itself, both from Blizzard calls already being made for other reasons
+    (fetch_character_equipment_full was already fetched for BIS-tab item_id/name/item_level/tier;
+    fetch_character_profile_summary is the same call web/routers/simc_export.py already makes).
+    Doesn't commit -- the caller decides whether this is one raider (a single "Refresh Gear"
+    click, /raid/'s roster route) or a whole nightly batch (sync_gear below).
+
+    Returns items_touched. Caller is responsible for committing `session`.
+    """
+    equipped = await fetch_character_equipment_full(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    now = datetime.datetime.now(tz=datetime.timezone.utc)
+    items_touched = 0
+    for entry in equipped:
+        slot = _SLOT_SLUGS.get(entry["slot"])
+        if slot is None:
+            continue
+        existing = await session.scalar(
+            select(RaiderCurrentGear).where(
+                RaiderCurrentGear.raider_id == raider.id,
+                RaiderCurrentGear.slot == slot,
+            )
+        )
+        if existing is None:
+            existing = RaiderCurrentGear(raider_id=raider.id, slot=slot)
+            session.add(existing)
+        existing.item_id = entry["item_id"]
+        existing.name = entry["name"]
+        existing.item_level = entry["item_level"]
+        existing.tier = entry["tier"]
+        existing.bonus_ids = entry["bonus_ids"]
+        existing.gem_ids = entry["gem_ids"]
+        existing.enchant_id = entry["enchant_id"]
+        existing.updated_at = now
+        items_touched += 1
+
+    profile = await fetch_character_profile_summary(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    if profile is not None:
+        raider.race = profile["race_name"]
+        raider.level = profile["level"]
+
+    return items_touched
+
+
 async def sync_gear() -> tuple[int, int]:
-    """Syncs every active raider's currently-equipped gear into RaiderCurrentGear -- a live
-    per-slot snapshot, overwritten each night, feeding the "current gear" column on /raid/'s BIS
-    tab. Not filtered to discord_id IS NOT NULL like sync_kills/sync_mounts -- gear-checking
-    doesn't need Discord for anything. Returns (raiders_checked, items_touched).
+    """Syncs every active raider's currently-equipped gear (and race/level) via
+    sync_raider_gear_and_profile -- a live per-slot snapshot, overwritten each night. Not
+    filtered to discord_id IS NOT NULL like sync_kills/sync_mounts -- gear-checking doesn't need
+    Discord for anything. Returns (raiders_checked, items_touched).
     """
     try:
         token = await get_token()
@@ -154,32 +214,12 @@ async def sync_gear() -> tuple[int, int]:
                 select(Raider).where(Raider.is_active == True)  # noqa: E712
             )
         )
-        now = datetime.datetime.now(tz=datetime.timezone.utc)
         items_touched = 0
         async with httpx.AsyncClient(timeout=15) as client:
             for raider in raiders:
-                equipped = await fetch_character_equipment(
-                    client, token, raider.realm_slug, raider.character_name
+                items_touched += await sync_raider_gear_and_profile(
+                    client, token, session, raider
                 )
-                for entry in equipped:
-                    slot = _SLOT_SLUGS.get(entry["slot"])
-                    if slot is None:
-                        continue
-                    existing = await session.scalar(
-                        select(RaiderCurrentGear).where(
-                            RaiderCurrentGear.raider_id == raider.id,
-                            RaiderCurrentGear.slot == slot,
-                        )
-                    )
-                    if existing is None:
-                        existing = RaiderCurrentGear(raider_id=raider.id, slot=slot)
-                        session.add(existing)
-                    existing.item_id = entry["item_id"]
-                    existing.name = entry["name"]
-                    existing.item_level = entry["item_level"]
-                    existing.tier = entry["tier"]
-                    existing.updated_at = now
-                    items_touched += 1
 
         await session.commit()
 
