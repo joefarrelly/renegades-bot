@@ -375,6 +375,13 @@ class Raider(Base):
     # bot/raidbots_automation.py to know which spec to sim a real raider as without relying on
     # Raidbots' own armory lookup.
     sim_spec: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Populated nightly (bot/cogs/sync_kills.py:sync_raider_gear_and_profile) from Blizzard's
+    # character profile-summary endpoint -- the same call web/routers/simc_export.py already
+    # makes for the standalone officer tool. Feeds the `race=`/`level=` lines of a generated SimC
+    # profile so bot/raidbots_automation.py's paste-based sims never need a live Blizzard call of
+    # their own. Nullable until the first nightly sync runs for a newly added raider.
+    race: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    level: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
     boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
@@ -953,8 +960,9 @@ class DroptimizerSimRun(Base):
 
 class RaiderCurrentGear(Base):
     """One row per (raider, slot), overwritten every night by the Blizzard armory gear sync
-    (see bot/cogs/sync_kills.py:sync_gear) -- a live snapshot of what's actually equipped right
-    now, not a history. `name` is captured directly from Blizzard's equipment API response
+    (see bot/cogs/sync_kills.py:sync_gear, sync_raider_gear_and_profile) -- a live snapshot of
+    what's actually equipped right now, not a history. `name` is captured directly from
+    Blizzard's equipment API response
     (confirmed present on every equipped-item entry, no second per-item lookup needed); no icon
     is stored since Blizzard's equipment endpoint only gives a media *link*, not the icon
     filename itself, and this repo's icon+Wowhead-link UI convention already falls back to plain
@@ -973,6 +981,12 @@ class RaiderCurrentGear(Base):
     reference sim, which correctly resolves a tier slot on its own since a tier piece's 4-set-bonus
     value now shows up directly as that slot's `is_current` candidate outscoring every non-tier
     alternative (see DroptimizerSim's `is_current` entries above).
+
+    `bonus_ids`/`gem_ids`/`enchant_id` add nothing to the BIS tab itself (which only ever needed
+    item_id/name/item_level/tier), but let a SimC profile be generated straight from this table
+    (shared/simc_profile.py:build_simc_text, via scripts/run_raidbots_sims.py) with no live
+    Blizzard call at sim time -- a real SimC profile line needs the specific bonus-id variant and
+    any socketed gems/enchant to sim accurately, not just which base item is equipped.
     """
 
     __tablename__ = "raider_current_gear"
@@ -985,6 +999,9 @@ class RaiderCurrentGear(Base):
     name: Mapped[str] = mapped_column(String(200))
     item_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tier: Mapped[bool] = mapped_column(Boolean, default=False)
+    bonus_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    gem_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    enchant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     raider: Mapped["Raider"] = relationship()

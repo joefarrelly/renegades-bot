@@ -12,6 +12,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 
+from bot.blizzard import get_token
+from bot.cogs.sync_kills import sync_raider_gear_and_profile
 from bot.raidbots_client import (
     NotADroptimizerError,
     ReportNotFoundError,
@@ -1300,6 +1302,42 @@ async def unlink_raider(
     raider.discord_tag = None
     await session.commit()
     return RedirectResponse("/raid/", status_code=303)
+
+
+@router.post("/roster/{raider_id}/refresh-gear")
+async def refresh_gear(
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    """Forces a fresh Blizzard gear/race/level pull for one raider (sync_raider_gear_and_profile,
+    the same per-raider work the nightly sync does for everyone) rather than waiting for the next
+    nightly cycle -- for an officer about to run/test a Droptimizer sim who wants this raider's
+    RaiderCurrentGear/race/level current right now.
+    """
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+
+    try:
+        token = await get_token()
+    except httpx.HTTPError as exc:
+        return RedirectResponse(
+            _err("/raid/#bis", f"Could not reach Blizzard: {exc}"), status_code=303
+        )
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        items_touched = await sync_raider_gear_and_profile(
+            client, token, session, raider
+        )
+    await session.commit()
+    return RedirectResponse(
+        _ok(
+            "/raid/#bis",
+            f"Refreshed {raider.character_name}'s gear ({items_touched} items).",
+        ),
+        status_code=303,
+    )
 
 
 @router.post("/roster/{raider_id}/link-discord", response_model=None)

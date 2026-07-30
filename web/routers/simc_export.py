@@ -1,7 +1,8 @@
 """SimC Export tool: paste an armory realm/character and get back a SimC profile string (gear
 plus, when one's configured, a talents= line) to paste into Raidbots as a Custom APL/SimC Addon
-input -- the intended replacement for looking a character up by name/realm directly on Raidbots,
-since that path has no way to override which spec's talents get simmed.
+input. The profile-building logic itself lives in shared/simc_profile.py, shared with
+scripts/run_raidbots_sims.py's DB-driven equivalent for real raiders -- this router's own job is
+just translating a live Blizzard armory lookup into that shared function's canonical shape.
 """
 
 import httpx
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot import blizzard
 from shared.class_data import CLASS_SPECS
 from shared.models import SimcTalentPreset
+from shared.simc_profile import build_simc_text
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.wowaudit_client import slugify_realm
@@ -45,51 +47,18 @@ _SLOT_SIMC_NAMES = {
 }
 
 
-def _simc_slug(text: str) -> str:
-    return text.lower().replace("'", "").replace(" ", "_").replace("-", "_")
-
-
-def _build_simc_text(
-    profile: dict,
-    items: list[dict],
-    realm_slug: str,
-    spec_name: str,
-    talent_string: str | None,
-) -> str:
-    spec_slug = _simc_slug(spec_name) if spec_name else ""
-    lines = [
-        f'{_simc_slug(profile["class_name"])}="{profile["name"]}"',
-        f"level={profile['level']}",
-        f"race={_simc_slug(profile['race_name'])}",
-        f"region={settings.bnet_region}",
-        f"server={realm_slug}",
-        "role=",
-        f"spec={spec_slug}",
-        "",
-    ]
-    if talent_string:
-        lines.append(f"talents={talent_string}")
-    else:
-        lines += [
-            "# No talent preset configured for this class/spec in /settings/'s Loot tab --",
-            "# paste an in-game 'Copy Loadout' export below:",
-            "# talents=",
-        ]
-    lines.append("")
+def _translate_items(items: list[dict]) -> list[dict]:
+    """Blizzard's raw equipment entries (Blizzard slot enum) -> shared.simc_profile's canonical
+    item shape (simc-slug slot), dropping any slot with no entry in _SLOT_SIMC_NAMES (e.g. a
+    tabard, which SimC has no use for).
+    """
+    translated = []
     for item in items:
         slot = _SLOT_SIMC_NAMES.get(item["slot"])
         if slot is None:
             continue
-        parts = [f"id={item['item_id']}"]
-        if item["enchant_id"]:
-            parts.append(f"enchant_id={item['enchant_id']}")
-        if item["gem_ids"]:
-            parts.append("gem_id=" + "/".join(str(g) for g in item["gem_ids"]))
-        if item["bonus_ids"]:
-            parts.append("bonus_id=" + "/".join(str(b) for b in item["bonus_ids"]))
-        lines.append(f"# {item['name']}")
-        lines.append(f"{slot}=,{','.join(parts)}")
-    return "\n".join(lines)
+        translated.append({**item, "slot": slot})
+    return translated
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -143,10 +112,11 @@ async def generate(
                 SimcTalentPreset.spec == spec_name,
             )
         )
-        context["result"] = _build_simc_text(
+        context["result"] = build_simc_text(
             profile,
-            items,
+            _translate_items(items),
             realm_slug,
+            settings.bnet_region,
             spec_name,
             preset.talent_string if preset else None,
         )

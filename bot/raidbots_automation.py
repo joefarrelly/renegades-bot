@@ -2,6 +2,16 @@
 run, since Raidbots has no API to submit one (see bot/raidbots_client.py) -- only officers
 clicking "Run Droptimizer" on raidbots.com can start a real one.
 
+Purely paste-driven: every submission (a real raider or a SimcDefaultProfile spec-reference
+profile) pastes an already-built SimC profile string into Raidbots' "SimC Addon" input tab
+(submit_paste_job) rather than looking a character up by name/realm through Raidbots' own armory
+integration -- the armory flow this module used to also support (submit_job) was removed once
+scripts/run_raidbots_sims.py started generating raider profiles itself (shared/simc_profile.py,
+sourced from RaiderCurrentGear/Raider.race/Raider.level, all synced nightly), since that lets us
+pick which spec gets simmed via Raider.sim_spec instead of trusting whatever Raidbots' armory
+lookup reports as the character's live active_spec (which can be a stale off-spec). This also
+means neither this module nor its caller ever needs a live Blizzard call at sim-submission time.
+
 Experimental: this module has no DB access and is the only place that talks to Raidbots' UI, so
 it (plus scripts/run_raidbots_sims.py, which calls it) can be deleted outright if this turns out
 unreliable or against Raidbots' terms of service, with nothing elsewhere depending on it.
@@ -11,8 +21,8 @@ elements for "Upgrade up to" (it's a react-select combobox) and no `<label for>`
 (labels wrap their input directly instead) -- selectors below were derived by loading the live
 form and inspecting its rendered DOM/network responses (real `<input name="...">` attributes,
 not CSS classes, since Raidbots' own class names are hashed/unstable across their deploys), not
-guessed from the visible UI alone. Still worth a spot check against a single raider
-(run_droptimizer_sim against one Raider) after any Raidbots UI change before trusting a full run.
+guessed from the visible UI alone. Still worth a spot check against a single raider/profile
+(run_droptimizer_sim) after any Raidbots UI change before trusting a full run.
 
 Confirmed live: Fight Style ("Patchwerk"), Number of Bosses ("1 Boss"), and Fight Length
 ("5 minutes") already match what we want as Raidbots' own defaults, so this module never touches
@@ -43,8 +53,7 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page, TimeoutError as PlaywrightTimeoutError
 
 from bot.raidbots_client import REPORT_ID_RE
-from shared.models import DroptimizerConsumablePreset, Raider
-from web.config import settings
+from shared.models import DroptimizerConsumablePreset
 
 log = logging.getLogger(__name__)
 
@@ -101,16 +110,17 @@ RAIDBOTS_WEIRD_ERROR_TEXT = (
     "Something weird happened, try clearing and re-entering your SimC input"
 )
 
-# A character's live spec (read off the loaded Armory page, not Raider.role -- which is a
-# manually-set, coarse tank/healer/ranged/melee category that's never auto-corrected and can go
-# stale, e.g. a raider whose role says "ranged" but who logged out in a healer offspec last) can
-# be a spec Raidbots genuinely supports that we still don't want DPS-simmed by policy: a
+# A spec Raidbots genuinely supports that we still don't want DPS-simmed by policy: a
 # single-target Patchwerk sim isn't a meaningful BIS check for a healer's actual role (see
-# run_raidbots_sims.py's healer exclusion). The exact 7 healer specs in the game, unlike the raid
-# roster, essentially never change, so a static name list is safe here. Not filtered on the
-# yellow "Tank/Healer" chip Raidbots itself shows instead, since that also (correctly) shows for
-# tanks, which Raidbots does support and which we do want simmed.
-HEALER_SPEC_NAMES = {
+# scripts/run_raidbots_sims.py's pre-emptive skip, checked against Raider.sim_spec + wow_class
+# *before* a profile is even built -- no live page to scrape now that spec is known upfront). The
+# exact 7 healer specs in the game, unlike the raid roster, essentially never change, so a static
+# name list is safe here. Augmentation Evoker deals almost no personal damage by design (its kit
+# buffs other raid members' damage instead), so a solo Patchwerk sim's "personal dps" is a
+# near-meaningless number for it too -- confirmed real: an ingested Augmentation sim showed
+# baseline (currently-equipped) dps around 14x lower than every swap candidate, making
+# Droptimizer recommend abandoning the class's whole tier set for essentially any item.
+NON_DPS_SPEC_NAMES = {
     "Restoration Druid",
     "Restoration Shaman",
     "Holy Priest",
@@ -118,15 +128,8 @@ HEALER_SPEC_NAMES = {
     "Holy Paladin",
     "Mistweaver Monk",
     "Preservation Evoker",
+    "Augmentation Evoker",
 }
-
-# Same reasoning as HEALER_SPEC_NAMES, different mechanism: Augmentation Evoker deals almost no
-# personal damage by design (its kit buffs other raid members' damage instead), so a solo
-# Patchwerk sim's "personal dps" is a near-meaningless number for it too -- confirmed real: an
-# ingested Augmentation sim showed baseline (currently-equipped) dps around 14x lower than every
-# swap candidate, making Droptimizer recommend abandoning the class's whole tier set for
-# essentially any item. Combined with HEALER_SPEC_NAMES for the live spec check below.
-NON_DPS_SPEC_NAMES = HEALER_SPEC_NAMES | {"Augmentation Evoker"}
 
 
 class SimFailedError(Exception):
@@ -153,17 +156,34 @@ class SimcProfileRejectedError(SimFailedError):
 
 
 class NonDpsSpecError(SimFailedError):
-    """Raised when the loaded character's live spec matches NON_DPS_SPEC_NAMES -- Raidbots can
-    sim these specs fine, we just don't want a single-target DPS sim run against a spec whose
-    personal-damage number isn't a meaningful BIS signal (a healer's actual role, or Augmentation
-    Evoker's near-zero personal damage; see run_raidbots_sims.py's healer exclusion, which
-    normally filters healers out via Raider.role before ever reaching Raidbots -- Augmentation
-    has no equivalent Raider.role value to pre-filter on, so it's caught here instead). Exists as
-    a second, live check because Raider.role can be stale. Checked immediately after the
-    character/profile loads, before attempting to click any source tile, so every job for that
-    raider fails fast instead of each one separately timing out or misbehaving against a page
-    that never reaches the normal source-selection state. A subclass of SimFailedError for the
-    same reason as NoDroptimizerCandidatesError above."""
+    """Raised by the caller (scripts/run_raidbots_sims.py) when a raider's Raider.sim_spec
+    matches NON_DPS_SPEC_NAMES -- Raidbots can sim these specs fine, we just don't want a
+    single-target DPS sim run against a spec whose personal-damage number isn't a meaningful BIS
+    signal (a healer's actual role, or Augmentation Evoker's near-zero personal damage). Checked
+    before a profile is even built, so a non-DPS raider's job never opens a browser page at all --
+    unlike the old armory-lookup flow, which had to load the character first to discover its
+    live spec, this is a pure local check now that spec is known upfront. A subclass of
+    SimFailedError for the same reason as NoDroptimizerCandidatesError above."""
+
+
+class MissingSimSpecError(SimFailedError):
+    """Raised by the caller (scripts/run_raidbots_sims.py) when a raider has no Raider.sim_spec
+    set -- a SimC profile can't be built without knowing which spec to sim as (see
+    shared/simc_profile.py), and there's no armory lookup to fall back on anymore. A subclass of
+    SimFailedError, treated as a benign skip (not a real failure) the same way
+    NoDroptimizerCandidatesError/NonDpsSpecError are -- the fix is an officer setting Sim Spec in
+    /raid/'s Roster tab, not retrying."""
+
+
+class MissingTalentPresetError(SimFailedError):
+    """Raised by the caller (scripts/run_raidbots_sims.py) when no SimcTalentPreset exists for a
+    raider's (wow_class, sim_spec) -- deliberately not a soft fallback (shared/simc_profile.py's
+    placeholder `# talents=` comment is fine for the officer-facing SimC Export tool, where a
+    human sees the output before pasting it and can fill it in themselves, but a fully automated
+    run would otherwise queue a real Droptimizer sim with no talents selected at all, silently
+    wrong rather than failing). A subclass of SimFailedError, treated as a benign skip the same
+    way MissingSimSpecError is -- the fix is an officer adding a talent preset for that class/spec
+    in /settings/'s Loot tab, not retrying."""
 
 
 BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
@@ -171,21 +191,8 @@ BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
 # Shown (in place of the source-selection tiles) when Raidbots actually simulates a pasted SimC
 # profile and finds something wrong with it -- confirmed real on a SimulationCraft default
 # profile referencing a talent-gated buff no longer valid for its build this season. Distinct
-# from RAIDBOTS_WEIRD_ERROR_TEXT (no upgrade candidates for an otherwise-valid character), and
-# only reachable via the pasted-SimC-text flow (submit_job's real-character flow never hits it,
-# since Raidbots' own armory lookup can't produce an invalid actor).
+# from RAIDBOTS_WEIRD_ERROR_TEXT (no upgrade candidates for an otherwise-valid character).
 SIMC_REJECTED_TEXT = "SimulationCraft rejected this input"
-
-
-def _droptimizer_url(raider: Raider) -> str:
-    """Same deep link as web/routers/raid.py:_raidbots_droptimizer_url, duplicated rather than
-    imported so this module has no dependency on the web package (keeps it removable on its
-    own -- see the module docstring).
-    """
-    return (
-        "https://www.raidbots.com/simbot/droptimizer"
-        f"?region={settings.bnet_region}&realm={raider.realm_slug}&name={raider.character_name}"
-    )
 
 
 @dataclass(frozen=True)
@@ -405,9 +412,7 @@ async def _click_tile(locator: Locator) -> None:
 
 async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
     """Clicks the source (and dungeon/level) tile(s) for `job` and sets its upgrade options.
-    Shared by submit_job (real character, looked up via Raidbots' armory integration) and
-    submit_spec_profile_job (a pasted SimC profile, no real character) -- once a character or
-    profile is loaded, Raidbots' source-selection UI is identical either way.
+    Called by submit_paste_job once a pasted profile (real raider or spec-reference) has loaded.
 
     `.first` on the level tile specifically -- a bare item-level number like "295" is short
     enough that it also appears throughout the "Items to Sim" candidate list once a source has
@@ -419,7 +424,7 @@ async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
     `exact=True` on the source tile specifically -- confirmed real that when a prior job on the
     same page/context found a spec had no loot from a given source, Raidbots leaves a
     "This spec has no loot from Mythic+ Dungeons -- <dungeon>" message on screen, which survives
-    into the next job's page (same restore-from-storage behavior noted on submit_spec_profile_job
+    into the next job's page (same restore-from-storage behavior noted on submit_paste_job
     below). A substring match (exact=False) against MPLUS_SOURCE_LABEL then resolves to both the
     real "Mythic+ Dungeons" tile and that leftover message (which contains the same phrase), a
     strict-mode violation that wedges every later job for that raider/profile in the run, not
@@ -510,59 +515,6 @@ async def _click_run_and_wait_for_queue(
     return match.group(1)
 
 
-# How long to wait for a character's spec chip (HEALER_SPEC_NAMES) to render after "Loading
-# character" hides before concluding it's genuinely absent -- confirmed real via a live timed
-# test against raidbots.com that the chip takes ~2s to appear, so this leaves a safety margin.
-SPEC_CHIP_CHECK_TIMEOUT_MS = 5 * 1000
-
-
-async def _first_visible_text(
-    page: Page, candidates: list[str], timeout_ms: int
-) -> str | None:
-    """Checks whether any of `candidates` (exact-text match, e.g. HEALER_SPEC_NAMES) becomes
-    visible within `timeout_ms`, returning whichever matched first, or None if none did.
-
-    Deliberately NOT raced against the caller's own next-step locator (e.g. the source tile it's
-    about to click) the way _click_run_and_wait_for_queue races redirect-vs-error-banner --
-    confirmed real via a live timed test that a character's spec chip and the first source tile
-    both resolve to "visible" within about the same ~2s window regardless of whether the chip is
-    actually present, so racing them is close to a coin flip rather than a reliable signal (an
-    instant `.count()` check right after load has the same problem in the opposite direction --
-    the chip can still be a moment from rendering, so it can find nothing even when one is
-    genuinely about to appear). Paying a fixed SPEC_CHIP_CHECK_TIMEOUT_MS wait on every job is a
-    real but modest cost, worth it to reliably catch a misclassified healer spec before wasting a
-    whole cascade of slow job attempts on it instead.
-    """
-    waits = {
-        text: asyncio.ensure_future(
-            page.get_by_text(text, exact=True).wait_for(
-                state="visible", timeout=timeout_ms
-            )
-        )
-        for text in candidates
-    }
-    # Each task already carries its own timeout_ms deadline, so looping FIRST_COMPLETED bounds
-    # total wait to timeout_ms regardless of candidate count -- returns as soon as any candidate
-    # matches (the common case resolves in ~2s, well under the 5s budget) rather than always
-    # waiting out the full timeout for every job, which asyncio.wait's default ALL_COMPLETED
-    # behavior would do (confirmed real: a job whose spec matched still took the full 5s before
-    # this loop was added).
-    pending = set(waits.values())
-    try:
-        while pending:
-            done, pending = await asyncio.wait(
-                pending, return_when=asyncio.FIRST_COMPLETED
-            )
-            for text, task in waits.items():
-                if task in done and task.exception() is None:
-                    return text
-        return None
-    finally:
-        for task in waits.values():
-            if not task.done():
-                task.cancel()
-
-
 async def _apply_consumable_preset(
     page: Page, preset: DroptimizerConsumablePreset
 ) -> None:
@@ -574,13 +526,16 @@ async def _apply_consumable_preset(
     widget type they turn out to be (a react-select combobox like "Upgrade up to" would need the
     same kind of force-click/retry workarounds documented above).
 
-    Uses the same CodeMirror-interaction pattern as submit_spec_profile_job's SimC Addon paste
-    (`.cm-content`, `force=True` click, `Control+A` then `insert_text`) -- safe to select
-    `.cm-content` unqualified here since submit_job's flow never opens the "SIMC ADDON" paste
-    tab, so this is the only CodeMirror editor present on the page at this point.
-
-    A no-op if `preset` has no fields set at all (each of flask/food/potion is an optional FK to
-    a DroptimizerConsumableOption, left on Raidbots' "SimC Default" when unset).
+    Uses the same CodeMirror-interaction pattern as submit_paste_job's SimC Addon paste
+    (`.cm-content`, `force=True` click, `Control+A` then `insert_text`), but -- unlike that
+    function -- cannot assume `.cm-content` is unqualified-safe: confirmed real that once a SimC
+    Addon paste has already been submitted earlier in the same page/session, the "Custom APL and
+    SimC Options" accordion starts collapsed, and its own CodeMirror editor isn't even mounted
+    until expanded, so an unqualified `.cm-content` would silently
+    re-target the *other* editor (the SimC Addon input itself) instead -- no error, just a
+    no-op that leaves "SimC Defaults" in place. `editor` is scoped to whichever `.cm-content`
+    comes after the section's own header in document order (`xpath=following::...`), so it
+    still finds the right one even when more than one editor is present on the page.
     """
     lines = [
         f"{option}={value.slug}"
@@ -593,94 +548,43 @@ async def _apply_consumable_preset(
     ]
     if not lines:
         return
-    editor = page.locator(".cm-content")
+    header = page.get_by_text("Custom APL and SimC Options", exact=False)
+    editor = header.locator(
+        "xpath=following::*[contains(concat(' ', normalize-space(@class), ' '), ' cm-content ')][1]"
+    )
+    if not await editor.is_visible():
+        await header.first.click()
     await editor.click(force=True)
     await page.keyboard.press("Control+A")
     await page.keyboard.insert_text("\n".join(lines))
 
 
-async def submit_job(
+async def submit_paste_job(
     page: Page,
-    raider: Raider,
+    label: str,
+    raw_text: str,
     job: DroptimizerJob,
-    consumable_presets: list[DroptimizerConsumablePreset] | None = None,
+    consumable_preset: DroptimizerConsumablePreset | None = None,
 ) -> str:
-    """Configures and submits one Droptimizer run for `raider` per `job`'s (source, dungeon,
-    level) combination, returning its report id as soon as the run is queued -- does NOT wait
-    for the sim to actually finish computing (see is_report_ready). Since Raidbots runs multiple
-    non-premium submissions in parallel rather than queuing them behind each other (see the
-    module docstring), scripts/run_raidbots_sims.py calls this once per (raider, job) pair in
-    quick succession rather than waiting out each one in turn.
+    """Configures and submits one Droptimizer run from a pasted SimC profile (`raw_text`) per
+    `job`'s (source, dungeon, level) combination, returning its report id as soon as the run is
+    queued -- does NOT wait for the sim to actually finish computing (see is_report_ready). Used
+    for both a real roster raider (scripts/run_raidbots_sims.py builds `raw_text` from
+    RaiderCurrentGear/Raider.race/Raider.level via shared/simc_profile.py) and a
+    SimcDefaultProfile spec-reference profile (`raw_text` is that row's own stored text) -- once
+    a profile is pasted, Raidbots' source-selection UI is identical either way, and neither case
+    needs a live Blizzard call at this point. `label` is used only in error messages.
 
-    `consumable_presets`, if given, is matched against the raider's class and live-loaded spec
-    (read off the page the same way the healer/non-DPS check below does, since a raider's actual
-    spec isn't known ahead of time -- only Raider.wow_class is) to apply a
-    DroptimizerConsumablePreset override via _apply_consumable_preset. This module takes no DB
-    session of its own (see the module docstring); callers fetch presets themselves and pass the
-    already-loaded rows in, the same way they already pass in a Raider instance.
-
-    Raises SimFailedError if the character fails to load, or the source/dungeon/level tile or a
-    form field can't be found/set.
-    """
-    await page.goto(_droptimizer_url(raider), timeout=PAGE_LOAD_TIMEOUT_MS)
-
-    try:
-        await page.get_by_text("Loading character", exact=False).wait_for(
-            state="hidden", timeout=PAGE_LOAD_TIMEOUT_MS
-        )
-    except PlaywrightTimeoutError as exc:
-        raise SimFailedError(
-            f"Character never loaded on Raidbots ({raider.realm_slug})."
-        ) from exc
-
-    matched = await _first_visible_text(
-        page, list(NON_DPS_SPEC_NAMES), SPEC_CHIP_CHECK_TIMEOUT_MS
-    )
-    if matched is not None:
-        raise NonDpsSpecError(
-            f"{raider.character_name} is currently {matched} -- personal dps isn't a "
-            "meaningful BIS signal for this spec, not simmed."
-        )
-
-    await _select_source_and_configure(page, job)
-
-    # Applied last, after the source/dungeon/level tile clicks above -- those trigger a page
-    # re-render that would otherwise wipe out anything already typed into the Custom APL box.
-    class_presets = [
-        p for p in (consumable_presets or []) if p.wow_class == raider.wow_class
-    ]
-    if class_presets:
-        candidates = {f"{p.spec} {raider.wow_class}": p for p in class_presets}
-        matched_spec = await _first_visible_text(
-            page, list(candidates), SPEC_CHIP_CHECK_TIMEOUT_MS
-        )
-        if matched_spec is not None:
-            await _apply_consumable_preset(page, candidates[matched_spec])
-
-    return await _click_run_and_wait_for_queue(
-        page, {RAIDBOTS_WEIRD_ERROR_TEXT: NoDroptimizerCandidatesError}
-    )
-
-
-async def submit_spec_profile_job(
-    page: Page, profile_label: str, raw_text: str, job: DroptimizerJob
-) -> str:
-    """Same as submit_job, but for a SimcDefaultProfile's raw_text pasted into Raidbots' "SimC
-    Addon" input tab instead of a real roster character looked up by name/realm -- for running a
-    genuine spec-reference Droptimizer sim with no real character needed (see
-    SimcDefaultProfile's docstring). `profile_label` is used only in error messages, so this
-    module still takes no DB-model dependency beyond the plain str/Raider types it already needs.
-
-    Unlike the armory flow, there's no "Loading character" step to wait out (no Blizzard lookup
-    happens): the source-selection tiles _select_source_and_configure clicks next simply render
-    a few seconds after the profile text is pasted, and Playwright's normal actionability waits
-    on that first tile click are enough to cover it -- confirmed real no separate "reveal" click
-    of "Run Droptimizer" is needed (or wanted; see below) first.
+    There's no "Loading character" step to wait out (no Blizzard lookup happens): the
+    source-selection tiles _select_source_and_configure clicks next simply render a few seconds
+    after the profile text is pasted, and Playwright's normal actionability waits on that first
+    tile click are enough to cover it -- confirmed real no separate "reveal" click of
+    "Run Droptimizer" is needed (or wanted; see below) first.
 
     Raidbots' SimC input box is a CodeMirror editor, not a plain `<textarea>` -- located via its
-    `.cm-content` class (confirmed the only contenteditable element on the page) and filled via
-    `page.keyboard.insert_text` after focusing it, rather than `.fill()`, since CodeMirror doesn't
-    reliably accept a value set the way a native form control does.
+    `.cm-content` class (confirmed the only contenteditable element on the page at this point)
+    and filled via `page.keyboard.insert_text` after focusing it, rather than `.fill()`, since
+    CodeMirror doesn't reliably accept a value set the way a native form control does.
 
     Confirmed real that Raidbots auto-restores the previously-submitted profile (and its
     already-chosen source/difficulty/upgrade-level) from browser storage on a fresh visit to
@@ -697,6 +601,12 @@ async def submit_spec_profile_job(
     moment the page loads (not a tile-reveal step), so clicking it before re-selecting this job's
     own source/dungeon/level tiles silently resubmitted the *previous* job's leftover
     configuration under the newly-pasted text instead of this one's.
+
+    `consumable_preset`, if given, is already resolved by the caller against (wow_class, spec) --
+    unlike the old armory flow, there's no live page to scrape a spec chip off, since the caller
+    already knows exactly which spec `raw_text` was built for. Applied last, after the
+    source/dungeon/level tile clicks above, since those trigger a page re-render that would
+    otherwise wipe out anything already typed into the Custom APL box.
     """
     await page.goto(BLANK_DROPTIMIZER_URL, timeout=PAGE_LOAD_TIMEOUT_MS)
 
@@ -706,11 +616,13 @@ async def submit_spec_profile_job(
         await page.keyboard.press("Control+A")
         await page.keyboard.insert_text(raw_text)
     except PlaywrightTimeoutError as exc:
-        raise SimFailedError(
-            f"Profile {profile_label!r} never loaded on Raidbots."
-        ) from exc
+        raise SimFailedError(f"Profile {label!r} never loaded on Raidbots.") from exc
 
     await _select_source_and_configure(page, job)
+
+    if consumable_preset is not None:
+        await _apply_consumable_preset(page, consumable_preset)
+
     return await _click_run_and_wait_for_queue(
         page,
         {
@@ -720,26 +632,20 @@ async def submit_spec_profile_job(
     )
 
 
-async def submit_droptimizer_sim(page: Page, raider: Raider) -> str:
-    """Backwards-compatible alias for the default raid-Mythic job -- scripts/run_raidbots_sims.py's
-    main all-raiders flow calls this directly.
-    """
-    return await submit_job(page, raider, RAID_MYTHIC_JOB)
-
-
 async def run_droptimizer_sim(
     page: Page,
-    raider: Raider,
+    label: str,
+    raw_text: str,
     job: DroptimizerJob = RAID_MYTHIC_JOB,
-    consumable_presets: list[DroptimizerConsumablePreset] | None = None,
+    consumable_preset: DroptimizerConsumablePreset | None = None,
 ) -> str:
-    """Submits one Droptimizer run for `raider` per `job` and blocks until it's actually
-    finished, returning the report id. Convenience wrapper around submit_job + is_report_ready
-    for one-off/manual testing (e.g. spot-checking a single raider/job after a Raidbots UI
-    change, per the module docstring) -- scripts/run_raidbots_sims.py uses the two separately
-    instead, so it can submit many raiders without blocking on each one in turn.
+    """Submits one Droptimizer run per `job` and blocks until it's actually finished, returning
+    the report id. Convenience wrapper around submit_paste_job + is_report_ready for one-off/
+    manual testing (e.g. spot-checking a job after a Raidbots UI change, per the module
+    docstring) -- scripts/run_raidbots_sims.py uses the two separately instead, so it can submit
+    many raiders/profiles without blocking on each one in turn.
     """
-    report_id = await submit_job(page, raider, job, consumable_presets)
+    report_id = await submit_paste_job(page, label, raw_text, job, consumable_preset)
     deadline = asyncio.get_running_loop().time() + RUN_TIMEOUT_MS / 1000
     while asyncio.get_running_loop().time() < deadline:
         if await is_report_ready(report_id):
