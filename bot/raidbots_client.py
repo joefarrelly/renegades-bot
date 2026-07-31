@@ -148,25 +148,6 @@ def _currently_equipped_results(
     return results
 
 
-def _active_hero_subtree_id(raw_form: dict) -> int | None:
-    """Returns the active hero-talent tree id (e.g. Voidweaver vs Archon for Shadow Priest) from
-    `character.talentLoadouts[].talents.activeSubtrees` -- present on every report regardless of
-    whether the character came from an armory lookup or a pasted SimC profile (confirmed real on
-    both), since Raidbots resolves either input into the same internal talent-loadout format
-    before simming, and a spec-reference profile always simulates one specific hero tree even
-    when its own filename doesn't say which. Used to prefer a spec-reference sim whose hero tree
-    actually matches a raider's own (see DroptimizerSim.hero_subtree_id).
-    """
-    loadouts = raw_form.get("character", {}).get("talentLoadouts", [])
-    active = next((lo for lo in loadouts if lo.get("active")), None)
-    if active is None:
-        active = loadouts[0] if loadouts else None
-    if active is None:
-        return None
-    subtrees = active.get("talents", {}).get("activeSubtrees", [])
-    return subtrees[0] if subtrees else None
-
-
 def parse_droptimizer_report(data: dict) -> dict:
     """Returns a dict of everything DroptimizerSim needs, with `results` fully resolved to
     real item name/icon/item_level/source_label. Raises NotADroptimizerError if the report isn't
@@ -287,7 +268,6 @@ def parse_droptimizer_report(data: dict) -> dict:
         "dungeon": dungeon,
         "raid_instance_id": raid_instance_id,
         "character_name": raw_form["character"]["name"],
-        "hero_subtree_id": _active_hero_subtree_id(raw_form),
         "baseline_dps": baseline_dps,
         "simmed_at": datetime.fromtimestamp(
             data["simbot"]["date"] / 1000, tz=timezone.utc

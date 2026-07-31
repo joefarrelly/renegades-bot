@@ -2,9 +2,9 @@
 run, since Raidbots has no API to submit one (see bot/raidbots_client.py) -- only officers
 clicking "Run Droptimizer" on raidbots.com can start a real one.
 
-Purely paste-driven: every submission (a real raider or a SimcDefaultProfile spec-reference
-profile) pastes an already-built SimC profile string into Raidbots' "SimC Addon" input tab
-(submit_paste_job) rather than looking a character up by name/realm through Raidbots' own armory
+Purely paste-driven: every submission pastes an already-built SimC profile string for a real
+roster raider into Raidbots' "SimC Addon" input tab (submit_paste_job) rather than looking a
+character up by name/realm through Raidbots' own armory
 integration -- the armory flow this module used to also support (submit_job) was removed once
 scripts/run_raidbots_sims.py started generating raider profiles itself (shared/simc_profile.py,
 sourced from RaiderCurrentGear/Raider.race/Raider.level, all synced nightly), since that lets us
@@ -568,12 +568,10 @@ async def submit_paste_job(
 ) -> str:
     """Configures and submits one Droptimizer run from a pasted SimC profile (`raw_text`) per
     `job`'s (source, dungeon, level) combination, returning its report id as soon as the run is
-    queued -- does NOT wait for the sim to actually finish computing (see is_report_ready). Used
-    for both a real roster raider (scripts/run_raidbots_sims.py builds `raw_text` from
-    RaiderCurrentGear/Raider.race/Raider.level via shared/simc_profile.py) and a
-    SimcDefaultProfile spec-reference profile (`raw_text` is that row's own stored text) -- once
-    a profile is pasted, Raidbots' source-selection UI is identical either way, and neither case
-    needs a live Blizzard call at this point. `label` is used only in error messages.
+    queued -- does NOT wait for the sim to actually finish computing (see is_report_ready).
+    `raw_text` is built by scripts/run_raidbots_sims.py from RaiderCurrentGear/Raider.race/
+    Raider.level via shared/simc_profile.py, needing no live Blizzard call at this point. `label`
+    is used only in error messages.
 
     There's no "Loading character" step to wait out (no Blizzard lookup happens): the
     source-selection tiles _select_source_and_configure clicks next simply render a few seconds

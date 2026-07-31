@@ -15,7 +15,7 @@ from bot.cogs.sync_kills import sync_kills
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
-from shared.models import DroptimizerSimRun, OfficerEmail, Raider, SimcDefaultProfile
+from shared.models import DroptimizerSimRun, OfficerEmail, Raider
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
@@ -44,14 +44,6 @@ async def admin_index(
             .order_by(Raider.character_name)
         )
     )
-    spec_profiles = list(
-        await session.scalars(
-            select(SimcDefaultProfile).order_by(
-                SimcDefaultProfile.season, SimcDefaultProfile.label
-            )
-        )
-    )
-    spec_profile_seasons = sorted({p.season for p in spec_profiles})
     return templates.TemplateResponse(
         "admin/index.html",
         {
@@ -65,8 +57,6 @@ async def admin_index(
             if latest_sim_run
             else [],
             "droptimizer_test_raiders": droptimizer_test_raiders,
-            "spec_profiles": spec_profiles,
-            "spec_profile_seasons": spec_profile_seasons,
         },
     )
 
@@ -331,60 +321,6 @@ async def run_raidbots_sims_retry_failed(
 
     return await _start_raidbots_run(
         background_tasks, session, "retry", str(source_run_id)
-    )
-
-
-@router.post("/run-raidbots-spec-sims")
-async def run_raidbots_spec_sims_now(
-    background_tasks: BackgroundTasks,
-    season: str = Form(...),
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
-    """Experimental: the spec-reference equivalent of run_raidbots_sims_now -- starts every
-    Droptimizer job type (ALL_JOBS) for every SimcDefaultProfile in `season`, pasting each
-    profile's raw_text into Raidbots (bot/raidbots_automation.py:submit_paste_job), so BIS
-    reference data stays current without an officer manually pasting reports one at a time.
-    Shares the same DroptimizerSimRun tracking/subprocess/one-run-at-a-time guard as
-    run_raidbots_sims_now.
-    """
-    if not settings.droptimizer_automation_enabled:
-        raise HTTPException(status_code=404, detail="Not found")
-
-    exists = await session.scalar(
-        select(SimcDefaultProfile.id)
-        .where(SimcDefaultProfile.season == season)
-        .limit(1)
-    )
-    if exists is None:
-        raise HTTPException(status_code=404, detail="No profiles found for that season")
-
-    return await _start_raidbots_run(
-        background_tasks, session, "profile-season", season
-    )
-
-
-@router.post("/run-raidbots-spec-sims-test")
-async def run_raidbots_spec_sims_test(
-    background_tasks: BackgroundTasks,
-    profile_id: int = Form(...),
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
-    """Experimental: the spec-reference equivalent of run_raidbots_sims_test -- runs every
-    Droptimizer job type (ALL_JOBS) against a single SimcDefaultProfile, for verifying new job
-    types work against the pasted-SimC-text flow before wiring them into
-    run_raidbots_spec_sims_now's real all-profiles flow.
-    """
-    if not settings.droptimizer_automation_enabled:
-        raise HTTPException(status_code=404, detail="Not found")
-
-    profile = await session.get(SimcDefaultProfile, profile_id)
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Profile not found")
-
-    return await _start_raidbots_run(
-        background_tasks, session, "profile", profile.filename
     )
 
 
