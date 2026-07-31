@@ -7,9 +7,13 @@ Every submission pastes an already-built SimC profile string into Raidbots' SimC
 (bot/raidbots_automation.py:submit_paste_job) rather than looking a character up by name/realm --
 for a real raider, this script builds that profile itself (_raider_simc_text) from
 RaiderCurrentGear/Raider.race/Raider.level (all synced nightly, see bot/cogs/sync_kills.py) and
-Raider.sim_spec, with no live Blizzard call needed. A raider with no sim_spec configured, or
-whose sim_spec is a non-DPS spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), is skipped as a
-benign result (_submit_raider_job) before a browser page is ever opened for them.
+Raider.sim_spec, with no live Blizzard call needed. A raider with no sim_spec configured, whose
+sim_spec is a non-DPS spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), whose gear/profile
+hasn't synced yet, or who has no SimcTalentPreset for their class/spec is skipped (benign except
+for the gear case) before a browser page is ever opened for them (_raider_precheck), checked
+once per raider (_partition_simmable_raiders), not once per job, since every job for that raider
+would fail identically and there's no reason to pay the per-submission stagger ~20 times over
+just to rediscover the same skip.
 
 Usage (from inside the web container, or standalone -- no FastAPI request needed):
     python scripts/run_raidbots_sims.py <run_id> [mode] [target]
@@ -319,18 +323,15 @@ class WorkItem(NamedTuple):
     submit: Callable[[Page], Awaitable[str]]
 
 
-async def _submit_raider_job(
-    page: Page,
-    raider: Raider,
-    job: DroptimizerJob,
-    gear_rows: list[RaiderCurrentGear],
-    talent_string: str | None,
-    consumable_preset: DroptimizerConsumablePreset | None,
-) -> str:
-    """Validates `raider` has everything needed to build a SimC profile, then submits via
-    submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
-    to (or can't) sim, so these show up as a benign skip in the run report exactly like a
-    NoDroptimizerCandidatesError would, without wasting a real Playwright page load on them.
+def _raider_precheck(
+    raider: Raider, gear_rows: list[RaiderCurrentGear], talent_string: str | None
+) -> None:
+    """Raises if `raider` can't be simmed at all: no Sim Spec set, a non-DPS spec by policy,
+    no synced gear/profile data yet, or no SimcTalentPreset for their class/spec. Every one of
+    these reasons is independent of which job is being submitted, so a raider who fails this
+    check fails it identically for all ~20 jobs in ALL_JOBS. Callers check this once per
+    raider (see _partition_simmable_raiders) rather than rediscovering the same failure job by
+    job, each attempt paying the multi-second submission stagger for nothing.
     """
     spec_name = raider.sim_spec
     if spec_name is None:
@@ -353,6 +354,51 @@ async def _submit_raider_job(
             f"No SimcTalentPreset configured for {spec_name} {raider.wow_class} -- add one in "
             "/settings/'s Loot tab before simming this spec."
         )
+
+
+def _partition_simmable_raiders(
+    raiders: list[Raider],
+    gear_by_raider: dict[int, list[RaiderCurrentGear]],
+    talent_by_class_spec: dict[tuple[str, str], str],
+) -> tuple[list[Raider], list[tuple[Raider, str, bool]]]:
+    """Splits `raiders` into those that pass _raider_precheck and those that don't (raider,
+    message, benign), so main() can record a skip for every job of an un-simmable raider up
+    front, with no browser page and no submission stagger, instead of looping through that
+    raider's whole job list only to raise the same error each time. `benign` mirrors the
+    classification already used by main()'s per-job exception handling:
+    MissingSimSpecError/NonDpsSpecError/MissingTalentPresetError are benign (an officer setting
+    to fix, not an automation problem); a plain SimFailedError (gear not synced) is not.
+    """
+    simmable = []
+    skipped = []
+    for raider in raiders:
+        gear_rows = gear_by_raider.get(raider.id, [])
+        talent_string = talent_by_class_spec.get((raider.wow_class, raider.sim_spec))
+        try:
+            _raider_precheck(raider, gear_rows, talent_string)
+        except (MissingSimSpecError, NonDpsSpecError, MissingTalentPresetError) as exc:
+            skipped.append((raider, str(exc), True))
+        except SimFailedError as exc:
+            skipped.append((raider, str(exc), False))
+        else:
+            simmable.append(raider)
+    return simmable, skipped
+
+
+async def _submit_raider_job(
+    page: Page,
+    raider: Raider,
+    job: DroptimizerJob,
+    gear_rows: list[RaiderCurrentGear],
+    talent_string: str | None,
+    consumable_preset: DroptimizerConsumablePreset | None,
+) -> str:
+    """Validates `raider` has everything needed to build a SimC profile, then submits via
+    submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
+    to (or can't) sim, so these show up as a benign skip in the run report exactly like a
+    NoDroptimizerCandidatesError would, without wasting a real Playwright page load on them.
+    """
+    _raider_precheck(raider, gear_rows, talent_string)
     raw_text = _raider_simc_text(raider, gear_rows, talent_string)
     return await submit_paste_job(
         page, raider.character_name, raw_text, job, consumable_preset
@@ -467,6 +513,11 @@ async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
 
 
 async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
+    # Populated for every mode except "retry" (which only ever re-submits specific already-known
+    # (raider, job) failures, never a raider's whole job batch); see _partition_simmable_raiders.
+    skipped_raiders: list[tuple[Raider, str, bool]] = []
+    jobs_for_mode: list[DroptimizerJob] = []
+
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
         if run is None:
@@ -486,13 +537,18 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
             gear_by_raider = await _gear_by_raider(session, [raider.id])
+            jobs_for_mode = ALL_JOBS
+            simmable, skipped_raiders = _partition_simmable_raiders(
+                [raider], gear_by_raider, talent_by_class_spec
+            )
             work_items = _raider_work_items(
-                [raider],
-                ALL_JOBS,
+                simmable,
+                jobs_for_mode,
                 consumable_presets,
                 gear_by_raider,
                 talent_by_class_spec,
             )
+            run.total = len(jobs_for_mode)
         elif mode == "job":
             job_by_key = {job.key: job for job in ALL_JOBS}
             job = job_by_key.get(target)
@@ -503,9 +559,18 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 return
             raiders = await _active_linked_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
-            work_items = _raider_work_items(
-                raiders, [job], consumable_presets, gear_by_raider, talent_by_class_spec
+            jobs_for_mode = [job]
+            simmable, skipped_raiders = _partition_simmable_raiders(
+                raiders, gear_by_raider, talent_by_class_spec
             )
+            work_items = _raider_work_items(
+                simmable,
+                jobs_for_mode,
+                consumable_presets,
+                gear_by_raider,
+                talent_by_class_spec,
+            )
+            run.total = len(raiders)
         elif mode == "retry":
             source_run_id = int(target)
             work_items = await _retry_work_items(session, source_run_id)
@@ -514,19 +579,38 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
+            run.total = len(work_items)
         else:
             raiders = await _active_linked_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
+            jobs_for_mode = ALL_JOBS
+            simmable, skipped_raiders = _partition_simmable_raiders(
+                raiders, gear_by_raider, talent_by_class_spec
+            )
             work_items = _raider_work_items(
-                raiders,
-                ALL_JOBS,
+                simmable,
+                jobs_for_mode,
                 consumable_presets,
                 gear_by_raider,
                 talent_by_class_spec,
             )
+            run.total = len(raiders) * len(jobs_for_mode)
 
-        run.total = len(work_items)
         await session.commit()
+
+    # Recorded up front, synchronously, before the browser even launches: every job for one of
+    # these raiders would fail identically (see _raider_precheck), so there's nothing to gain by
+    # opening a page and waiting out the submission stagger ~20 times just to rediscover that.
+    for skipped_raider, message, benign in skipped_raiders:
+        for skipped_job in jobs_for_mode:
+            await _record_result(
+                run_id,
+                skipped_raider.character_name,
+                skipped_job.key,
+                False,
+                message,
+                benign=benign,
+            )
 
     run_status = "done"
     try:
