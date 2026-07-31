@@ -800,13 +800,11 @@ class AbilityDisplayName(Base):
 
 class DroptimizerSim(Base):
     """One ingested Raidbots Droptimizer report (https://www.raidbots.com), officer-pasted via
-    /raid/'s BIS tab. Answers two loot-council questions: which item is the biggest simmed
-    upgrade per slot (best-in-slot), and whether a specific drop is actually worth taking over
-    what a raider already has.
+    /raid/'s BIS tab, tied to a specific raider (raider_id set). Answers two loot-council
+    questions: which item is the biggest simmed upgrade per slot (best-in-slot), and whether a
+    specific drop is actually worth taking over what a raider already has.
 
-    `scope="spec"` is a shared reference sim for a class/spec, not tied to any one raider;
-    `scope="raider"` is a specific raider's own sim (raider_id set). `source` is `"raid"`,
-    `"mythicplus"`, or `"crafted"` (Raidbots' "Epic Profession Items" category, confirmed via a
+    `source` is `"raid"`, `"mythicplus"`, or `"crafted"` (Raidbots' "Epic Profession Items" category, confirmed via a
     real report: `difficulty` starts with `"profession"` rather than `"raid-"`/`"dungeon-"`, and
     its `instanceLibrary` "encounters" are actual profession names like Blacksmithing/Tailoring).
 
@@ -874,32 +872,19 @@ class DroptimizerSim(Base):
     runs even for identical gear, so blending them would let a stale sim's entry outrank a genuine
     upgrade purely from that drift.
 
-    `hero_subtree_id` is Raidbots' `character.talentLoadouts[].talents.activeSubtrees` id (the
-    active loadout's hero-talent tree, e.g. Voidweaver vs Archon for Shadow Priest) -- present on
-    both a real raider's own sim and a `scope="spec"` reference sim, since a spec-reference
-    profile always tests one specific hero tree even when its filename doesn't say which
-    (Raidbots auto-picks one and reports it back). Used by web/routers/raid.py:_bis_context to
-    prefer a spec-reference sim whose hero tree actually matches the raider's own, since the two
-    hero trees can meaningfully change which items are BIS; falls back to any hero tree (flagged
-    to the officer rather than silently mismatched) when no same-hero-tree reference sim exists
-    yet. Nullable since it isn't backfilled onto sims ingested before this column existed.
     """
 
     __tablename__ = "droptimizer_sims"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     report_id: Mapped[str] = mapped_column(String(30), unique=True)
-    scope: Mapped[str] = mapped_column(String(10))
     source: Mapped[str] = mapped_column(String(12))
     track: Mapped[str] = mapped_column(String(50))
     dungeon: Mapped[str | None] = mapped_column(String(50), nullable=True)
     raid_instance_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     wow_class: Mapped[str] = mapped_column(String(30))
     spec: Mapped[str] = mapped_column(String(30))
-    hero_subtree_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    raider_id: Mapped[int | None] = mapped_column(
-        ForeignKey("raiders.id", ondelete="CASCADE"), nullable=True
-    )
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
     character_name: Mapped[str] = mapped_column(String(50))
     baseline_dps: Mapped[float] = mapped_column(Float)
     simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -907,10 +892,10 @@ class DroptimizerSim(Base):
     # [{item_id, name, icon, item_level, slot, dps, source_label, two_handed, tier, is_current}, ...]
     results: Mapped[list] = mapped_column(JSON)
 
-    raider: Mapped["Raider | None"] = relationship()
+    raider: Mapped["Raider"] = relationship()
 
     def __repr__(self) -> str:
-        return f"<DroptimizerSim {self.character_name} ({self.scope}/{self.source})>"
+        return f"<DroptimizerSim {self.character_name} ({self.source})>"
 
 
 class DroptimizerSimRun(Base):
@@ -1008,37 +993,6 @@ class RaiderCurrentGear(Base):
 
     def __repr__(self) -> str:
         return f"<RaiderCurrentGear raider={self.raider_id} ({self.slot}) {self.name}>"
-
-
-class SimcDefaultProfile(Base):
-    """A default per-class/spec Droptimizer-ready character profile maintained by the
-    SimulationCraft project itself (github.com/simulationcraft/simc, `profiles/<season>/`) -- a
-    theorycrafted reference gear/talent setup with no real player attached. Refreshed nightly
-    from every season folder present in the repo (see
-    bot/simc_default_profiles.py:fetch_default_profiles) -- deliberately not just the "current"
-    one, since the repo keeps an upcoming season's folder alongside the live one well before it
-    ships (confirmed: a barely-started "MID2" coexisted with the fully-populated live "MID1"),
-    so there's no reliable way to auto-pick just one.
-
-    Officers copy `raw_text` and paste it directly into Raidbots' character-input box (which
-    accepts either an Armory lookup or pasted `/simc`-format text, confirmed via Raidbots'
-    Droptimizer docs) to run a genuine spec-reference Droptimizer sim without needing to find or
-    use a real character. Keyed by `filename` since a spec can have more than one variant profile
-    (e.g. `MID1_Death_Knight_Frost.simc` vs `MID1_Death_Knight_Frost_Rider.simc`).
-    """
-
-    __tablename__ = "simc_default_profiles"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    filename: Mapped[str] = mapped_column(String(100), unique=True)
-    label: Mapped[str] = mapped_column(String(100))
-    season: Mapped[str] = mapped_column(String(20))
-    raw_text: Mapped[str] = mapped_column(Text)
-    source_url: Mapped[str] = mapped_column(String(300))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-    def __repr__(self) -> str:
-        return f"<SimcDefaultProfile {self.season} {self.label}>"
 
 
 class DroptimizerConsumableOption(Base):

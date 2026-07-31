@@ -174,51 +174,6 @@
     </form>
   </div>
 
-  <div class="mt-4 pt-4 border-t border-gray-800">
-    <p class="text-xs text-gray-500 mb-2">
-      Same as above, but for spec reference sims: pastes each default profile's SimC text into
-      Raidbots instead of looking up a real character.
-    </p>
-    <form method="post" action="/admin/run-raidbots-spec-sims" class="flex gap-2" data-fetch>
-      <select name="season" required
-        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
-        <option value="" disabled selected>Select a season&hellip;</option>
-        {% for season in spec_profile_seasons %}
-        <option value="{{ season }}">{{ season }}</option>
-        {% endfor %}
-      </select>
-      <button type="submit" data-loading="Starting&hellip;"
-        {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
-        class="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-1.5 rounded transition-colors whitespace-nowrap">
-        Run spec profiles
-      </button>
-    </form>
-  </div>
-
-  <div class="mt-4 pt-4 border-t border-gray-800">
-    <p class="text-xs text-gray-500 mb-2">
-      Test every job type against a single default spec profile, without touching a whole
-      season's worth.
-    </p>
-    <form method="post" action="/admin/run-raidbots-spec-sims-test" class="flex gap-2" data-fetch>
-      <select name="profile_id" required
-        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
-        <option value="" disabled selected>Select a profile&hellip;</option>
-        {% for season, profiles in spec_profiles | groupby("season") %}
-        <optgroup label="{{ season }}">
-          {% for profile in profiles %}
-          <option value="{{ profile.id }}">{{ profile.label }}</option>
-          {% endfor %}
-        </optgroup>
-        {% endfor %}
-      </select>
-      <button type="submit" data-loading="Starting&hellip;"
-        {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
-        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
-        Test profile (all jobs)
-      </button>
-    </form>
-  </div>
 </div>
 <script>
   // Polls /admin/raidbots-sim-status every 5s while a run is in progress, so an officer

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Runs a Raidbots Droptimizer sim for every active, Discord-linked raider (or, in one of the
-modes below, every/one SimcDefaultProfile) via a headless browser (bot/raidbots_automation.py)
-and ingests each finished report through the same path as a manually pasted report
-(web/routers/raid.py:_ingest_droptimizer).
+"""Runs a Raidbots Droptimizer sim for every active, Discord-linked raider via a headless
+browser (bot/raidbots_automation.py) and ingests each finished report through the same path as
+a manually pasted report (web/routers/raid.py:_ingest_droptimizer).
 
 Every submission pastes an already-built SimC profile string into Raidbots' SimC Addon input
 (bot/raidbots_automation.py:submit_paste_job) rather than looking a character up by name/realm --
@@ -16,12 +15,11 @@ Usage (from inside the web container, or standalone -- no FastAPI request needed
     python scripts/run_raidbots_sims.py <run_id> [mode] [target]
 
 `run_id` is the id of a DroptimizerSimRun row already created by web/routers/admin.py's
-run_raidbots_sims_now/run_raidbots_sims_test/run_raidbots_spec_sims_now/
-run_raidbots_spec_sims_test with status="running" -- this script only updates that row as it
+run_raidbots_sims_now/run_raidbots_sims_test -- this script only updates that row as it
 progresses, it doesn't create it (so the admin route can render a "started" state immediately on
 redirect, before the subprocess has even launched a browser).
 
-`mode`/`target` select one of six flows:
+`mode`/`target` select one of four flows:
   - (omitted): the normal all-raiders flow -- every job type (bot/raidbots_automation.py:ALL_JOBS
     -- raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
     variants) for every active, Discord-linked raider (non-DPS specs skipped per-raider, see
@@ -34,25 +32,17 @@ redirect, before the subprocess has even launched a browser).
     as the normal all-raiders flow, but without re-running every other job type for everyone
     (e.g. `job raid-sporefall-mythic` to backfill a newly added job for the whole roster without
     re-simming raid/M+/profession jobs that are already current).
-  - `profile-season <season>`: ALL_JOBS for every SimcDefaultProfile in that season -- a
-    spec-reference equivalent of the normal all-raiders flow, pasting each profile's raw_text
-    into Raidbots instead of a real character's generated profile
-    (bot/raidbots_automation.py:submit_paste_job).
-  - `profile <filename>`: ALL_JOBS against just that one SimcDefaultProfile, the spec-reference
-    equivalent of the `raider` test mode.
-  - `retry <source_run_id>`: re-submits only the `(raider/profile, job)` pairs that failed
+  - `retry <source_run_id>`: re-submits only the `(raider, job)` pairs that failed
     (`results[].ok is False`) on a previous run, instead of re-running that run's every raider's
     full ALL_JOBS just to retry a handful of flaky jobs (see /admin/'s "Retry failed jobs"
-    button). `raider` is looked up by character_name first, falling back to a SimcDefaultProfile
-    matched by filename stem -- a failed result doesn't record which of the two it came from, but
-    a real raider's character name and a profile's filename stem are never expected to collide.
+    button). `raider` is looked up by character_name.
 
-Submits one raider/profile's jobs at a time: every job for the current subject is submitted
-back-to-back with a randomized 5-15s stagger (so submissions don't look scripted), then the
-script waits for all of that subject's reports to finish (or time out) before moving on to the
-next subject -- deliberately serial across raiders/profiles, so the run looks like one person
-working through Raidbots for one character before starting the next, rather than dozens of
-raiders' jobs interleaved in flight at once.
+Submits one raider's jobs at a time: every job for the current raider is submitted back-to-back
+with a randomized 5-15s stagger (so submissions don't look scripted), then the script waits for
+all of that raider's reports to finish (or time out) before moving on to the next raider --
+deliberately serial across raiders, so the run looks like one person working through Raidbots for
+one character before starting the next, rather than dozens of raiders' jobs interleaved in
+flight at once.
 
 Experimental and self-contained: see bot/raidbots_automation.py's module docstring for what to
 delete to remove this feature.
@@ -95,7 +85,6 @@ from shared.models import (  # noqa: E402
     DroptimizerSimRun,
     Raider,
     RaiderCurrentGear,
-    SimcDefaultProfile,
     SimcTalentPreset,
 )
 from shared.simc_profile import build_simc_text  # noqa: E402
@@ -321,10 +310,8 @@ def _raider_simc_text(
 
 
 class WorkItem(NamedTuple):
-    """One (subject, job) submission -- `label` is a raider's character_name or a
-    SimcDefaultProfile's filename stem, `job_key` distinguishes multiple jobs against the same
-    subject. `submit` closes over whichever of Raider/SimcDefaultProfile this item is for, so the
-    submission loop below doesn't need to know which kind it's driving.
+    """One (raider, job) submission -- `label` is the raider's character_name, `job_key`
+    distinguishes multiple jobs against the same raider.
     """
 
     label: str
@@ -398,36 +385,19 @@ def _raider_work_items(
     ]
 
 
-def _profile_work_items(
-    profiles: list[SimcDefaultProfile], jobs: list[DroptimizerJob]
-) -> list[WorkItem]:
-    return [
-        WorkItem(
-            profile.filename.removesuffix(".simc"),
-            job.key,
-            lambda page, p=profile, j=job: submit_paste_job(
-                page, p.filename, p.raw_text, j
-            ),
-        )
-        for profile in profiles
-        for job in jobs
-    ]
-
-
 async def _retry_work_items(
     session: AsyncSession, source_run_id: int
 ) -> list[WorkItem]:
-    """Rebuilds WorkItems for just the failed `(raider/profile, job)` pairs from a previous run
-    (DroptimizerSimRun.results, source_run_id) -- see this module's docstring for why `raider` is
-    looked up as a real Raider first, falling back to a SimcDefaultProfile by filename stem.
-    Excludes `benign=True` entries (see DroptimizerSimRun's docstring) -- Raidbots genuinely had
-    no upgrade candidates for that job, which retrying won't change.
+    """Rebuilds WorkItems for just the failed `(raider, job)` pairs from a previous run
+    (DroptimizerSimRun.results, source_run_id). Excludes `benign=True` entries (see
+    DroptimizerSimRun's docstring) -- Raidbots genuinely had no upgrade candidates for that job,
+    which retrying won't change.
 
     Sorted by label before returning so main()'s itertools.groupby (which requires same-label
     items to already be consecutive) groups correctly regardless of the original results order --
-    unlike _raider_work_items/_profile_work_items, which are naturally grouped by construction,
-    failures can in principle interleave across subjects if a future change ever processes more
-    than one subject's jobs concurrently.
+    unlike _raider_work_items, which is naturally grouped by construction, failures can in
+    principle interleave across raiders if a future change ever processes more than one raider's
+    jobs concurrently.
     """
     source_run = await session.get(DroptimizerSimRun, source_run_id)
     if source_run is None:
@@ -470,26 +440,7 @@ async def _retry_work_items(
             )
             continue
 
-        profile = await session.scalar(
-            select(SimcDefaultProfile).where(
-                SimcDefaultProfile.filename == f"{entry['raider']}.simc"
-            )
-        )
-        if profile is not None:
-            work_items.append(
-                WorkItem(
-                    profile.filename.removesuffix(".simc"),
-                    job.key,
-                    lambda page, p=profile, j=job: submit_paste_job(
-                        page, p.filename, p.raw_text, j
-                    ),
-                )
-            )
-            continue
-
-        log.warning(
-            "Could not resolve identity %r for retry, skipping.", entry["raider"]
-        )
+        log.warning("Could not resolve raider %r for retry, skipping.", entry["raider"])
 
     work_items.sort(key=lambda item: item.label)
     return work_items
@@ -555,30 +506,6 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             work_items = _raider_work_items(
                 raiders, [job], consumable_presets, gear_by_raider, talent_by_class_spec
             )
-        elif mode == "profile":
-            profile = await session.scalar(
-                select(SimcDefaultProfile).where(SimcDefaultProfile.filename == target)
-            )
-            if profile is None:
-                log.error("Spec profile %r not found.", target)
-                run.status = "failed"
-                await session.commit()
-                return
-            work_items = _profile_work_items([profile], ALL_JOBS)
-        elif mode == "profile-season":
-            profiles = list(
-                await session.scalars(
-                    select(SimcDefaultProfile)
-                    .where(SimcDefaultProfile.season == target)
-                    .order_by(SimcDefaultProfile.label)
-                )
-            )
-            if not profiles:
-                log.error("No SimcDefaultProfiles found for season %r.", target)
-                run.status = "failed"
-                await session.commit()
-                return
-            work_items = _profile_work_items(profiles, ALL_JOBS)
         elif mode == "retry":
             source_run_id = int(target)
             work_items = await _retry_work_items(session, source_run_id)

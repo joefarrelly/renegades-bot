@@ -1,5 +1,25 @@
 {% extends "base.html" %}
 {% block title %}Raid | RenegadesBot{% endblock %}
+
+{% macro bis_sim_item(item) %}
+<div class="rounded {{ 'bg-blue-500/5 border border-blue-900/50 px-1.5 py-1 -mx-1.5' if item.is_current }}">
+  <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">
+    <span class="text-[10px] font-bold leading-none px-1.5 py-0.5 rounded-full border {{ 'bg-yellow-500/10 text-yellow-400 border-yellow-600' if item.rank == 1 else ('bg-gray-400/10 text-gray-300 border-gray-500' if item.rank == 2 else ('bg-orange-700/10 text-orange-400 border-orange-700' if item.rank == 3 else 'bg-gray-800 text-gray-500 border-gray-700')) }}">#{{ item.rank }}</span>
+    {% if item.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ item.icon }}.jpg" class="w-5 h-5 rounded">{% endif %}
+    <span class="text-white">{{ item.name }}</span>
+    {% if item.item_level %}<span class="text-cyan-400 text-xs border border-cyan-800 rounded px-1">{{ item.item_level }}</span>{% endif %}
+    {% if item.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
+    {% if item.is_current %}<span class="text-blue-400 text-xs border border-blue-700 rounded px-1">equipped</span>{% endif %}
+  </a>
+  <div class="text-xs text-gray-400 pl-7">
+    {{ item.source_label }}{{ ' (2H)' if item.two_handed }}
+    {%- if item.delta %} · <span class="text-red-400">-{{ item.delta | round | int }} dps (-{{ '%.2f' | format(item.delta_pct) }}%) behind top pick</span>
+    {%- else %} · <span class="text-gray-300">top pick</span>{% endif %}
+    {%- if not item.is_current %} · <span class="{{ 'text-green-400' if item.dps_gain > 0 else ('text-red-400' if item.dps_gain < 0 else 'text-yellow-400') }}">{{ '%+.0f' | format(item.dps_gain) }} dps ({{ '%+.2f' | format(item.dps_gain_pct) }}%) vs current gear</span>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+
 {% block content %}
 <div class="flex items-center justify-between mb-6">
   <h1 class="text-2xl font-bold text-yellow-400">Raid</h1>
@@ -247,31 +267,10 @@
   <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
     <h3 class="font-semibold text-white mb-3">Add a Droptimizer sim</h3>
     <p class="text-xs text-gray-500 mb-3">
-      Pick a raider below to open Raidbots with their character pre-filled, run a Droptimizer
-      there (raid or M+), then paste the resulting report URL here. Sims are attributed
-      automatically by matching the report's character name against the roster. If it doesn't
-      match anyone, it's stored as a spec-wide reference instead. Adding a newer sim of the same
-      type (raid/M+) for the same raider or spec replaces the previous one.
+      Run a Droptimizer on Raidbots (raid or M+), then paste the resulting report URL here. Sims
+      are attributed automatically by matching the report's character name against the roster.
+      Adding a newer sim of the same type (raid/M+) for the same raider replaces the previous one.
     </p>
-    <div class="flex items-end gap-2 mb-4 flex-wrap">
-      <div>
-        <label class="block text-xs text-gray-500 mb-1">Raider to sim</label>
-        <select id="bis-launch-raider"
-          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:outline-none focus:border-yellow-500">
-          {% for raider in raiders %}
-          <option value="{{ raider.sim_url }}">{{ raider.character_name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <button type="button" onclick="window.open(document.getElementById('bis-launch-raider').value, '_blank', 'noopener')"
-        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-        Open Raidbots
-      </button>
-      <a href="https://www.raidbots.com/simbot/droptimizer" target="_blank" rel="noopener"
-        class="text-xs text-gray-400 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">
-        Or open blank (for a spec reference sim on a non-roster character)
-      </a>
-    </div>
     <form method="post" action="/raid/bis/ingest" data-fetch class="flex items-end gap-2 flex-wrap">
       <div class="flex-1 min-w-64">
         <label class="block text-xs text-gray-500 mb-1">Report URL</label>
@@ -284,33 +283,6 @@
       </button>
     </form>
   </div>
-
-  {% if simc_profiles %}
-  <details class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
-    <summary class="font-semibold text-white cursor-pointer">Default spec profiles ({{ simc_profiles | length }})</summary>
-    <p class="text-xs text-gray-500 mt-2 mb-3">
-      Maintained by the SimulationCraft project (no real character attached), refreshed nightly
-      from <a href="https://github.com/simulationcraft/simc" target="_blank" rel="noopener" class="text-yellow-400 hover:underline">its GitHub repo</a>.
-      Copy one and paste it into Raidbots' character input (instead of an Armory lookup) to run a
-      spec-reference Droptimizer sim.
-    </p>
-    {% for season, profiles in simc_profiles | groupby('season') %}
-    <h4 class="text-xs font-semibold text-gray-400 uppercase tracking-wide mt-4 mb-2 first:mt-0">{{ season }} ({{ profiles | length }})</h4>
-    <div class="grid grid-cols-3 gap-2">
-      {% for profile in profiles %}
-      <div class="flex items-center justify-between gap-2 bg-gray-800 border border-gray-700 rounded px-3 py-2">
-        <a href="{{ profile.source_url }}" target="_blank" rel="noopener"
-          class="text-sm text-gray-200 hover:text-white truncate" title="{{ profile.label }}">{{ profile.label }}</a>
-        <button type="button" onclick="copySimcProfile(this)" data-profile-id="{{ profile.id }}"
-          class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors flex-shrink-0">
-          Copy
-        </button>
-      </div>
-      {% endfor %}
-    </div>
-    {% endfor %}
-  </details>
-  {% endif %}
 
   {% if not raider_bis %}
   <p class="text-gray-500">No active raiders.</p>
@@ -327,18 +299,12 @@
 
   {% for rb in raider_bis %}
   <div class="bis-panel {{ 'hidden' if not loop.first }}" data-raider-id="{{ rb.raider.id }}">
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6 overflow-x-auto">
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
       <h3 class="font-semibold mb-1" style="color: {{ class_colors.get(rb.wow_class, '#ffffff') }}">
         {{ rb.raider.character_name }} - {{ rb.wow_class }}{{ ' ' + rb.spec if rb.spec }}
       </h3>
       {% if not rb.has_sim %}
       <p class="text-xs text-gray-400 mb-3">No Droptimizer sim ingested yet. Showing current gear only.</p>
-      {% endif %}
-      {% if rb.spec_hero_tree_mismatch %}
-      <p class="text-xs text-yellow-400 mb-3">
-        No spec reference sim matches {{ rb.raider.character_name }}'s hero talent tree yet -- showing
-        a reference sim from a different hero tree, which can pick different items as BIS.
-      </p>
       {% endif %}
       {% if rb.has_sim %}
       <details class="bg-gray-950 border border-gray-800 rounded-lg px-4 py-2 mb-3">
@@ -366,27 +332,11 @@
               {% endfor %}
             </div>
           </div>
-          <div>
-            <div class="text-gray-500 uppercase tracking-wide mb-1">Spec reference sims</div>
-            <div class="space-y-0.5">
-              {% for s in rb.spec_sim_summaries %}
-              <div class="{{ 'text-yellow-400' if s.profile_outdated else 'text-gray-400' }}">
-                {{ s.source }} ({{ s.track }}{% if s.dungeon %}, {{ s.dungeon }}{% endif %}) &middot; simmed {{ s.simmed_at.strftime('%d %b %Y %H:%M') }}
-                &middot; <a href="https://www.raidbots.com/simbot/report/{{ s.report_id }}" target="_blank" rel="noopener" class="text-blue-400 hover:text-blue-300">View report</a>
-                {%- if s.profile_outdated %}<br>a newer default profile has been published since ({{ s.profile_updated_at.strftime('%d %b %Y') }}), consider re-simming{% endif %}
-              </div>
-              {% endfor %}
-            </div>
-          </div>
         </div>
       </details>
       <p class="text-xs mb-3">
         <span class="{{ 'text-gray-400' if rb.own_tier_count >= 4 else 'text-yellow-400' }}">
           Own sim: {{ rb.own_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus, see note)' if rb.own_tier_count < 4 }}
-        </span>
-        <span class="text-gray-600 mx-1">·</span>
-        <span class="{{ 'text-gray-400' if rb.spec_tier_count >= 4 else 'text-yellow-400' }}">
-          Spec reference: {{ rb.spec_tier_count }}/5 tier pieces{{ ' (below the 4-set bonus, see note)' if rb.spec_tier_count < 4 }}
         </span>
       </p>
       <p class="text-xs text-gray-400 italic mb-3">
@@ -395,101 +345,60 @@
         on head/shoulder/chest/hands/legs picks below.
       </p>
       <p class="text-xs text-gray-400 italic mb-3">
-        Spec reference is from a separate reference sim/character, not comparable to the dps/%
-        figures in the columns to the left.
-      </p>
-      <p class="text-xs text-gray-400 italic mb-3">
         <span class="text-green-400 not-italic">✓</span> in the Current gear column means it's within
-        {{ '%.2f' | format(bis_match_threshold_pct) }}% dps of the top pick in this raider's own sim
-        or the spec reference sim; <span class="text-red-400 not-italic">✗</span> means it's further
-        behind than that in both.
+        {{ '%.2f' | format(bis_match_threshold_pct) }}% dps of the top pick in this raider's own sim;
+        <span class="text-red-400 not-italic">✗</span> means it's further behind than that.
       </p>
       {% endif %}
-      <table class="text-sm whitespace-nowrap">
-        <thead>
-          <tr class="text-left text-xs text-gray-500 uppercase tracking-wide">
-            <th class="pr-4 pb-2">Slot</th>
-            <th class="pr-4 pb-2">Current gear</th>
-            <th class="pr-4 pb-2">{{ rb.raider.character_name }}'s sim</th>
-            <th class="pr-4 pb-2">Spec reference</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in rb.rows %}
-          <tr class="border-t border-gray-800">
-            <td class="pr-4 py-1.5 text-gray-400 align-top">{{ row.slot }}</td>
-            <td class="pr-4 py-1.5 align-top">
-              {% if row.current %}
-              <div class="flex items-center gap-1.5">
-                {% if row.current_status == 'match' %}
-                <span class="text-green-400">✓</span>
-                {% else %}
-                <span class="text-red-400">✗</span>
-                {% endif %}
-                <a href="https://www.wowhead.com/item={{ row.current.item_id }}" class="text-white hover:text-yellow-400">{{ row.current.name }}</a>
-                {% if row.current.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
-              </div>
-              {% if row.current.item_level %}<div class="text-xs text-gray-500">ilvl {{ row.current.item_level }}</div>{% endif %}
-              {% else %}
-              <span class="text-gray-600">-</span>
-              {% endif %}
-            </td>
-            <td class="pr-4 py-1.5 align-top">
-              {% if row.own_options %}
-              {% if row.own_offhand_caveat %}
-              <p class="text-xs text-gray-600 italic mb-1">Only relevant with a one-handed main-hand:</p>
-              {% endif %}
-              {% set top_pick_is_current = row.own_options[0].is_current %}
-              <div class="space-y-1.5">
-                {% for item in row.own_options %}
-                <div>
-                  <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">
-                    {% if item.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ item.icon }}.jpg" class="w-5 h-5 rounded">{% endif %}
-                    <span class="text-white">{{ item.name }}</span>
-                    {% if item.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
-                  </a>
-                  <div class="text-xs text-gray-400">
-                    {{ item.source_label }}{{ ' (2H)' if item.two_handed }}
-                    {%- if item.delta %} · <span class="text-red-400">-{{ item.delta | round | int }} dps (-{{ '%.2f' | format(item.delta_pct) }}%) behind top pick</span>
-                    {%- else %} · <span class="text-gray-300">top pick</span>{% endif %}
-                    {%- if not top_pick_is_current %} · <span class="{{ 'text-green-400' if item.dps_gain > 0 else ('text-red-400' if item.dps_gain < 0 else 'text-yellow-400') }}">{{ '%+.0f' | format(item.dps_gain) }} dps ({{ '%+.2f' | format(item.dps_gain_pct) }}%) vs current gear</span>{% endif %}
-                  </div>
-                </div>
-                {% endfor %}
-              </div>
-              {% else %}
-              <span class="text-gray-600">-</span>
-              {% endif %}
-            </td>
-            <td class="pr-4 py-1.5 align-top">
-              {% if row.spec_options %}
-              {% if row.offhand_caveat %}
-              <p class="text-xs text-gray-400 italic mb-1">Only relevant with a one-handed main-hand:</p>
-              {% endif %}
-              <div class="space-y-1.5">
-                {% for item in row.spec_options %}
-                <div>
-                  <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">
-                    {% if item.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ item.icon }}.jpg" class="w-5 h-5 rounded">{% endif %}
-                    <span class="text-white">{{ item.name }}</span>
-                    {% if item.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
-                  </a>
-                  <div class="text-xs text-gray-400">
-                    {{ item.source_label }}{{ ' (2H)' if item.two_handed }}
-                    {%- if item.delta %} · <span class="text-red-400">-{{ item.delta | round | int }} dps (-{{ '%.2f' | format(item.delta_pct) }}%) behind top pick</span>
-                    {%- else %} · <span class="text-gray-300">top pick</span>{% endif %}
-                  </div>
-                </div>
-                {% endfor %}
-              </div>
-              {% else %}
-              <span class="text-gray-600">-</span>
-              {% endif %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        {% for row in rb.rows %}
+        <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
+          <div class="text-xs text-gray-500 uppercase tracking-wide mb-2">{{ row.slot }}</div>
+
+          <div class="text-xs text-gray-600 uppercase tracking-wide mb-1">Current gear</div>
+          {% if row.current %}
+          <div class="flex items-center gap-1.5">
+            {% if row.current_status == 'match' %}
+            <span class="text-green-400">✓</span>
+            {% else %}
+            <span class="text-red-400">✗</span>
+            {% endif %}
+            <a href="https://www.wowhead.com/item={{ row.current.item_id }}" class="inline-flex items-center gap-1.5">
+              <span class="text-white hover:text-yellow-400">{{ row.current.name }}</span>
+              {% if row.current.item_level %}<span class="text-cyan-400 text-xs border border-cyan-800 rounded px-1">{{ row.current.item_level }}</span>{% endif %}
+              {% if row.current.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
+            </a>
+          </div>
+          {% else %}
+          <span class="text-gray-600">-</span>
+          {% endif %}
+
+          <div class="text-xs text-gray-600 uppercase tracking-wide mt-3 mb-1">{{ rb.raider.character_name }}'s sim</div>
+          {% if row.own_options %}
+          {% if row.own_offhand_caveat %}
+          <p class="text-xs text-gray-600 italic mb-1">Only relevant with a one-handed main-hand:</p>
+          {% endif %}
+          <div class="space-y-1.5">
+            {% for item in row.own_options %}
+            {{ bis_sim_item(item) }}
+            {% endfor %}
+          </div>
+          {% if row.own_extra_options %}
+          <details class="mt-2">
+            <summary class="text-xs text-gray-400 cursor-pointer">+{{ row.own_extra_options | length }} more (down to equipped)</summary>
+            <div class="space-y-1.5 mt-1.5">
+              {% for item in row.own_extra_options %}
+              {{ bis_sim_item(item) }}
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
+          {% else %}
+          <span class="text-gray-600">-</span>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
     </div>
   </div>
   {% endfor %}
@@ -500,8 +409,7 @@
   <p class="text-sm text-gray-500 mb-6">
     Raid and Mythic+ drops that are a real upgrade (within {{ '%.2f' | format(bis_match_threshold_pct) }}%
     dps of the top pick, and not already covered by something equal-or-better a raider already has)
-    for at least one raider's own Droptimizer sim. No spec-reference fallback here, unlike the BIS
-    tab -- only raiders who've actually been simmed are counted.
+    for at least one raider's own Droptimizer sim. Only raiders who've actually been simmed are counted.
   </p>
 
   {% if not loot_tier_sections %}
@@ -620,19 +528,6 @@
       });
     });
   });
-
-  async function copySimcProfile(btn) {
-    const original = btn.textContent;
-    if (!btn.dataset.text) {
-      btn.textContent = 'Loading…';
-      const res = await fetch(`/raid/bis/simc-profiles/${btn.dataset.profileId}`);
-      const data = await res.json();
-      btn.dataset.text = data.raw_text;
-    }
-    await navigator.clipboard.writeText(btn.dataset.text);
-    btn.textContent = 'Copied!';
-    setTimeout(() => { btn.textContent = original; }, 1500);
-  }
 
   // Placed at the end of the page (after every .raid-panel) rather than gated behind
   // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),

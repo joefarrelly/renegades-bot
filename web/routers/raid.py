@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import load_only, selectinload
+from sqlalchemy.orm import selectinload
 
 from bot.blizzard import get_token
 from bot.cogs.sync_kills import sync_raider_gear_and_profile
@@ -26,11 +26,9 @@ from shared.models import (
     DroptimizerSim,
     Raider,
     RaiderCurrentGear,
-    SimcDefaultProfile,
     Tier,
     WowAuditRaid,
 )
-from web.config import settings
 from web.deps import get_session, require_officer
 from web.discord_client import (
     fetch_user_tag,
@@ -282,19 +280,6 @@ def _swap_list(rosters: list[dict]) -> list[dict]:
     return transitions
 
 
-def _raidbots_droptimizer_url(raider: Raider) -> str:
-    """Deep-links to Raidbots' Droptimizer with this raider's armory character pre-filled
-    (region/realm/name -- documented on raidbots.com/developers as working on any Raidbots tool),
-    so an officer only has to pick the source/difficulty once they land on the page. Raidbots has
-    no way to pre-select those from a URL, and no API to submit a sim at all -- see
-    bot/raidbots_client.py.
-    """
-    return (
-        "https://www.raidbots.com/simbot/droptimizer"
-        f"?region={settings.bnet_region}&realm={raider.realm_slug}&name={raider.character_name}"
-    )
-
-
 def _rank_candidates(sims: list[DroptimizerSim]) -> dict[str, list[dict]]:
     """Returns {slot: [candidates sorted by dps desc]}, deduped by item_id per slot (keeping the
     higher-dps entry if the same item appears more than once for a slot).
@@ -389,19 +374,15 @@ def _top_bis(sims: list[DroptimizerSim], n: int | None = 3) -> dict[str, list[di
     return top
 
 
-def _bis_item_ids_for_slot(
-    slot: str, own_top: dict[str, list[dict]], spec_top: dict[str, list[dict]]
-) -> set[int]:
+def _bis_item_ids_for_slot(slot: str, own_top: dict[str, list[dict]]) -> set[int]:
     """Item ids counted as BIS for `slot` -- itself plus its paired slot (see _SLOT_PAIRS) --
-    from own-sim and/or spec-reference candidates within BIS_MATCH_THRESHOLD_PCT of that slot's
-    own top pick. Shared by _bis_context (per-raider BIS tab) and _raider_bis_drops (boss-loot
-    tab's per-item raider counts) so both views' notion of "BIS" never drifts apart. Pass an
-    empty spec_top to compare against a raider's own sim only, with no spec-reference fallback.
+    from own-sim candidates within BIS_MATCH_THRESHOLD_PCT of that slot's own top pick. Shared by
+    _bis_context (per-raider BIS tab) and _raider_bis_drops (boss-loot tab's per-item raider
+    counts) so both views' notion of "BIS" never drifts apart.
     """
-    match_candidates = own_top.get(slot, []) + spec_top.get(slot, [])
+    match_candidates = own_top.get(slot, [])
     if slot in _SLOT_PAIRS:
-        paired = _SLOT_PAIRS[slot]
-        match_candidates += own_top.get(paired, []) + spec_top.get(paired, [])
+        match_candidates += own_top.get(_SLOT_PAIRS[slot], [])
     return {
         opt["item_id"]
         for opt in match_candidates
@@ -421,74 +402,19 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
     """
     sims = list(await session.scalars(select(DroptimizerSim)))
 
-    # SimcDefaultProfile.filename is the exact profile pasted into Raidbots to produce a
-    # scope="spec" sim -- Raidbots' character-input box picks up the profile's own declared
-    # character name, which Raidbots then reports back as DroptimizerSim.character_name, so
-    # `f"{sim.character_name}.simc"` is an exact match key with no separate link table needed.
-    profiles_by_filename = {
-        p.filename: p
-        for p in await session.scalars(
-            select(SimcDefaultProfile).options(
-                load_only(SimcDefaultProfile.filename, SimcDefaultProfile.updated_at)
-            )
-        )
-    }
-
-    # Keyed both by (class, spec) alone (a fallback -- mixes every hero tree together, the
-    # original behavior) and by (class, spec, hero_subtree_id) (preferred -- see
-    # DroptimizerSim.hero_subtree_id for why a raider's own hero tree can meaningfully change
-    # which items are BIS).
-    spec_sims_by_key: dict[tuple[str, str], list[DroptimizerSim]] = {}
-    spec_sims_by_key_and_hero: dict[tuple[str, str, int], list[DroptimizerSim]] = {}
     raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
     for sim in sims:
-        if sim.scope == "spec":
-            spec_sims_by_key.setdefault((sim.wow_class, sim.spec), []).append(sim)
-            if sim.hero_subtree_id is not None:
-                spec_sims_by_key_and_hero.setdefault(
-                    (sim.wow_class, sim.spec, sim.hero_subtree_id), []
-                ).append(sim)
-        elif sim.raider_id is not None:
-            raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
-    spec_top_by_key = {k: _top_bis(v) for k, v in spec_sims_by_key.items()}
-    spec_top_by_key_and_hero = {
-        k: _top_bis(v) for k, v in spec_sims_by_key_and_hero.items()
-    }
-
-    def _matching_profile(character_name: str) -> SimcDefaultProfile | None:
-        """Raidbots' character-input box reports back the profile's own declared character name
-        as DroptimizerSim.character_name -- for a profile with a hero-talent variant already in
-        its filename (e.g. "MID1_Death_Knight_Frost_Rider.simc") that's an exact match, but a base
-        profile with no hero tree specified (e.g. "MID1_Shaman_Elemental.simc") gets Raidbots' own
-        auto-selected hero tree appended to the reported name instead (confirmed real:
-        character_name "MID1_Shaman_Elemental_Stormbringer" against a stored filename stem of
-        just "MID1_Shaman_Elemental") -- so this matches on prefix, picking the longest (most
-        specific) matching filename stem when more than one profile could match.
-        """
-        candidates = [
-            profile
-            for filename, profile in profiles_by_filename.items()
-            if character_name.startswith(filename.removesuffix(".simc"))
-        ]
-        return max(candidates, key=lambda p: len(p.filename), default=None)
+        raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
 
     def _sim_summary(sim: DroptimizerSim) -> dict:
-        summary = {
+        return {
             "source": sim.source,
             "track": sim.track,
             "dungeon": sim.dungeon,
             "simmed_at": sim.simmed_at,
             "imported_at": sim.imported_at,
             "report_id": sim.report_id,
-            "profile_outdated": False,
-            "profile_updated_at": None,
         }
-        if sim.scope == "spec":
-            profile = _matching_profile(sim.character_name)
-            if profile is not None and profile.updated_at > sim.simmed_at:
-                summary["profile_outdated"] = True
-                summary["profile_updated_at"] = profile.updated_at
-        return summary
 
     # Fetched for every raider being shown, not just ones with an ingested sim -- the BIS tab
     # still shows a raider's actual current gear (from the nightly Blizzard sync) even before
@@ -511,47 +437,26 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         raider_sims = raider_sims_by_id.get(raider.id, [])
         has_sim = bool(raider_sims)
         # Without an own sim there's no way to know this raider's actual spec (Raider only
-        # tracks wow_class/role, not spec) -- so no spec-reference sim can be looked up either.
-        # own_top/spec_top/own_baseline_dps all stay empty/None below, which naturally makes
-        # every slot fall back to "current gear only, no BIS comparison available."
+        # tracks wow_class/role, not spec). own_top/own_baseline_dps all stay empty/None
+        # below, which naturally makes every slot fall back to "current gear only, no BIS
+        # comparison available."
         wow_class = raider_sims[0].wow_class if has_sim else raider.wow_class
         spec = raider_sims[0].spec if has_sim else None
-        own_top = _top_bis(raider_sims) if has_sim else {}
-        # All hero trees' spec-reference sims, for the "Spec reference" sim-summary list (an
-        # officer browsing sim history wants to see everything ingested, not just the
-        # currently-preferred hero tree).
-        spec_sims = spec_sims_by_key.get((wow_class, spec), []) if spec else []
+        # Ranked once with nothing truncated so a slot where the equipped item ranks below the
+        # top 3 can still show every item between the top pick and the equipped one (see
+        # own_extra_options below) -- own_top is just this list's first 3 per slot, so the two
+        # views (top-3 always shown, everything else collapsed) never disagree on ranking.
+        own_full = _top_bis(raider_sims, n=None) if has_sim else {}
+        own_top = {slot: options[:3] for slot, options in own_full.items()}
         latest_own_sim = (
             max(raider_sims, key=lambda s: s.simmed_at) if has_sim else None
         )
-        raider_hero_subtree_id = (
-            latest_own_sim.hero_subtree_id if latest_own_sim else None
-        )
-        # Prefer a spec-reference sim whose hero tree matches this raider's own (see
-        # DroptimizerSim.hero_subtree_id); fall back to every hero tree combined when no
-        # same-hero-tree reference sim exists yet, flagging the mismatch so the template can
-        # warn rather than silently comparing across two different hero trees.
-        spec_top = {}
-        spec_hero_tree_mismatch = False
-        if spec and raider_hero_subtree_id is not None:
-            spec_top = spec_top_by_key_and_hero.get(
-                (wow_class, spec, raider_hero_subtree_id), {}
-            )
-        if spec and not spec_top:
-            spec_top = spec_top_by_key.get((wow_class, spec), {})
-            spec_hero_tree_mismatch = (
-                bool(spec_top) and raider_hero_subtree_id is not None
-            )
         current_gear = current_by_raider.get(raider.id, {})
         current_gear_updated_at = max(
             (row.updated_at for row in current_gear.values()), default=None
         )
         own_sim_summaries = sorted(
             (_sim_summary(sim) for sim in raider_sims),
-            key=lambda s: (s["source"], s["track"], s["dungeon"] or ""),
-        )
-        spec_sim_summaries = sorted(
-            (_sim_summary(sim) for sim in spec_sims),
             key=lambda s: (s["source"], s["track"], s["dungeon"] or ""),
         )
 
@@ -564,13 +469,9 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         # roughly the same currently-equipped gear.
         own_baseline_dps = latest_own_sim.baseline_dps if latest_own_sim else None
 
-        # The off-hand options (own and spec-reference) are only relevant if that slot's top
-        # main-hand pick is actually one-handed -- otherwise they'd sit right next to a
-        # two-handed weapon and read as "recommends both a staff and an off-hand."
-        spec_main_hand_options = spec_top.get("main_hand", [])
-        spec_uses_two_hander = bool(
-            spec_main_hand_options and spec_main_hand_options[0]["two_handed"]
-        )
+        # The off-hand options are only relevant if that slot's top main-hand pick is actually
+        # one-handed -- otherwise they'd sit right next to a two-handed weapon and read as
+        # "recommends both a staff and an off-hand."
         own_main_hand_options = own_top.get("main_hand", [])
         own_uses_two_hander = bool(
             own_main_hand_options and own_main_hand_options[0]["two_handed"]
@@ -579,11 +480,32 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         rows = []
         for slot in SLOT_ORDER:
             own_options = [
-                _annotate_upgrade(item, own_baseline_dps)
-                for item in own_top.get(slot, [])
+                {**_annotate_upgrade(item, own_baseline_dps), "rank": rank}
+                for rank, item in enumerate(own_top.get(slot, []), start=1)
             ]
-            spec_options = spec_top.get(slot, [])
             current = current_gear.get(slot)
+
+            # If the equipped item ranks below the top 3 shown above, extend the list down to
+            # (and including) wherever it actually sits -- collapsed behind a toggle in the
+            # template -- so a raider who's badly behind on a slot can see exactly how many
+            # upgrades exist rather than just "worse than these 3."
+            own_extra_options = []
+            if current is not None:
+                full_slot_options = own_full.get(slot, [])
+                current_rank = next(
+                    (
+                        i
+                        for i, item in enumerate(full_slot_options, start=1)
+                        if item["item_id"] == current.item_id
+                    ),
+                    None,
+                )
+                if current_rank is not None and current_rank > len(own_options):
+                    own_extra_options = [
+                        {**_annotate_upgrade(item, own_baseline_dps), "rank": rank}
+                        for rank, item in enumerate(full_slot_options, start=1)
+                        if len(own_options) < rank <= current_rank
+                    ]
             # A slot's top-3 list can span a wide dps range (a tier slot's #2/#3 pick can trail
             # the #1 pick by several percent purely from the 4-set bonus breaking, confirmed
             # real) -- being merely "in the top 3" doesn't make an item a viable substitute for
@@ -593,12 +515,9 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             # the current item it barely edges out are both genuinely fine. finger/trinket pairs
             # pull candidates from both paired slots (see _SLOT_PAIRS) since which physical slot
             # a ring/trinket sits in doesn't matter in-game, only whether it's equipped somewhere.
-            bis_item_ids = _bis_item_ids_for_slot(slot, own_top, spec_top)
-            has_candidates = bool(own_options or spec_options) or (
-                slot in _SLOT_PAIRS
-                and bool(
-                    own_top.get(_SLOT_PAIRS[slot]) or spec_top.get(_SLOT_PAIRS[slot])
-                )
+            bis_item_ids = _bis_item_ids_for_slot(slot, own_top)
+            has_candidates = bool(own_options) or (
+                slot in _SLOT_PAIRS and bool(own_top.get(_SLOT_PAIRS[slot]))
             )
 
             if current and has_candidates:
@@ -606,8 +525,8 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                     "match" if current.item_id in bis_item_ids else "missing"
                 )
             else:
-                # No own sim and no known spec-reference sim to compare against -- current gear
-                # is shown, but there's nothing to judge it against yet (see has_sim above).
+                # No own sim to compare against yet -- current gear is shown, but there's
+                # nothing to judge it against yet (see has_sim above).
                 current_status = None
 
             rows.append(
@@ -616,9 +535,8 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                     "current": current,
                     "current_status": current_status,
                     "own_options": own_options,
+                    "own_extra_options": own_extra_options,
                     "own_baseline_dps": own_baseline_dps,
-                    "spec_options": spec_options,
-                    "offhand_caveat": slot == "off_hand" and spec_uses_two_hander,
                     "own_offhand_caveat": slot == "off_hand" and own_uses_two_hander,
                 }
             )
@@ -631,12 +549,6 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         own_tier_count = sum(
             1 for slot in TIER_SLOTS if (own_top.get(slot) or [{}])[0].get("tier")
         )
-        spec_options_per_tier_slot = [spec_top.get(slot, []) for slot in TIER_SLOTS]
-        spec_tier_count = sum(
-            1
-            for options in spec_options_per_tier_slot
-            if options and options[0]["tier"]
-        )
 
         raider_bis.append(
             {
@@ -645,11 +557,8 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                 "wow_class": wow_class,
                 "spec": spec,
                 "own_tier_count": own_tier_count,
-                "spec_tier_count": spec_tier_count,
                 "current_gear_updated_at": current_gear_updated_at,
                 "own_sim_summaries": own_sim_summaries,
-                "spec_sim_summaries": spec_sim_summaries,
-                "spec_hero_tree_mismatch": spec_hero_tree_mismatch,
                 "rows": rows,
             }
         )
@@ -706,7 +615,7 @@ def _raider_slot_bis_entries(
     counts as BIS at all; this mirrors it for the per-raider coverage check.
     """
     candidates = own_top.get(slot, [])
-    bis_ids = _bis_item_ids_for_slot(slot, own_top, {})
+    bis_ids = _bis_item_ids_for_slot(slot, own_top)
     current = current_gear.get(slot)
     paired_slot = _SLOT_PAIRS.get(slot)
     paired_current = current_gear.get(paired_slot) if paired_slot else None
@@ -1003,7 +912,6 @@ async def _boss_loot_context(
         list(
             await session.scalars(
                 select(DroptimizerSim).where(
-                    DroptimizerSim.scope == "raider",
                     DroptimizerSim.source == "raid",
                     DroptimizerSim.track.ilike("%mythic%"),
                     DroptimizerSim.raider_id.in_(raider_ids),
@@ -1027,7 +935,6 @@ async def _boss_loot_context(
         list(
             await session.scalars(
                 select(DroptimizerSim).where(
-                    DroptimizerSim.scope == "raider",
                     DroptimizerSim.source == "mythicplus",
                     DroptimizerSim.dungeon.isnot(None),
                     DroptimizerSim.raider_id.in_(raider_ids),
@@ -1089,35 +996,12 @@ async def _index_context(
     if not show_all:
         query = query.where(Raider.is_active == True)  # noqa: E712
     raiders = list(await session.scalars(query))
-    for raider in raiders:
-        raider.sim_url = _raidbots_droptimizer_url(raider)
 
     all_raiders = list(
         await session.scalars(
             select(Raider)
             .where(Raider.is_active == True)  # noqa: E712
             .order_by(Raider.character_name)
-        )
-    )
-
-    # Ascending season order (e.g. "MID1" before "MID2") -- matches what the template's
-    # `groupby('season')` filter produces anyway, since Jinja's groupby sorts by the grouping
-    # key itself before grouping. `raw_text` is deliberately excluded here (confirmed: 52
-    # profiles average ~13.6KB of raw text each, ~700KB total) -- embedding it on every page
-    # load regardless of whether this section is even opened is the same DOM/payload-weight
-    # mistake the boss-consistency view already had to be redesigned around. Fetched lazily
-    # per-profile on "Copy" click instead (see get_simc_profile_text below).
-    simc_profiles = list(
-        await session.scalars(
-            select(SimcDefaultProfile)
-            .options(
-                load_only(
-                    SimcDefaultProfile.label,
-                    SimcDefaultProfile.season,
-                    SimcDefaultProfile.source_url,
-                )
-            )
-            .order_by(SimcDefaultProfile.season, SimcDefaultProfile.label)
         )
     )
 
@@ -1129,7 +1013,6 @@ async def _index_context(
         "show_all": show_all,
         "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
-        "simc_profiles": simc_profiles,
         **await _bis_context(session, all_raiders),
         **await _boss_loot_context(session, season),
     }
@@ -1474,23 +1357,23 @@ async def _ingest_droptimizer(
         return RedirectResponse(_err("/raid/#bis", str(exc)), status_code=303)
 
     # Attribute automatically from the report's own character name rather than asking the
-    # officer to pick from a dropdown -- a match against the roster is a raider-scoped sim, a
-    # non-match (an alt, a reference character not on the roster) falls back to a spec-wide
-    # reference sim instead.
+    # officer to pick from a dropdown -- every sim must belong to a real rostered raider now
+    # that spec-reference sims are gone.
     matched_raider = await session.scalar(
         select(Raider).where(Raider.character_name.ilike(parsed["character_name"]))
     )
-    raider_id = matched_raider.id if matched_raider else None
-    scope = "raider" if raider_id is not None else "spec"
-    if scope == "raider":
-        identity_filter = DroptimizerSim.raider_id == raider_id
-    else:
-        identity_filter = (DroptimizerSim.wow_class == parsed["wow_class"]) & (
-            DroptimizerSim.spec == parsed["spec"]
+    if matched_raider is None:
+        return RedirectResponse(
+            _err(
+                "/raid/#bis",
+                f"{parsed['character_name']} isn't a rostered raider -- link or add "
+                "them in the Roster tab first.",
+            ),
+            status_code=303,
         )
 
     # Replace any sim that's either the exact same Raidbots report (report_id is globally
-    # unique) or the previous active sim for this identity+source+track+dungeon+raid_instance_id
+    # unique) or the previous active sim for this raider+source+track+dungeon+raid_instance_id
     # -- so re-pasting a report replaces it, while a raider's raid/M+/crafted sims, multiple loot
     # tracks within one of those sources (confirmed real: M+ has both "Mythic 10" and "Voidforged
     # (Myth)"; crafted has "Myth Dawncrest" and "Ascendant Voidcore"), each of the 8
@@ -1504,12 +1387,11 @@ async def _ingest_droptimizer(
             select(DroptimizerSim).where(
                 or_(
                     DroptimizerSim.report_id == report_id,
-                    (DroptimizerSim.scope == scope)
+                    (DroptimizerSim.raider_id == matched_raider.id)
                     & (DroptimizerSim.source == parsed["source"])
                     & (DroptimizerSim.track == parsed["track"])
                     & (DroptimizerSim.dungeon == parsed["dungeon"])
-                    & (DroptimizerSim.raid_instance_id == parsed["raid_instance_id"])
-                    & identity_filter,
+                    & (DroptimizerSim.raid_instance_id == parsed["raid_instance_id"]),
                 )
             )
         )
@@ -1522,15 +1404,13 @@ async def _ingest_droptimizer(
     session.add(
         DroptimizerSim(
             report_id=report_id,
-            scope=scope,
             source=parsed["source"],
             track=parsed["track"],
             dungeon=parsed["dungeon"],
             raid_instance_id=parsed["raid_instance_id"],
             wow_class=parsed["wow_class"],
             spec=parsed["spec"],
-            hero_subtree_id=parsed["hero_subtree_id"],
-            raider_id=raider_id,
+            raider_id=matched_raider.id,
             character_name=parsed["character_name"],
             baseline_dps=parsed["baseline_dps"],
             simmed_at=parsed["simmed_at"],
@@ -1539,11 +1419,6 @@ async def _ingest_droptimizer(
         )
     )
     await session.commit()
-    attribution = (
-        f"raider sim for {parsed['character_name']}"
-        if scope == "raider"
-        else f"spec reference sim ({parsed['character_name']} isn't a rostered raider)"
-    )
     track_label = (
         f"{parsed['track']}, {parsed['dungeon']}"
         if parsed["dungeon"]
@@ -1552,8 +1427,8 @@ async def _ingest_droptimizer(
     return RedirectResponse(
         _ok(
             "/raid/#bis",
-            f"Ingested {parsed['source']} ({track_label}) {attribution}, "
-            f"{parsed['wow_class']} {parsed['spec']}.",
+            f"Ingested {parsed['source']} ({track_label}) sim for "
+            f"{parsed['character_name']}, {parsed['wow_class']} {parsed['spec']}.",
         ),
         status_code=303,
     )
@@ -1579,23 +1454,6 @@ async def delete_bis_sim(
     await session.delete(sim)
     await session.commit()
     return RedirectResponse(_ok("/raid/#bis", "Removed sim."), status_code=303)
-
-
-@router.get("/bis/simc-profiles/{profile_id}")
-async def get_simc_profile_text(
-    profile_id: int,
-    session: AsyncSession = Depends(get_session),
-) -> JSONResponse:
-    """Lazily fetches one profile's raw text on "Copy" click, rather than embedding every
-    profile's text (confirmed ~700KB total) into every /raid/ page load regardless of whether
-    this section is even opened.
-    """
-    profile = await session.get(
-        SimcDefaultProfile, profile_id, options=[load_only(SimcDefaultProfile.raw_text)]
-    )
-    if profile is None:
-        raise HTTPException(status_code=404, detail="Profile not found")
-    return JSONResponse({"raw_text": profile.raw_text})
 
 
 @router.post("/{raid_id}/boss-order")

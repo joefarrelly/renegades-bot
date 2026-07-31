@@ -15,7 +15,6 @@ from bot.blizzard import (
 )
 from bot.cogs.mounts import sync_mounts
 from bot.config import settings
-from bot.simc_default_profiles import fetch_default_profiles
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import reanalyze_all_fights
 from bot.wcl_talents import sync_talent_nodes
@@ -25,7 +24,6 @@ from shared.models import (
     Raider,
     RaiderCurrentGear,
     RaiderKill,
-    SimcDefaultProfile,
 )
 
 # Blizzard's equipment-slot enum -> the lowercase slug Raidbots uses in a Droptimizer report's
@@ -226,49 +224,6 @@ async def sync_gear() -> tuple[int, int]:
     return len(raiders), items_touched
 
 
-async def sync_simc_default_profiles() -> tuple[int, int]:
-    """Refreshes SimcDefaultProfile from the SimulationCraft repo's current-tier profiles
-    folder (see bot/simc_default_profiles.py). Returns (fetched, updated) -- cheap enough
-    (~1 request per profile, ~35 total) to run unconditionally every night rather than gating it
-    like the weekly talent-node sync.
-    """
-    async with httpx.AsyncClient(timeout=30) as client:
-        try:
-            profiles = await fetch_default_profiles(client)
-        except httpx.HTTPError as exc:
-            log.error("Failed to fetch SimC default profiles: %s", exc)
-            return 0, 0
-    if not profiles:
-        return 0, 0
-
-    now = datetime.datetime.now(tz=datetime.timezone.utc)
-    async with AsyncSessionLocal() as session:
-        existing = list(await session.scalars(select(SimcDefaultProfile)))
-        existing_by_filename = {row.filename: row for row in existing}
-        fetched_filenames = {p["filename"] for p in profiles}
-
-        for profile in profiles:
-            row = existing_by_filename.get(profile["filename"])
-            if row is None:
-                row = SimcDefaultProfile(filename=profile["filename"])
-                session.add(row)
-            row.label = profile["label"]
-            row.season = profile["season"]
-            row.raw_text = profile["raw_text"]
-            row.source_url = profile["source_url"]
-            row.updated_at = now
-
-        # Prune profiles no longer in the repo (e.g. a variant build removed, or the tier
-        # folder itself rolled over) rather than leaving stale rows behind.
-        for row in existing:
-            if row.filename not in fetched_filenames:
-                await session.delete(row)
-
-        await session.commit()
-
-    return len(profiles), len(profiles)
-
-
 async def run_nightly_sync(include_talents: bool = False) -> None:
     """Runs every step of the nightly sync in sequence: Blizzard kills/mounts, talent nodes
     (only weekly from the scheduled loop, but always when include_talents=True), cached boss
@@ -291,9 +246,6 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
 
     checked, touched = await sync_gear()
     log.info("Gear sync: %d raiders checked, %d items touched", checked, touched)
-
-    fetched, updated = await sync_simc_default_profiles()
-    log.info("SimC default profiles: %d fetched, %d updated", fetched, updated)
 
     # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
     # since the last run and backfills them onto already-ingested pulls.
