@@ -2,7 +2,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from itertools import pairwise
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -31,9 +31,8 @@ from shared.models import (
 )
 from web.deps import get_session, require_officer
 from web.discord_client import (
-    fetch_user_tag,
     find_feedback_channel_candidates,
-    find_feedback_channel_for_member,
+    find_unclaimed_feedback_members,
 )
 from web.wowaudit_client import (
     fetch_characters,
@@ -52,6 +51,14 @@ def _err(url: str, msg: str) -> str:
 
 def _ok(url: str, msg: str) -> str:
     return f"{url}?msg={quote(msg)}&type=success"
+
+
+def _picker_redirect(raider_id: int, msg: str) -> str:
+    """Redirect back to the Roster tab with a given raider's unclaimed-Discord-member picker
+    open, used when "Link via feedback channel" can't resolve to exactly one candidate.
+    """
+    params = urlencode({"open_picker": raider_id, "msg": msg, "type": "info"})
+    return f"/raid/?{params}"
 
 
 VALID_ROLES = {"tank", "healer", "ranged", "melee"}
@@ -529,6 +536,27 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                 # nothing to judge it against yet (see has_sim above).
                 current_status = None
 
+            # The is_current entry in the latest own sim's own results (see _rank_candidates)
+            # records what was actually equipped in that slot at simming time. If today's live
+            # (nightly-synced) item differs, the raider has gotten a real gear change since
+            # their last sim, so own_baseline_dps and every dps/rank number in own_options below
+            # are stale for this slot: a new upgrade might already be equipped without the sim
+            # knowing, or the sim's "top pick" might already have been replaced by something
+            # worse. Only meaningful once a sim exists at all.
+            sim_time_item_id = next(
+                (
+                    item["item_id"]
+                    for item in own_full.get(slot, [])
+                    if item.get("is_current")
+                ),
+                None,
+            )
+            gear_changed_since_sim = bool(
+                current
+                and sim_time_item_id is not None
+                and current.item_id != sim_time_item_id
+            )
+
             rows.append(
                 {
                     "slot": slot,
@@ -538,6 +566,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                     "own_extra_options": own_extra_options,
                     "own_baseline_dps": own_baseline_dps,
                     "own_offhand_caveat": slot == "off_hand" and own_uses_two_hander,
+                    "gear_changed_since_sim": gear_changed_since_sim,
                 }
             )
 
@@ -550,6 +579,10 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             1 for slot in TIER_SLOTS if (own_top.get(slot) or [{}])[0].get("tier")
         )
 
+        gear_changed_slot_count = sum(
+            1 for row in rows if row["gear_changed_since_sim"]
+        )
+
         raider_bis.append(
             {
                 "raider": raider,
@@ -557,6 +590,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                 "wow_class": wow_class,
                 "spec": spec,
                 "own_tier_count": own_tier_count,
+                "gear_changed_slot_count": gear_changed_slot_count,
                 "current_gear_updated_at": current_gear_updated_at,
                 "own_sim_summaries": own_sim_summaries,
                 "rows": rows,
@@ -985,6 +1019,7 @@ async def _index_context(
     user: dict,
     show_all: bool = False,
     season: str | None = None,
+    open_picker: int | None = None,
 ) -> dict[str, Any]:
     raids = list(
         await session.scalars(select(WowAuditRaid).order_by(WowAuditRaid.date))
@@ -1005,6 +1040,18 @@ async def _index_context(
         )
     )
 
+    unclaimed_candidates = []
+    if open_picker is not None:
+        linked_ids = set(
+            await session.scalars(
+                select(Raider.discord_id).where(Raider.discord_id.is_not(None))
+            )
+        )
+        async with httpx.AsyncClient(timeout=15) as client:
+            unclaimed_candidates = await find_unclaimed_feedback_members(
+                client, linked_ids
+            )
+
     return {
         "request": request,
         "user": user,
@@ -1013,6 +1060,8 @@ async def _index_context(
         "show_all": show_all,
         "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
+        "open_picker_raider_id": open_picker,
+        "unclaimed_candidates": unclaimed_candidates,
         **await _bis_context(session, all_raiders),
         **await _boss_loot_context(session, season),
     }
@@ -1023,12 +1072,13 @@ async def raid_index(
     request: Request,
     show_all: bool = False,
     season: str | None = None,
+    open_picker: int | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     return templates.TemplateResponse(
         "raid/index.html",
-        await _index_context(request, session, user, show_all, season),
+        await _index_context(request, session, user, show_all, season, open_picker),
     )
 
 
@@ -1079,6 +1129,11 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
     raising httpx.HTTPError on failure so the caller can report it.
     """
     characters = await fetch_characters(client)
+    # wowaudit tracks each raider's alts alongside their main under the same team roster
+    # (rank: "Main" | "Alt"). Only mains belong in our roster, so an alt filtered out here
+    # is treated the same as one no longer in wowaudit's list below: deactivated if it was
+    # previously synced in error.
+    characters = [c for c in characters if c["rank"] == "Main"]
 
     existing = list(await session.scalars(select(Raider)))
     existing_by_name = {r.character_name: r for r in existing}
@@ -1238,18 +1293,20 @@ async def link_discord(
         )
 
     if not candidates:
-        error = (
-            f"No Feedbacks channel found for {raider.character_name}."
+        msg = (
+            f"No Feedbacks channel found for {raider.character_name}, pick from the "
+            "unclaimed list below."
             if candidates is None
-            else f"No non-officer member found with access to {raider.character_name}'s Feedbacks channel."
+            else f"No non-officer member found with access to {raider.character_name}'s "
+            "Feedbacks channel, pick from the unclaimed list below."
         )
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return RedirectResponse(_picker_redirect(raider.id, msg), status_code=303)
     if len(candidates) > 1:
-        error = (
+        msg = (
             f"{len(candidates)} members have access to {raider.character_name}'s "
-            "Feedbacks channel; use the manual link field instead."
+            "Feedbacks channel, pick the right one below."
         )
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return RedirectResponse(_picker_redirect(raider.id, msg), status_code=303)
 
     discord_id = candidates[0]["id"]
     already_used = await session.scalar(
@@ -1268,40 +1325,44 @@ async def link_discord(
     )
 
 
-@router.post("/roster/{raider_id}/link-discord-manual", response_model=None)
-async def link_discord_manual(
+@router.post("/roster/{raider_id}/link-discord-pick", response_model=None)
+async def link_discord_pick(
     raider_id: int,
     discord_id: str = Form(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
+    """Links a raider to one of the candidates shown by the unclaimed-members picker (see
+    find_unclaimed_feedback_members), offered when "Link via feedback channel" can't
+    resolve to exactly one candidate on its own.
+    """
     raider = await session.get(Raider, raider_id)
     if raider is None:
         raise HTTPException(status_code=404, detail="Raider not found")
-
-    discord_id = discord_id.strip()
-    if not discord_id.isdigit():
-        return RedirectResponse(
-            _err("/raid/", "Discord ID must be numeric."), status_code=303
-        )
 
     already_used = await session.scalar(
         select(Raider).where(Raider.discord_id == discord_id, Raider.id != raider.id)
     )
     if already_used is not None:
         error = f"Discord user is already linked to {already_used.character_name}."
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return RedirectResponse(_picker_redirect(raider.id, error), status_code=303)
 
+    linked_ids = set(
+        await session.scalars(
+            select(Raider.discord_id).where(Raider.discord_id.is_not(None))
+        )
+    )
     async with httpx.AsyncClient(timeout=15) as client:
-        channel_name = await find_feedback_channel_for_member(client, discord_id)
-        if channel_name is None:
-            error = "No Feedbacks channel found with that Discord user; not linked."
-            return RedirectResponse(_err("/raid/", error), status_code=303)
-        raider.discord_tag = await fetch_user_tag(client, discord_id)
+        candidates = await find_unclaimed_feedback_members(client, linked_ids)
+    match = next((c for c in candidates if c["id"] == discord_id), None)
+    if match is None:
+        error = "That Discord user is no longer an unclaimed candidate; not linked."
+        return RedirectResponse(_picker_redirect(raider.id, error), status_code=303)
 
-    raider.discord_id = discord_id
+    raider.discord_id = match["id"]
+    raider.discord_tag = match["tag"]
     await session.commit()
     return RedirectResponse(
-        _ok("/raid/", f"Linked {raider.character_name}: found in #{channel_name}."),
+        _ok("/raid/", f"Linked {raider.character_name} to @{match['tag']}."),
         status_code=303,
     )
 

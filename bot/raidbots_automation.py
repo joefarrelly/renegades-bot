@@ -579,10 +579,15 @@ async def submit_paste_job(
     tile click are enough to cover it -- confirmed real no separate "reveal" click of
     "Run Droptimizer" is needed (or wanted; see below) first.
 
-    Raidbots' SimC input box is a CodeMirror editor, not a plain `<textarea>` -- located via its
-    `.cm-content` class (confirmed the only contenteditable element on the page at this point)
-    and filled via `page.keyboard.insert_text` after focusing it, rather than `.fill()`, since
-    CodeMirror doesn't reliably accept a value set the way a native form control does.
+    Raidbots' SimC input box is a CodeMirror editor, not a plain `<textarea>`, filled via
+    `page.keyboard.insert_text` after focusing it, rather than `.fill()`, since CodeMirror
+    doesn't reliably accept a value set the way a native form control does. It is NOT safe to
+    assume `.cm-content` is unqualified-safe here (confirmed real: on a page reused across more
+    than one job for the same raider, per the auto-restore behavior below, if an earlier job on
+    this page already applied a consumable preset, the "Custom APL and SimC Options" editor
+    comes back already expanded and mounted too, so an unqualified `.cm-content` hits Playwright's
+    strict-mode violation with two matches). Scoped the same way `_apply_consumable_preset` scopes
+    its own editor: whichever `.cm-content` comes after the "SIMC ADDON" button in document order.
 
     Confirmed real that Raidbots auto-restores the previously-submitted profile (and its
     already-chosen source/difficulty/upgrade-level) from browser storage on a fresh visit to
@@ -609,8 +614,13 @@ async def submit_paste_job(
     await page.goto(BLANK_DROPTIMIZER_URL, timeout=PAGE_LOAD_TIMEOUT_MS)
 
     try:
-        await page.get_by_role("button", name="SIMC ADDON", exact=False).click()
-        await page.locator(".cm-content").click(force=True)
+        simc_addon_button = page.get_by_role("button", name="SIMC ADDON", exact=False)
+        await simc_addon_button.click()
+        editor = simc_addon_button.locator(
+            "xpath=following::*[contains(concat(' ', normalize-space(@class), ' '), "
+            "' cm-content ')][1]"
+        )
+        await editor.click(force=True)
         await page.keyboard.press("Control+A")
         await page.keyboard.insert_text(raw_text)
     except PlaywrightTimeoutError as exc:
