@@ -739,13 +739,18 @@
 </div>
 
 {% set kind_labels_consumable = {'flask': 'Flask', 'food': 'Food', 'potion': 'Potion'} %}
+{% set kind_badge_consumable = {
+  'flask':  'bg-blue-500/15 text-blue-300 border-blue-500/30',
+  'food':   'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  'potion': 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+} %}
 {% if droptimizer_consumable_options %}
 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
   {% for option in droptimizer_consumable_options %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="consumable-option-row-{{ option.id }}">
     <div class="view-mode flex items-center justify-between gap-2">
       <div class="min-w-0">
-        <span class="text-gray-500 text-xs shrink-0">{{ kind_labels_consumable.get(option.kind, option.kind) }}</span>
+        <span class="inline-block text-[10px] font-semibold uppercase tracking-wide border rounded px-1.5 py-0.5 shrink-0 {{ kind_badge_consumable.get(option.kind, 'bg-gray-700/40 text-gray-300 border-gray-600') }}">{{ kind_labels_consumable.get(option.kind, option.kind) }}</span>
         <span class="font-semibold text-white text-sm truncate block">{{ option.label }}</span>
         <span class="text-gray-500 text-xs block truncate">{{ option.slug }}</span>
       </div>
@@ -836,10 +841,10 @@
 {% if droptimizer_consumable_presets %}
 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
   {% for preset in droptimizer_consumable_presets %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="consumable-preset-row-{{ preset.id }}">
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 border-l-4" style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};" id="consumable-preset-row-{{ preset.id }}">
     <div class="view-mode flex items-center justify-between gap-2">
       <div class="min-w-0">
-        <span class="font-semibold text-white text-sm truncate">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
+        <span class="font-semibold text-sm truncate" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
         <span class="text-gray-500 text-xs block truncate">
           {%- set parts = [] -%}
           {%- if preset.flask -%}{{ parts.append('Flask: ' ~ preset.flask.label) or '' }}{%- endif -%}
@@ -925,10 +930,10 @@
 {% if simc_talent_presets %}
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-2 mb-8">
   {% for preset in simc_talent_presets %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="talent-preset-row-{{ preset.id }}">
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 border-l-4" style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};" id="talent-preset-row-{{ preset.id }}">
     <div class="view-mode flex items-center justify-between gap-2">
       <div class="min-w-0">
-        <span class="font-semibold text-white text-sm truncate">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
+        <span class="font-semibold text-sm truncate" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
         <span class="text-gray-500 text-xs block truncate font-mono">{{ preset.talent_string }}</span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
