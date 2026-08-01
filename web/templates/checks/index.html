@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_season_selector.html" as season_selector %}
 {% block title %}Checks | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-6">
@@ -23,17 +24,7 @@
   <p class="text-gray-500">No raid tiers configured yet. Add them via <a href="/settings/" class="text-blue-400 hover:text-blue-300">Settings</a>.</p>
   {% else %}
 
-  {# Season tabs #}
-  <div class="flex gap-2 mb-6 flex-wrap">
-    {% for s in all_seasons | reverse %}
-    <a href="/checks/?season={{ s | replace(' ', '%20') }}#kills"
-      class="px-4 py-1.5 rounded text-sm font-medium border
-      {% if s == current_season %}bg-yellow-500 text-gray-900 border-yellow-500
-      {% else %}bg-gray-800 text-gray-300 border-gray-700 hover:border-gray-500{% endif %}">
-      {{ s }}
-    </a>
-    {% endfor %}
-  </div>
+  {{ season_selector.render_season_selector(all_seasons, current_season, "/checks/") }}
 
   {% for tier in tiers %}
   <section class="mb-8">

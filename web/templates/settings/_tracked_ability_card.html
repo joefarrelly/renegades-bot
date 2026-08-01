@@ -1,5 +1,5 @@
 {% macro render_card(cd, class_colors, kind_labels_cd, wow_classes) %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="tracked-row-{{ cd.id }}">
+<div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="tracked-row-{{ cd.id }}" data-wow-class="{{ cd.wow_class or '' }}">
   <div class="view-mode flex items-center justify-between gap-2">
     <div class="flex items-center gap-1.5 min-w-0">
       {% if cd.icon %}
@@ -17,13 +17,13 @@
     <div class="flex items-center gap-2 shrink-0">
       <span class="text-gray-500 text-xs">{{ kind_labels_cd.get(cd.kind, cd.kind) }} · {{ cd.cooldown_seconds ~ 's' if cd.cooldown_seconds else 'no cooldown set' }}</span>
       <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('tracked-row-{{ cd.id }}')">Edit</button>
-      <form method="post" action="/settings/tracked-abilities/{{ cd.id }}/delete?fragment=1" class="cooldown-fragment-form flex items-center">
+      <form method="post" action="/settings/tracked-abilities/{{ cd.id }}/delete" data-fetch data-fragment-target="#tracked-row-{{ cd.id }}" class="flex items-center">
         <button type="button" onclick="openConfirm('Delete {{ cd.name }}?', () => this.closest('form').requestSubmit())"
           class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
       </form>
     </div>
   </div>
-  <form method="post" action="/settings/tracked-abilities/{{ cd.id }}/edit?fragment=1" class="cooldown-fragment-form edit-mode hidden flex flex-wrap gap-3 items-end mt-3">
+  <form method="post" action="/settings/tracked-abilities/{{ cd.id }}/edit" data-fetch data-fragment-target="#tracked-row-{{ cd.id }}" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3">
     <div>
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input name="name" value="{{ cd.name }}" required

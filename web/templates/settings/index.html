@@ -454,55 +454,42 @@
     }
   }
 
-  // Class-cooldown cards' Edit/Delete forms (see settings/_tracked_ability_card.html) post to
-  // `?fragment=1` instead of using the shared data-fetch pattern (see base.html) -- that swaps
-  // the whole <main>, which would reset the "browse casts by class" picker above (class
-  // selection, open results) exactly like the bulk-add form did before it got the same
-  // treatment. `?fragment=1` tells the server to respond with JSON (the freshly-rendered card,
-  // or nothing for a delete) instead of redirecting, so this can patch just the affected card in
-  // place. Attached once via delegation on `document`, not per-row, since cards are added/removed
-  // dynamically (bulk-add, this same handler) after the initial page render.
+  // Class-cooldown cards' Edit/Delete forms (see settings/_tracked_ability_card.html) use the
+  // shared data-fetch + data-fragment-target pattern (see base.html) -- edit patches the card in
+  // place, delete removes it, both without the full <main> swap that would otherwise reset the
+  // "browse casts by class" picker above (class selection, open results). That generic swap
+  // always re-inserts a patched card at its *old* DOM position though, which is wrong if an edit
+  // changed the ability's class -- the card needs to move to (or create) that class's own grid
+  // section. A MutationObserver on the whole list reconciles this after any patch, delete, or
+  // bulk-add lands, regardless of which of those mechanisms did the DOM change, so it doesn't
+  // need to know anything about base.html's fetch/response internals.
   //
   // Guarded on `window` -- unlike bulkForm's listener below (attached to a DOM node that gets
-  // discarded on the next main-swap along with its listener), this attaches to `document` itself,
-  // which never gets replaced. This whole <script> re-executes on every unrelated data-fetch
-  // full-page swap elsewhere on this page (consumables/expansions/mounts CRUD still use it), so
-  // without a guard this would re-register and double/triple-fire on every subsequent submit.
-  if (!window.__cooldownFragmentFormsBound) {
-    window.__cooldownFragmentFormsBound = true;
-    document.addEventListener('submit', async (e) => {
-      const form = e.target;
-      if (!form.matches('.cooldown-fragment-form')) return;
-      e.preventDefault();
-      const row = form.closest('[id^="tracked-row-"]');
-      const section = row?.closest('[data-class-section]');
-      const isDelete = form.action.includes('/delete');
-      const body = new URLSearchParams(new FormData(form));
-      const controls = [...form.elements];
-      controls.forEach(el => { el.disabled = true; });
-      try {
-        const res = await fetch(form.action, {
-          method: 'POST',
-          body,
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        });
-        if (!res.ok) {
-          console.error(`${form.action} failed: ${res.status} ${res.statusText}`);
-          return;
+  // discarded on the next main-swap along with its listener), the observed list element persists
+  // across the ajax swaps this whole <script> re-runs after (consumables/expansions/mounts CRUD
+  // elsewhere on this page), so without a guard this would attach a second, third, ... observer.
+  if (!window.__cooldownGridObserverBound) {
+    window.__cooldownGridObserverBound = true;
+    const cooldownsList = document.getElementById('class-cooldowns-list');
+    new MutationObserver((records) => {
+      const touchedGrids = new Set();
+      for (const record of records) {
+        if (record.target.dataset?.classGrid) touchedGrids.add(record.target);
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1 || !node.id?.startsWith('tracked-row-')) continue;
+          const grid = node.closest('[data-class-grid]');
+          if (grid && grid.dataset.classGrid !== node.dataset.wowClass) {
+            const oldSection = grid.closest('[data-class-section]');
+            node.remove();
+            removeSectionIfEmpty(oldSection);
+            insertCooldownCard(node.dataset.wowClass, node.outerHTML);
+          }
         }
-        if (isDelete) {
-          row.remove();
-          removeSectionIfEmpty(section);
-        } else {
-          const { wow_class, html } = await res.json();
-          row.remove();
-          removeSectionIfEmpty(section);
-          insertCooldownCard(wow_class, html);
-        }
-      } finally {
-        controls.forEach(el => { el.disabled = false; });
       }
-    });
+      // A grid that lost its last row (delete, or the move-out above) needs its section cleaned
+      // up too -- re-check every grid this batch of mutations touched.
+      touchedGrids.forEach(grid => removeSectionIfEmpty(grid.closest('[data-class-section]')));
+    }).observe(cooldownsList, { childList: true, subtree: true });
   }
 
   // Handled here instead of the shared data-fetch pattern (see base.html) -- that swaps the

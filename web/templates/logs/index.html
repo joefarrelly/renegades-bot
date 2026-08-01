@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_season_selector.html" as season_selector %}
 {% block title %}Logs | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-2">
@@ -18,8 +19,12 @@
 </form>
 {% endif %}
 
+{{ season_selector.render_season_selector(all_seasons, current_season, "/logs/") }}
+
 {% if not reports %}
-<p class="text-gray-400">No reports ingested yet.</p>
+<p class="text-gray-400">
+  {% if current_season %}No reports ingested yet for {{ current_season }}.{% else %}No reports ingested yet.{% endif %}
+</p>
 {% else %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
   {% for report in reports %}

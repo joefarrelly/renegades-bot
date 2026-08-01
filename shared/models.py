@@ -446,6 +446,13 @@ class SeasonSurvey(Base):
     alts: Mapped[str | None] = mapped_column(String(500), nullable=True)
     feedback: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # A plain string, matching Tier.season's own type, not a FK -- SeasonSurvey has no need for
+    # a specific Tier/Boss the way Fight does, and this only ever needs to be grouped/filtered the
+    # same way Kills/Boss Loot already group by season. Nullable because rows submitted before
+    # this column existed have no way to know which season they belonged to at insert time (see
+    # the 0075 migration's backfill). Stamped automatically at submission time (bot/cogs/apply.py)
+    # from whichever Tier.season is currently newest -- /post_season_survey takes no arguments.
+    season: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     def __repr__(self) -> str:
         return f"<SeasonSurvey {self.ingame_name} by {self.discord_username}>"
@@ -462,6 +469,10 @@ class BoeItem(Base):
     slot: Mapped[str] = mapped_column(String(20))
     difficulty: Mapped[str] = mapped_column(String(10))
     looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Same plain-string-not-FK season dimension as SeasonSurvey.season -- see that field's
+    # comment. Stamped automatically at /boe_looted time (bot/cogs/boes.py) from whichever
+    # Tier.season is currently newest.
+    season: Mapped[str | None] = mapped_column(String(50), nullable=True)
     sale_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sold_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

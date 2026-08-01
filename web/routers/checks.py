@@ -13,6 +13,7 @@ from bot.cogs.mounts import sync_mounts
 from bot.cogs.sync_kills import sync_kills
 from shared.models import Boss, Mount, MountStatus, Raider, Tier
 from web.deps import get_session, require_officer
+from web.season import resolve_season
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -29,20 +30,14 @@ def _ok(url: str, msg: str) -> str:
 
 
 async def _kills_context(session: AsyncSession, season: str | None) -> dict:
-    all_seasons = list(
-        await session.scalars(select(Tier.season).distinct().order_by(Tier.season))
-    )
-
-    if not all_seasons:
+    all_seasons, season = await resolve_season(session, season)
+    if season is None:
         return {
             "tiers": [],
             "all_seasons": [],
             "current_season": None,
             "boss_data": {},
         }
-
-    if season is None or season not in all_seasons:
-        season = all_seasons[-1]
 
     tiers = list(
         await session.scalars(

@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 import discord
 from discord import app_commands
 from discord.ext import commands
+from sqlalchemy import select
 
 from bot.checks import is_officer
 from shared.database import AsyncSessionLocal
-from shared.models import SeasonSurvey
+from shared.models import SeasonSurvey, Tier
 
 log = logging.getLogger(__name__)
 
@@ -67,20 +68,28 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
             )
             return
 
-        survey = SeasonSurvey(
-            discord_id=str(interaction.user.id),
-            discord_username=str(interaction.user),
-            discord_display_name=interaction.user.display_name,
-            ingame_name=self.ingame_name.value.strip(),
-            wow_class=pending["wow_class"],
-            role=pending["role"],
-            off_specs=pending.get("off_specs") or None,
-            alts=self.alts.value.strip() or None,
-            feedback=self.feedback.value.strip() or None,
-            submitted_at=datetime.now(timezone.utc),
-        )
-
         async with AsyncSessionLocal() as session:
+            # Same "newest season" idiom as checks.py:_kills_context -- stamped automatically so
+            # /post_season_survey doesn't need a season argument officers would have to remember
+            # to pass at the start of each new season.
+            all_seasons = list(
+                await session.scalars(
+                    select(Tier.season).distinct().order_by(Tier.season)
+                )
+            )
+            survey = SeasonSurvey(
+                discord_id=str(interaction.user.id),
+                discord_username=str(interaction.user),
+                discord_display_name=interaction.user.display_name,
+                ingame_name=self.ingame_name.value.strip(),
+                wow_class=pending["wow_class"],
+                role=pending["role"],
+                off_specs=pending.get("off_specs") or None,
+                alts=self.alts.value.strip() or None,
+                feedback=self.feedback.value.strip() or None,
+                submitted_at=datetime.now(timezone.utc),
+                season=all_seasons[-1] if all_seasons else None,
+            )
             session.add(survey)
             await session.commit()
             await session.refresh(survey)

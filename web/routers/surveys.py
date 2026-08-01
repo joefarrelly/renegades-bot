@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shared.class_data import ARMOR_TYPE, TIER_TOKEN
 from shared.models import Raider, SeasonSurvey
 from web.deps import get_session, require_officer
+from web.season import resolve_season
 
 router = APIRouter(prefix="/surveys", dependencies=[Depends(require_officer)])
 
@@ -43,14 +44,16 @@ templates = Jinja2Templates(directory="web/templates")
 @router.get("/", response_class=HTMLResponse)
 async def applications_index(
     request: Request,
+    season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    surveys = list(
-        await session.scalars(
-            select(SeasonSurvey).order_by(SeasonSurvey.submitted_at.desc())
-        )
-    )
+    all_seasons, season = await resolve_season(session, season)
+
+    query = select(SeasonSurvey).order_by(SeasonSurvey.submitted_at.desc())
+    if season is not None:
+        query = query.where(SeasonSurvey.season == season)
+    surveys = list(await session.scalars(query))
 
     by_role: dict[str, list[SeasonSurvey]] = {
         "Tank": [],
@@ -140,6 +143,8 @@ async def applications_index(
             "wow_classes": WOW_CLASSES,
             "roles": ROLES,
             "not_responded": not_responded,
+            "all_seasons": all_seasons,
+            "current_season": season,
         },
     )
 
