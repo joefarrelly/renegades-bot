@@ -82,6 +82,7 @@ from bot.raidbots_automation import (  # noqa: E402
     NON_DPS_SPEC_NAMES,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
+    GearUnchangedError,
     MissingSimSpecError,
     MissingTalentPresetError,
     NonDpsSpecError,
@@ -93,6 +94,7 @@ from bot.raidbots_automation import (  # noqa: E402
 from shared.database import AsyncSessionLocal  # noqa: E402
 from shared.models import (  # noqa: E402
     DroptimizerConsumablePreset,
+    DroptimizerJobGearSnapshot,
     DroptimizerSimRun,
     Raider,
     RaiderCurrentGear,
@@ -261,8 +263,44 @@ async def _resolve_ready(run_id: int, pending: list[dict]) -> list[dict]:
         await _record_result(
             run_id, item["raider_name"], item["job_key"], ok, None if ok else message
         )
+        if ok:
+            await _record_gear_snapshot(
+                item["raider_id"], item["job_key"], item["gear_signature"]
+            )
 
     return still_pending
+
+
+async def _record_gear_snapshot(
+    raider_id: int, job_key: str, gear_signature: list[dict]
+) -> None:
+    """Upserts the gear signature actually submitted for (raider_id, job_key) once its sim has
+    been confirmed ingested, read back by _submit_raider_job on the next run to decide whether
+    this exact job can be skipped (see DroptimizerJobGearSnapshot). Written only here, not at
+    submission time, so a submission that times out or fails leaves the previous snapshot in
+    place rather than recording gear that was never actually confirmed simmed.
+    """
+    async with AsyncSessionLocal() as session:
+        existing = await session.scalar(
+            select(DroptimizerJobGearSnapshot).where(
+                DroptimizerJobGearSnapshot.raider_id == raider_id,
+                DroptimizerJobGearSnapshot.job_key == job_key,
+            )
+        )
+        now = datetime.now(timezone.utc)
+        if existing is None:
+            session.add(
+                DroptimizerJobGearSnapshot(
+                    raider_id=raider_id,
+                    job_key=job_key,
+                    gear_signature=gear_signature,
+                    simmed_at=now,
+                )
+            )
+        else:
+            existing.gear_signature = gear_signature
+            existing.simmed_at = now
+        await session.commit()
 
 
 async def _all_consumable_presets(
@@ -298,6 +336,25 @@ async def _gear_by_raider(
     by_raider: dict[int, list[RaiderCurrentGear]] = {}
     for row in rows:
         by_raider.setdefault(row.raider_id, []).append(row)
+    return by_raider
+
+
+async def _gear_snapshots_by_raider(
+    session: AsyncSession, raider_ids: list[int]
+) -> dict[int, dict[str, list]]:
+    """Loads every DroptimizerJobGearSnapshot for `raider_ids` up front, grouped by raider_id
+    then job_key, same rationale as _gear_by_raider (the session closes before the Playwright
+    loop runs, so _submit_raider_job can't look these up itself)."""
+    rows = list(
+        await session.scalars(
+            select(DroptimizerJobGearSnapshot).where(
+                DroptimizerJobGearSnapshot.raider_id.in_(raider_ids)
+            )
+        )
+    )
+    by_raider: dict[int, dict[str, list]] = {}
+    for row in rows:
+        by_raider.setdefault(row.raider_id, {})[row.job_key] = row.gear_signature
     return by_raider
 
 
@@ -386,6 +443,28 @@ def _raider_simc_text(
     )
 
 
+def _gear_signature(gear_rows: list[RaiderCurrentGear]) -> list[dict]:
+    """Sorted (by slot) list of {slot, item_id, bonus_ids, gem_ids, enchant_id}, a
+    plain-equality-comparable snapshot of exactly what's equipped, used to detect whether a
+    raider's gear has genuinely changed since their last successful sim of a given job (see
+    DroptimizerJobGearSnapshot). Compared at this granularity (not just item_id) since a
+    re-gem/re-enchant with no item swap can still move dps enough to be worth a fresh sim.
+    """
+    return sorted(
+        (
+            {
+                "slot": row.slot,
+                "item_id": row.item_id,
+                "bonus_ids": row.bonus_ids or [],
+                "gem_ids": row.gem_ids or [],
+                "enchant_id": row.enchant_id,
+            }
+            for row in gear_rows
+        ),
+        key=lambda entry: entry["slot"],
+    )
+
+
 class WorkItem(NamedTuple):
     """One (raider, job) submission -- `label` is the raider's character_name, `job_key`
     distinguishes multiple jobs against the same raider. `raider` is kept alongside `submit`
@@ -468,13 +547,28 @@ async def _submit_raider_job(
     gear_rows: list[RaiderCurrentGear],
     talent_string: str | None,
     consumable_preset: DroptimizerConsumablePreset | None,
+    existing_signature: list[dict] | None,
 ) -> str:
     """Validates `raider` has everything needed to build a SimC profile, then submits via
     submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
     to (or can't) sim, so these show up as a benign skip in the run report exactly like a
     NoDroptimizerCandidatesError would, without wasting a real Playwright page load on them.
+
+    `existing_signature` is this (raider, job)'s last confirmed-simmed gear signature
+    (DroptimizerJobGearSnapshot), or None if this job has never been successfully simmed for this
+    raider yet. If the raider's current gear matches it exactly, the existing sim is still valid
+    and resubmitting would only reproduce it, so this raises GearUnchangedError instead:
+    another benign skip, same treatment as NoDroptimizerCandidatesError.
     """
     _raider_precheck(raider, gear_rows, talent_string)
+    if (
+        existing_signature is not None
+        and _gear_signature(gear_rows) == existing_signature
+    ):
+        raise GearUnchangedError(
+            f"{raider.character_name}'s gear hasn't changed since the last {job.key} sim, "
+            "skipped."
+        )
     raw_text = _raider_simc_text(raider, gear_rows, talent_string)
     return await submit_paste_job(
         page, raider.character_name, raw_text, job, consumable_preset
@@ -487,6 +581,7 @@ def _raider_work_items(
     consumable_presets: list[DroptimizerConsumablePreset],
     gear_by_raider: dict[int, list[RaiderCurrentGear]],
     talent_by_class_spec: dict[tuple[str, str], str],
+    gear_snapshots_by_raider: dict[int, dict[str, list]],
 ) -> list[WorkItem]:
     preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     return [
@@ -501,6 +596,7 @@ def _raider_work_items(
                 gear_by_raider.get(r.id, []),
                 talent_by_class_spec.get((r.wow_class, r.sim_spec)),
                 preset_by_class_spec.get((r.wow_class, r.sim_spec)),
+                gear_snapshots_by_raider.get(r.id, {}).get(j.key),
             ),
         )
         for raider in raiders
@@ -560,6 +656,9 @@ async def _retry_work_items(
         raider_ids.add(raider.id)
 
     gear_by_raider = await _gear_by_raider(session, list(raider_ids))
+    gear_snapshots_by_raider = await _gear_snapshots_by_raider(
+        session, list(raider_ids)
+    )
     work_items = [
         WorkItem(
             raider.character_name,
@@ -572,6 +671,7 @@ async def _retry_work_items(
                 gear_by_raider.get(r.id, []),
                 talent_by_class_spec.get((r.wow_class, r.sim_spec)),
                 preset_by_class_spec.get((r.wow_class, r.sim_spec)),
+                gear_snapshots_by_raider.get(r.id, {}).get(j.key),
             ),
         )
         for raider, job in entries
@@ -625,6 +725,9 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 await session.commit()
                 return
             gear_by_raider = await _gear_by_raider(session, [raider.id])
+            gear_snapshots_by_raider = await _gear_snapshots_by_raider(
+                session, [raider.id]
+            )
             jobs_for_mode = ALL_JOBS
             simmable, skipped_raiders = _partition_simmable_raiders(
                 [raider], gear_by_raider, talent_by_class_spec
@@ -635,6 +738,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 consumable_presets,
                 gear_by_raider,
                 talent_by_class_spec,
+                gear_snapshots_by_raider,
             )
             run.total = len(jobs_for_mode)
         elif mode == "job":
@@ -647,6 +751,9 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 return
             raiders = await _active_linked_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
+            gear_snapshots_by_raider = await _gear_snapshots_by_raider(
+                session, [r.id for r in raiders]
+            )
             jobs_for_mode = [job]
             simmable, skipped_raiders = _partition_simmable_raiders(
                 raiders, gear_by_raider, talent_by_class_spec
@@ -657,6 +764,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 consumable_presets,
                 gear_by_raider,
                 talent_by_class_spec,
+                gear_snapshots_by_raider,
             )
             run.total = len(raiders)
         elif mode == "retry":
@@ -671,6 +779,9 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         else:
             raiders = await _active_linked_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
+            gear_snapshots_by_raider = await _gear_snapshots_by_raider(
+                session, [r.id for r in raiders]
+            )
             jobs_for_mode = ALL_JOBS
             simmable, skipped_raiders = _partition_simmable_raiders(
                 raiders, gear_by_raider, talent_by_class_spec
@@ -681,6 +792,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 consumable_presets,
                 gear_by_raider,
                 talent_by_class_spec,
+                gear_snapshots_by_raider,
             )
             run.total = len(raiders) * len(jobs_for_mode)
 
@@ -743,6 +855,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                         NonDpsSpecError,
                         MissingSimSpecError,
                         MissingTalentPresetError,
+                        GearUnchangedError,
                     ) as exc:
                         await _record_result(
                             run_id,
@@ -768,9 +881,13 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                         pending.append(
                             {
                                 "raider_name": item.label,
+                                "raider_id": item.raider.id,
                                 "job_key": item.job_key,
                                 "report_id": report_id,
                                 "submitted_at": asyncio.get_running_loop().time(),
+                                "gear_signature": _gear_signature(
+                                    gear_by_raider.get(item.raider.id, [])
+                                ),
                             }
                         )
                         await _sync_pending(run_id, pending)

@@ -1,5 +1,19 @@
 {% extends "base.html" %}
 {% block title %}Admin | RenegadesBot{% endblock %}
+{% macro toggle_row(label, description, flag_name, enabled) %}
+<div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2">
+  <div>
+    <span class="text-sm text-gray-200">{{ label }}</span>
+    <p class="text-xs text-gray-500">{{ description }}</p>
+  </div>
+  <form method="post" action="/admin/settings/toggle/{{ flag_name }}" data-fetch>
+    <button type="submit"
+      class="{% if enabled %}bg-blue-600 hover:bg-blue-500{% else %}bg-gray-700 hover:bg-gray-600 border border-gray-600{% endif %} text-white text-xs font-medium px-3 py-1 rounded transition-colors whitespace-nowrap">
+      {% if enabled %}On{% else %}Off{% endif %}
+    </button>
+  </form>
+</div>
+{% endmacro %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Admin</h1>
 
@@ -57,6 +71,15 @@
       Run nightly sync now
     </button>
   </form>
+
+  <h3 class="text-sm font-semibold text-white mt-5 mb-1 pt-4 border-t border-gray-800">Feature Toggles</h3>
+  <p class="text-sm text-gray-500 mb-3">
+    Runtime on/off switches, for things not worth an env var and a redeploy.
+  </p>
+  <div class="space-y-2">
+    {{ toggle_row("Logs: Import report form", "Shows/hides /logs/'s manual \"Import report\" form. Raid-night auto-ingestion is unaffected either way.", "logs_import_enabled", logs_import_enabled) }}
+    {{ toggle_row("Raid: Add a Droptimizer sim form", "Shows/hides the manual paste form on /raid/'s BIS tab. Automated Droptimizer runs are unaffected either way.", "raid_bis_ingest_enabled", raid_bis_ingest_enabled) }}
+  </div>
 </div>
 
 {% if droptimizer_automation_enabled %}

@@ -29,6 +29,7 @@ from shared.models import (
     Tier,
     WowAuditRaid,
 )
+from web.app_settings import get_app_settings
 from web.deps import get_session, require_officer
 from web.discord_client import (
     find_feedback_channel_candidates,
@@ -1060,6 +1061,7 @@ async def _index_context(
         )
     )
 
+    app_settings = await get_app_settings(session)
     return {
         "request": request,
         "user": user,
@@ -1068,6 +1070,7 @@ async def _index_context(
         "show_all": show_all,
         "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
+        "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
         **await _bis_context(session, all_raiders),
         **await _boss_loot_context(session),
     }
@@ -1533,6 +1536,14 @@ async def ingest_sim(
     report_url: str = Form(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
+    """Gated on AppSetting.raid_bis_ingest_enabled the same way the form itself is hidden, so a
+    stale tab with the form still showing can't bypass the toggle. Doesn't gate
+    _ingest_droptimizer itself, since the automated Droptimizer runs
+    (scripts/run_raidbots_sims.py) call that function directly, not this route.
+    """
+    app_settings = await get_app_settings(session)
+    if not app_settings.raid_bis_ingest_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
     return await _ingest_droptimizer(session, report_url)
 
 
