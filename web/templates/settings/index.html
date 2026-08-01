@@ -5,7 +5,7 @@
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Settings</h1>
 
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="setup-tabs">
-  <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Expansions & Raids</button>
+  <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Raids</button>
   <button type="button" data-tab="mounts" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
   <button type="button" data-tab="logs" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Logs</button>
   <button type="button" data-tab="loot" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Loot</button>
@@ -14,28 +14,10 @@
 <div id="panel-raids" class="setup-panel">
 {# ── Expansions ── #}
 <div class="flex items-center justify-between mb-3">
-  <h2 class="text-lg font-semibold text-gray-200">Expansions & Raids</h2>
+  <h2 class="text-lg font-semibold text-gray-200">Raids</h2>
   <a href="/settings/import/" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Import from Blizzard →
   </a>
-</div>
-
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
-  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Expansion</h3>
-  <form method="post" action="/settings/expansions" class="flex flex-wrap gap-3 items-end" data-fetch>
-    <div>
-      <label class="block text-xs text-gray-400 mb-1">Name</label>
-      <input name="name" required placeholder="Midnight"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-    </div>
-    <div>
-      <label class="block text-xs text-gray-400 mb-1">Slug</label>
-      <input name="slug" required placeholder="midnight"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-    </div>
-    <button type="submit"
-      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
-  </form>
 </div>
 
 {% for expansion in expansions %}
@@ -765,18 +747,36 @@
     </div>
     <div>
       <label class="block text-xs text-gray-400 mb-1">Label</label>
-      <input name="label" required placeholder="Flask of Tempered Swiftness"
+      <input id="consumable-option-label-input" name="label" required placeholder="Flask of Tempered Swiftness"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
     </div>
     <div>
       <label class="block text-xs text-gray-400 mb-1">SimC slug</label>
-      <input name="slug" required placeholder="flask_of_tempered_swiftness_3"
+      <input id="consumable-option-slug-input" name="slug" required placeholder="flask_of_tempered_swiftness_3"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
     </div>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
 </div>
+
+<script>
+  // Raidbots' SimC slugs are near-always just the label lowercased with non-alphanumerics
+  // collapsed to underscores (e.g. "Flask of Tempered Swiftness" -> "flask_of_tempered_swiftness").
+  // Auto-filled as a starting point while the officer hasn't touched the slug field themselves --
+  // stops once they do, so a manual correction (e.g. Raidbots' own trailing "_3" rank suffix)
+  // is never silently overwritten by further typing in Label.
+  (() => {
+    const labelInput = document.getElementById('consumable-option-label-input');
+    const slugInput = document.getElementById('consumable-option-slug-input');
+    let slugTouched = false;
+    slugInput.addEventListener('input', () => { slugTouched = true; });
+    labelInput.addEventListener('input', () => {
+      if (slugTouched) return;
+      slugInput.value = labelInput.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    });
+  })();
+</script>
 
 {% set kind_labels_consumable = {'flask': 'Flask', 'food': 'Food', 'potion': 'Potion'} %}
 {% set kind_badge_consumable = {
@@ -837,8 +837,8 @@
 <h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Droptimizer Consumables by Spec</h2>
 <p class="text-sm text-gray-500 mb-4">Flask/food/potion overrides applied by automated Droptimizer runs, one per class + spec. Raidbots defaults to "SimC Default" (the class's SimC APL module choice), which is often wrong for a spec. Leave a dropdown on "SimC Default" to leave that one alone.</p>
 
-{% macro option_select(name, options, kind, selected_id) %}
-<select name="{{ name }}" class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
+{% macro option_select(name, options, kind, selected_id, id=none, width_class='w-48') %}
+<select name="{{ name }}" {% if id %}id="{{ id }}"{% endif %} class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white {{ width_class }}">
   <option value="">SimC Default</option>
   {% for option in options if option.kind == kind %}
   <option value="{{ option.id }}" {{ 'selected' if selected_id == option.id }}>{{ option.label }}</option>
@@ -879,64 +879,77 @@
 </div>
 
 {% if droptimizer_consumable_presets %}
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
+<div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 mb-8">
   {% for preset in droptimizer_consumable_presets %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 border-l-4" style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};" id="consumable-preset-row-{{ preset.id }}">
-    <div class="view-mode flex items-center justify-between gap-2">
-      <div class="min-w-0">
-        <span class="font-semibold text-sm truncate" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
-        <span class="text-gray-500 text-xs block truncate">
-          {%- set parts = [] -%}
-          {%- if preset.flask -%}{{ parts.append('Flask: ' ~ preset.flask.label) or '' }}{%- endif -%}
-          {%- if preset.food -%}{{ parts.append('Food: ' ~ preset.food.label) or '' }}{%- endif -%}
-          {%- if preset.potion -%}{{ parts.append('Potion: ' ~ preset.potion.label) or '' }}{%- endif -%}
-          {{ parts | join(', ') if parts else 'No overrides set' }}
-        </span>
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('consumable-preset-row-{{ preset.id }}')">Edit</button>
-        <form method="post" action="/settings/droptimizer-consumables/{{ preset.id }}/delete" data-fetch class="flex items-center">
-          <button type="button" onclick="openConfirm('Delete the {{ preset.wow_class }} {{ preset.spec }} preset?', () => this.closest('form').requestSubmit())"
-            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
-        </form>
-      </div>
-    </div>
-    <form method="post" action="/settings/droptimizer-consumables/{{ preset.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Class</label>
-        <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
-          {% for cls in wow_classes %}
-          <option value="{{ cls }}" {{ 'selected' if cls == preset.wow_class }}>{{ cls }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Spec</label>
-        <select name="spec" required data-initial="{{ preset.spec }}" class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Flask</label>
-        {{ option_select('flask_id', droptimizer_consumable_options, 'flask', preset.flask_id) }}
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Food</label>
-        {{ option_select('food_id', droptimizer_consumable_options, 'food', preset.food_id) }}
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Potion</label>
-        {{ option_select('potion_id', droptimizer_consumable_options, 'potion', preset.potion_id) }}
-      </div>
-      <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
-      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
-        onclick="toggleEdit('consumable-preset-row-{{ preset.id }}')">Cancel</button>
-    </form>
-  </div>
+  <button type="button"
+    class="consumable-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-center justify-center text-center gap-0.5 px-2 py-3 transition-colors"
+    style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};"
+    data-preset-id="{{ preset.id }}" data-wow-class="{{ preset.wow_class }}" data-spec="{{ preset.spec }}" data-color="{{ class_colors.get(preset.wow_class, '#4b5563') }}"
+    data-flask-id="{{ preset.flask_id or '' }}" data-food-id="{{ preset.food_id or '' }}" data-potion-id="{{ preset.potion_id or '' }}"
+    data-flask-label="{{ preset.flask.label if preset.flask else '' }}" data-food-label="{{ preset.food.label if preset.food else '' }}" data-potion-label="{{ preset.potion.label if preset.potion else '' }}">
+    <span class="font-semibold text-sm leading-tight truncate w-full" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }}</span>
+    <span class="text-gray-400 text-xs leading-tight truncate w-full">{{ preset.spec }}</span>
+  </button>
   {% endfor %}
 </div>
 {% else %}
 <p class="text-gray-500 mb-8">No Droptimizer consumable presets configured yet.</p>
 {% endif %}
+
+<!-- Consumable Preset modal (shared; populated per-card via JS) -->
+<div id="consumable-preset-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div id="consumable-preset-modal-panel" class="bg-gray-900 border border-gray-700 border-l-4 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <div class="flex items-center justify-between mb-4">
+      <h2 id="consumable-preset-modal-title" class="text-lg font-semibold text-gray-200"></h2>
+      <button type="button" class="close-consumable-preset-modal text-gray-500 hover:text-white text-xl leading-none -m-2 p-2 rounded hover:bg-gray-800 transition-colors">&times;</button>
+    </div>
+    <div id="consumable-preset-modal-view">
+      <p id="consumable-preset-modal-summary" class="text-sm text-gray-400 mb-4"></p>
+      <div class="flex justify-end gap-3">
+        <button type="button" id="consumable-preset-modal-edit-btn"
+          class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">Edit</button>
+        <form id="consumable-preset-modal-delete-form" method="post" data-fetch>
+          <button type="button" id="consumable-preset-modal-delete-btn"
+            class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form id="consumable-preset-modal-edit-form" method="post" data-fetch class="hidden space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Class</label>
+        <select id="consumable-preset-modal-class" name="wow_class" required
+          class="spec-class-select w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
+          {% for cls in wow_classes %}
+          <option value="{{ cls }}">{{ cls }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spec</label>
+        <select id="consumable-preset-modal-spec" name="spec" required
+          class="spec-select w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white"></select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Flask</label>
+        {{ option_select('flask_id', droptimizer_consumable_options, 'flask', none, id='consumable-preset-modal-flask', width_class='w-full') }}
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Food</label>
+        {{ option_select('food_id', droptimizer_consumable_options, 'food', none, id='consumable-preset-modal-food', width_class='w-full') }}
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Potion</label>
+        {{ option_select('potion_id', droptimizer_consumable_options, 'potion', none, id='consumable-preset-modal-potion', width_class='w-full') }}
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" id="consumable-preset-modal-cancel-btn"
+          class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 {# ── SimC Talent Presets ── #}
 <h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">SimC Talents by Spec</h2>
@@ -968,51 +981,70 @@
 </div>
 
 {% if simc_talent_presets %}
-<div class="grid grid-cols-1 lg:grid-cols-2 gap-2 mb-8">
+<div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 mb-8">
   {% for preset in simc_talent_presets %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2 border-l-4" style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};" id="talent-preset-row-{{ preset.id }}">
-    <div class="view-mode flex items-center justify-between gap-2">
-      <div class="min-w-0">
-        <span class="font-semibold text-sm truncate" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }} &ndash; {{ preset.spec }}</span>
-        <span class="text-gray-500 text-xs block truncate font-mono">{{ preset.talent_string }}</span>
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('talent-preset-row-{{ preset.id }}')">Edit</button>
-        <form method="post" action="/settings/simc-talent-presets/{{ preset.id }}/delete" data-fetch class="flex items-center">
-          <button type="button" onclick="openConfirm('Delete the {{ preset.wow_class }} {{ preset.spec }} talent preset?', () => this.closest('form').requestSubmit())"
-            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
-        </form>
-      </div>
-    </div>
-    <form method="post" action="/settings/simc-talent-presets/{{ preset.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Class</label>
-        <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
-          {% for cls in wow_classes %}
-          <option value="{{ cls }}" {{ 'selected' if cls == preset.wow_class }}>{{ cls }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Spec</label>
-        <select name="spec" required data-initial="{{ preset.spec }}" class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
-      </div>
-      <div class="flex-1 min-w-64">
-        <label class="block text-xs text-gray-400 mb-1">Talent string</label>
-        <input name="talent_string" value="{{ preset.talent_string }}" required
-          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-full font-mono">
-      </div>
-      <button type="submit"
-        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
-      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
-        onclick="toggleEdit('talent-preset-row-{{ preset.id }}')">Cancel</button>
-    </form>
-  </div>
+  <button type="button"
+    class="talent-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-center justify-center text-center gap-0.5 px-2 py-3 transition-colors"
+    style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};"
+    data-preset-id="{{ preset.id }}" data-wow-class="{{ preset.wow_class }}" data-spec="{{ preset.spec }}" data-color="{{ class_colors.get(preset.wow_class, '#4b5563') }}" data-talent-string="{{ preset.talent_string }}">
+    <span class="font-semibold text-sm leading-tight truncate w-full" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }}</span>
+    <span class="text-gray-400 text-xs leading-tight truncate w-full">{{ preset.spec }}</span>
+  </button>
   {% endfor %}
 </div>
 {% else %}
 <p class="text-gray-500 mb-8">No SimC talent presets configured yet.</p>
 {% endif %}
+
+<!-- Talent Preset modal (shared; populated per-card via JS) -->
+<div id="talent-preset-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div id="talent-preset-modal-panel" class="bg-gray-900 border border-gray-700 border-l-4 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <div class="flex items-center justify-between mb-4">
+      <h2 id="talent-preset-modal-title" class="text-lg font-semibold text-gray-200"></h2>
+      <button type="button" class="close-talent-preset-modal text-gray-500 hover:text-white text-xl leading-none -m-2 p-2 rounded hover:bg-gray-800 transition-colors">&times;</button>
+    </div>
+    <div id="talent-preset-modal-view">
+      <button type="button" id="talent-preset-modal-copy"
+        class="talent-string-copy w-full text-left font-mono text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 rounded px-3 py-2 mb-4 break-all transition-colors"
+        title="Click to copy"></button>
+      <div class="flex justify-end gap-3">
+        <button type="button" id="talent-preset-modal-edit-btn"
+          class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">Edit</button>
+        <form id="talent-preset-modal-delete-form" method="post" data-fetch>
+          <button type="button" id="talent-preset-modal-delete-btn"
+            class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form id="talent-preset-modal-edit-form" method="post" data-fetch class="hidden space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Class</label>
+        <select id="talent-preset-modal-class" name="wow_class" required
+          class="spec-class-select w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
+          {% for cls in wow_classes %}
+          <option value="{{ cls }}">{{ cls }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spec</label>
+        <select id="talent-preset-modal-spec" name="spec" required
+          class="spec-select w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white"></select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Talent string</label>
+        <input id="talent-preset-modal-string" name="talent_string" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-full font-mono">
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" id="talent-preset-modal-cancel-btn"
+          class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 </div>
 
@@ -1044,6 +1076,118 @@
     // Editing needs more horizontal room than a grid cell gives -- span the full row while open.
     row.classList.toggle('col-span-full');
   }
+
+  // Consumable/talent preset cards show only class/spec -- clicking opens a shared modal with
+  // the full details (view-mode), an Edit button revealing the same fields as the Add form
+  // (edit-mode), and Delete. One modal per section, repopulated from the clicked card's
+  // data-* attributes rather than one modal per row, since there can be a couple dozen presets.
+  function openConsumablePresetModal(d) {
+    const title = document.getElementById('consumable-preset-modal-title');
+    title.textContent = `${d.wowClass} – ${d.spec}`;
+    title.style.color = d.color || '';
+    document.getElementById('consumable-preset-modal-panel').style.borderLeftColor = d.color || '';
+    const parts = [];
+    if (d.flaskLabel) parts.push(`Flask: ${d.flaskLabel}`);
+    if (d.foodLabel) parts.push(`Food: ${d.foodLabel}`);
+    if (d.potionLabel) parts.push(`Potion: ${d.potionLabel}`);
+    document.getElementById('consumable-preset-modal-summary').textContent = parts.length ? parts.join(', ') : 'No overrides set';
+
+    const editForm = document.getElementById('consumable-preset-modal-edit-form');
+    editForm.action = `/settings/droptimizer-consumables/${d.presetId}/edit`;
+    document.getElementById('consumable-preset-modal-delete-form').action = `/settings/droptimizer-consumables/${d.presetId}/delete`;
+    document.getElementById('consumable-preset-modal-delete-btn').onclick = () => openConfirm(
+      `Delete the ${d.wowClass} ${d.spec} preset?`,
+      () => document.getElementById('consumable-preset-modal-delete-form').requestSubmit()
+    );
+
+    const classSelect = document.getElementById('consumable-preset-modal-class');
+    classSelect.value = d.wowClass;
+    document.getElementById('consumable-preset-modal-spec').dataset.initial = d.spec;
+    updateSpecOptions(classSelect);
+    document.getElementById('consumable-preset-modal-flask').value = d.flaskId || '';
+    document.getElementById('consumable-preset-modal-food').value = d.foodId || '';
+    document.getElementById('consumable-preset-modal-potion').value = d.potionId || '';
+
+    document.getElementById('consumable-preset-modal-view').classList.remove('hidden');
+    editForm.classList.add('hidden');
+    document.getElementById('consumable-preset-modal').classList.remove('hidden');
+  }
+
+  function closeConsumablePresetModal() {
+    document.getElementById('consumable-preset-modal').classList.add('hidden');
+  }
+
+  document.querySelectorAll('.consumable-preset-card-btn').forEach(btn => {
+    btn.addEventListener('click', () => openConsumablePresetModal(btn.dataset));
+  });
+  document.getElementById('consumable-preset-modal-edit-btn')?.addEventListener('click', () => {
+    document.getElementById('consumable-preset-modal-view').classList.add('hidden');
+    document.getElementById('consumable-preset-modal-edit-form').classList.remove('hidden');
+  });
+  document.getElementById('consumable-preset-modal-cancel-btn')?.addEventListener('click', () => {
+    document.getElementById('consumable-preset-modal-edit-form').classList.add('hidden');
+    document.getElementById('consumable-preset-modal-view').classList.remove('hidden');
+  });
+  document.querySelector('.close-consumable-preset-modal')?.addEventListener('click', closeConsumablePresetModal);
+  document.getElementById('consumable-preset-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeConsumablePresetModal();
+  });
+
+  function openTalentPresetModal(d) {
+    const title = document.getElementById('talent-preset-modal-title');
+    title.textContent = `${d.wowClass} – ${d.spec}`;
+    title.style.color = d.color || '';
+    document.getElementById('talent-preset-modal-panel').style.borderLeftColor = d.color || '';
+    const copyBtn = document.getElementById('talent-preset-modal-copy');
+    copyBtn.textContent = d.talentString;
+    copyBtn.dataset.copy = d.talentString;
+
+    const editForm = document.getElementById('talent-preset-modal-edit-form');
+    editForm.action = `/settings/simc-talent-presets/${d.presetId}/edit`;
+    document.getElementById('talent-preset-modal-delete-form').action = `/settings/simc-talent-presets/${d.presetId}/delete`;
+    document.getElementById('talent-preset-modal-delete-btn').onclick = () => openConfirm(
+      `Delete the ${d.wowClass} ${d.spec} talent preset?`,
+      () => document.getElementById('talent-preset-modal-delete-form').requestSubmit()
+    );
+
+    const classSelect = document.getElementById('talent-preset-modal-class');
+    classSelect.value = d.wowClass;
+    document.getElementById('talent-preset-modal-spec').dataset.initial = d.spec;
+    updateSpecOptions(classSelect);
+    document.getElementById('talent-preset-modal-string').value = d.talentString;
+
+    document.getElementById('talent-preset-modal-view').classList.remove('hidden');
+    editForm.classList.add('hidden');
+    document.getElementById('talent-preset-modal').classList.remove('hidden');
+  }
+
+  function closeTalentPresetModal() {
+    document.getElementById('talent-preset-modal').classList.add('hidden');
+  }
+
+  document.querySelectorAll('.talent-preset-card-btn').forEach(btn => {
+    btn.addEventListener('click', () => openTalentPresetModal(btn.dataset));
+  });
+  document.getElementById('talent-preset-modal-edit-btn')?.addEventListener('click', () => {
+    document.getElementById('talent-preset-modal-view').classList.add('hidden');
+    document.getElementById('talent-preset-modal-edit-form').classList.remove('hidden');
+  });
+  document.getElementById('talent-preset-modal-cancel-btn')?.addEventListener('click', () => {
+    document.getElementById('talent-preset-modal-edit-form').classList.add('hidden');
+    document.getElementById('talent-preset-modal-view').classList.remove('hidden');
+  });
+  document.querySelector('.close-talent-preset-modal')?.addEventListener('click', closeTalentPresetModal);
+  document.getElementById('talent-preset-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeTalentPresetModal();
+  });
+
+  document.querySelectorAll('.talent-string-copy').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await navigator.clipboard.writeText(btn.dataset.copy);
+      showToast('Talent string copied', 'success');
+    });
+  });
 
   // Edit Expansion / Edit Mount modals -- same pattern as settings/tiers.html's Edit Raid
   // modal: values come through data-* attributes rather than an inline onclick with

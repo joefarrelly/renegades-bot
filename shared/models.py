@@ -481,6 +481,18 @@ class BoeItem(Base):
         DateTime(timezone=True), nullable=True
     )
     gold_traded_notification_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Separate from gold_traded above: gold_traded tracks the raider's 20% cut being handed to
+    # them in-game, this tracks the guild's 80% cut being deposited into the guild bank -- two
+    # independent payout legs of the same sale. Its notification (bot/cogs/boes.py's notify_loop)
+    # always posts to the fallback channel rather than the raider's own, and never @mentions them,
+    # since it's officer bookkeeping about the guild's cut rather than something owed to them.
+    guild_cut_deposited: Mapped[bool] = mapped_column(Boolean, default=False)
+    guild_cut_deposited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    guild_cut_deposited_notification_sent: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )
 
     raider: Mapped["Raider"] = relationship()
 

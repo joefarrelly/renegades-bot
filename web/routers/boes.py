@@ -68,6 +68,19 @@ async def mark_traded(
     return RedirectResponse(url="/boes/", status_code=303)
 
 
+@router.post("/{boe_id}/deposit")
+async def mark_deposited(
+    boe_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    boe = await session.get(BoeItem, boe_id)
+    if boe and boe.sold_at is not None and not boe.guild_cut_deposited:
+        boe.guild_cut_deposited = True
+        boe.guild_cut_deposited_at = datetime.now(timezone.utc)
+        await session.commit()
+    return RedirectResponse(url="/boes/", status_code=303)
+
+
 @router.post("/{boe_id}/delete")
 async def delete_boe(
     boe_id: int,
