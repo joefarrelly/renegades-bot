@@ -57,6 +57,29 @@ class Boes(commands.Cog):
             if ch.category and ch.category.name == settings.discord_raider_category
         }
 
+    def _target_channel(
+        self,
+        guild: discord.Guild,
+        channel_by_name: dict[str, discord.TextChannel],
+        raider: Raider,
+    ) -> tuple[discord.TextChannel | None, str]:
+        """Resolves where a BoE notification for this raider should go.
+
+        Falls back to DISCORD_BOE_FALLBACK_CHANNEL_ID (with the raider @mentioned in the
+        message, since that channel isn't theirs alone) when they have no personal Feedbacks
+        channel -- true for some officers, whose characters were never set up with one.
+        """
+        channel = channel_by_name.get(_ascii_lower(raider.character_name))
+        if channel is not None:
+            return channel, ""
+        fallback = (
+            guild.get_channel(settings.discord_boe_fallback_channel_id)
+            if settings.discord_boe_fallback_channel_id
+            else None
+        )
+        mention = f"<@{raider.discord_id}> " if raider.discord_id else ""
+        return fallback, mention
+
     @app_commands.command(
         name="boe_looted", description="Log a BoE item looted in the raid"
     )
@@ -118,13 +141,13 @@ class Boes(commands.Cog):
 
         guild = interaction.guild
         if guild is not None:
-            channel = self._feedback_channels(guild).get(
-                _ascii_lower(raider.character_name)
+            channel, mention = self._target_channel(
+                guild, self._feedback_channels(guild), raider
             )
             if channel is not None:
                 try:
                     await channel.send(
-                        f"Congrats! Your {boe.item_label()} has been logged."
+                        f"{mention}Congrats! Your {boe.item_label()} has been logged."
                         f" It will be sold and you will receive 20% of the sale price once sold."
                     )
                 except discord.HTTPException as exc:
@@ -150,6 +173,12 @@ class Boes(commands.Cog):
                                 BoeItem.gold_traded == True,  # noqa: E712
                                 BoeItem.gold_traded_notification_sent == False,  # noqa: E712
                             ),
+                            and_(
+                                BoeItem.guild_cut_deposited == True,  # noqa: E712
+                                BoeItem.guild_cut_deposited_notification_sent.is_(
+                                    False
+                                ),
+                            ),
                         )
                     )
                     .options(joinedload(BoeItem.raider))
@@ -163,15 +192,22 @@ class Boes(commands.Cog):
                 return
 
             channel_by_name = self._feedback_channels(guild)
+            fallback_channel = (
+                guild.get_channel(settings.discord_boe_fallback_channel_id)
+                if settings.discord_boe_fallback_channel_id
+                else None
+            )
 
             for boe in pending:
-                channel = channel_by_name.get(_ascii_lower(boe.raider.character_name))
+                channel, mention = self._target_channel(
+                    guild, channel_by_name, boe.raider
+                )
 
                 if boe.sold_at and not boe.notification_sent:
                     if channel is not None:
                         try:
                             await channel.send(
-                                f"Your {boe.item_label()} sold for {boe.sale_amount:,}g"
+                                f"{mention}Your {boe.item_label()} sold for {boe.sale_amount:,}g"
                                 f", you will receive {boe.player_cut():,}g"
                             )
                         except discord.HTTPException as exc:
@@ -188,7 +224,7 @@ class Boes(commands.Cog):
                     if channel is not None:
                         try:
                             await channel.send(
-                                f"Your {boe.player_cut():,}g cut for your {boe.item_label()}"
+                                f"{mention}Your {boe.player_cut():,}g cut for your {boe.item_label()}"
                                 f" has been traded to you in game."
                             )
                         except discord.HTTPException as exc:
@@ -200,6 +236,27 @@ class Boes(commands.Cog):
                             )
                             continue
                     boe.gold_traded_notification_sent = True
+
+                if (
+                    boe.guild_cut_deposited
+                    and not boe.guild_cut_deposited_notification_sent
+                ):
+                    # Always the fallback channel, not the raider's own -- this is officer
+                    # bookkeeping about the guild's cut, not something the raider needs tagged in.
+                    if fallback_channel is not None:
+                        try:
+                            await fallback_channel.send(
+                                f"Deposited {boe.guild_cut():,}g into the guild bank for "
+                                f"{boe.raider.character_name}'s {boe.item_label()}."
+                            )
+                        except discord.HTTPException as exc:
+                            log.warning(
+                                "Failed to notify guild-cut deposit for BoE #%d: %s",
+                                boe.id,
+                                exc,
+                            )
+                            continue
+                    boe.guild_cut_deposited_notification_sent = True
 
             await session.commit()
 

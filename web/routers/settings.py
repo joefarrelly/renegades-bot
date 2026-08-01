@@ -166,17 +166,6 @@ async def setup_index(
     )
 
 
-@router.post("/expansions")
-async def create_expansion(
-    name: str = Form(...),
-    slug: str = Form(...),
-    session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
-    session.add(Expansion(name=name, slug=slug))
-    await session.commit()
-    return RedirectResponse(url="/settings/", status_code=303)
-
-
 @router.post("/expansions/{expansion_id}/edit")
 async def update_expansion(
     expansion_id: int,

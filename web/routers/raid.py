@@ -1211,7 +1211,10 @@ async def update_role(
         raise HTTPException(status_code=404, detail="Raider not found")
     raider.role = role
     await session.commit()
-    return RedirectResponse("/raid/", status_code=303)
+    return RedirectResponse(
+        _ok("/raid/", f"{raider.character_name}'s role set to {role.title()}"),
+        status_code=303,
+    )
 
 
 @router.post("/roster/{raider_id}/sim-spec")
@@ -1228,7 +1231,12 @@ async def update_sim_spec(
         raise HTTPException(status_code=422, detail="Invalid spec for this class")
     raider.sim_spec = sim_spec or None
     await session.commit()
-    return RedirectResponse("/raid/", status_code=303)
+    msg = (
+        f"{raider.character_name}'s sim spec set to {sim_spec}"
+        if sim_spec
+        else f"{raider.character_name}'s sim spec cleared"
+    )
+    return RedirectResponse(_ok("/raid/", msg), status_code=303)
 
 
 @router.post("/roster/{raider_id}/unlink")
