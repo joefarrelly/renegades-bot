@@ -66,6 +66,18 @@
     .whtt-tooltip-icon {
       display: none !important;
     }
+    /* Tailwind's own reset (via the CDN build) strips most default browser chrome from form
+       controls, which also erases the browser's default disabled appearance -- so a disabled
+       button/select/input looked identical to an enabled one everywhere in the app (confirmed
+       real: the roster Discord-link controls disabled via data-lock-group gave no visible
+       feedback at all). Applied globally rather than per-button, since this affects every
+       data-fetch form's disabled-during-request state, not just one page. */
+    button:disabled,
+    select:disabled,
+    input:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body class="bg-gray-950 text-gray-100 min-h-screen">
@@ -148,6 +160,58 @@
 
     const formsInFlight = new WeakSet();
 
+    // Replaces `target` with the parsed `html`, returning the new element. A plain <div>'s
+    // innerHTML can't correctly parse table-context markup like <td> -- the HTML parser's
+    // foster-parenting rules silently drop/misplace it outside a real <table>/<tr> (confirmed
+    // real: the roster Discord cell's <td> fragment ended up as a bare child of <tr>, breaking
+    // that row's height). <template>.innerHTML uses the "template contents" fragment-parsing
+    // algorithm instead, which handles <td>/<tr> (and anything else) correctly with no
+    // surrounding table needed.
+    function patchFragment(target, html) {
+      const temp = document.createElement('template');
+      temp.innerHTML = html.trim();
+      const newEl = temp.content.firstElementChild;
+      target.replaceWith(newEl);
+      // <script> tags set via innerHTML don't execute -- replace each with a fresh element so
+      // any per-fragment script reruns (mirrors the <main> swap below).
+      newEl.querySelectorAll('script').forEach(oldScript => {
+        const newScript = document.createElement('script');
+        if (oldScript.src) newScript.src = oldScript.src;
+        newScript.textContent = oldScript.textContent;
+        oldScript.replaceWith(newScript);
+      });
+      return newEl;
+    }
+
+    // A fragment element opting into `data-open-group="<name>"` (e.g. the roster Discord
+    // picker) represents an exclusive panel that should only ever have one open at a time --
+    // when one opens, every other currently-open element in the same group is closed via its
+    // own `data-close-url` (a direct fetch, deliberately bypassing the submit-listener/
+    // data-lock-group machinery below entirely, since this runs as a side effect *during* that
+    // listener's own in-flight request and racing the two would risk one re-enabling controls
+    // the other just disabled).
+    async function closeOtherOpenGroups(newEl) {
+      const openGroup = newEl.dataset.openGroup;
+      if (!openGroup) return;
+      const others = [...document.querySelectorAll(`[data-open-group="${CSS.escape(openGroup)}"]`)]
+        .filter(el => el !== newEl);
+      for (const el of others) {
+        const closeUrl = el.dataset.closeUrl;
+        if (!closeUrl) continue;
+        try {
+          const res = await fetch(closeUrl, {
+            method: 'POST',
+            body: new URLSearchParams({ fragment: '1' }),
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          });
+          if (res.ok) patchFragment(el, (await res.json()).html);
+        } catch {
+          // Best-effort cleanup -- if this fails the stale picker just stays open, no worse
+          // than before this existed.
+        }
+      }
+    }
+
     document.addEventListener('submit', async (e) => {
       const form = e.target;
       if (!('fetch' in form.dataset)) return;
@@ -164,8 +228,26 @@
       const isMultipart = form.enctype === 'multipart/form-data';
       const body = isMultipart ? new FormData(form) : new URLSearchParams(new FormData(form));
 
+      // A fragment-target form patches one element in place instead of swapping the whole
+      // <main> -- see the "Fragment swap" pattern in CLAUDE.md. `fragment=1` tells the server
+      // to respond with {html} (or {removed: true}) JSON instead of redirecting.
+      const fragmentTarget = form.dataset.fragmentTarget;
+      if (fragmentTarget) body.set('fragment', '1');
+
       const controls = [...form.elements];
       controls.forEach(el => { el.disabled = true; });
+
+      // Other forms sharing this form's data-lock-group (e.g. every raider row's Discord-link
+      // controls) are disabled too for the duration -- otherwise an officer can click "Link"
+      // on a second row while the first is still resolving and lose track of which action
+      // belongs to which raider (confirmed real, roster Discord linking).
+      const lockGroup = form.dataset.lockGroup;
+      const lockedForms = lockGroup
+        ? [...document.querySelectorAll(`[data-lock-group="${CSS.escape(lockGroup)}"]`)].filter(f => f !== form)
+        : [];
+      const lockedControls = lockedForms.flatMap(f => [...f.elements]);
+      lockedControls.forEach(el => { el.disabled = true; });
+
       const btn = form.querySelector('[type="submit"]');
       const loadingText = btn?.dataset.loading;
       const originalText = btn?.textContent;
@@ -181,6 +263,32 @@
         });
         if (!res.ok) {
           console.error(`Form submit to ${form.action} failed: ${res.status} ${res.statusText}`);
+          showToast(`Something went wrong (${res.status}). Please try again.`, 'error');
+          return;
+        }
+        if (fragmentTarget) {
+          const data = await res.json();
+          if (data.toast) showToast(data.toast, data.toast_type);
+          const target = document.querySelector(fragmentTarget);
+          if (!target) {
+            console.error(`Fragment target ${fragmentTarget} not found in the current page`);
+          } else if (data.removed) {
+            target.remove();
+          } else if (data.html) {
+            const newEl = patchFragment(target, data.html);
+            await closeOtherOpenGroups(newEl);
+          }
+          // extra_fragments patches other, unrelated elements from the same response -- e.g.
+          // linking a roster raider's Discord account patches both the Discord cell (the
+          // primary fragmentTarget above) and that row's Unlink button cell, which depends on
+          // the same raider.discord_id but lives in a separate <td> the primary target can't
+          // reach on its own.
+          if (data.extra_fragments) {
+            for (const [selector, html] of Object.entries(data.extra_fragments)) {
+              const el = document.querySelector(selector);
+              if (el) patchFragment(el, html);
+            }
+          }
           return;
         }
         if (res.url && res.url !== window.location.href) {
@@ -225,6 +333,7 @@
       } finally {
         formsInFlight.delete(form);
         controls.forEach(el => { el.disabled = false; });
+        lockedControls.forEach(el => { el.disabled = false; });
         if (btn && loadingText) {
           btn.textContent = originalText;
         }

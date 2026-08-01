@@ -2,7 +2,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from itertools import pairwise
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -34,6 +34,7 @@ from web.discord_client import (
     find_feedback_channel_candidates,
     find_unclaimed_feedback_members,
 )
+from web.season import resolve_season
 from web.wowaudit_client import (
     fetch_characters,
     fetch_raid_detail,
@@ -53,12 +54,45 @@ def _ok(url: str, msg: str) -> str:
     return f"{url}?msg={quote(msg)}&type=success"
 
 
-def _picker_redirect(raider_id: int, msg: str) -> str:
-    """Redirect back to the Roster tab with a given raider's unclaimed-Discord-member picker
-    open, used when "Link via feedback channel" can't resolve to exactly one candidate.
+async def _unclaimed_candidates(session: AsyncSession) -> list[dict]:
+    linked_ids = set(
+        await session.scalars(
+            select(Raider.discord_id).where(Raider.discord_id.is_not(None))
+        )
+    )
+    async with httpx.AsyncClient(timeout=15) as client:
+        return await find_unclaimed_feedback_members(client, linked_ids)
+
+
+def _discord_cell_fragment(
+    raider: Raider,
+    show_picker: bool,
+    unclaimed_candidates: list[dict],
+    toast: str | None = None,
+    toast_type: str | None = None,
+) -> JSONResponse:
+    """Renders the roster Discord-link cell (see raid/_discord_cell.html) as a JSON fragment for
+    the shared data-fragment-target ajax pattern -- used by link_discord/link_discord_pick/
+    close_discord_cell instead of a full-page redirect, since a link action only ever needs to
+    change one raider's row. Also patches the Unlink button cell (raid/_unlink_cell.html) via
+    `extra_fragments` -- that cell's only condition is raider.discord_id, same as this one's, so
+    it goes stale (no Unlink button appears) the moment a raider gets linked through the picker
+    if it isn't refreshed alongside the Discord cell itself.
     """
-    params = urlencode({"open_picker": raider_id, "msg": msg, "type": "info"})
-    return f"/raid/?{params}"
+    html = templates.get_template("raid/_discord_cell.html").module.render_discord_cell(
+        raider, show_picker, unclaimed_candidates
+    )
+    unlink_html = templates.get_template(
+        "raid/_unlink_cell.html"
+    ).module.render_unlink_cell(raider)
+    body: dict[str, Any] = {
+        "html": html,
+        "extra_fragments": {f"#actions-cell-{raider.id}": unlink_html},
+    }
+    if toast:
+        body["toast"] = toast
+        body["toast_type"] = toast_type
+    return JSONResponse(body)
 
 
 VALID_ROLES = {"tank", "healer", "ranged", "melee"}
@@ -911,18 +945,14 @@ async def _boss_loot_context(
     """Data for /raid/'s Boss Loot tab -- one raid tier/season at a time, defaulting to the
     highest season, same pattern as checks.py:_kills_context.
     """
-    all_seasons = list(
-        await session.scalars(select(Tier.season).distinct().order_by(Tier.season))
-    )
-    if not all_seasons:
+    all_seasons, season = await resolve_season(session, season)
+    if season is None:
         return {
             "loot_all_seasons": [],
             "loot_current_season": None,
             "loot_tier_sections": [],
             "loot_dungeon_sections": [],
         }
-    if season is None or season not in all_seasons:
-        season = all_seasons[-1]
 
     tiers = list(
         await session.scalars(
@@ -1019,7 +1049,6 @@ async def _index_context(
     user: dict,
     show_all: bool = False,
     season: str | None = None,
-    open_picker: int | None = None,
 ) -> dict[str, Any]:
     raids = list(
         await session.scalars(select(WowAuditRaid).order_by(WowAuditRaid.date))
@@ -1040,18 +1069,6 @@ async def _index_context(
         )
     )
 
-    unclaimed_candidates = []
-    if open_picker is not None:
-        linked_ids = set(
-            await session.scalars(
-                select(Raider.discord_id).where(Raider.discord_id.is_not(None))
-            )
-        )
-        async with httpx.AsyncClient(timeout=15) as client:
-            unclaimed_candidates = await find_unclaimed_feedback_members(
-                client, linked_ids
-            )
-
     return {
         "request": request,
         "user": user,
@@ -1060,8 +1077,6 @@ async def _index_context(
         "show_all": show_all,
         "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
-        "open_picker_raider_id": open_picker,
-        "unclaimed_candidates": unclaimed_candidates,
         **await _bis_context(session, all_raiders),
         **await _boss_loot_context(session, season),
     }
@@ -1072,13 +1087,12 @@ async def raid_index(
     request: Request,
     show_all: bool = False,
     season: str | None = None,
-    open_picker: int | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     return templates.TemplateResponse(
         "raid/index.html",
-        await _index_context(request, session, user, show_all, season, open_picker),
+        await _index_context(request, session, user, show_all, season),
     )
 
 
@@ -1282,7 +1296,7 @@ async def refresh_gear(
 async def link_discord(
     raider_id: int,
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> JSONResponse:
     raider = await session.get(Raider, raider_id)
     if raider is None:
         raise HTTPException(status_code=404, detail="Raider not found")
@@ -1300,13 +1314,17 @@ async def link_discord(
             else f"No non-officer member found with access to {raider.character_name}'s "
             "Feedbacks channel, pick from the unclaimed list below."
         )
-        return RedirectResponse(_picker_redirect(raider.id, msg), status_code=303)
+        return _discord_cell_fragment(
+            raider, True, await _unclaimed_candidates(session), msg, "info"
+        )
     if len(candidates) > 1:
         msg = (
             f"{len(candidates)} members have access to {raider.character_name}'s "
             "Feedbacks channel, pick the right one below."
         )
-        return RedirectResponse(_picker_redirect(raider.id, msg), status_code=303)
+        return _discord_cell_fragment(
+            raider, True, await _unclaimed_candidates(session), msg, "info"
+        )
 
     discord_id = candidates[0]["id"]
     already_used = await session.scalar(
@@ -1314,14 +1332,17 @@ async def link_discord(
     )
     if already_used is not None:
         error = f"Discord user is already linked to {already_used.character_name}."
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return _discord_cell_fragment(raider, False, [], error, "error")
 
     raider.discord_id = discord_id
     raider.discord_tag = candidates[0]["tag"]
     await session.commit()
-    return RedirectResponse(
-        _ok("/raid/", f"Linked {raider.character_name} via feedback channel."),
-        status_code=303,
+    return _discord_cell_fragment(
+        raider,
+        False,
+        [],
+        f"Linked {raider.character_name} via feedback channel.",
+        "success",
     )
 
 
@@ -1330,7 +1351,7 @@ async def link_discord_pick(
     raider_id: int,
     discord_id: str = Form(...),
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> JSONResponse:
     """Links a raider to one of the candidates shown by the unclaimed-members picker (see
     find_unclaimed_feedback_members), offered when "Link via feedback channel" can't
     resolve to exactly one candidate on its own.
@@ -1344,27 +1365,41 @@ async def link_discord_pick(
     )
     if already_used is not None:
         error = f"Discord user is already linked to {already_used.character_name}."
-        return RedirectResponse(_picker_redirect(raider.id, error), status_code=303)
-
-    linked_ids = set(
-        await session.scalars(
-            select(Raider.discord_id).where(Raider.discord_id.is_not(None))
+        return _discord_cell_fragment(
+            raider, True, await _unclaimed_candidates(session), error, "error"
         )
-    )
-    async with httpx.AsyncClient(timeout=15) as client:
-        candidates = await find_unclaimed_feedback_members(client, linked_ids)
+
+    candidates = await _unclaimed_candidates(session)
     match = next((c for c in candidates if c["id"] == discord_id), None)
     if match is None:
         error = "That Discord user is no longer an unclaimed candidate; not linked."
-        return RedirectResponse(_picker_redirect(raider.id, error), status_code=303)
+        return _discord_cell_fragment(raider, True, candidates, error, "error")
 
     raider.discord_id = match["id"]
     raider.discord_tag = match["tag"]
     await session.commit()
-    return RedirectResponse(
-        _ok("/raid/", f"Linked {raider.character_name} to @{match['tag']}."),
-        status_code=303,
+    return _discord_cell_fragment(
+        raider,
+        False,
+        [],
+        f"Linked {raider.character_name} to @{match['tag']}.",
+        "success",
     )
+
+
+@router.post("/roster/{raider_id}/discord-cell/close", response_model=None)
+async def close_discord_cell(
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    """Re-renders the Discord-link cell back to its closed state -- the picker's Cancel button,
+    which needs *some* server round trip to get the closed-state markup back (rather than
+    duplicating that markup client-side in JS), but makes no changes of its own.
+    """
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    return _discord_cell_fragment(raider, False, [])
 
 
 @router.get("/{raid_id}", response_class=HTMLResponse)

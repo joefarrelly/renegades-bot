@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_season_selector.html" as season_selector %}
 {% block title %}Bosses | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
@@ -9,8 +10,12 @@
 <h1 class="text-2xl font-bold text-yellow-400 mb-2">Bosses</h1>
 <p class="text-sm text-gray-400 mb-6">Ability-usage consistency across every ingested pull of a boss.</p>
 
+{{ season_selector.render_season_selector(all_seasons, current_season, "/logs/bosses") }}
+
 {% if not bosses %}
-<p class="text-gray-400">No pulls ingested yet.</p>
+<p class="text-gray-400">
+  {% if current_season %}No pulls ingested yet for {{ current_season }}.{% else %}No pulls ingested yet.{% endif %}
+</p>
 {% else %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
   {% for boss in bosses %}

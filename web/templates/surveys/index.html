@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_season_selector.html" as season_selector %}
 {% block title %}Season Surveys | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-6">
@@ -13,6 +14,8 @@
       class="px-4 py-1.5 text-gray-400 hover:text-white">Planning</button>
   </div>
 </div>
+
+{{ season_selector.render_season_selector(all_seasons, current_season, "/surveys/") }}
 
 <!-- Responses tab -->
 <div id="pane-responses">

@@ -1,11 +1,17 @@
 {% extends "base.html" %}
+{% import "_season_selector.html" as season_selector %}
 {% block title %}BoEs | RenegadesBot{% endblock %}
 {% block content %}
 
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">BoE Tracker</h1>
 
+{{ season_selector.render_season_selector(all_seasons, current_season, "/boes/") }}
+
 {% if not boes %}
-<p class="text-gray-500">No BoEs logged yet. Use <code>/boe_looted</code> in Discord to record a drop.</p>
+<p class="text-gray-500">
+  {% if current_season %}No BoEs logged yet for {{ current_season }}.{% else %}No BoEs logged yet.{% endif %}
+  Use <code>/boe_looted</code> in Discord to record a drop.
+</p>
 {% else %}
 
 <div class="overflow-x-auto">

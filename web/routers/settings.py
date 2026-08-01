@@ -1686,7 +1686,7 @@ async def update_tracked_ability(
     kind: str = Form(...),
     wow_class: str = Form(""),
     cooldown_seconds: int | None = Form(None),
-    fragment: bool = Query(False),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """`fragment=1` (only used by the Class Cooldowns grid's per-card edit form, see
@@ -1725,7 +1725,7 @@ async def update_tracked_ability(
 async def delete_tracked_ability(
     background_tasks: BackgroundTasks,
     tracked_ability_id: int,
-    fragment: bool = Query(False),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """See update_tracked_ability above for what `fragment=1` changes and why."""
@@ -1735,7 +1735,7 @@ async def delete_tracked_ability(
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess)
     if fragment:
-        return JSONResponse({"ok": True})
+        return JSONResponse({"removed": True})
     return RedirectResponse(url="/settings/", status_code=303)
 
 

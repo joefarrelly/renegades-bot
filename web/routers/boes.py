@@ -9,6 +9,7 @@ from sqlalchemy.orm import joinedload
 
 from shared.models import BoeItem
 from web.deps import get_session, require_officer
+from web.season import resolve_season
 
 router = APIRouter(prefix="/boes", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -17,19 +18,25 @@ templates = Jinja2Templates(directory="web/templates")
 @router.get("/", response_class=HTMLResponse)
 async def boes_index(
     request: Request,
+    season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    boes = list(
-        await session.scalars(
-            select(BoeItem)
-            .options(joinedload(BoeItem.raider))
-            .order_by(BoeItem.looted_at.desc())
-        )
-    )
+    all_seasons, season = await resolve_season(session, season)
+
+    query = select(BoeItem).options(joinedload(BoeItem.raider))
+    if season is not None:
+        query = query.where(BoeItem.season == season)
+    boes = list(await session.scalars(query.order_by(BoeItem.looted_at.desc())))
     return templates.TemplateResponse(
         "boes/index.html",
-        {"request": request, "user": user, "boes": boes},
+        {
+            "request": request,
+            "user": user,
+            "boes": boes,
+            "all_seasons": all_seasons,
+            "current_season": season,
+        },
     )
 
 
