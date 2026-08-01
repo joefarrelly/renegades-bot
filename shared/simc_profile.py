@@ -1,13 +1,10 @@
 """Builds a SimC profile string (gear plus, when available, a talents= line) to paste into
-Raidbots' "SimC Addon" input tab -- shared by web/routers/simc_export.py (the standalone officer
-tool, driven by a live Blizzard armory lookup) and scripts/run_raidbots_sims.py (driven entirely
-from the local DB, see RaiderCurrentGear/Raider.race/Raider.level) so both build byte-identical
-output from whichever source of {profile, items} they have.
+Raidbots' "SimC Addon" input tab -- used by scripts/run_raidbots_sims.py, driven entirely from
+the local DB (see RaiderCurrentGear/Raider.race/Raider.level).
 
 `items` passed to build_simc_text must already be in the canonical shape
 {"slot": <simc slug e.g. "main_hand">, "item_id", "name", "bonus_ids", "gem_ids", "enchant_id"} --
-callers translate their own native slot representation (Blizzard's raw equipment-slot enum, or
-RaiderCurrentGear.slot, which is already simc-slug-shaped) before calling this.
+RaiderCurrentGear.slot is already simc-slug-shaped.
 """
 
 import zlib

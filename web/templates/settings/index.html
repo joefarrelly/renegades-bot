@@ -47,8 +47,8 @@
   <div class="flex items-center gap-4">
     <a href="/settings/expansions/{{ expansion.id }}"
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Raids →</a>
-    <a href="/settings/expansions/{{ expansion.id }}/edit"
-      class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
+    <button type="button" class="expansion-edit-btn text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
+      data-expansion-id="{{ expansion.id }}" data-expansion-name="{{ expansion.name }}" data-expansion-slug="{{ expansion.slug }}">Edit</button>
     <form method="post" action="/settings/expansions/{{ expansion.id }}/delete" data-fetch>
       <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
         class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
@@ -58,6 +58,30 @@
 {% else %}
 <p class="text-gray-500 mb-8">No expansions yet.</p>
 {% endfor %}
+
+<!-- Edit Expansion modal -->
+<div id="expansion-edit-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <h2 class="text-lg font-semibold text-gray-200 mb-4">Edit Expansion</h2>
+    <form id="expansion-edit-form" method="post" data-fetch class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Name</label>
+        <input id="expansion-edit-name" name="name" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Slug</label>
+        <input id="expansion-edit-slug" name="slug" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" class="close-expansion-edit-modal text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
 </div>
 
 <div id="panel-mounts" class="setup-panel hidden">
@@ -153,8 +177,8 @@
     <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
   </div>
   <div class="flex items-center gap-4">
-    <a href="/settings/mounts/{{ mount.id }}/edit"
-      class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
+    <button type="button" class="mount-edit-btn text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
+      data-mount-id="{{ mount.id }}" data-mount-name="{{ mount.name }}" data-mount-drops="{{ mount.drops_per_kill }}" data-mount-blizzard-id="{{ mount.blizzard_mount_id or '' }}">Edit</button>
     <form method="post" action="/settings/mounts/{{ mount.id }}/delete" data-fetch>
       <button type="button" onclick="openConfirm('Delete {{ mount.name }}?', () => this.closest('form').requestSubmit())"
         class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
@@ -164,6 +188,35 @@
 {% else %}
 <p class="text-gray-500">No mounts yet.</p>
 {% endfor %}
+
+<!-- Edit Mount modal -->
+<div id="mount-edit-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <h2 class="text-lg font-semibold text-gray-200 mb-4">Edit Mount</h2>
+    <form id="mount-edit-form" method="post" data-fetch class="space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Name</label>
+        <input id="mount-edit-name" name="name" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Drops per kill</label>
+        <input id="mount-edit-drops" name="drops_per_kill" type="number" min="1" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Blizzard Mount ID</label>
+        <input id="mount-edit-blizzard-id" name="blizzard_mount_id" type="number" placeholder="optional"
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" class="close-mount-edit-modal text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
 </div>
 
 <div id="panel-logs" class="setup-panel hidden">
@@ -887,7 +940,7 @@
 
 {# ── SimC Talent Presets ── #}
 <h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">SimC Talents by Spec</h2>
-<p class="text-sm text-gray-500 mb-4">The talent loadout string used for that class/spec by the SimC Export tool (/admin/simc-export/), since the armory has no way to expose it. Paste an in-game "Copy Loadout" export's talents= value (just the encoded string, no "talents=" prefix needed).</p>
+<p class="text-sm text-gray-500 mb-4">The talent loadout string used for that class/spec by the automated Droptimizer sims (/admin/'s "Run Droptimizer now"), since the armory has no way to expose it. Paste an in-game "Copy Loadout" export's talents= value (just the encoded string, no "talents=" prefix needed).</p>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Talent Preset</h3>
@@ -991,6 +1044,59 @@
     // Editing needs more horizontal room than a grid cell gives -- span the full row while open.
     row.classList.toggle('col-span-full');
   }
+
+  // Edit Expansion / Edit Mount modals -- same pattern as settings/tiers.html's Edit Raid
+  // modal: values come through data-* attributes rather than an inline onclick with
+  // interpolated JS string literals, since a name containing a quote character would otherwise
+  // break out of the handler's string/attribute delimiters.
+  function openExpansionEdit(id, name, slug) {
+    document.getElementById('expansion-edit-form').action = `/settings/expansions/${id}/edit`;
+    document.getElementById('expansion-edit-name').value = name;
+    document.getElementById('expansion-edit-slug').value = slug;
+    document.getElementById('expansion-edit-modal').classList.remove('hidden');
+  }
+
+  function closeExpansionEdit() {
+    document.getElementById('expansion-edit-modal').classList.add('hidden');
+  }
+
+  document.querySelectorAll('.expansion-edit-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const d = btn.dataset;
+      openExpansionEdit(d.expansionId, d.expansionName, d.expansionSlug);
+    });
+  });
+
+  document.querySelector('.close-expansion-edit-modal')?.addEventListener('click', closeExpansionEdit);
+
+  document.getElementById('expansion-edit-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeExpansionEdit();
+  });
+
+  function openMountEdit(id, name, drops, blizzardId) {
+    document.getElementById('mount-edit-form').action = `/settings/mounts/${id}/edit`;
+    document.getElementById('mount-edit-name').value = name;
+    document.getElementById('mount-edit-drops').value = drops;
+    document.getElementById('mount-edit-blizzard-id').value = blizzardId;
+    document.getElementById('mount-edit-modal').classList.remove('hidden');
+  }
+
+  function closeMountEdit() {
+    document.getElementById('mount-edit-modal').classList.add('hidden');
+  }
+
+  document.querySelectorAll('.mount-edit-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const d = btn.dataset;
+      openMountEdit(d.mountId, d.mountName, d.mountDrops, d.mountBlizzardId);
+    });
+  });
+
+  document.querySelector('.close-mount-edit-modal')?.addEventListener('click', closeMountEdit);
+
+  document.getElementById('mount-edit-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeMountEdit();
+  });
 </script>
 
 <script>

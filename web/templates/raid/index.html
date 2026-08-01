@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% import "raid/_discord_cell.html" as discord_cell %}
 {% import "raid/_unlink_cell.html" as unlink_cell %}
-{% import "_season_selector.html" as season_selector %}
 {% block title %}Raid | RenegadesBot{% endblock %}
 
 {% macro bis_sim_item(item) %}
@@ -398,8 +397,6 @@
   {% if not loot_tier_sections %}
   <p class="text-gray-500">No raid tiers configured yet. Add them via <a href="/settings/" class="text-blue-400 hover:text-blue-300">Settings</a>.</p>
   {% else %}
-
-  {{ season_selector.render_season_selector(loot_all_seasons, loot_current_season, "/raid/") }}
 
   {% for section in loot_tier_sections %}
   <section class="mb-8">

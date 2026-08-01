@@ -149,8 +149,7 @@ async def sync_raider_gear_and_profile(
     snapshot feeding /raid/'s BIS tab, now also carrying bonus_ids/gem_ids/enchant_id so a SimC
     profile can be built straight from the DB -- see shared/simc_profile.py) and their
     race/level onto Raider itself, both from Blizzard calls already being made for other reasons
-    (fetch_character_equipment_full was already fetched for BIS-tab item_id/name/item_level/tier;
-    fetch_character_profile_summary is the same call web/routers/simc_export.py already makes).
+    (fetch_character_equipment_full was already fetched for BIS-tab item_id/name/item_level/tier).
     Doesn't commit -- the caller decides whether this is one raider (a single "Refresh Gear"
     click, /raid/'s roster route) or a whole nightly batch (sync_gear below).
 

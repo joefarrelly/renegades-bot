@@ -34,7 +34,6 @@ from web.discord_client import (
     find_feedback_channel_candidates,
     find_unclaimed_feedback_members,
 )
-from web.season import resolve_season
 from web.wowaudit_client import (
     fetch_characters,
     fetch_raid_detail,
@@ -862,9 +861,8 @@ def _bucket_items_by_boss(
     """Groups items_by_id (from _raider_bis_drops) into per-tier boss/other_drops buckets, for
     each tier in `tiers`, keyed by matching the instance half of an item's source_label against
     Tier.name (same case-insensitive idiom as _setup_boss_order above). An item whose instance
-    doesn't match any of `tiers` is skipped for this season entirely -- expected and common, since
-    a single Droptimizer report spans every raid instance released so far, most of which belong
-    to other seasons.
+    doesn't match any configured tier is skipped -- expected for a stale prior-season sim that
+    hasn't been purged yet (see _boss_loot_context).
     """
     sections = []
     for tier in tiers:
@@ -939,25 +937,21 @@ def _bucket_items_by_dungeon(
     return sections
 
 
-async def _boss_loot_context(
-    session: AsyncSession, season: str | None
-) -> dict[str, Any]:
-    """Data for /raid/'s Boss Loot tab -- one raid tier/season at a time, defaulting to the
-    highest season, same pattern as checks.py:_kills_context.
-    """
-    all_seasons, season = await resolve_season(session, season)
-    if season is None:
-        return {
-            "loot_all_seasons": [],
-            "loot_current_season": None,
-            "loot_tier_sections": [],
-            "loot_dungeon_sections": [],
-        }
+async def _boss_loot_context(session: AsyncSession) -> dict[str, Any]:
+    """Data for /raid/'s Boss Loot tab -- no season filter, unlike Kills/Surveys/BoEs.
 
+    DroptimizerSim has no season dimension: a combined-tile raid sim (raid_instance_id=-91)
+    self-replaces as officers re-sim into the next season's tile, but M+ dungeon sims and
+    individually-tiled raid sims (e.g. a mid-season raid with its own source tile, see
+    DroptimizerSim's docstring) don't -- their `dungeon`/`raid_instance_id` identity means a new
+    season's sim never overwrites the old one, so stale prior-season rows would otherwise linger
+    indefinitely with nothing to filter them out. Officers are expected to use /admin/'s "Purge
+    all sims" at the start of a new season instead, so this tab only ever has one season's worth
+    of sim data live at a time and needs no season selector.
+    """
     tiers = list(
         await session.scalars(
             select(Tier)
-            .where(Tier.season == season)
             .options(selectinload(Tier.bosses))
             .order_by(Tier.order, Tier.name)
         )
@@ -1034,8 +1028,6 @@ async def _boss_loot_context(
         raiders, raider_mplus_sims_by_id, current_by_raider
     )
     return {
-        "loot_all_seasons": all_seasons,
-        "loot_current_season": season,
         "loot_tier_sections": _bucket_items_by_boss(tiers, items_by_id),
         "loot_dungeon_sections": _bucket_items_by_dungeon(
             list(dungeon_names), mplus_items_by_id
@@ -1048,7 +1040,6 @@ async def _index_context(
     session: AsyncSession,
     user: dict,
     show_all: bool = False,
-    season: str | None = None,
 ) -> dict[str, Any]:
     raids = list(
         await session.scalars(select(WowAuditRaid).order_by(WowAuditRaid.date))
@@ -1078,7 +1069,7 @@ async def _index_context(
         "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
         **await _bis_context(session, all_raiders),
-        **await _boss_loot_context(session, season),
+        **await _boss_loot_context(session),
     }
 
 
@@ -1086,13 +1077,12 @@ async def _index_context(
 async def raid_index(
     request: Request,
     show_all: bool = False,
-    season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     return templates.TemplateResponse(
         "raid/index.html",
-        await _index_context(request, session, user, show_all, season),
+        await _index_context(request, session, user, show_all),
     )
 
 

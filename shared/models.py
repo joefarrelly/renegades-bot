@@ -371,13 +371,11 @@ class Raider(Base):
     # doesn't distinguish Restoration from Preservation) and from Blizzard's armory active_spec
     # (whatever this character was last logged out as, which may not be the spec they actually
     # raid as -- e.g. flexing back to their off-role's leveling spec between raids). Used by
-    # web/routers/simc_export.py to pick a SimcTalentPreset and, eventually, by
-    # bot/raidbots_automation.py to know which spec to sim a real raider as without relying on
-    # Raidbots' own armory lookup.
+    # scripts/run_raidbots_sims.py to pick a SimcTalentPreset and know which spec to sim a real
+    # raider as, without relying on Raidbots' own armory lookup.
     sim_spec: Mapped[str | None] = mapped_column(String(30), nullable=True)
     # Populated nightly (bot/cogs/sync_kills.py:sync_raider_gear_and_profile) from Blizzard's
-    # character profile-summary endpoint -- the same call web/routers/simc_export.py already
-    # makes for the standalone officer tool. Feeds the `race=`/`level=` lines of a generated SimC
+    # character profile-summary endpoint. Feeds the `race=`/`level=` lines of a generated SimC
     # profile so bot/raidbots_automation.py's paste-based sims never need a live Blizzard call of
     # their own. Nullable until the first nightly sync runs for a newly added raider.
     race: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -932,6 +930,13 @@ class DroptimizerSimRun(Base):
     automation. The matching `results` entry has `ok=False` (nothing was ingested) but
     `benign=True`, so `/admin/`'s "Failure details"/retry-failed flow can tell the two apart:
     retrying a benign skip would just reproduce the same no-op every time.
+
+    `gear_refresh` is a JSON list of `{raider, ok, error}`, one entry per raider (not per job,
+    unlike `results`) recording whether `scripts/run_raidbots_sims.py:_refresh_raider_gear`'s
+    live Blizzard armory re-fetch succeeded right before that raider's job batch was submitted --
+    shown on `/admin/` alongside each raider's job outcomes so a stale-gear fallback (a failed
+    live refresh silently falls back to last-synced data rather than aborting the batch) is
+    visible instead of silent.
     """
 
     __tablename__ = "droptimizer_sim_runs"
@@ -949,6 +954,7 @@ class DroptimizerSimRun(Base):
     skipped: Mapped[int] = mapped_column(Integer, default=0)
     results: Mapped[list] = mapped_column(JSON, default=list)
     pending: Mapped[list] = mapped_column(JSON, default=list)
+    gear_refresh: Mapped[list] = mapped_column(JSON, default=list)
 
     def __repr__(self) -> str:
         return f"<DroptimizerSimRun {self.status} {self.completed}/{self.total}>"
@@ -1079,12 +1085,12 @@ class DroptimizerConsumablePreset(Base):
 
 class SimcTalentPreset(Base):
     """Officer-configured SimC talent loadout string for one (wow_class, spec), applied by
-    web/routers/simc_export.py's SimC Export tool when generating a profile for that class/spec
-    -- pasted once via /settings/'s Loot tab (an in-game 'Copy Loadout' export, the same string
-    the armory itself can't expose, see BossPositionWindow-adjacent note in SimC Export's own
-    docstring) and reused for every subsequent export instead of officers pasting a placeholder
-    by hand each time. One preset per (wow_class, spec); no support yet for multiple builds per
-    spec (e.g. single-target vs AoE).
+    scripts/run_raidbots_sims.py when building a real raider's automated Droptimizer sim --
+    pasted once via /settings/'s Loot tab (an in-game 'Copy Loadout' export, the same string
+    the armory itself can't expose) and reused for every subsequent sim instead of officers
+    pasting it in by hand each time. A raider whose (wow_class, sim_spec) has no preset is
+    skipped rather than simmed with no talents (MissingTalentPresetError). One preset per
+    (wow_class, spec); no support yet for multiple builds per spec (e.g. single-target vs AoE).
     """
 
     __tablename__ = "simc_talent_presets"
