@@ -428,6 +428,31 @@ class OfficerEmail(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime())
 
 
+class AppSetting(Base):
+    """Single-row table (id is always 1) for admin-toggleable feature flags that need to be
+    flippable at runtime from /admin/, unlike an env var kill switch (which needs a redeploy).
+    web/app_settings.py:get_app_settings() is the only place this row should be read or written,
+    creating it with every flag defaulting on if it doesn't exist yet.
+
+    `logs_import_enabled` controls whether /logs/'s manual "Import report" form (super-admin
+    only, for seeding a report into an environment without waiting for the raid-night poller) is
+    shown at all, so the super admin can hide it day to day and only turn it back on when they
+    actually need to import something.
+
+    `raid_bis_ingest_enabled` controls whether /raid/'s BIS tab shows the "Add a Droptimizer sim"
+    manual paste form (open to any officer, unlike the import-report flag above). Only gates the
+    HTTP route (`POST /raid/bis/ingest`), not `web/routers/raid.py:_ingest_droptimizer` itself,
+    which the automated Droptimizer runs (`scripts/run_raidbots_sims.py`) call directly and must
+    keep working regardless of this flag.
+    """
+
+    __tablename__ = "app_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    logs_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class SeasonSurvey(Base):
     """An end-of-tier survey response submitted via Discord."""
 
@@ -1022,6 +1047,43 @@ class RaiderCurrentGear(Base):
 
     def __repr__(self) -> str:
         return f"<RaiderCurrentGear raider={self.raider_id} ({self.slot}) {self.name}>"
+
+
+class DroptimizerJobGearSnapshot(Base):
+    """One row per (raider, bot/raidbots_automation.py:DroptimizerJob.key), recording the exact
+    gear signature (item_id/bonus_ids/gem_ids/enchant_id per slot, from RaiderCurrentGear) that
+    was actually submitted the last time this job successfully produced an ingested
+    DroptimizerSim. scripts/run_raidbots_sims.py checks this before opening a browser page for a
+    (raider, job) pair: if the raider's current gear still matches this signature exactly, the
+    existing sim already reflects their gear and resubmitting would just reproduce the same
+    result, so the job is skipped (GearUnchangedError, a benign skip) with no page load or
+    submission stagger spent on it.
+
+    Written only after a successful ingest (see scripts/run_raidbots_sims.py:_resolve_ready), not
+    at submission time. A submission that times out or fails leaves the previous snapshot in
+    place rather than recording gear that was never actually confirmed simmed. Compared at
+    item_id/bonus_id/gem_id/enchant_id granularity rather than the coarser item_id-only check
+    /raid/'s BIS tab uses for its "changed since sim" badge (web/routers/raid.py:
+    gear_changed_since_sim), since a re-gem/re-enchant with no item swap can still move dps enough
+    to be worth a fresh sim here.
+    """
+
+    __tablename__ = "droptimizer_job_gear_snapshots"
+    __table_args__ = (UniqueConstraint("raider_id", "job_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    job_key: Mapped[str] = mapped_column(String(50))
+    # [{slot, item_id, bonus_ids, gem_ids, enchant_id}, ...], sorted by slot.
+    gear_signature: Mapped[list] = mapped_column(JSON)
+    simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return (
+            f"<DroptimizerJobGearSnapshot raider={self.raider_id} job={self.job_key}>"
+        )
 
 
 class DroptimizerConsumableOption(Base):

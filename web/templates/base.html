@@ -149,7 +149,10 @@
             const banner = document.getElementById('pull-banner');
             banner.classList.remove('hidden');
             banner.addEventListener('click', () => {
-              window.location.href = `/logs/${reportId}/latest`;
+              // Carries the current tab hash (e.g. #positions) over to the reloaded page, since
+              // fight.html's own init already opens directly onto whichever tab the URL hash
+              // names, including lazy-loading the Positions tab's playback data if it's that one.
+              window.location.href = `/logs/${reportId}/latest${window.location.hash}`;
             });
           }
         } catch {

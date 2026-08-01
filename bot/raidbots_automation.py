@@ -184,6 +184,16 @@ class MissingTalentPresetError(SimFailedError):
     in /settings/'s Loot tab, not retrying."""
 
 
+class GearUnchangedError(SimFailedError):
+    """Raised by the caller (scripts/run_raidbots_sims.py) when a raider's current gear exactly
+    matches shared.models.DroptimizerJobGearSnapshot's recorded signature for this job: the
+    existing sim already reflects what's equipped, so resubmitting would just reproduce the same
+    result for no reason. Checked before a profile is even built, so an unchanged raider's job
+    never opens a browser page at all. A subclass of SimFailedError, treated as a benign skip the
+    same way MissingSimSpecError is: there's nothing to fix, and retrying is a no-op until the
+    raider's gear actually changes."""
+
+
 BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
 
 # Shown (in place of the source-selection tiles) when Raidbots actually simulates a pasted SimC

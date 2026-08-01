@@ -1,7 +1,5 @@
-import asyncio
 import logging
-import sys
-from datetime import datetime, timezone
+from datetime import datetime
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
@@ -12,10 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.cogs.mounts import sync_mounts
 from bot.cogs.sync_kills import sync_kills
+from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
 from shared.models import DroptimizerSim, DroptimizerSimRun, OfficerEmail, Raider
+from web.app_settings import get_app_settings
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
@@ -45,6 +45,7 @@ async def admin_index(
         )
     )
     sim_run_subjects = _sim_run_subjects(latest_sim_run) if latest_sim_run else []
+    app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
         "admin/index.html",
         {
@@ -59,8 +60,34 @@ async def admin_index(
                 session, [s["name"] for s in sim_run_subjects]
             ),
             "droptimizer_test_raiders": droptimizer_test_raiders,
+            "logs_import_enabled": app_settings.logs_import_enabled,
+            "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
         },
     )
+
+
+# Every AppSetting boolean flag that /admin/'s Feature Toggles list is allowed to flip via
+# toggle_app_setting below. Checked against this rather than trusting `flag_name` as an
+# arbitrary attribute name, since it's passed straight to setattr.
+TOGGLEABLE_FLAGS = {"logs_import_enabled", "raid_bis_ingest_enabled"}
+
+
+@router.post("/settings/toggle/{flag_name}")
+async def toggle_app_setting(
+    flag_name: str,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Flips one AppSetting boolean flag by name (see shared/models.py:AppSetting for what each
+    one controls). Shared by every row in /admin/'s Feature Toggles list, so adding a new toggle
+    there only needs a new AppSetting column, migration, and template row, not a new route.
+    """
+    if flag_name not in TOGGLEABLE_FLAGS:
+        raise HTTPException(status_code=404, detail="Not found")
+    app_settings = await get_app_settings(session)
+    setattr(app_settings, flag_name, not getattr(app_settings, flag_name))
+    await session.commit()
+    return RedirectResponse("/admin/", status_code=303)
 
 
 @router.post("/officers/add")
@@ -261,37 +288,6 @@ async def _raider_classes(session: AsyncSession, names: list[str]) -> dict[str, 
     return dict(rows.all())
 
 
-async def _spawn_raidbots_sim_subprocess(
-    run_id: int, mode: str | None = None, target: str | None = None
-) -> None:
-    """Runs scripts/run_raidbots_sims.py in a separate OS process, same rationale and shape as
-    spawn_reanalyze_subprocess above: a Playwright browser session driving one Raidbots sim
-    after another can run for a long time (minutes per raider), so it must not tie up the web
-    server's event loop or the request that triggered it.
-
-    `mode`/`target`, if given, are passed straight through as the script's optional second/third
-    argv -- see scripts/run_raidbots_sims.py's module docstring for the four (mode, target)
-    combinations this drives.
-    """
-    args = [sys.executable, "scripts/run_raidbots_sims.py", str(run_id)]
-    if mode:
-        args += [mode, target or ""]
-    process = await asyncio.create_subprocess_exec(
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await process.communicate()
-    if process.returncode != 0:
-        log.error(
-            "run_raidbots_sims.py exited %s: %s",
-            process.returncode,
-            stderr.decode(errors="replace").strip(),
-        )
-    elif stdout:
-        log.info(stdout.decode(errors="replace").strip())
-
-
 async def _start_raidbots_run(
     background_tasks: BackgroundTasks,
     session: AsyncSession,
@@ -299,25 +295,20 @@ async def _start_raidbots_run(
     target: str | None,
 ) -> RedirectResponse:
     """Shared body for the four /admin/ Raidbots sim trigger routes below: refuses to start a
-    second *button-triggered run* while one is already in progress, so two invocations of the
-    script can't race each other and double-submit the same raiders/profiles, then creates the
-    tracking DroptimizerSimRun row and spawns the subprocess in the background.
+    second *run* while one is already in progress (button-triggered or scheduled, see
+    bot/cogs/sync_droptimizer_sims.py), so two invocations of the script can't race each other
+    and double-submit the same raiders/profiles, then creates the tracking DroptimizerSimRun row
+    and spawns the subprocess in the background. reserve_raidbots_run/spawn_raidbots_sim_subprocess
+    (bot/raidbots_run_control.py) are shared with that scheduled cog so both trigger paths behave
+    identically.
     """
-    already_running = await session.scalar(
-        select(DroptimizerSimRun).where(DroptimizerSimRun.status == "running").limit(1)
-    )
-    if already_running is not None:
+    run = await reserve_raidbots_run(session)
+    if run is None:
         return RedirectResponse(
             "/admin/?msg=A+Raidbots+sim+run+is+already+in+progress.", status_code=303
         )
 
-    run = DroptimizerSimRun(
-        status="running", started_at=datetime.now(timezone.utc), results=[]
-    )
-    session.add(run)
-    await session.commit()
-
-    background_tasks.add_task(_spawn_raidbots_sim_subprocess, run.id, mode, target)
+    background_tasks.add_task(spawn_raidbots_sim_subprocess, run.id, mode, target)
     return RedirectResponse("/admin/", status_code=303)
 
 

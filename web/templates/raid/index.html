@@ -234,6 +234,7 @@
 </div>
 
 <div id="panel-bis" class="raid-panel hidden">
+  {% if raid_bis_ingest_enabled %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
     <h3 class="font-semibold text-white mb-3">Add a Droptimizer sim</h3>
     <p class="text-xs text-gray-500 mb-3">
@@ -253,6 +254,7 @@
       </button>
     </form>
   </div>
+  {% endif %}
 
   {% if not raider_bis %}
   <p class="text-gray-500">No active raiders.</p>

@@ -39,6 +39,7 @@ from shared.models import (
     Tier,
     WarcraftLogsReport,
 )
+from web.app_settings import get_app_settings
 from web.deps import get_session, require_officer, require_super_admin
 from web.season import resolve_season
 
@@ -641,6 +642,7 @@ async def logs_index(
     reports = list(
         await session.scalars(query.order_by(WarcraftLogsReport.start_time.desc()))
     )
+    app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
         "logs/index.html",
         {
@@ -649,6 +651,7 @@ async def logs_index(
             "reports": reports,
             "all_seasons": all_seasons,
             "current_season": season,
+            "logs_import_enabled": app_settings.logs_import_enabled,
         },
     )
 
@@ -662,8 +665,13 @@ async def import_report(
     """Manually ingests a single report by URL/code through the same path as the raid-night
     poller (bot.cogs.logs.ingest_report), for pulling a handful of test logs into an
     environment (e.g. prod) to set up flagged abilities/position windows without waiting for
-    the next raid night.
+    the next raid night. Gated on AppSetting.logs_import_enabled the same way the form itself
+    is hidden, so a stale tab with the form still showing can't bypass the toggle.
     """
+    app_settings = await get_app_settings(session)
+    if not app_settings.logs_import_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
     code = _extract_report_code(report_url)
     if code is None:
         raise HTTPException(
