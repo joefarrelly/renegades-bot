@@ -1,9 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Import | Select Raids{% endblock %}
 {% block content %}
-<div class="flex items-center gap-3 mb-6">
-  <a href="/settings/import/" class="text-gray-400 hover:text-white text-sm">← Expansions</a>
-  <h1 class="text-2xl font-bold text-yellow-400">Import: {{ expansion_name }}</h1>
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/settings/" class="text-gray-400 hover:text-white">Settings</a>
+  <span class="text-gray-600">›</span>
+  <a href="/settings/import/" class="text-gray-400 hover:text-white">Import from Blizzard</a>
+  <span class="text-gray-600">›</span>
+  <span class="text-white font-semibold text-base">{{ expansion_name }}</span>
 </div>
 
 {% if error %}

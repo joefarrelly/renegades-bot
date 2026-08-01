@@ -177,11 +177,9 @@ class MissingSimSpecError(SimFailedError):
 
 class MissingTalentPresetError(SimFailedError):
     """Raised by the caller (scripts/run_raidbots_sims.py) when no SimcTalentPreset exists for a
-    raider's (wow_class, sim_spec) -- deliberately not a soft fallback (shared/simc_profile.py's
-    placeholder `# talents=` comment is fine for the officer-facing SimC Export tool, where a
-    human sees the output before pasting it and can fill it in themselves, but a fully automated
+    raider's (wow_class, sim_spec) -- deliberately not a soft fallback, since a fully automated
     run would otherwise queue a real Droptimizer sim with no talents selected at all, silently
-    wrong rather than failing). A subclass of SimFailedError, treated as a benign skip the same
+    wrong rather than failing. A subclass of SimFailedError, treated as a benign skip the same
     way MissingSimSpecError is -- the fix is an officer adding a talent preset for that class/spec
     in /settings/'s Loot tab, not retrying."""
 

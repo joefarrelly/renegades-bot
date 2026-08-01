@@ -14,7 +14,6 @@ from web.routers import (
     checks,
     logs,
     raid,
-    simc_export,
     surveys,
 )
 from web.routers import settings as settings_router
@@ -29,7 +28,6 @@ app.include_router(boes.router)
 app.include_router(checks.router)
 app.include_router(logs.router)
 app.include_router(raid.router)
-app.include_router(simc_export.router)
 app.include_router(settings_router.router)
 
 app.mount("/static", StaticFiles(directory="web/static"), name="static")

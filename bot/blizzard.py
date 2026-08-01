@@ -93,8 +93,8 @@ async def fetch_character_equipment_full(
     "tier": <bool>, "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
     "enchant_id": <int | None>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
     item_level/tier) and SimC profile generation (bonus_ids/gem_ids/enchant_id, needed for an
-    accurate sim -- see web/routers/simc_export.py and shared/simc_profile.py), so both read off
-    one Blizzard call instead of two. `name` comes straight off the equipment response (confirmed
+    accurate sim -- see shared/simc_profile.py), so both read off one Blizzard call instead of
+    two. `name` comes straight off the equipment response (confirmed
     present on every entry, no second per-item lookup needed); `item_level` is under
     `level.value` when present. `tier` is whether the entry has a `set` key at all, restricted to
     the 5 armor slots the class tier set can actually drop in -- confirmed real that Blizzard

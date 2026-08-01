@@ -177,20 +177,6 @@ async def create_expansion(
     return RedirectResponse(url="/settings/", status_code=303)
 
 
-@router.get("/expansions/{expansion_id}/edit", response_class=HTMLResponse)
-async def edit_expansion_form(
-    request: Request,
-    expansion_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    expansion = await session.get(Expansion, expansion_id)
-    return templates.TemplateResponse(
-        "settings/expansion_form.html",
-        {"request": request, "user": user, "expansion": expansion},
-    )
-
-
 @router.post("/expansions/{expansion_id}/edit")
 async def update_expansion(
     expansion_id: int,
@@ -1091,20 +1077,6 @@ async def create_mount(
     )
     await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
-
-
-@router.get("/mounts/{mount_id}/edit", response_class=HTMLResponse)
-async def edit_mount_form(
-    request: Request,
-    mount_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    mount = await session.get(Mount, mount_id)
-    return templates.TemplateResponse(
-        "settings/mount_form.html",
-        {"request": request, "user": user, "mount": mount},
-    )
 
 
 @router.post("/mounts/{mount_id}/edit")

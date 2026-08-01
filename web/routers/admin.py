@@ -7,7 +7,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.cogs.mounts import sync_mounts
@@ -15,7 +15,7 @@ from bot.cogs.sync_kills import sync_kills
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
-from shared.models import DroptimizerSimRun, OfficerEmail, Raider
+from shared.models import DroptimizerSim, DroptimizerSimRun, OfficerEmail, Raider
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
@@ -44,6 +44,7 @@ async def admin_index(
             .order_by(Raider.character_name)
         )
     )
+    sim_run_subjects = _sim_run_subjects(latest_sim_run) if latest_sim_run else []
     return templates.TemplateResponse(
         "admin/index.html",
         {
@@ -53,9 +54,10 @@ async def admin_index(
             "super_admin_email": settings.super_admin_email.lower(),
             "droptimizer_automation_enabled": settings.droptimizer_automation_enabled,
             "latest_sim_run": latest_sim_run,
-            "sim_run_subjects": _sim_run_subjects(latest_sim_run)
-            if latest_sim_run
-            else [],
+            "sim_run_subjects": sim_run_subjects,
+            "raider_classes": await _raider_classes(
+                session, [s["name"] for s in sim_run_subjects]
+            ),
             "droptimizer_test_raiders": droptimizer_test_raiders,
         },
     )
@@ -165,12 +167,38 @@ async def run_nightly_sync_now(
     return RedirectResponse("/admin/", status_code=303)
 
 
+@router.post("/purge-sims")
+async def purge_all_sims(
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Deletes every ingested DroptimizerSim, for a clean start at the beginning of a new season.
+
+    DroptimizerSim has no season column -- a combined-tile raid sim (raid_instance_id=-91)
+    naturally gets replaced as officers re-sim into the next season's tile, but M+ dungeon sims
+    (dungeon rotation changes every season) and individually-tiled raid sims don't have anything
+    that overwrites them, so they'd otherwise linger as stale prior-season data forever. Wiping
+    the table and re-running Droptimizer sims for the roster is simpler than retrofitting season
+    scoping onto a model that was deliberately built without it (see DroptimizerSim's docstring).
+    RaiderCurrentGear (the nightly Blizzard armory sync) is untouched, so the BIS/Boss Loot tabs
+    just show no sim data until the roster is re-simmed.
+    """
+    result = await session.execute(delete(DroptimizerSim))
+    await session.commit()
+    log.info("Purged %d DroptimizerSim rows", result.rowcount)
+    return RedirectResponse("/admin/", status_code=303)
+
+
 def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     """One row per raider/profile the run has touched so far, in the order each was first seen
-    across `results` then `pending`, with counts of ingested/failed/skipped/still-pending jobs --
-    lets the admin page show at a glance which subjects are fully done (and how many sims were
-    actually ingested) vs still running, since `results`/`pending` alone are just flat per-job
-    lists with no per-subject rollup. Shared between the index route's initial render and the
+    across `results` then `pending`, with counts of ingested/failed/skipped/still-pending jobs,
+    the per-job detail behind those counts (`jobs`, for the admin page's per-raider collapsible
+    section), and whether the pre-batch live gear refresh succeeded (`gear_ok`: True/False/None,
+    None meaning this raider never reached that step at all -- see
+    scripts/run_raidbots_sims.py:_refresh_raider_gear). Lets the admin page show at a glance
+    which subjects are fully done (and how many sims were actually ingested) vs still running,
+    since `results`/`pending`/`gear_refresh` alone are just flat per-job/per-raider lists with no
+    per-subject rollup. Shared between the index route's initial render and the
     `/raidbots-sim-status` poll target so both use the same grouping.
 
     A `benign=True` result (see DroptimizerSimRun's docstring) counts toward `skipped`, not
@@ -178,11 +206,13 @@ def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     """
     order: list[str] = []
     counts: dict[str, dict[str, int]] = {}
+    jobs_by_raider: dict[str, list[dict]] = {}
 
     def _bucket(name: str) -> dict[str, int]:
         if name not in counts:
             order.append(name)
             counts[name] = {"ingested": 0, "failed": 0, "skipped": 0, "pending": 0}
+            jobs_by_raider[name] = []
         return counts[name]
 
     for item in run.results:
@@ -193,10 +223,42 @@ def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
         else:
             key = "failed"
         _bucket(item["raider"])[key] += 1
+        jobs_by_raider[item["raider"]].append(
+            {"job": item["job"], "status": key, "error": item.get("error")}
+        )
     for item in run.pending:
         _bucket(item["raider"])["pending"] += 1
+        jobs_by_raider[item["raider"]].append(
+            {"job": item["job"], "status": "pending", "error": None}
+        )
 
-    return [{"name": name, **counts[name]} for name in order]
+    # Last entry per raider wins -- only relevant for a retried raider, where a later gear
+    # refresh attempt supersedes an earlier one from a prior run.
+    gear_ok_by_raider = {entry["raider"]: entry["ok"] for entry in run.gear_refresh}
+
+    return [
+        {
+            "name": name,
+            **counts[name],
+            "jobs": jobs_by_raider[name],
+            "gear_ok": gear_ok_by_raider.get(name),
+        }
+        for name in order
+    ]
+
+
+async def _raider_classes(session: AsyncSession, names: list[str]) -> dict[str, str]:
+    """character_name -> wow_class for `names`, so /admin/'s Droptimizer per-raider rows can be
+    class-colored the same way every other roster listing in the app is.
+    """
+    if not names:
+        return {}
+    rows = await session.execute(
+        select(Raider.character_name, Raider.wow_class).where(
+            Raider.character_name.in_(names)
+        )
+    )
+    return dict(rows.all())
 
 
 async def _spawn_raidbots_sim_subprocess(
@@ -339,6 +401,7 @@ async def raidbots_sim_status(
     )
     if run is None:
         return {"status": None}
+    subjects = _sim_run_subjects(run)
     return {
         "run_id": run.id,
         "status": run.status,
@@ -352,5 +415,6 @@ async def raidbots_sim_status(
         else None,
         "results": run.results,
         "pending": run.pending,
-        "subjects": _sim_run_subjects(run),
+        "subjects": subjects,
+        "raider_classes": await _raider_classes(session, [s["name"] for s in subjects]),
     }

@@ -6,14 +6,18 @@ a manually pasted report (web/routers/raid.py:_ingest_droptimizer).
 Every submission pastes an already-built SimC profile string into Raidbots' SimC Addon input
 (bot/raidbots_automation.py:submit_paste_job) rather than looking a character up by name/realm --
 for a real raider, this script builds that profile itself (_raider_simc_text) from
-RaiderCurrentGear/Raider.race/Raider.level (all synced nightly, see bot/cogs/sync_kills.py) and
-Raider.sim_spec, with no live Blizzard call needed. A raider with no sim_spec configured, whose
-sim_spec is a non-DPS spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), whose gear/profile
-hasn't synced yet, or who has no SimcTalentPreset for their class/spec is skipped (benign except
-for the gear case) before a browser page is ever opened for them (_raider_precheck), checked
-once per raider (_partition_simmable_raiders), not once per job, since every job for that raider
-would fail identically and there's no reason to pay the per-submission stagger ~20 times over
-just to rediscover the same skip.
+RaiderCurrentGear/Raider.race/Raider.level and Raider.sim_spec. RaiderCurrentGear/race/level are
+kept current by the nightly sync (bot/cogs/sync_kills.py), but before a raider's job batch runs
+this script also does its own live Blizzard armory re-fetch (_refresh_raider_gear) right then, so
+a sim never runs against gear that's gone stale between the last nightly sync and whenever this
+run actually happens -- a failed live refresh just falls back to the last-synced data rather than
+aborting the raider's batch. A raider with no sim_spec configured, whose sim_spec is a non-DPS
+spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), whose gear/profile has never synced at all, or
+who has no SimcTalentPreset for their class/spec is skipped (benign except for the gear case)
+before a browser page is ever opened for them (_raider_precheck), checked once per raider
+(_partition_simmable_raiders), not once per job, since every job for that raider would fail
+identically and there's no reason to pay the per-submission stagger ~20 times over just to
+rediscover the same skip.
 
 Usage (from inside the web container, or standalone -- no FastAPI request needed):
     python scripts/run_raidbots_sims.py <run_id> [mode] [target]
@@ -65,11 +69,14 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import httpx  # noqa: E402
 from playwright.async_api import Page, async_playwright  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 from sqlalchemy.orm import selectinload  # noqa: E402
 
+from bot.blizzard import get_token  # noqa: E402
+from bot.cogs.sync_kills import sync_raider_gear_and_profile  # noqa: E402
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
     NON_DPS_SPEC_NAMES,
@@ -182,6 +189,28 @@ async def _record_result(
         log.warning("%s: %s", log_label, error)
 
 
+async def _record_gear_refresh(
+    run_id: int, raider_name: str, ok: bool, error: str | None
+) -> None:
+    """Records whether _refresh_raider_gear's live Blizzard armory re-fetch succeeded for one
+    raider, so /admin/ can show it alongside that raider's job outcomes -- a failed refresh falls
+    back to last-synced gear silently as far as the sim itself is concerned, but officers should
+    still be able to see it happened. One entry per raider (not per job), same rationale as
+    _raider_precheck being checked once per raider rather than once per job.
+    """
+    async with AsyncSessionLocal() as session:
+        run = await session.get(DroptimizerSimRun, run_id)
+        run.gear_refresh = [
+            *run.gear_refresh,
+            {"raider": raider_name, "ok": ok, "error": error},
+        ]
+        await session.commit()
+    if ok:
+        log.info("%s: gear refreshed from armory.", raider_name)
+    else:
+        log.warning("%s: gear refresh failed: %s", raider_name, error)
+
+
 async def _set_status(run_id: int, current_raider_name: str) -> None:
     async with AsyncSessionLocal() as session:
         run = await session.get(DroptimizerSimRun, run_id)
@@ -272,6 +301,50 @@ async def _gear_by_raider(
     return by_raider
 
 
+async def _refresh_raider_gear(
+    run_id: int,
+    raider: Raider,
+    gear_by_raider: dict[int, list[RaiderCurrentGear]],
+    token: str,
+) -> None:
+    """Re-fetches `raider`'s currently-equipped gear and race/level from the Blizzard armory
+    right before their job batch is submitted, rather than trusting whatever the last nightly
+    sync captured -- gear can change between the nightly sync and whenever this run happens, and
+    an automated sim should reflect what's actually equipped right now, not a stale snapshot.
+    Runs once per raider (not per job, same rationale as _raider_precheck), before
+    _raider_precheck's gear/talent checks inside _submit_raider_job -- so a raider only reaches
+    the talent-preset check with fresh gear data.
+
+    Mutates `raider` in place and updates `gear_by_raider[raider.id]` in place, both of which
+    every already-built WorkItem closure for this raider reads lazily at submit time (see
+    _raider_work_items/_retry_work_items), so no work item needs to be rebuilt after this runs.
+    A failed refresh is logged, recorded via _record_gear_refresh, and swallowed rather than
+    aborting this raider's batch -- falls back to whatever gear was already loaded from the last
+    nightly sync.
+    """
+    try:
+        async with (
+            httpx.AsyncClient(timeout=15) as client,
+            AsyncSessionLocal() as session,
+        ):
+            fresh_raider = await session.get(Raider, raider.id)
+            await sync_raider_gear_and_profile(client, token, session, fresh_raider)
+            await session.commit()
+            raider.race = fresh_raider.race
+            raider.level = fresh_raider.level
+            gear_by_raider[raider.id] = list(
+                await session.scalars(
+                    select(RaiderCurrentGear).where(
+                        RaiderCurrentGear.raider_id == raider.id
+                    )
+                )
+            )
+    except httpx.HTTPError as exc:
+        await _record_gear_refresh(run_id, raider.character_name, False, str(exc))
+        return
+    await _record_gear_refresh(run_id, raider.character_name, True, None)
+
+
 async def _talent_by_class_spec(session: AsyncSession) -> dict[tuple[str, str], str]:
     """(wow_class, spec) -> talent_string, for every configured SimcTalentPreset."""
     presets = list(await session.scalars(select(SimcTalentPreset)))
@@ -284,7 +357,7 @@ def _raider_simc_text(
     """Builds a SimC profile for `raider` entirely from the DB (Raider.race/level +
     RaiderCurrentGear, both kept current by the nightly sync) -- no live Blizzard call needed at
     sim-submission time. `gear_rows` are already simc-slug keyed (RaiderCurrentGear.slot), so no
-    slot translation is needed here unlike web/routers/simc_export.py's Blizzard-armory path.
+    slot translation is needed here.
     """
     profile = {
         "name": raider.character_name,
@@ -315,11 +388,14 @@ def _raider_simc_text(
 
 class WorkItem(NamedTuple):
     """One (raider, job) submission -- `label` is the raider's character_name, `job_key`
-    distinguishes multiple jobs against the same raider.
+    distinguishes multiple jobs against the same raider. `raider` is kept alongside `submit`
+    (not just baked into its closure) so the main loop can run a live gear refresh once per
+    raider group before dispatching that raider's jobs (see _refresh_raider_gear).
     """
 
     label: str
     job_key: str | None
+    raider: Raider
     submit: Callable[[Page], Awaitable[str]]
 
 
@@ -417,6 +493,7 @@ def _raider_work_items(
         WorkItem(
             raider.character_name,
             job.key,
+            raider,
             lambda page, r=raider, j=job: _submit_raider_job(
                 page,
                 r,
@@ -433,11 +510,15 @@ def _raider_work_items(
 
 async def _retry_work_items(
     session: AsyncSession, source_run_id: int
-) -> list[WorkItem]:
+) -> tuple[list[WorkItem], dict[int, list[RaiderCurrentGear]]]:
     """Rebuilds WorkItems for just the failed `(raider, job)` pairs from a previous run
     (DroptimizerSimRun.results, source_run_id). Excludes `benign=True` entries (see
     DroptimizerSimRun's docstring) -- Raidbots genuinely had no upgrade candidates for that job,
     which retrying won't change.
+
+    Also returns a shared gear_by_raider dict (mirroring _raider_work_items, rather than baking
+    a fixed gear snapshot into each closure) so main()'s per-raider live gear refresh
+    (_refresh_raider_gear) works the same way for a retry run as for every other mode.
 
     Sorted by label before returning so main()'s itertools.groupby (which requires same-label
     items to already be consecutive) groups correctly regardless of the original results order --
@@ -448,13 +529,15 @@ async def _retry_work_items(
     source_run = await session.get(DroptimizerSimRun, source_run_id)
     if source_run is None:
         log.error("Source run %s not found.", source_run_id)
-        return []
+        return [], {}
 
     consumable_presets = await _all_consumable_presets(session)
     preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     talent_by_class_spec = await _talent_by_class_spec(session)
     job_by_key = {job.key: job for job in ALL_JOBS}
-    work_items = []
+
+    entries: list[tuple[Raider, DroptimizerJob]] = []
+    raider_ids: set[int] = set()
     for entry in source_run.results:
         if entry["ok"] or entry.get("benign"):
             continue
@@ -468,28 +551,33 @@ async def _retry_work_items(
         raider = await session.scalar(
             select(Raider).where(Raider.character_name == entry["raider"])
         )
-        if raider is not None:
-            gear_rows = (await _gear_by_raider(session, [raider.id])).get(raider.id, [])
-            work_items.append(
-                WorkItem(
-                    raider.character_name,
-                    job.key,
-                    lambda page, r=raider, j=job, g=gear_rows: _submit_raider_job(
-                        page,
-                        r,
-                        j,
-                        g,
-                        talent_by_class_spec.get((r.wow_class, r.sim_spec)),
-                        preset_by_class_spec.get((r.wow_class, r.sim_spec)),
-                    ),
-                )
+        if raider is None:
+            log.warning(
+                "Could not resolve raider %r for retry, skipping.", entry["raider"]
             )
             continue
+        entries.append((raider, job))
+        raider_ids.add(raider.id)
 
-        log.warning("Could not resolve raider %r for retry, skipping.", entry["raider"])
-
+    gear_by_raider = await _gear_by_raider(session, list(raider_ids))
+    work_items = [
+        WorkItem(
+            raider.character_name,
+            job.key,
+            raider,
+            lambda page, r=raider, j=job: _submit_raider_job(
+                page,
+                r,
+                j,
+                gear_by_raider.get(r.id, []),
+                talent_by_class_spec.get((r.wow_class, r.sim_spec)),
+                preset_by_class_spec.get((r.wow_class, r.sim_spec)),
+            ),
+        )
+        for raider, job in entries
+    ]
     work_items.sort(key=lambda item: item.label)
-    return work_items
+    return work_items, gear_by_raider
 
 
 async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
@@ -573,7 +661,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             run.total = len(raiders)
         elif mode == "retry":
             source_run_id = int(target)
-            work_items = await _retry_work_items(session, source_run_id)
+            work_items, gear_by_raider = await _retry_work_items(session, source_run_id)
             if not work_items:
                 log.error("No retryable failures found for run %s.", source_run_id)
                 run.status = "failed"
@@ -612,6 +700,16 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 benign=benign,
             )
 
+    try:
+        gear_refresh_token = await get_token()
+    except httpx.HTTPError as exc:
+        log.warning(
+            "Could not get a Blizzard token for live gear refresh -- sims will use "
+            "last-synced gear instead: %s",
+            exc,
+        )
+        gear_refresh_token = None
+
     run_status = "done"
     try:
         async with async_playwright() as playwright:
@@ -624,8 +722,16 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             for label, group_iter in itertools.groupby(
                 work_items, key=lambda item: item.label
             ):
+                group_items = list(group_iter)
+                if gear_refresh_token is not None:
+                    await _refresh_raider_gear(
+                        run_id,
+                        group_items[0].raider,
+                        gear_by_raider,
+                        gear_refresh_token,
+                    )
                 pending: list[dict] = []
-                for item in group_iter:
+                for item in group_items:
                     display = (
                         f"{item.label} ({item.job_key})" if item.job_key else item.label
                     )
