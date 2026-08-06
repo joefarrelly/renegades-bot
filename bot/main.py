@@ -18,6 +18,7 @@ COGS = [
     "bot.cogs.sync_discord_tags",
     "bot.cogs.sync_droptimizer_sims",
     "bot.cogs.sync_kills",
+    "bot.cogs.sync_vault",
 ]
 
 

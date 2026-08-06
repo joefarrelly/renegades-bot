@@ -1,0 +1,6 @@
+{% macro render_cell(cell, extra_classes="") %}
+<td class="px-2 py-1.5 text-center whitespace-nowrap text-sm font-medium border border-gray-800 {{ extra_classes }}
+  {{ 'text-white' if cell.text != '-' else 'text-gray-600' }}">
+  {{ cell.text }}
+</td>
+{% endmacro %}
