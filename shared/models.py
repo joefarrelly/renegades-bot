@@ -1,10 +1,11 @@
 import math
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -1177,6 +1178,56 @@ class SimcTalentPreset(Base):
 
     def __repr__(self) -> str:
         return f"<SimcTalentPreset {self.wow_class} {self.spec}>"
+
+
+class WeeklyVault(Base):
+    """One row per (raider, week), tracking Great Vault progress for the Raid and Mythic+ rows
+    (World/Delves dropped -- Blizzard's API exposes no completion/progress signal for it at all,
+    only quest name/id). Upserted by bot/cogs/sync_vault.py's scheduled sync rather than appended,
+    so the same week's row just gets overwritten as the week progresses.
+
+    Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
+    are derived from raw activity data. The Raid row is fully reconstructable for any past week
+    from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
+    credit once per week thanks to the shared weekly lockout across difficulties, so filtering
+    that timestamp into a week's window reproduces that week's kills exactly) -- stored here
+    anyway, alongside M+, so the UI reads from one table. The M+ row is forward-only: Blizzard's
+    `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
+    currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
+    per-week history -- once a period rolls over at reset, that week's detail is unrecoverable
+    unless it was captured before then, which is why this needs a periodic sync rather than being
+    computed live like the Raid row could be.
+
+    `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
+    difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
+    mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
+    tuned later without needing to re-sync from Blizzard.
+
+    `season` is stamped at sync time from whichever `Tier.season` was newest then (same "default
+    to newest" idiom as web/season.py:resolve_season), a plain string rather than a FK -- same
+    convention as SeasonSurvey.season/BoeItem.season. Needed so /checks/'s Vault History page can
+    scope its season selector the same way Kills/Surveys/BoEs already do, and so a raid-boss/M+
+    dungeon pool that changes at a season boundary is attributed to the season it was actually
+    earned in rather than whatever season happens to be newest when the page is later viewed.
+    `None` only if no `Tier` rows existed yet at sync time.
+    """
+
+    __tablename__ = "weekly_vaults"
+    __table_args__ = (UniqueConstraint("raider_id", "week_start"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    week_start: Mapped[date] = mapped_column(Date)
+    season: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # [{"boss": "...", "difficulty": "Heroic"}, ...] -- current season's bosses only, one entry
+    # per boss actually killed that week (lockout means at most one difficulty per boss).
+    raid_kills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"dungeon": "...", "keystone_level": 10}, ...] -- that week's current_period.best_runs.
+    mplus_runs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<WeeklyVault raider={self.raider_id} week={self.week_start}>"
 
 
 class RequiredBuffGroup(Base):

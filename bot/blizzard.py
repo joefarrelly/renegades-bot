@@ -22,6 +22,16 @@ _PROFILE_URL = (
     "/profile/wow/character/{realm}/{name}"
     "?namespace=profile-{region}&locale=en_US"
 )
+_ENCOUNTERS_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/encounters/raids"
+    "?namespace=profile-{region}&locale=en_US"
+)
+_MPLUS_PROFILE_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/mythic-keystone-profile"
+    "?namespace=profile-{region}&locale=en_US"
+)
 
 # Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
 # fetch_character_equipment_full's docstring.
@@ -114,7 +124,7 @@ async def fetch_character_equipment_full(
         resp.raise_for_status()
     except httpx.HTTPStatusError:
         return []
-    items = []
+    items: list[dict] = []
     for entry in resp.json().get("equipped_items", []):
         enchantments = entry.get("enchantments", [])
         items.append(
@@ -136,3 +146,74 @@ async def fetch_character_equipment_full(
             }
         )
     return items
+
+
+async def fetch_character_raid_encounters(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns every raid boss encounter this character has ever engaged, across every
+    expansion/instance/difficulty mode, as {"boss_name", "difficulty_type", "last_kill_timestamp"}
+    (ms epoch, `None` if never killed at that difficulty). Raw and unfiltered -- the caller is
+    responsible for restricting this to the current season's bosses and a specific week's window
+    (see shared/vault.py:current_week_start), since a raid boss can only earn loot/vault credit
+    once per week thanks to the shared weekly lockout across difficulties, so `last_kill_timestamp`
+    falling inside a given week's window reconstructs that week's kills exactly.
+    """
+    url = _ENCOUNTERS_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    encounters: list[dict] = []
+    for expansion in resp.json().get("expansions", []):
+        for instance in expansion.get("instances", []):
+            for mode in instance.get("modes", []):
+                difficulty_type = mode.get("difficulty", {}).get("type")
+                for enc in mode.get("progress", {}).get("encounters", []):
+                    encounters.append(
+                        {
+                            "boss_name": enc["encounter"]["name"],
+                            "difficulty_type": difficulty_type,
+                            "last_kill_timestamp": enc.get("last_kill_timestamp"),
+                        }
+                    )
+    return encounters
+
+
+async def fetch_character_mplus_current_period(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns this character's best Mythic+ run per dungeon for whichever weekly period is
+    currently live, as {"dungeon_name", "keystone_level"}. `[]` if the character has no runs this
+    period. There is no way to retrieve this for a past period -- Blizzard only exposes the
+    *current* period here, and the season-scoped endpoint only has the season's single best run
+    per dungeon, not per-week history -- so a caller wanting weekly history must snapshot this
+    before the period rolls over at reset.
+    """
+    url = _MPLUS_PROFILE_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    best_runs = resp.json().get("current_period", {}).get("best_runs", [])
+    return [
+        {
+            "dungeon_name": run["dungeon"]["name"],
+            "keystone_level": run["keystone_level"],
+        }
+        for run in best_runs
+    ]

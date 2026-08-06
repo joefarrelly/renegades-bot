@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% import "_season_selector.html" as season_selector %}
+{% import "checks/_vault_cell.html" as vault_cell %}
+{% block title %}Vault History | RenegadesBot{% endblock %}
+{% block content %}
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/checks/#vault" class="text-gray-400 hover:text-white">Checks</a>
+  <span class="text-gray-600">&rsaquo;</span>
+  <span class="text-white font-semibold text-base">Vault History</span>
+</div>
+
+{{ season_selector.render_season_selector(history_all_seasons, history_selected_season, "/checks/vault/history") }}
+
+{% if not history_weeks %}
+<p class="text-gray-500">No vault data synced yet.</p>
+{% else %}
+<p class="text-sm text-gray-500 mb-6">Newest week on the left. Drag horizontally to scroll.</p>
+
+<div id="vault-history-scroll"
+  class="bg-gray-900 border border-gray-800 rounded-lg overflow-x-auto cursor-grab select-none">
+  <table class="text-sm border-collapse table-fixed">
+    <colgroup>
+      <col class="w-40">
+      <col class="w-16">
+      {% for week in history_weeks %}
+      <col class="w-20"><col class="w-20"><col class="w-20">
+      {% endfor %}
+    </colgroup>
+    <thead>
+      <tr class="text-left text-gray-400">
+        <th class="sticky left-0 z-20 bg-gray-900 px-4 py-2 font-medium w-40" rowspan="1"></th>
+        <th class="sticky left-40 z-20 bg-gray-900 px-3 py-2 font-medium w-16 border-r border-gray-800"></th>
+        {% for week in history_weeks %}
+        <th class="px-3 py-2 font-medium text-center whitespace-nowrap border-l border-gray-800" colspan="3">
+          {{ week.strftime('%-d %b %Y') }}
+        </th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in history_rows %}
+      <tr>
+        <td class="sticky left-0 z-10 bg-gray-900 px-4 py-2 whitespace-nowrap w-40" rowspan="2">
+          <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
+            {{ row.raider.character_name }}
+          </span>
+        </td>
+        <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs text-gray-500 w-16 border-r border-gray-800 border-b border-gray-800">
+          Raid
+        </td>
+        {% for week_cells in row.raid_week_cells %}
+        {% for cell in week_cells %}
+        {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+        {% endfor %}
+        {% endfor %}
+      </tr>
+      <tr>
+        <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs text-gray-500 w-16 border-r border-gray-800 border-b border-gray-800">
+          M+
+        </td>
+        {% for week_cells in row.mplus_week_cells %}
+        {% for cell in week_cells %}
+        {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+        {% endfor %}
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<script>
+  // Same click-and-drag horizontal panning as /logs/'s boss consistency timeline
+  // (web/templates/logs/boss_consistency.html) -- mousemove/mouseup bound on window so a fast
+  // drag that outruns the cursor past the container's edge doesn't leave the drag stuck active.
+  (function () {
+    const scroll = document.getElementById('vault-history-scroll');
+    if (!scroll) return;
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartScrollLeft = 0;
+
+    scroll.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartScrollLeft = scroll.scrollLeft;
+      scroll.classList.replace('cursor-grab', 'cursor-grabbing');
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      e.preventDefault();
+      scroll.scrollLeft = dragStartScrollLeft - (e.clientX - dragStartX);
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!isDragging) return;
+      isDragging = false;
+      scroll.classList.replace('cursor-grabbing', 'cursor-grab');
+    });
+  })();
+</script>
+{% endif %}
+{% endblock %}
