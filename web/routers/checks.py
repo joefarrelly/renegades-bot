@@ -436,8 +436,20 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
             }
         )
 
+    # Week 1 is whichever week is earliest in this season's synced data -- no manual "pick where
+    # the season started" step needed, since a season's first WeeklyVault row is, by definition,
+    # its first tracked week. Resets automatically at a season boundary since `weeks` is already
+    # scoped to `selected_season`.
+    season_start = min(weeks) if weeks else None
+    week_numbers = (
+        {week: (week - season_start).days // 7 + 1 for week in weeks}
+        if season_start
+        else {}
+    )
+
     return {
         "history_weeks": weeks,
+        "history_week_numbers": week_numbers,
         "history_rows": rows,
         "history_all_seasons": all_seasons,
         "history_selected_season": selected_season,
@@ -495,46 +507,12 @@ async def vault_toggle(
 async def vault_history(
     request: Request,
     season: str | None = None,
-    show_raid: bool = False,
-    show_world: bool = False,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    context = {
-        "request": request,
-        "user": user,
-        "vault_show_raid": show_raid,
-        "vault_show_world": show_world,
-    }
+    context = {"request": request, "user": user}
     context.update(await _vault_history_context(session, season))
     return templates.TemplateResponse("checks/vault_history.html", context)
-
-
-@router.post("/vault/history/toggle", response_model=None)
-async def vault_history_toggle(
-    season: str = Form(""),
-    show_raid: bool = Form(False),
-    show_world: bool = Form(False),
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> JSONResponse:
-    """Re-renders `/checks/vault/history`'s table fragment for a new Raid/World toggle state --
-    see web/templates/checks/_vault_history_table.html's `render_vault_history_table` macro.
-    `season` is carried as a hidden field on the same form (rather than re-read from the URL,
-    which this POST request doesn't have) so toggling Raid/World doesn't reset whichever season
-    is currently selected.
-    """
-    context = await _vault_history_context(session, season or None)
-    html = templates.get_template(
-        "checks/_vault_history_table.html"
-    ).module.render_vault_history_table(
-        context["history_rows"],
-        context["history_weeks"],
-        show_raid,
-        show_world,
-        CLASS_COLORS,
-    )
-    return JSONResponse({"html": html})
 
 
 @router.post("/sync", response_model=None)
