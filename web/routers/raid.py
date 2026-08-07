@@ -1220,13 +1220,14 @@ async def update_role(
     )
 
 
-@router.post("/roster/{raider_id}/sim-spec")
+@router.post("/roster/{raider_id}/sim-spec", response_model=None)
 async def update_sim_spec(
     raider_id: int,
     sim_spec: str = Form(""),
+    fragment: str = Form(""),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     raider = await session.get(Raider, raider_id)
     if raider is None:
         raise HTTPException(status_code=404, detail="Raider not found")
@@ -1239,6 +1240,11 @@ async def update_sim_spec(
         if sim_spec
         else f"{raider.character_name}'s sim spec cleared"
     )
+    if fragment:
+        html = templates.get_template(
+            "raid/_sim_spec_cell.html"
+        ).module.render_sim_spec_cell(raider, CLASS_SPECS)
+        return JSONResponse({"html": html, "toast": msg, "toast_type": "success"})
     return RedirectResponse(_ok("/raid/", msg), status_code=303)
 
 
