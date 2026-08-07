@@ -1,8 +1,8 @@
-{% macro render_season_selector(all_seasons, current_season, base_url) %}
+{% macro render_season_selector(all_seasons, current_season, base_url, extra_query="") %}
 {% if all_seasons %}
 <div class="flex gap-2 mb-6 flex-wrap">
   {% for s in all_seasons | reverse %}
-  <a href="{{ base_url }}?season={{ s | replace(' ', '%20') }}"
+  <a href="{{ base_url }}?season={{ s | replace(' ', '%20') }}{{ extra_query }}"
     onclick="this.href = this.href.split('#')[0] + location.hash"
     class="px-4 py-1.5 rounded text-sm font-medium border
     {% if s == current_season %}bg-yellow-500 text-gray-900 border-yellow-500

@@ -3,7 +3,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,26 @@ from shared.models import Boss, Mount, MountStatus, Raider, Tier, WeeklyVault
 from shared.vault import current_week_start
 from web.deps import get_session, require_officer
 from web.season import resolve_season
+
+# Mirrors base.html's `class_colors` Jinja global -- duplicated here (not imported from a shared
+# source) because that dict only exists as a Jinja template global, and this is the one spot in
+# Python that needs it to render the vault table fragment outside a full page render (see
+# vault_toggle/vault_history_toggle below), same reasoning as web/routers/settings.py:CLASS_COLORS.
+CLASS_COLORS = {
+    "Warrior": "#C79C6E",
+    "Paladin": "#F58CBA",
+    "Hunter": "#ABD473",
+    "Rogue": "#FFF569",
+    "Priest": "#FFFFFF",
+    "Death Knight": "#C41E3A",
+    "Shaman": "#0070DE",
+    "Mage": "#69CCF0",
+    "Warlock": "#9482C9",
+    "Monk": "#00FF96",
+    "Druid": "#FF7D0A",
+    "Demon Hunter": "#A330C9",
+    "Evoker": "#33937F",
+}
 
 # Real vault mechanics: N distinct bosses killed / M+ dungeons run this week unlocks each of the
 # 3 reward slots, valued at the highest difficulty/keystone level among the kills/runs counted
@@ -123,16 +143,31 @@ async def _mounts_context(session: AsyncSession) -> dict:
     return {"mounts": mounts, "raiders": raiders}
 
 
+def _slot_cell(count: int, threshold: int, filled_text: str) -> dict:
+    """One vault slot's cell: `filled_text` (e.g. "Heroic"/"+10") once `count` has reached
+    `threshold`, a progress fraction (e.g. "4/6") once there's some progress but the slot isn't
+    unlocked yet, or "-" with no progress at all.
+    """
+    if count >= threshold:
+        return {"text": filled_text, "filled": True}
+    if count:
+        return {"text": f"{count}/{threshold}", "filled": False}
+    return {"text": "-", "filled": False}
+
+
 def _raid_slot_cells(raid_kills: list[dict]) -> list[dict]:
+    # No partial-progress fraction here (unlike M+ below) -- which bosses get killed is dictated
+    # by the roster/officers, not a raider's own choice, so there's nothing meaningful to show
+    # short of the slot actually unlocking.
     ranked = sorted(
         raid_kills,
         key=lambda k: _DIFFICULTY_RANK.get(k["difficulty"], -1),
         reverse=True,
     )
     return [
-        {"text": ranked[threshold - 1]["difficulty"].title()}
+        {"text": ranked[threshold - 1]["difficulty"].title(), "filled": True}
         if len(ranked) >= threshold
-        else {"text": "-"}
+        else {"text": "-", "filled": False}
         for threshold in _RAID_SLOT_THRESHOLDS
     ]
 
@@ -140,11 +175,86 @@ def _raid_slot_cells(raid_kills: list[dict]) -> list[dict]:
 def _mplus_slot_cells(mplus_runs: list[dict]) -> list[dict]:
     ranked = sorted(mplus_runs, key=lambda r: r["keystone_level"], reverse=True)
     return [
-        {"text": f"+{ranked[threshold - 1]['keystone_level']}"}
-        if len(ranked) >= threshold
-        else {"text": "-"}
+        _slot_cell(
+            len(ranked),
+            threshold,
+            f"+{ranked[threshold - 1]['keystone_level']}"
+            if len(ranked) >= threshold
+            else "",
+        )
         for threshold in _MPLUS_SLOT_THRESHOLDS
     ]
+
+
+# Same 2/4/8 shape as M+ -- Joe's working assumption, not a Blizzard-documented number.
+_WORLD_SLOT_THRESHOLDS = (2, 4, 8)
+
+
+def _world_activity_count(
+    world_clears: list[dict] | None,
+    prey_clears: list[dict] | None,
+    weekly_quest_clears: list[dict] | None,
+    haranir_clears: list[dict] | None,
+    abundance_clears: list[dict] | None,
+    fortify_clears: list[dict] | None,
+    special_assignment_clears: list[dict] | None,
+    stormarion_clears: list[dict] | None,
+) -> int:
+    """Combined count of World-eligible activities this week, across every tracked source
+    (Delves, Prey Hunts, Weekly Quests, Legends of the Haranir, Abundance Weekly, Fortify the
+    Runestones, Special Assignments, Stormarion Assault -- Zone Events has no usable API signal
+    at all beyond Fortify the Runestones, see WeeklyVault's docstring). `prey_clears` and
+    `special_assignment_clears` are the only two where the list length is a genuine count of
+    separate activities; the rest each only ever contribute 0 or 1 regardless of how many entries
+    they hold -- completing any single Meta Quest flips every flavor variant to completed
+    simultaneously (confirmed real), and Haranir/Abundance/Fortify/Stormarion are each just one
+    activity with (for Haranir) two different ways of being satisfied, not separate credits.
+    `special_assignment_clears`/`stormarion_clears` currently always resolve empty (a confirmed
+    permanent Blizzard API bug), so they contribute nothing in practice today, but cost nothing to
+    include either.
+    """
+    delve_count = sum(entry["count"] for entry in (world_clears or []))
+    prey_count = len(prey_clears or [])
+    weekly_quest_count = 1 if weekly_quest_clears else 0
+    haranir_count = 1 if haranir_clears else 0
+    abundance_count = 1 if abundance_clears else 0
+    fortify_count = 1 if fortify_clears else 0
+    special_assignment_count = len(special_assignment_clears or [])
+    stormarion_count = 1 if stormarion_clears else 0
+    return (
+        delve_count
+        + prey_count
+        + weekly_quest_count
+        + haranir_count
+        + abundance_count
+        + fortify_count
+        + special_assignment_count
+        + stormarion_count
+    )
+
+
+def _world_slot_cells(count: int) -> list[dict]:
+    # No item-quality gradient to show once filled (unlike Raid's difficulty/M+'s keystone
+    # level) -- every World activity source counts equally, so a filled slot just shows its own
+    # threshold (e.g. "2", "4") rather than the raw total, which would otherwise show the same
+    # number 2-3 times over (a raider with 5 activities reads "5 5 5/8" instead of "2 4 5/8").
+    return [
+        _slot_cell(count, threshold, str(threshold))
+        for threshold in _WORLD_SLOT_THRESHOLDS
+    ]
+
+
+# Having any 3 slots unlocked, in any combination across Raid/M+/World, guarantees the maximum
+# catch-up currency from a bad vault roll regardless of which category they came from -- so the
+# combined "Options" column only ever distinguishes 0/1/2 from "3 or more", not the exact total.
+_OPTIONS_TARGET = 3
+
+
+def _options_cell(*slot_cell_groups: list[dict]) -> dict:
+    filled = sum(1 for group in slot_cell_groups for cell in group if cell["filled"])
+    if filled >= _OPTIONS_TARGET:
+        return {"text": f"{_OPTIONS_TARGET}+", "filled": True}
+    return {"text": str(filled), "filled": False}
 
 
 def _meets_mplus_requirement(mplus_runs: list[dict]) -> bool:
@@ -175,36 +285,61 @@ def _active_linked_raiders(session: AsyncSession):
 async def _vault_context(session: AsyncSession) -> dict:
     this_week = current_week_start()
     prev_week = this_week - datetime.timedelta(days=7)
+    prev2_week = this_week - datetime.timedelta(days=14)
+    weeks = [this_week, prev_week, prev2_week]
 
     raiders = list(await _active_linked_raiders(session))
     vaults_by_raider_week = {
         (v.raider_id, v.week_start): v
         for v in await session.scalars(
-            select(WeeklyVault).where(
-                WeeklyVault.week_start.in_([this_week, prev_week])
-            )
+            select(WeeklyVault).where(WeeklyVault.week_start.in_(weeks))
         )
     }
 
     rows = []
     for raider in raiders:
-        current = vaults_by_raider_week.get((raider.id, this_week))
-        previous = vaults_by_raider_week.get((raider.id, prev_week))
+        vaults = [vaults_by_raider_week.get((raider.id, week)) for week in weeks]
+        raid_cells = [_raid_slot_cells(v.raid_kills or [] if v else []) for v in vaults]
+        mplus_cells = [
+            _mplus_slot_cells(v.mplus_runs or [] if v else []) for v in vaults
+        ]
+        world_cells = [
+            _world_slot_cells(
+                _world_activity_count(
+                    v.world_clears if v else None,
+                    v.prey_clears if v else None,
+                    v.weekly_quest_clears if v else None,
+                    v.haranir_clears if v else None,
+                    v.abundance_clears if v else None,
+                    v.fortify_clears if v else None,
+                    v.special_assignment_clears if v else None,
+                    v.stormarion_clears if v else None,
+                )
+            )
+            for v in vaults
+        ]
+        current = vaults[0]
         rows.append(
             {
                 "raider": raider,
-                "current_raid": _raid_slot_cells(current.raid_kills or [])
-                if current
-                else _raid_slot_cells([]),
-                "current_mplus": _mplus_slot_cells(current.mplus_runs or [])
-                if current
-                else _mplus_slot_cells([]),
-                "previous_raid": _raid_slot_cells(previous.raid_kills or [])
-                if previous
-                else _raid_slot_cells([]),
-                "previous_mplus": _mplus_slot_cells(previous.mplus_runs or [])
-                if previous
-                else _mplus_slot_cells([]),
+                "current_raid": raid_cells[0],
+                "current_mplus": mplus_cells[0],
+                "current_world": world_cells[0],
+                "previous_raid": raid_cells[1],
+                "previous_mplus": mplus_cells[1],
+                "previous_world": world_cells[1],
+                "prev2_raid": raid_cells[2],
+                "prev2_mplus": mplus_cells[2],
+                "prev2_world": world_cells[2],
+                "current_options": _options_cell(
+                    raid_cells[0], mplus_cells[0], world_cells[0]
+                ),
+                "previous_options": _options_cell(
+                    raid_cells[1], mplus_cells[1], world_cells[1]
+                ),
+                "prev2_options": _options_cell(
+                    raid_cells[2], mplus_cells[2], world_cells[2]
+                ),
                 "meets_requirement": _meets_mplus_requirement(current.mplus_runs or [])
                 if current
                 else False,
@@ -215,6 +350,7 @@ async def _vault_context(session: AsyncSession) -> dict:
         "vault_rows": rows,
         "vault_current_week": this_week,
         "vault_prev_week": prev_week,
+        "vault_prev2_week": prev2_week,
     }
 
 
@@ -266,23 +402,37 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     for raider in raiders:
         raid_week_cells = []
         mplus_week_cells = []
+        world_week_cells = []
+        options_week_cells = []
         for week in weeks:
             vault = vaults_by_raider_week.get((raider.id, week))
-            raid_week_cells.append(
-                _raid_slot_cells(vault.raid_kills or [])
-                if vault
-                else _raid_slot_cells([])
+            raid_cells = _raid_slot_cells(vault.raid_kills or [] if vault else [])
+            mplus_cells = _mplus_slot_cells(vault.mplus_runs or [] if vault else [])
+            world_cells = _world_slot_cells(
+                _world_activity_count(
+                    vault.world_clears if vault else None,
+                    vault.prey_clears if vault else None,
+                    vault.weekly_quest_clears if vault else None,
+                    vault.haranir_clears if vault else None,
+                    vault.abundance_clears if vault else None,
+                    vault.fortify_clears if vault else None,
+                    vault.special_assignment_clears if vault else None,
+                    vault.stormarion_clears if vault else None,
+                )
             )
-            mplus_week_cells.append(
-                _mplus_slot_cells(vault.mplus_runs or [])
-                if vault
-                else _mplus_slot_cells([])
+            raid_week_cells.append(raid_cells)
+            mplus_week_cells.append(mplus_cells)
+            world_week_cells.append(world_cells)
+            options_week_cells.append(
+                _options_cell(raid_cells, mplus_cells, world_cells)
             )
         rows.append(
             {
                 "raider": raider,
                 "raid_week_cells": raid_week_cells,
                 "mplus_week_cells": mplus_week_cells,
+                "world_week_cells": world_week_cells,
+                "options_week_cells": options_week_cells,
             }
         )
 
@@ -298,26 +448,93 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
 async def checks_index(
     request: Request,
     season: str | None = None,
+    show_raid: bool = False,
+    show_world: bool = False,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    context = {"request": request, "user": user}
+    context = {
+        "request": request,
+        "user": user,
+        "vault_show_raid": show_raid,
+        "vault_show_world": show_world,
+    }
     context.update(await _kills_context(session, season))
     context.update(await _mounts_context(session))
     context.update(await _vault_context(session))
     return templates.TemplateResponse("checks/index.html", context)
 
 
+@router.post("/vault/toggle", response_model=None)
+async def vault_toggle(
+    show_raid: bool = Form(False),
+    show_world: bool = Form(False),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    """Re-renders the Vault tab's table fragment for a new Raid/World toggle state -- see
+    web/templates/checks/_vault_table.html's `render_vault_table` macro. Backs the "Show Raid"/
+    "Show World" form on `/checks/`'s Vault tab (data-fragment-target="#vault-table-wrapper");
+    both checkboxes submit together in one request regardless of which one changed, so this
+    always receives the full current toggle state rather than a single flag to flip.
+    """
+    context = await _vault_context(session)
+    html = templates.get_template("checks/_vault_table.html").module.render_vault_table(
+        context["vault_rows"],
+        context["vault_current_week"],
+        context["vault_prev_week"],
+        context["vault_prev2_week"],
+        show_raid,
+        show_world,
+        CLASS_COLORS,
+    )
+    return JSONResponse({"html": html})
+
+
 @router.get("/vault/history", response_class=HTMLResponse)
 async def vault_history(
     request: Request,
     season: str | None = None,
+    show_raid: bool = False,
+    show_world: bool = False,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    context = {"request": request, "user": user}
+    context = {
+        "request": request,
+        "user": user,
+        "vault_show_raid": show_raid,
+        "vault_show_world": show_world,
+    }
     context.update(await _vault_history_context(session, season))
     return templates.TemplateResponse("checks/vault_history.html", context)
+
+
+@router.post("/vault/history/toggle", response_model=None)
+async def vault_history_toggle(
+    season: str = Form(""),
+    show_raid: bool = Form(False),
+    show_world: bool = Form(False),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> JSONResponse:
+    """Re-renders `/checks/vault/history`'s table fragment for a new Raid/World toggle state --
+    see web/templates/checks/_vault_history_table.html's `render_vault_history_table` macro.
+    `season` is carried as a hidden field on the same form (rather than re-read from the URL,
+    which this POST request doesn't have) so toggling Raid/World doesn't reset whichever season
+    is currently selected.
+    """
+    context = await _vault_history_context(session, season or None)
+    html = templates.get_template(
+        "checks/_vault_history_table.html"
+    ).module.render_vault_history_table(
+        context["history_rows"],
+        context["history_weeks"],
+        show_raid,
+        show_world,
+        CLASS_COLORS,
+    )
+    return JSONResponse({"html": html})
 
 
 @router.post("/sync", response_model=None)

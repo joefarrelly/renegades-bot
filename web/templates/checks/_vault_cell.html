@@ -1,6 +1,13 @@
 {% macro render_cell(cell, extra_classes="") %}
 <td class="px-2 py-1.5 text-center whitespace-nowrap text-sm font-medium border border-gray-800 {{ extra_classes }}
-  {{ 'text-white' if cell.text != '-' else 'text-gray-600' }}">
+  {% if cell.filled %}text-white{% elif cell.text != '-' %}text-yellow-400{% else %}text-gray-600{% endif %}">
+  {{ cell.text }}
+</td>
+{% endmacro %}
+
+{% macro render_options_cell(cell, extra_classes="", colspan=1) %}
+<td colspan="{{ colspan }}" class="px-2 py-1.5 text-center whitespace-nowrap text-sm font-semibold border border-gray-800 {{ extra_classes }}
+  {{ 'text-green-400' if cell.filled else 'text-red-400' }}">
   {{ cell.text }}
 </td>
 {% endmacro %}

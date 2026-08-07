@@ -1181,10 +1181,21 @@ class SimcTalentPreset(Base):
 
 
 class WeeklyVault(Base):
-    """One row per (raider, week), tracking Great Vault progress for the Raid and Mythic+ rows
-    (World/Delves dropped -- Blizzard's API exposes no completion/progress signal for it at all,
-    only quest name/id). Upserted by bot/cogs/sync_vault.py's scheduled sync rather than appended,
-    so the same week's row just gets overwritten as the week progresses.
+    """One row per (raider, week), tracking Great Vault progress for the Raid, Mythic+, and (via
+    world_baseline/world_clears, prey_clears, weekly_quest_clears below) a partial proxy for the
+    World row. Of the 5 in-game activities that count toward World (Delves, Prey Hunts, Zone
+    Events, Weekly Quests, Assignments), 3 have a usable API signal: Delves (a real lifetime
+    clear-count stat), Prey Hunts (a fixed set of known repeatable quest ids checked against
+    quests/completed), and Weekly Quests (same, against the Meta Quest id group). Zone Events and
+    Assignments have no usable signal at all -- see bot/cogs/sync_vault.py's `_META_QUEST_IDS`/
+    `_PREY_QUEST_IDS` docstrings and Joe's memory notes on this investigation for the full
+    per-activity findings (including two confirmed dead ends: quests/completed is separately
+    known-buggy, silently omitting any quest that 404s against Blizzard's own quest-data endpoint,
+    which rules out Assignments specifically; and regular quests/quests-completed only exposes a
+    single undifferentiated lifetime "quests completed" counter with no per-activity breakdown,
+    which rules out Zone Events). A raider who fills their World row entirely via those two
+    won't show progress here. Upserted by bot/cogs/sync_vault.py's scheduled sync rather than
+    appended, so the same week's row just gets overwritten as the week progresses.
 
     Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
     are derived from raw activity data. The Raid row is fully reconstructable for any past week
@@ -1202,6 +1213,32 @@ class WeeklyVault(Base):
     difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
     mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
     tuned later without needing to re-sync from Blizzard.
+
+    Delves have no per-week API scoping at all (unlike M+'s `current_period`) -- Blizzard's
+    achievements/statistics endpoint only ever returns a lifetime running total per delve, so
+    `world_clears` has to be computed the same way an addon would track it locally: `sync_vault()`
+    captures `world_baseline` (that delve's lifetime quantity) once, on the first sync after this
+    week's reset creates a new row, then every sync afterwards (including that first one)
+    recomputes `world_clears` as current lifetime quantity minus `world_baseline`'s, per delve.
+    This means, like the M+ row, a week's Delve detail is unrecoverable if the baseline capture
+    was missed (bot down across a reset) -- there's no way to ask Blizzard "how many of these were
+    cleared since last Wednesday." Not yet surfaced on `/checks/`'s Vault tab as its own slot row
+    -- the real per-slot activity-count thresholds for World aren't confirmed, so showing this
+    without them risked a wrong "not enough" or "enough" read; `world_clears` is captured now so
+    the data exists once thresholds are confirmed, without needing a backfill.
+
+    `prey_clears`/`weekly_quest_clears` take a different, simpler approach than Delves: no
+    baseline/delta, just a fresh `quests/completed` check every sync intersected against a fixed
+    set of known quest ids for that content (`bot/cogs/sync_vault.py:_PREY_QUEST_IDS`/
+    `_META_QUEST_IDS`, sourced from the community SavedInstances addon's own tracking config
+    rather than Blizzard's API, since several of the quest ids involved 404 against Blizzard's
+    quest-data endpoint despite being real -- see the same addon's `Modules/Progress.lua` for the
+    canonical list if these ever need refreshing for a new season). This assumes a weekly-
+    repeatable quest actually drops back out of `quests/completed` at the next reset -- unconfirmed
+    as of the day this shipped (2026-08-07), built on Joe's live-tested working theory rather than
+    documented Blizzard behavior. If that assumption turns out wrong (the quest stays permanently
+    flagged instead), both columns will read as permanently "done" every week from the point of
+    first completion onward, and should be reconsidered rather than trusted at that point.
 
     `season` is stamped at sync time from whichever `Tier.season` was newest then (same "default
     to newest" idiom as web/season.py:resolve_season), a plain string rather than a FK -- same
@@ -1224,6 +1261,66 @@ class WeeklyVault(Base):
     raid_kills: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # [{"dungeon": "...", "keystone_level": 10}, ...] -- that week's current_period.best_runs.
     mplus_runs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"name": "...", "quantity": 22.0}, ...] -- lifetime per-delve clear counts (Delves-only
+    # proxy for World, see fetch_character_delve_clears), captured at the first sync after this
+    # week's reset and never overwritten again that week. world_clears below is this same
+    # per-delve list recomputed every sync as quantity minus this baseline, so world_baseline
+    # only exists to make that delta possible -- not shown in the UI itself.
+    world_baseline: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"delve": "...", "count": 3}, ...] -- this week's per-delve clears (current lifetime
+    # quantity minus world_baseline's), one entry per delve actually cleared this week.
+    world_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 91120, "name": "Prey: Neydra the Starving (Normal)"}, ...] -- every distinct
+    # Prey Hunt target completed this week (multiple different targets can count in the same
+    # week, unlike weekly_quest_clears below), matched against quests/completed by a fixed set of
+    # known repeatable quest ids (bot/cogs/sync_vault.py:_PREY_QUEST_IDS). No baseline/delta
+    # needed here, unlike Delves -- this assumes quests/completed itself drops a weekly-repeatable
+    # quest back out at the next reset (unconfirmed, see fetch_character_completed_quest_ids).
+    prey_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 93889, "name": "Midnight: Saltheril's Soiree"}, ...] -- confirmed real that
+    # completing any single Meta Quest flips every other flavor variant to completed too (they
+    # share one underlying criterion in Blizzard's data), so this can list more than one entry
+    # once satisfied -- only whether it's non-empty is meaningful, not how many. Matched the same
+    # way as prey_clears (bot/cogs/sync_vault.py:_META_QUEST_IDS), same unconfirmed weekly-reset
+    # assumption.
+    weekly_quest_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [88993, 88995, ...] -- which of Legends of the Haranir's 7 one-time intro quests
+    # (bot/cogs/sync_vault.py:_HARANIR_ONE_TIME_IDS) were already completed as of the first sync
+    # after this week's reset. Needed because those 7 are non-repeatable -- once done, a quest id
+    # never leaves quests/completed again, so a raw membership check would show every week as
+    # "done" forever after the first completion. haranir_clears below only credits a one-time
+    # quest that's newly present since this baseline, mirroring world_baseline's role for Delves
+    # but as a plain id list rather than a quantity snapshot (not shown in the UI itself).
+    haranir_baseline: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 92719, "name": "The Story of the Cauldron of Echoes"}, ...] -- this week's
+    # Legends of the Haranir activity: either a newly-completed one-time quest (see
+    # haranir_baseline) or any of the 7 weekly-repeatable "Story of X" successors
+    # (_HARANIR_REPEATABLE_IDS) currently completed. Only whether this is non-empty is
+    # meaningful, not how many entries -- same "presence, not count" caveat as
+    # weekly_quest_clears, and the repeatable half rests on the same unconfirmed weekly-reset
+    # assumption as prey_clears/weekly_quest_clears.
+    haranir_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 89507, "name": "Abundant Offerings"}] -- "Abundance Weekly", a single already-
+    # repeatable quest with no one-time/successor split, checked the plain way like prey_clears/
+    # weekly_quest_clears (no baseline needed).
+    abundance_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 90575, "name": "Fortify the Runestones: Farstriders"}] -- "Fortify the
+    # Runestones", a pick-one-of-4-factions weekly Eversong Woods event. Confirmed live that
+    # completing one doesn't flip the other 3 (unlike weekly_quest_clears' Meta Quest group), so
+    # this is checked the plain way with no baseline needed, same as abundance_clears. Not
+    # confirmed which (if any) of wowaudit's named World columns this corresponds to.
+    fortify_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 92139, "name": "Special Assignment: Shade and Claw"}, ...] -- Special
+    # Assignments, each of the 8 counting as its own activity (like prey_clears). Confirmed real
+    # that all 8 quest ids 404 against Blizzard's own quest-data endpoint, and their own bug
+    # reports say a 404ing quest is silently dropped from quests/completed too -- so this always
+    # resolves empty right now. Wired up anyway so tracking starts working automatically the
+    # moment Blizzard fixes that bug, with no code changes needed then.
+    special_assignment_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 90962, "name": "Stormarion Assault"}] -- same permanent-gap situation and
+    # same "wired up for when Blizzard fixes it" reasoning as special_assignment_clears, but a
+    # single activity (0 or 1, like abundance_clears/fortify_clears) rather than a per-item count.
+    stormarion_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     def __repr__(self) -> str:

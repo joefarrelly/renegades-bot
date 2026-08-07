@@ -1,0 +1,95 @@
+{% import "checks/_vault_cell.html" as vault_cell %}
+
+{% macro render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) %}
+<div id="vault-table-wrapper">
+  {% if not vault_rows %}
+  <p class="text-gray-500">No active, linked raiders to show.</p>
+  {% else %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-x-auto w-fit max-w-full">
+    <table class="text-sm border-collapse table-fixed">
+      <colgroup>
+        <col class="w-40">
+        <col class="w-20">
+        {% for i in range(3) %}<col class="w-20">{% endfor %}
+        {% for i in range(3) %}<col class="w-20">{% endfor %}
+        {% for i in range(3) %}<col class="w-20">{% endfor %}
+      </colgroup>
+      <thead>
+        <tr class="text-left text-gray-400">
+          <th class="px-4 py-2 font-medium"></th>
+          <th class="px-3 py-2 font-medium"></th>
+          <th class="px-3 py-2 font-medium text-center border-l border-gray-800" colspan="3">
+            This week ({{ vault_current_week.strftime('%-d %b') }})
+          </th>
+          <th class="px-3 py-2 font-medium text-center border-l border-gray-800" colspan="3">
+            Last week ({{ vault_prev_week.strftime('%-d %b') }})
+          </th>
+          <th class="px-3 py-2 font-medium text-center border-l border-gray-800" colspan="3">
+            2 weeks ago ({{ vault_prev2_week.strftime('%-d %b') }})
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in vault_rows %}
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}"
+          class="{% if not row.meets_requirement %}bg-red-950/30{% endif %}">
+          <td class="px-4 py-2 whitespace-nowrap" rowspan="{{ 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) }}">
+            <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
+              {{ row.raider.character_name }}
+            </span>
+          </td>
+          <td class="px-3 py-1.5 text-xs text-gray-500 border-r border-gray-800">M+</td>
+          {% for cell in row.current_mplus %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+          {% for cell in row.previous_mplus %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+          {% for cell in row.prev2_mplus %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+        </tr>
+        {% if vault_show_raid %}
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}"
+          class="{% if not row.meets_requirement %}bg-red-950/30{% endif %}">
+          <td class="px-3 py-1.5 text-xs text-gray-500 border-r border-gray-800">Raid</td>
+          {% for cell in row.current_raid %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+          {% for cell in row.previous_raid %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+          {% for cell in row.prev2_raid %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+        </tr>
+        {% endif %}
+        {% if vault_show_world %}
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}"
+          class="{% if not row.meets_requirement %}bg-red-950/30{% endif %}">
+          <td class="px-3 py-1.5 text-xs text-gray-500 border-r border-gray-800">World</td>
+          {% for cell in row.current_world %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+          {% for cell in row.previous_world %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+          {% for cell in row.prev2_world %}
+          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+          {% endfor %}
+        </tr>
+        {% endif %}
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}"
+          class="{% if not row.meets_requirement %}bg-red-950/30{% endif %}">
+          <td class="px-3 py-1.5 text-xs text-gray-500 border-r border-gray-800 border-b">Options</td>
+          {{ vault_cell.render_options_cell(row.current_options, "border-l border-gray-800", 3) }}
+          {{ vault_cell.render_options_cell(row.previous_options, "border-l border-gray-800", 3) }}
+          {{ vault_cell.render_options_cell(row.prev2_options, "border-l border-gray-800", 3) }}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}

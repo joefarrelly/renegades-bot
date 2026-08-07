@@ -12,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.blizzard import (
+    fetch_character_completed_quest_ids,
+    fetch_character_delve_clears,
     fetch_character_mplus_current_period,
     fetch_character_raid_encounters,
     get_token,
@@ -23,6 +25,195 @@ from shared.vault import LONDON, RESET_TIME, current_week_start
 log = logging.getLogger(__name__)
 
 SYNC_INTERVAL_HOURS = 2
+
+# Prey Hunt targets, the 3 real repeatable difficulty tiers only -- excludes one-off story quests
+# also filed under Blizzard's "Prey" quest category (id 656). Sourced from the community
+# SavedInstances addon's Modules/Progress.lua (`mn-prey-normal`/`-hard`/`-nightmare`), not
+# Blizzard's own API, since several of these ids 404 against Blizzard's quest-data endpoint
+# despite being real, confirmed-completable quests. Each entry is one activity in its own right
+# (a raider can complete more than one different target in the same week).
+_PREY_QUEST_IDS = {
+    # Normal
+    91095: "Prey: Magister Sunbreaker (Normal)",
+    91096: "Prey: Magistrix Emberlash (Normal)",
+    91097: "Prey: Senior Tinker Ozwold (Normal)",
+    91098: "Prey: L-N-0R the Recycler (Normal)",
+    91099: "Prey: Mordril Shadowfell (Normal)",
+    91100: "Prey: Deliah Gloomsong (Normal)",
+    91101: "Prey: Phaseblade Talasha (Normal)",
+    91102: "Prey: Nexus-Edge Hadim (Normal)",
+    91103: "Prey: Jo'zolo the Breaker (Normal)",
+    91104: "Prey: Zadu, Fist of Nalorakk (Normal)",
+    91105: "Prey: The Talon of Jan'alai (Normal)",
+    91106: "Prey: The Wing of Akil'zon (Normal)",
+    91107: "Prey: Ranger Swiftglade (Normal)",
+    91108: "Prey: Lieutenant Blazewing (Normal)",
+    91109: "Prey: Petyoll the Razorleaf (Normal)",
+    91110: "Prey: Lamyne of the Undercroft (Normal)",
+    91111: "Prey: High Vindicator Vureem (Normal)",
+    91112: "Prey: Crusader Luxia Maxwell (Normal)",
+    91113: "Prey: Praetor Singularis (Normal)",
+    91114: "Prey: Consul Nebulor (Normal)",
+    91115: "Prey: Executor Kaenius (Normal)",
+    91116: "Prey: Imperator Enigmalia (Normal)",
+    91117: "Prey: Knight-Errant Bloodshatter (Normal)",
+    91118: "Prey: Vylenna the Defector (Normal)",
+    91119: "Prey: Lost Theldrin (Normal)",
+    91120: "Prey: Neydra the Starving (Normal)",
+    91121: "Prey: Thornspeaker Edgath (Normal)",
+    91122: "Prey: Thorn-Witch Liset (Normal)",
+    91123: "Prey: Grothoz, the Burning Shadow (Normal)",
+    91124: "Prey: Dengzag, the Darkened Blaze (Normal)",
+    # Hard
+    91210: "Prey: Magister Sunbreaker (Hard)",
+    91212: "Prey: Magistrix Emberlash (Hard)",
+    91214: "Prey: Senior Tinker Ozwold (Hard)",
+    91216: "Prey: L-N-0R the Recycler (Hard)",
+    91218: "Prey: Mordril Shadowfell (Hard)",
+    91220: "Prey: Deliah Gloomsong (Hard)",
+    91222: "Prey: Phaseblade Talasha (Hard)",
+    91224: "Prey: Nexus-Edge Hadim (Hard)",
+    91226: "Prey: Jo'zolo the Breaker (Hard)",
+    91228: "Prey: Zadu, Fist of Nalorakk (Hard)",
+    91230: "Prey: The Talon of Jan'alai (Hard)",
+    91232: "Prey: The Wing of Akil'zon (Hard)",
+    91234: "Prey: Ranger Swiftglade (Hard)",
+    91236: "Prey: Lieutenant Blazewing (Hard)",
+    91238: "Prey: Petyoll the Razorleaf (Hard)",
+    91240: "Prey: Lamyne of the Undercroft (Hard)",
+    91242: "Prey: High Vindicator Vureem (Hard)",
+    91243: "Prey: Crusader Luxia Maxwell (Hard)",
+    91244: "Prey: Praetor Singularis (Hard)",
+    91245: "Prey: Consul Nebulor (Hard)",
+    91246: "Prey: Executor Kaenius (Hard)",
+    91247: "Prey: Imperator Enigmalia (Hard)",
+    91248: "Prey: Knight-Errant Bloodshatter (Hard)",
+    91249: "Prey: Vylenna the Defector (Hard)",
+    91250: "Prey: Lost Theldrin (Hard)",
+    91251: "Prey: Neydra the Starving (Hard)",
+    91252: "Prey: Thornspeaker Edgath (Hard)",
+    91253: "Prey: Thorn-Witch Liset (Hard)",
+    91254: "Prey: Grothoz, the Burning Shadow (Hard)",
+    91255: "Prey: Dengzag, the Darkened Blaze (Hard)",
+    # Nightmare
+    91211: "Prey: Magister Sunbreaker (Nightmare)",
+    91213: "Prey: Magistrix Emberlash (Nightmare)",
+    91215: "Prey: Senior Tinker Ozwold (Nightmare)",
+    91217: "Prey: L-N-0R the Recycler (Nightmare)",
+    91219: "Prey: Mordril Shadowfell (Nightmare)",
+    91221: "Prey: Deliah Gloomsong (Nightmare)",
+    91223: "Prey: Phaseblade Talasha (Nightmare)",
+    91225: "Prey: Nexus-Edge Hadim (Nightmare)",
+    91227: "Prey: Jo'zolo the Breaker (Nightmare)",
+    91229: "Prey: Zadu, Fist of Nalorakk (Nightmare)",
+    91231: "Prey: The Talon of Jan'alai (Nightmare)",
+    91233: "Prey: The Wing of Akil'zon (Nightmare)",
+    91235: "Prey: Ranger Swiftglade (Nightmare)",
+    91237: "Prey: Lieutenant Blazewing (Nightmare)",
+    91239: "Prey: Petyoll the Razorleaf (Nightmare)",
+    91241: "Prey: Lamyne of the Undercroft (Nightmare)",
+    91256: "Prey: High Vindicator Vureem (Nightmare)",
+    91257: "Prey: Crusader Luxia Maxwell (Nightmare)",
+    91258: "Prey: Praetor Singularis (Nightmare)",
+    91259: "Prey: Consul Nebulor (Nightmare)",
+    91260: "Prey: Executor Kaenius (Nightmare)",
+    91261: "Prey: Imperator Enigmalia (Nightmare)",
+    91262: "Prey: Knight-Errant Bloodshatter (Nightmare)",
+    91263: "Prey: Vylenna the Defector (Nightmare)",
+    91264: "Prey: Lost Theldrin (Nightmare)",
+    91265: "Prey: Neydra the Starving (Nightmare)",
+    91266: "Prey: Thornspeaker Edgath (Nightmare)",
+    91267: "Prey: Thorn-Witch Liset (Nightmare)",
+    91268: "Prey: Grothoz, the Burning Shadow (Nightmare)",
+    91269: "Prey: Dengzag, the Darkened Blaze (Nightmare)",
+}
+
+# The weekly "pick one of several, all pay the same reward" Meta Quest choice -- confirmed real
+# that completing any single one flips every other flavor variant to completed too (Blizzard
+# treats the whole group as one shared criterion), so unlike _PREY_QUEST_IDS this is a single
+# "did they do it this week" check, never a count. Sourced from SavedInstances' `mn-meta-quest`.
+_META_QUEST_IDS = {
+    93766: "Midnight: World Quests",
+    93767: "Midnight: Arcantina",
+    93769: "Midnight: Housing",
+    93889: "Midnight: Saltheril's Soiree",
+    93890: "Midnight: Abundance",
+    93891: "Midnight: Legends of the Haranir",
+    93892: "Midnight: Stormarion Assault",
+    93909: "Midnight: Delves",
+    93910: "Midnight: Prey",
+    93911: "Midnight: Dungeons",
+    93912: "Midnight: Raid",
+    93913: "Midnight: World Boss",
+    94457: "Midnight: Battlegrounds",
+    95842: "Midnight: Void Assaults",
+    95843: "Midnight: Ritual Sites",
+}
+
+# Legends of the Haranir's 7 one-time intro quests (no `is_weekly` flag -- confirmed via
+# /data/wow/quest/{id}, a leveling-range questline, not the weekly activity itself) and their
+# separately-tracked, same-titled "The Story of X" weekly-repeatable successors (`is_weekly:
+# true`). Sourced from Joe's live in-game testing, not SavedInstances -- the addon's own
+# `mn-legends-of-the-haranir` only lists the one-time set (93910/93891's Meta Quest entry is a
+# third, unrelated thing: the reward-pick wrapper, same as _META_QUEST_IDS elsewhere).
+_HARANIR_ONE_TIME_IDS = {
+    88993: "Wey'nan's Ward",
+    88994: "The Cauldron of Echoes",
+    88995: "Aln'hara's Bloom",
+    88996: "The Echoless Flame",
+    88997: "Russula's Outreach",
+    88998: "Root of the World",
+    88999: "Sky's Hope",
+}
+_HARANIR_REPEATABLE_IDS = {
+    92716: "The Story of Wey'nan's Ward",
+    92719: "The Story of the Cauldron of Echoes",
+    92720: "The Story of Aln'hara's Bloom",
+    92721: "The Story of the Echoless Flame",
+    92722: "The Story of Russula's Outreach",
+    92724: "The Story of the Root of the World",
+    92725: "The Story of Sky's Hope",
+}
+
+# "Abundance Weekly" -- unlike Haranir/Stormarion/Saltheril, a single already-repeatable quest
+# with no one-time/successor split, so it's checked the same simple way as _PREY_QUEST_IDS/
+# _META_QUEST_IDS (fresh quests/completed membership, no baseline needed).
+_ABUNDANCE_QUEST_IDS = {89507: "Abundant Offerings"}
+
+# "Fortify the Runestones" -- a pick-one-of-4-factions weekly Eversong Woods event (Blizzard's
+# own quest data confirms all 4 are real and `is_weekly`), sourced from SavedInstances'
+# `mn-fortify-the-runestones` (`type = "any"`). Unlike the Meta Quest group, confirmed live that
+# completing one does *not* flip the others -- e.g. a raider who's done "Farstriders" this week
+# genuinely doesn't show "Magisters"/"Blood Knights"/"Shades of the Row" as done too. Not
+# confirmed which (if any) of wowaudit's named columns (Stormarion Assault/Saltheril's Soiree/
+# Legends of the Haranir/Abundance Weekly) this actually corresponds to -- named distinctly by
+# the addon ("Fortify the Runestones", not any of those 4) but tracked here regardless since it's
+# a real, working, individually-differentiated weekly World-vault signal either way.
+_FORTIFY_RUNESTONES_IDS = {
+    90573: "Fortify the Runestones: Magisters",
+    90574: "Fortify the Runestones: Blood Knights",
+    90575: "Fortify the Runestones: Farstriders",
+    90576: "Fortify the Runestones: Shades of the Row",
+}
+
+# Confirmed real, confirmed-completable quest ids that all currently 404 against Blizzard's own
+# quest-data endpoint (/data/wow/quest/{id}) -- and per that endpoint's own bug reports, any
+# quest that 404s there is silently dropped from quests/completed too, so these will always
+# resolve empty right now regardless of real completion. Wired up anyway (same `_quest_clears`
+# membership check as every other tracked activity) so tracking starts working automatically the
+# moment Blizzard fixes this, with no code changes needed then -- no active harm in checking a
+# quest id set that just happens to currently return nothing.
+_SPECIAL_ASSIGNMENT_IDS = {
+    91390: "Special Assignment: What Remains of a Temple Broken",
+    91796: "Special Assignment: Ours Once More!",
+    92063: "Special Assignment: A Hunter's Regret",
+    92139: "Special Assignment: Shade and Claw",
+    92145: "Special Assignment: The Grand Magister's Drink",
+    93013: "Special Assignment: Push Back the Light",
+    93244: "Special Assignment: Agents of the Shield",
+    93438: "Special Assignment: Precision Excision",
+}
+_STORMARION_ASSAULT_IDS = {90962: "Stormarion Assault"}
 
 
 async def _current_season(session: AsyncSession) -> tuple[str | None, set[str]]:
@@ -72,6 +263,58 @@ def _raid_kills_this_week(
     return list(kills_by_boss.values())
 
 
+def _world_clears_this_week(
+    delve_stats: list[dict], baseline: list[dict]
+) -> list[dict]:
+    """This week's per-delve clears: current lifetime `quantity` minus `baseline`'s for the same
+    delve name, clamped at 0 (Blizzard's own counters only ever increase, but defensive against a
+    stat being renamed/removed between syncs). A delve absent from `baseline` (first ever clear
+    since the baseline was captured) is treated as a 0 starting point, crediting the full amount
+    -- see WeeklyVault's docstring for why this delta needs a captured baseline at all.
+    """
+    baseline_by_name = {d["name"]: d["quantity"] for d in baseline}
+    clears = []
+    for stat in delve_stats:
+        delta = stat["quantity"] - baseline_by_name.get(stat["name"], 0)
+        if delta > 0:
+            clears.append({"delve": stat["name"], "count": delta})
+    return clears
+
+
+def _quest_clears(completed_ids: set[int], known_quests: dict[int, str]) -> list[dict]:
+    """Every known quest id present in `completed_ids`, as {"quest_id", "name"}. No baseline/delta
+    needed (unlike _world_clears_this_week) -- this assumes quests/completed itself drops a
+    weekly-repeatable quest back out at the next reset, an unconfirmed working theory (see
+    WeeklyVault's docstring).
+    """
+    return [
+        {"quest_id": qid, "name": name}
+        for qid, name in known_quests.items()
+        if qid in completed_ids
+    ]
+
+
+def _haranir_clears_this_week(
+    completed_ids: set[int], one_time_baseline: list[int]
+) -> list[dict]:
+    """Legends of the Haranir's 7 one-time intro quests are non-repeatable -- once completed, a
+    quest id never leaves quests/completed again, so a raw membership check against them would
+    show every week as "done" forever after the first ever completion. Only credits a one-time
+    quest that's newly present since `one_time_baseline` (that week's first-sync snapshot, see
+    WeeklyVault.haranir_baseline), the same reasoning as _world_clears_this_week's delta for
+    Delves. The 7 weekly-repeatable "Story of X" successors are checked the plain way instead,
+    same unconfirmed weekly-reset assumption as _quest_clears.
+    """
+    baseline_set = set(one_time_baseline)
+    clears = [
+        {"quest_id": qid, "name": name}
+        for qid, name in _HARANIR_ONE_TIME_IDS.items()
+        if qid in completed_ids and qid not in baseline_set
+    ]
+    clears += _quest_clears(completed_ids, _HARANIR_REPEATABLE_IDS)
+    return clears
+
+
 async def sync_vault() -> tuple[int, int]:
     """Upserts this week's WeeklyVault row for every active, Discord-linked raider. Returns
     (raiders_checked, rows_updated).
@@ -108,6 +351,12 @@ async def sync_vault() -> tuple[int, int]:
                 mplus_runs = await fetch_character_mplus_current_period(
                     client, token, raider.realm_slug, raider.character_name
                 )
+                delve_stats = await fetch_character_delve_clears(
+                    client, token, raider.realm_slug, raider.character_name
+                )
+                completed_quest_ids = await fetch_character_completed_quest_ids(
+                    client, token, raider.realm_slug, raider.character_name
+                )
 
                 existing = await session.scalar(
                     select(WeeklyVault).where(
@@ -118,8 +367,40 @@ async def sync_vault() -> tuple[int, int]:
                 if existing is None:
                     existing = WeeklyVault(raider_id=raider.id, week_start=week_start)
                     session.add(existing)
+                if existing.world_baseline is None:
+                    existing.world_baseline = delve_stats
+                if existing.haranir_baseline is None:
+                    existing.haranir_baseline = [
+                        qid
+                        for qid in _HARANIR_ONE_TIME_IDS
+                        if qid in completed_quest_ids
+                    ]
                 existing.raid_kills = raid_kills
                 existing.mplus_runs = mplus_runs
+                existing.world_clears = _world_clears_this_week(
+                    delve_stats, existing.world_baseline
+                )
+                existing.prey_clears = _quest_clears(
+                    completed_quest_ids, _PREY_QUEST_IDS
+                )
+                existing.weekly_quest_clears = _quest_clears(
+                    completed_quest_ids, _META_QUEST_IDS
+                )
+                existing.haranir_clears = _haranir_clears_this_week(
+                    completed_quest_ids, existing.haranir_baseline
+                )
+                existing.abundance_clears = _quest_clears(
+                    completed_quest_ids, _ABUNDANCE_QUEST_IDS
+                )
+                existing.fortify_clears = _quest_clears(
+                    completed_quest_ids, _FORTIFY_RUNESTONES_IDS
+                )
+                existing.special_assignment_clears = _quest_clears(
+                    completed_quest_ids, _SPECIAL_ASSIGNMENT_IDS
+                )
+                existing.stormarion_clears = _quest_clears(
+                    completed_quest_ids, _STORMARION_ASSAULT_IDS
+                )
                 existing.season = season
                 existing.synced_at = now
                 rows_updated += 1
