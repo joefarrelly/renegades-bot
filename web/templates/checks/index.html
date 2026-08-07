@@ -14,12 +14,12 @@
 </div>
 
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="checks-tabs">
-  <button type="button" data-tab="kills" class="checks-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Kills</button>
+  <button type="button" data-tab="vault" class="checks-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Vault</button>
+  <button type="button" data-tab="kills" class="checks-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Kills</button>
   <button type="button" data-tab="mounts" class="checks-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
-  <button type="button" data-tab="vault" class="checks-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Vault</button>
 </div>
 
-<div id="panel-kills" class="checks-panel">
+<div id="panel-kills" class="checks-panel hidden">
   <p class="text-sm text-gray-500 mb-6">Synced from Blizzard every 24 hours.</p>
 
   {% if not all_seasons %}
@@ -186,7 +186,7 @@
   {% endfor %}
 </div>
 
-<div id="panel-vault" class="checks-panel hidden">
+<div id="panel-vault" class="checks-panel">
   <p class="text-sm text-gray-500 mb-6">
     Raid row: reconstructed from Blizzard's raid-lockout data, accurate for any week. M+ row:
     synced every 2 hours from Blizzard's current-period best runs, so only reflects weeks tracked
@@ -288,7 +288,7 @@
   // Placed at the end of the page (after every .checks-panel) rather than gated behind
   // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
   // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
-  selectChecksTab(location.hash.slice(1) || 'kills');
+  selectChecksTab(location.hash.slice(1) || 'vault');
 
   // Client-owned UI, no server round trip -- the row data (data-meets-requirement) is already
   // rendered, this just toggles visibility.
