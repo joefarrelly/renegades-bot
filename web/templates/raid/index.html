@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% import "raid/_discord_cell.html" as discord_cell %}
 {% import "raid/_unlink_cell.html" as unlink_cell %}
+{% import "raid/_sim_spec_cell.html" as sim_spec_cell %}
 {% block title %}Raid | RenegadesBot{% endblock %}
 
 {% macro bis_sim_item(item) %}
@@ -158,17 +159,7 @@
                   </select>
                 </form>
               </td>
-              <td class="px-4 py-3">
-                <form method="post" action="/raid/roster/{{ raider.id }}/sim-spec" data-fetch>
-                  <select name="sim_spec" onchange="this.form.requestSubmit()"
-                    class="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 cursor-pointer">
-                    <option value="" {% if not raider.sim_spec %}selected{% endif %}>-</option>
-                    {% for spec in class_specs.get(raider.wow_class, []) %}
-                    <option value="{{ spec }}" {% if raider.sim_spec == spec %}selected{% endif %}>{{ spec }}</option>
-                    {% endfor %}
-                  </select>
-                </form>
-              </td>
+              {{ sim_spec_cell.render_sim_spec_cell(raider, class_specs) }}
               {{ discord_cell.render_discord_cell(raider, False, []) }}
               {% if show_all %}
               <td class="px-4 py-3">
@@ -275,8 +266,22 @@
       <h3 class="font-semibold mb-1" style="color: {{ class_colors.get(rb.wow_class, '#ffffff') }}">
         {{ rb.raider.character_name }} - {{ rb.wow_class }}{{ ' ' + rb.spec if rb.spec }}
       </h3>
-      {% if not rb.has_sim %}
-      <p class="text-xs text-gray-400 mb-3">No Droptimizer sim ingested yet. Showing current gear only.</p>
+      {% if not rb.current_gear_updated_at %}
+      <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
+        <span>No gear synced yet for this raider.</span>
+        <form method="post" action="/raid/roster/{{ rb.raider.id }}/refresh-gear" data-fetch>
+          <button type="submit" data-loading="Scanning…"
+            class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Scan Now</button>
+        </form>
+      </p>
+      {% elif not rb.has_sim %}
+      <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
+        <span>No Droptimizer sim ingested yet. Showing current gear only.</span>
+        <form method="post" action="/raid/roster/{{ rb.raider.id }}/refresh-gear" data-fetch>
+          <button type="submit" data-loading="Refreshing…"
+            class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Refresh Gear</button>
+        </form>
+      </p>
       {% endif %}
       {% if rb.has_sim %}
       <details class="bg-gray-950 border border-gray-800 rounded-lg px-4 py-2 mb-3">

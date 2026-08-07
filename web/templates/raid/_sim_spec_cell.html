@@ -1,0 +1,14 @@
+{% macro render_sim_spec_cell(raider, class_specs) %}
+<td class="px-4 py-3" id="sim-spec-cell-{{ raider.id }}">
+  <form method="post" action="/raid/roster/{{ raider.id }}/sim-spec" data-fetch
+    data-fragment-target="#sim-spec-cell-{{ raider.id }}">
+    <select name="sim_spec" onchange="this.form.requestSubmit()"
+      class="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-gray-200 focus:outline-none focus:border-yellow-500 cursor-pointer">
+      <option value="" {% if not raider.sim_spec %}selected{% endif %}>-</option>
+      {% for spec in class_specs.get(raider.wow_class, []) %}
+      <option value="{{ spec }}" {% if raider.sim_spec == spec %}selected{% endif %}>{{ spec }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</td>
+{% endmacro %}

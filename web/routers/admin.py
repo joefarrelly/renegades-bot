@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
@@ -9,7 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.cogs.mounts import sync_mounts
-from bot.cogs.sync_kills import sync_kills
+from bot.cogs.sync_kills import sync_gear, sync_kills
 from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
@@ -23,6 +24,10 @@ from web.discord_client import fetch_all_guild_member_tags
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_real_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
 log = logging.getLogger(__name__)
+
+
+def _ok(url: str, msg: str) -> str:
+    return f"{url}?msg={quote(msg)}&type=success"
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -151,31 +156,89 @@ async def stop_impersonation(
     return RedirectResponse("/admin/", status_code=303)
 
 
-@router.post("/run-nightly-sync")
-async def run_nightly_sync_now(
-    background_tasks: BackgroundTasks,
+@router.post("/sync/kills")
+async def sync_kills_now(
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    checked, added = await sync_kills()
+    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
+    return RedirectResponse(
+        _ok("/admin/", f"Kill sync: {checked} raiders checked, {added} new kills."),
+        status_code=303,
+    )
+
+
+@router.post("/sync/mounts")
+async def sync_mounts_now(
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    checked, updated = await sync_mounts()
+    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
+    return RedirectResponse(
+        _ok(
+            "/admin/",
+            f"Mount sync: {checked} raiders checked, {updated} statuses updated.",
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/sync/gear")
+async def sync_gear_now(
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Refreshes RaiderCurrentGear (and race/level) for every active raider -- the same step the
+    scheduled 1am UTC loop runs (bot.cogs.sync_kills.run_nightly_sync), on demand rather than
+    waiting for the next cycle, e.g. right before running Droptimizer sims for the roster.
+    """
+    checked, touched = await sync_gear()
+    log.info("Gear sync: %d raiders checked, %d items touched", checked, touched)
+    return RedirectResponse(
+        _ok(
+            "/admin/", f"Gear sync: {checked} raiders checked, {touched} items touched."
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/sync/talents")
+async def sync_talents_now(
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    node_count, cooldown_count = await sync_talent_nodes()
+    log.info("Talent node sync: %d nodes, %d cooldowns", node_count, cooldown_count)
+    return RedirectResponse(
+        _ok(
+            "/admin/",
+            f"Talent node sync: {node_count} nodes, {cooldown_count} cooldowns.",
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/sync/boss-phases")
+async def sync_boss_phases_now(
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    checked, updated = await sync_boss_example_phases()
+    log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
+    return RedirectResponse(
+        _ok(
+            "/admin/", f"Boss phase cache: {checked} bosses checked, {updated} updated."
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/sync/discord-tags")
+async def sync_discord_tags_now(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    """Runs the same steps as the scheduled 1am UTC loop (bot/cogs/sync_kills.py) on demand,
-    instead of waiting for it -- e.g. to pick up a boss nerf/tuning pass into the cached
-    Position Window phase dropdowns right away. Awaits every I/O-bound step directly (same as
-    the "Sync from Blizzard" button in /checks/) but spawns fight reanalysis as a subprocess
-    rather than calling reanalyze_all_fights() in-process, since that step is CPU-bound with no
-    `await` in its per-fight loop and would otherwise block the web server for the whole pass.
-    Also refreshes Raider.discord_tag, normally the separate 1:10am UTC loop in
+    """Refreshes Raider.discord_tag, normally the separate 1:10am UTC loop in
     bot/cogs/sync_discord_tags.py -- run here via REST (fetch_all_guild_member_tags) instead
     of that loop's gateway member cache, since the web process has no gateway connection.
     """
-    checked, added = await sync_kills()
-    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
-    checked, updated = await sync_mounts()
-    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
-    node_count, cooldown_count = await sync_talent_nodes()
-    log.info("Talent node sync: %d nodes, %d cooldowns", node_count, cooldown_count)
-    checked, updated = await sync_boss_example_phases()
-    log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
-
     async with httpx.AsyncClient(timeout=15) as client:
         member_tags = await fetch_all_guild_member_tags(client)
     raiders = list(
@@ -189,9 +252,28 @@ async def run_nightly_sync_now(
             updated += 1
     await session.commit()
     log.info("Discord tag sync: %d raiders checked, %d updated", len(raiders), updated)
+    return RedirectResponse(
+        _ok(
+            "/admin/",
+            f"Discord tag sync: {len(raiders)} raiders checked, {updated} updated.",
+        ),
+        status_code=303,
+    )
 
+
+@router.post("/sync/reanalyze")
+async def reanalyze_fights_now(
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Spawns fight reanalysis as a subprocess rather than calling reanalyze_all_fights()
+    in-process, since that step is CPU-bound with no `await` in its per-fight loop and would
+    otherwise block the web server for the whole pass.
+    """
     background_tasks.add_task(spawn_reanalyze_subprocess)
-    return RedirectResponse("/admin/", status_code=303)
+    return RedirectResponse(
+        _ok("/admin/", "Fight reanalysis started in the background."), status_code=303
+    )
 
 
 @router.post("/purge-sims")
