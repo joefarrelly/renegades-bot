@@ -9,38 +9,13 @@
   <span class="text-white font-semibold text-base">Vault History</span>
 </div>
 
-{% set toggle_query = ('&show_raid=true' if vault_show_raid else '') + ('&show_world=true' if vault_show_world else '') %}
-{{ season_selector.render_season_selector(history_all_seasons, history_selected_season, "/checks/vault/history", toggle_query) }}
+{{ season_selector.render_season_selector(history_all_seasons, history_selected_season, "/checks/vault/history") }}
 
 {% if not history_weeks %}
 <p class="text-gray-500">No vault data synced yet.</p>
 {% else %}
-<div class="flex items-center justify-between mb-6">
-  <p class="text-sm text-gray-500">Newest week on the left. Drag horizontally to scroll.</p>
-  <form method="post" action="/checks/vault/history/toggle" data-fetch data-fragment-target="#vault-history-table-wrapper"
-    class="flex items-center gap-6">
-    <input type="hidden" name="season" value="{{ history_selected_season or '' }}">
-    <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
-      <span class="relative inline-block w-9 h-5 shrink-0">
-        <input type="checkbox" name="show_raid" value="true" autocomplete="off" {{ 'checked' if vault_show_raid }}
-          onchange="this.form.requestSubmit()" class="peer sr-only">
-        <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
-        <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
-      </span>
-      Show Raid
-    </label>
-    <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
-      <span class="relative inline-block w-9 h-5 shrink-0">
-        <input type="checkbox" name="show_world" value="true" autocomplete="off" {{ 'checked' if vault_show_world }}
-          onchange="this.form.requestSubmit()" class="peer sr-only">
-        <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
-        <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
-      </span>
-      Show World
-    </label>
-  </form>
-</div>
+<p class="text-sm text-gray-500 mb-6">Newest week on the left. Drag horizontally to scroll.</p>
 
-{{ vault_history_table.render_vault_history_table(history_rows, history_weeks, vault_show_raid, vault_show_world, class_colors) }}
+{{ vault_history_table.render_vault_history_table(history_rows, history_weeks, history_week_numbers, class_colors) }}
 {% endif %}
 {% endblock %}

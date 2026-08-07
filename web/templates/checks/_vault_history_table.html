@@ -1,6 +1,6 @@
 {% import "checks/_vault_cell.html" as vault_cell %}
 
-{% macro render_vault_history_table(history_rows, history_weeks, vault_show_raid, vault_show_world, class_colors) %}
+{% macro render_vault_history_table(history_rows, history_weeks, history_week_numbers, class_colors) %}
 <div id="vault-history-table-wrapper">
   <div id="vault-history-scroll"
     class="bg-gray-900 border border-gray-800 rounded-lg overflow-x-auto w-fit max-w-full cursor-grab select-none">
@@ -14,11 +14,11 @@
       </colgroup>
       <thead>
         <tr class="text-left text-gray-400">
-          <th class="sticky left-0 z-20 bg-gray-900 px-4 py-2 font-medium w-40"></th>
-          <th class="sticky left-40 z-20 bg-gray-900 px-3 py-2 font-medium w-20 border-r border-gray-800"></th>
+          <th class="sticky left-0 z-20 bg-gray-900 px-4 py-2 font-medium w-40 border-b-2 border-b-gray-600"></th>
+          <th class="sticky left-40 z-20 bg-gray-900 px-3 py-2 font-medium w-20 border-r-2 border-r-gray-600 border-b-2 border-b-gray-600"></th>
           {% for week in history_weeks %}
-          <th class="px-3 py-2 font-medium text-center whitespace-nowrap border-l border-gray-800" colspan="3">
-            {{ week.strftime('%-d %b %Y') }}
+          <th class="px-3 py-2 font-medium text-center whitespace-nowrap border-l border-gray-800 border-b-2 border-b-gray-600" colspan="3">
+            Week {{ history_week_numbers.get(week, '?') }} ({{ week.strftime('%-d %b %Y') }})
           </th>
           {% endfor %}
         </tr>
@@ -26,12 +26,12 @@
       <tbody>
         {% for row in history_rows %}
         <tr>
-          <td class="sticky left-0 z-10 bg-gray-900 px-4 py-2 whitespace-nowrap w-40" rowspan="{{ 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) }}">
+          <td class="sticky left-0 z-10 bg-gray-900 px-4 py-2 whitespace-nowrap w-40 align-middle border-b-2 border-b-gray-600" rowspan="4">
             <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
               {{ row.raider.character_name }}
             </span>
           </td>
-          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs text-gray-500 w-20 border-r border-gray-800">
+          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-400 w-20 border-r-2 border-r-gray-600 border-b border-gray-800">
             M+
           </td>
           {% for week_cells in row.mplus_week_cells %}
@@ -40,9 +40,8 @@
           {% endfor %}
           {% endfor %}
         </tr>
-        {% if vault_show_raid %}
         <tr>
-          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs text-gray-500 w-20 border-r border-gray-800">
+          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-400 w-20 border-r-2 border-r-gray-600 border-b border-gray-800">
             Raid
           </td>
           {% for week_cells in row.raid_week_cells %}
@@ -51,10 +50,8 @@
           {% endfor %}
           {% endfor %}
         </tr>
-        {% endif %}
-        {% if vault_show_world %}
         <tr>
-          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs text-gray-500 w-20 border-r border-gray-800">
+          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-400 w-20 border-r-2 border-r-gray-600 border-b border-gray-800">
             World
           </td>
           {% for week_cells in row.world_week_cells %}
@@ -63,13 +60,12 @@
           {% endfor %}
           {% endfor %}
         </tr>
-        {% endif %}
         <tr>
-          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs text-gray-500 w-20 border-r border-gray-800 border-b border-gray-800">
+          <td class="sticky left-40 z-10 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-400 w-20 border-r-2 border-r-gray-600 border-b-2 border-b-gray-600">
             Options
           </td>
           {% for cell in row.options_week_cells %}
-          {{ vault_cell.render_options_cell(cell, "border-l border-gray-800", 3) }}
+          {{ vault_cell.render_options_cell(cell, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
           {% endfor %}
         </tr>
         {% endfor %}
@@ -81,10 +77,6 @@
     // Same click-and-drag horizontal panning as /logs/'s boss consistency timeline
     // (web/templates/logs/boss_consistency.html) -- mousemove/mouseup bound on window so a fast
     // drag that outruns the cursor past the container's edge doesn't leave the drag stuck active.
-    // Lives inside this fragment (rather than the parent page's own <script>) so the Raid/World
-    // toggle form's fragment swap re-runs it and rebinds fresh listeners to the replaced
-    // #vault-history-scroll element -- patchFragment (base.html) already re-executes any
-    // <script> in a swapped fragment for exactly this reason.
     (function () {
       const scroll = document.getElementById('vault-history-scroll');
       if (!scroll) return;

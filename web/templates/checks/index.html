@@ -189,18 +189,8 @@
 
 <div id="panel-vault" class="checks-panel">
   <p class="text-sm text-gray-500 mb-6">
-    Raid row: reconstructed from Blizzard's raid-lockout data, accurate for any week. M+ row:
-    synced every 2 hours from Blizzard's current-period best runs, so only reflects weeks tracked
-    since this feature was added; a slot shows its unlocked keystone level in white once enough
-    dungeons have been run, or <span class="text-yellow-400">progress</span> toward the next slot
-    otherwise. World row: a partial proxy only, from Delves, Prey Hunts, and Weekly Quests
-    combined (Zone Events and Special Assignments have no usable Blizzard API signal at all, so
-    a raider relying on those won't show progress here); built on an unconfirmed working
-    assumption that these reset weekly the same way M+ does, so treat this row cautiously until
-    that's verified. Options row: how many vault slots are unlocked in total across Raid, M+, and
-    World. Any 3 unlocked anywhere is enough to guarantee the max catch-up currency from a bad
-    roll, so this reads <span class="text-green-400">3+</span> once met, or the actual count in
-    <span class="text-red-400">red</span> below that.
+    Synced every 2 hours from Blizzard. White = slot unlocked, <span class="text-yellow-400">yellow</span> = progress toward the next slot, <span class="text-green-400">green</span> = Options requirement met, <span class="text-red-400">red</span> = not yet.
+    Defaults to raiders missing this week's requirement (3 M+ slots at +10 or above).
   </p>
 
   <div class="mb-6 flex items-center gap-6">
@@ -214,7 +204,7 @@
         <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
         <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
       </span>
-      Only show raiders missing this week's requirement (3 M+ slots at +10 or above)
+      All raiders
     </label>
     <form method="post" action="/checks/vault/toggle" data-fetch data-fragment-target="#vault-table-wrapper"
       class="flex items-center gap-6">
@@ -269,23 +259,27 @@
   selectChecksTab(location.hash.slice(1) || 'vault');
 
   // Client-owned UI, no server round trip -- the row data (data-meets-requirement) is already
-  // rendered, this just toggles visibility.
+  // rendered, this just toggles visibility. Defaults to the filtered view (checkbox unchecked)
+  // -- checking "All raiders" is what reveals raiders who already meet the requirement.
   function applyVaultFilter() {
-    const checked = document.getElementById('vault-filter-toggle')?.checked;
+    const showAll = document.getElementById('vault-filter-toggle')?.checked;
     document.querySelectorAll('#panel-vault tbody tr').forEach((tr) => {
-      tr.classList.toggle('hidden', checked && tr.dataset.meetsRequirement === 'true');
+      tr.classList.toggle('hidden', !showAll && tr.dataset.meetsRequirement === 'true');
     });
   }
   document.getElementById('vault-filter-toggle')?.addEventListener('change', applyVaultFilter);
+  applyVaultFilter();
 
   // The Raid/World toggle form fragment-swaps #vault-table-wrapper with freshly-rendered rows
   // (see /checks/vault/toggle) -- patchFragment (base.html) replaces that element wholesale via
   // replaceWith, so the filter's `hidden` classes (set above, client-only) need reapplying to
   // the new rows. Observing #panel-vault (never itself replaced) rather than the wrapper node
   // directly, since replaceWith detaches the old wrapper and any observer attached to it.
-  const vaultPanel = document.getElementById('panel-vault');
-  if (vaultPanel) {
-    new MutationObserver(applyVaultFilter).observe(vaultPanel, { childList: true, subtree: true });
+  if (document.getElementById('panel-vault')) {
+    new MutationObserver(applyVaultFilter).observe(document.getElementById('panel-vault'), {
+      childList: true,
+      subtree: true,
+    });
   }
 </script>
 {% endblock %}

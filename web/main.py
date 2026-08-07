@@ -76,3 +76,10 @@ async def unauthorized(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         "unauthorized.html", {"request": request}, status_code=403
     )
+
+
+# Some browsers/crawlers request this well-known path directly regardless of base.html's
+# <link rel="icon">, which otherwise 404s and shows up as a console error.
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> RedirectResponse:
+    return RedirectResponse(url="/static/favicon.svg")
