@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% import "_season_selector.html" as season_selector %}
 {% import "checks/_vault_cell.html" as vault_cell %}
+{% import "checks/_vault_table.html" as vault_table %}
 {% block title %}Checks | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-6">
@@ -190,8 +191,16 @@
   <p class="text-sm text-gray-500 mb-6">
     Raid row: reconstructed from Blizzard's raid-lockout data, accurate for any week. M+ row:
     synced every 2 hours from Blizzard's current-period best runs, so only reflects weeks tracked
-    since this feature was added. World/Delves isn't tracked: Blizzard's API exposes no
-    progress signal for it.
+    since this feature was added; a slot shows its unlocked keystone level in white once enough
+    dungeons have been run, or <span class="text-yellow-400">progress</span> toward the next slot
+    otherwise. World row: a partial proxy only, from Delves, Prey Hunts, and Weekly Quests
+    combined (Zone Events and Special Assignments have no usable Blizzard API signal at all, so
+    a raider relying on those won't show progress here); built on an unconfirmed working
+    assumption that these reset weekly the same way M+ does, so treat this row cautiously until
+    that's verified. Options row: how many vault slots are unlocked in total across Raid, M+, and
+    World. Any 3 unlocked anywhere is enough to guarantee the max catch-up currency from a bad
+    roll, so this reads <span class="text-green-400">3+</span> once met, or the actual count in
+    <span class="text-red-400">red</span> below that.
   </p>
 
   <div class="mb-6 flex items-center gap-6">
@@ -207,61 +216,30 @@
       </span>
       Only show raiders missing this week's requirement (3 M+ slots at +10 or above)
     </label>
+    <form method="post" action="/checks/vault/toggle" data-fetch data-fragment-target="#vault-table-wrapper"
+      class="flex items-center gap-6">
+      <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
+        <span class="relative inline-block w-9 h-5 shrink-0">
+          <input type="checkbox" name="show_raid" value="true" autocomplete="off" {{ 'checked' if vault_show_raid }}
+            onchange="this.form.requestSubmit()" class="peer sr-only">
+          <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
+          <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
+        </span>
+        Show Raid
+      </label>
+      <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
+        <span class="relative inline-block w-9 h-5 shrink-0">
+          <input type="checkbox" name="show_world" value="true" autocomplete="off" {{ 'checked' if vault_show_world }}
+            onchange="this.form.requestSubmit()" class="peer sr-only">
+          <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
+          <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
+        </span>
+        Show World
+      </label>
+    </form>
   </div>
 
-  {% if not vault_rows %}
-  <p class="text-gray-500">No active, linked raiders to show.</p>
-  {% else %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-x-auto w-fit max-w-full">
-    <table class="text-sm border-collapse table-fixed">
-      <colgroup>
-        <col class="w-40">
-        {% for i in range(12) %}<col class="w-20">{% endfor %}
-      </colgroup>
-      <thead>
-        <tr class="text-left text-gray-400">
-          <th class="px-4 py-2 font-medium" rowspan="2"></th>
-          <th class="px-3 py-2 font-medium text-center border-l border-gray-800" colspan="6">
-            This week ({{ vault_current_week.strftime('%-d %b') }})
-          </th>
-          <th class="px-3 py-2 font-medium text-center border-l border-gray-800" colspan="6">
-            Last week ({{ vault_prev_week.strftime('%-d %b') }})
-          </th>
-        </tr>
-        <tr class="text-left text-gray-500 text-xs border-b border-gray-800">
-          <th class="px-3 pb-2 font-medium text-center border-l border-gray-800" colspan="3">Raid</th>
-          <th class="px-3 pb-2 font-medium text-center" colspan="3">M+</th>
-          <th class="px-3 pb-2 font-medium text-center border-l border-gray-800" colspan="3">Raid</th>
-          <th class="px-3 pb-2 font-medium text-center" colspan="3">M+</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in vault_rows %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}"
-          class="{% if not row.meets_requirement %}bg-red-950/30{% endif %}">
-          <td class="px-4 py-2 whitespace-nowrap border-b border-gray-800">
-            <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
-              {{ row.raider.character_name }}
-            </span>
-          </td>
-          {% for cell in row.current_raid %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.current_mplus %}
-          {{ vault_cell.render_cell(cell) }}
-          {% endfor %}
-          {% for cell in row.previous_raid %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.previous_mplus %}
-          {{ vault_cell.render_cell(cell) }}
-          {% endfor %}
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
+  {{ vault_table.render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) }}
 </div>
 
 <script>
@@ -292,13 +270,22 @@
 
   // Client-owned UI, no server round trip -- the row data (data-meets-requirement) is already
   // rendered, this just toggles visibility.
-  document.getElementById('vault-filter-toggle')?.addEventListener('change', (e) => {
+  function applyVaultFilter() {
+    const checked = document.getElementById('vault-filter-toggle')?.checked;
     document.querySelectorAll('#panel-vault tbody tr').forEach((tr) => {
-      tr.classList.toggle(
-        'hidden',
-        e.target.checked && tr.dataset.meetsRequirement === 'true'
-      );
+      tr.classList.toggle('hidden', checked && tr.dataset.meetsRequirement === 'true');
     });
-  });
+  }
+  document.getElementById('vault-filter-toggle')?.addEventListener('change', applyVaultFilter);
+
+  // The Raid/World toggle form fragment-swaps #vault-table-wrapper with freshly-rendered rows
+  // (see /checks/vault/toggle) -- patchFragment (base.html) replaces that element wholesale via
+  // replaceWith, so the filter's `hidden` classes (set above, client-only) need reapplying to
+  // the new rows. Observing #panel-vault (never itself replaced) rather than the wrapper node
+  // directly, since replaceWith detaches the old wrapper and any observer attached to it.
+  const vaultPanel = document.getElementById('panel-vault');
+  if (vaultPanel) {
+    new MutationObserver(applyVaultFilter).observe(vaultPanel, { childList: true, subtree: true });
+  }
 </script>
 {% endblock %}

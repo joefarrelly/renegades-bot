@@ -350,7 +350,7 @@
     <p id="confirm-message" class="text-gray-200 mb-6"></p>
     <div class="flex justify-end gap-3">
       <button onclick="closeConfirm()" class="px-4 py-2 text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 rounded transition-colors">Cancel</button>
-      <button id="confirm-ok" class="px-4 py-2 text-sm font-medium bg-red-700 hover:bg-red-600 text-white rounded transition-colors">Delete</button>
+      <button id="confirm-ok" class="px-4 py-2 text-sm font-medium rounded transition-colors">Delete</button>
     </div>
   </div>
 </div>
@@ -358,9 +358,19 @@
 <script>
   let _confirmCallback = null;
 
-  function openConfirm(message, onConfirm) {
+  // `label`/`destructive` default to the delete confirmation every other caller uses (red
+  // "Delete" button) -- the BoE tracker's Mark Sold/Traded/Deposited confirmations are the only
+  // non-destructive uses of this shared modal, so they pass a neutral label/style instead.
+  function openConfirm(message, onConfirm, label = 'Delete', destructive = true) {
     document.getElementById('confirm-message').textContent = message;
     _confirmCallback = onConfirm;
+    const okBtn = document.getElementById('confirm-ok');
+    okBtn.textContent = label;
+    okBtn.classList.toggle('bg-red-700', destructive);
+    okBtn.classList.toggle('hover:bg-red-600', destructive);
+    okBtn.classList.toggle('bg-blue-600', !destructive);
+    okBtn.classList.toggle('hover:bg-blue-500', !destructive);
+    okBtn.classList.add('text-white');
     document.getElementById('confirm-modal').classList.remove('hidden');
   }
 

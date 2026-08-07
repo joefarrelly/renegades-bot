@@ -32,6 +32,16 @@ _MPLUS_PROFILE_URL = (
     "/profile/wow/character/{realm}/{name}/mythic-keystone-profile"
     "?namespace=profile-{region}&locale=en_US"
 )
+_ACHIEVEMENTS_STATISTICS_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/achievements/statistics"
+    "?namespace=profile-{region}&locale=en_US"
+)
+_QUESTS_COMPLETED_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/quests/completed"
+    "?namespace=profile-{region}&locale=en_US"
+)
 
 # Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
 # fetch_character_equipment_full's docstring.
@@ -217,3 +227,69 @@ async def fetch_character_mplus_current_period(
         }
         for run in best_runs
     ]
+
+
+async def fetch_character_delve_clears(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns this character's lifetime per-delve clear counts for the current expansion's
+    Delves statistics category, as {"name", "quantity"}. Confirmed via achievements/statistics
+    (a distinct endpoint from the plain achievements one) -- each individual delve has its own
+    lifetime clear count and last_updated_timestamp under a "Delves" statistics category,
+    subdivided by expansion (e.g. "The War Within", "Midnight"); only the newest (last-listed)
+    subcategory is used, since older-expansion delves aren't current-season vault-eligible
+    content. The category also includes a "<expansion> delve completed the most" meta-stat (a
+    duplicate of whichever real delve has the highest count, carrying a `description` field the
+    real per-delve entries don't have) -- excluded so it doesn't double-count that delve's clears.
+    This is a lifetime running total, not scoped to any period -- the caller is responsible for
+    delta-tracking a per-week baseline the same forward-only way Mythic+ vault progress is (see
+    bot/cogs/sync_vault.py), since Blizzard doesn't reset these stats weekly.
+    """
+    url = _ACHIEVEMENTS_STATISTICS_URL.format(
+        region=settings.bnet_region, realm=realm, name=name.lower()
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    delves_category = next(
+        (c for c in resp.json().get("categories", []) if c.get("name") == "Delves"),
+        None,
+    )
+    if not delves_category or not delves_category.get("sub_categories"):
+        return []
+    current_expansion = delves_category["sub_categories"][-1]
+    return [
+        {"name": stat["name"], "quantity": stat["quantity"]}
+        for stat in current_expansion.get("statistics", [])
+        if "description" not in stat
+    ]
+
+
+async def fetch_character_completed_quest_ids(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> set[int]:
+    """Returns every quest id in this character's lifetime quests/completed list. Used to check
+    weekly-repeatable quest completion (Meta Quests, Prey Hunts -- see bot/cogs/sync_vault.py)
+    against a fixed set of known quest ids for that content, on the working assumption that a
+    weekly-repeatable quest drops back out of this list at the next reset (unconfirmed as of
+    2026-08, see WeeklyVault's docstring). Confirmed real caveats: entries carry no completion
+    timestamp at all (just {id, name}), and Blizzard's own bug reports say this endpoint silently
+    omits any quest that 404s against the separate quest-data endpoint -- a confirmed permanent
+    gap for some other weekly activities (Special Assignments) that this function's callers
+    don't attempt to track for exactly that reason.
+    """
+    url = _QUESTS_COMPLETED_URL.format(
+        region=settings.bnet_region, realm=realm, name=name.lower()
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return set()
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return set()
+    return {q["id"] for q in resp.json().get("quests", [])}
