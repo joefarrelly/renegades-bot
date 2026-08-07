@@ -1,6 +1,7 @@
-"""Syncs each active raider's weekly Great Vault progress (Raid + Mythic+ rows) from the
-Blizzard API, running every 2 hours. See shared/models.py:WeeklyVault for why this needs a
-periodic sync rather than being computed live like the Kills tracker.
+"""Syncs each active raider's weekly Great Vault progress (Raid + Mythic+ + World rows) from the
+Blizzard API, running every 2 hours on the clock (00:00, 02:00, ... 22:00 UTC). See
+shared/models.py:WeeklyVault for why this needs a periodic sync rather than being computed live
+like the Kills tracker.
 """
 
 import datetime
@@ -24,7 +25,13 @@ from shared.vault import LONDON, RESET_TIME, current_week_start
 
 log = logging.getLogger(__name__)
 
-SYNC_INTERVAL_HOURS = 2
+# Every 2 hours on the clock (00:00, 02:00, ... 22:00 UTC) rather than a plain
+# `tasks.loop(hours=2)` interval, which runs 2 hours after whenever the bot process last started
+# -- a fixed schedule matches the nightly sync loop's `time=` convention (bot/cogs/sync_kills.py)
+# and gives predictable sync times regardless of restarts.
+SYNC_TIMES = [
+    datetime.time(hour=h, tzinfo=datetime.timezone.utc) for h in range(0, 24, 2)
+]
 
 # Prey Hunt targets, the 3 real repeatable difficulty tiers only -- excludes one-off story quests
 # also filed under Blizzard's "Prey" quest category (id 656). Sourced from the community
@@ -418,7 +425,7 @@ class SyncVault(commands.Cog):
     def cog_unload(self) -> None:
         self.sync_loop.cancel()
 
-    @tasks.loop(hours=SYNC_INTERVAL_HOURS)
+    @tasks.loop(time=SYNC_TIMES)
     async def sync_loop(self) -> None:
         checked, updated = await sync_vault()
         log.info("Vault sync: %d raiders checked, %d rows updated", checked, updated)
