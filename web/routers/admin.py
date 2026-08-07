@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.cogs.mounts import sync_mounts
 from bot.cogs.sync_kills import sync_gear, sync_kills
+from bot.cogs.sync_vault import sync_vault
 from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
@@ -178,6 +179,24 @@ async def sync_mounts_now(
         _ok(
             "/admin/",
             f"Mount sync: {checked} raiders checked, {updated} statuses updated.",
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/sync/vault")
+async def sync_vault_now(
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Runs sync_vault() on demand instead of waiting for its own separate 2-hour loop
+    (bot/cogs/sync_vault.py) -- not part of the 1am UTC nightly sync loop the other /admin/
+    "Sync ..." buttons mirror, so it needs its own trigger here.
+    """
+    checked, updated = await sync_vault()
+    log.info("Vault sync: %d raiders checked, %d rows updated", checked, updated)
+    return RedirectResponse(
+        _ok(
+            "/admin/", f"Vault sync: {checked} raiders checked, {updated} rows updated."
         ),
         status_code=303,
     )
