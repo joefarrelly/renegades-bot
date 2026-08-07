@@ -267,21 +267,21 @@
         {{ rb.raider.character_name }} - {{ rb.wow_class }}{{ ' ' + rb.spec if rb.spec }}
       </h3>
       {% if not rb.current_gear_updated_at %}
-      <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
+      <div class="text-xs text-gray-400 mb-3 flex items-center gap-2">
         <span>No gear synced yet for this raider.</span>
         <form method="post" action="/raid/roster/{{ rb.raider.id }}/refresh-gear" data-fetch>
           <button type="submit" data-loading="Scanning…"
-            class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Scan Now</button>
+            class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Scan Now</button>
         </form>
-      </p>
+      </div>
       {% elif not rb.has_sim %}
-      <p class="text-xs text-gray-400 mb-3 flex items-center gap-2">
+      <div class="text-xs text-gray-400 mb-3 flex items-center gap-2">
         <span>No Droptimizer sim ingested yet. Showing current gear only.</span>
         <form method="post" action="/raid/roster/{{ rb.raider.id }}/refresh-gear" data-fetch>
           <button type="submit" data-loading="Refreshing…"
-            class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Refresh Gear</button>
+            class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Refresh Gear</button>
         </form>
-      </p>
+      </div>
       {% endif %}
       {% if rb.has_sim %}
       <details class="bg-gray-950 border border-gray-800 rounded-lg px-4 py-2 mb-3">
