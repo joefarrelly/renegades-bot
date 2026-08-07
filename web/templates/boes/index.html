@@ -88,7 +88,7 @@
               <button type="button"
                 onclick="const form = this.closest('form'); const amt = form.querySelector('[name=sale_amount]').value;
                   if (!amt) { form.requestSubmit(); return; }
-                  openConfirm(`Mark sold for ${parseInt(amt, 10).toLocaleString('en-GB')}g?`, () => form.requestSubmit())"
+                  openConfirm(`Mark sold for ${parseInt(amt, 10).toLocaleString('en-GB')}g?`, () => form.requestSubmit(), 'Confirm', false)"
                 class="bg-yellow-700 hover:bg-yellow-600 text-white text-xs px-3 py-1 rounded transition-colors whitespace-nowrap">
                 Mark Sold
               </button>
@@ -97,7 +97,7 @@
               {% if not boe.gold_traded %}
               <form method="post" action="/boes/{{ boe.id }}/traded" data-fetch>
                 <button type="button"
-                  onclick="openConfirm('Mark {{ '{:,}'.format(boe.player_cut()) }}g as traded to {{ boe.raider.character_name }}?', () => this.closest('form').requestSubmit())"
+                  onclick="openConfirm('Mark {{ '{:,}'.format(boe.player_cut()) }}g as traded to {{ boe.raider.character_name }}?', () => this.closest('form').requestSubmit(), 'Confirm', false)"
                   class="bg-green-800 hover:bg-green-700 text-white text-xs px-3 py-1 rounded transition-colors whitespace-nowrap">
                   Mark Traded to Player
                 </button>
@@ -106,7 +106,7 @@
               {% if not boe.guild_cut_deposited %}
               <form method="post" action="/boes/{{ boe.id }}/deposit" data-fetch>
                 <button type="button"
-                  onclick="openConfirm('Mark {{ '{:,}'.format(boe.guild_cut()) }}g as deposited to the guild bank?', () => this.closest('form').requestSubmit())"
+                  onclick="openConfirm('Mark {{ '{:,}'.format(boe.guild_cut()) }}g as deposited to the guild bank?', () => this.closest('form').requestSubmit(), 'Confirm', false)"
                   class="bg-blue-800 hover:bg-blue-700 text-white text-xs px-3 py-1 rounded transition-colors whitespace-nowrap">
                   Mark Deposited to Bank
                 </button>
