@@ -12,6 +12,30 @@ _COLLECTIONS_URL = (
     "/profile/wow/character/{realm}/{name}/collections/mounts"
     "?namespace=profile-{region}&locale=en_US"
 )
+_EQUIPMENT_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/equipment"
+    "?namespace=profile-{region}&locale=en_US"
+)
+_PROFILE_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}"
+    "?namespace=profile-{region}&locale=en_US"
+)
+_ENCOUNTERS_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/encounters/raids"
+    "?namespace=profile-{region}&locale=en_US"
+)
+_MPLUS_PROFILE_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/mythic-keystone-profile"
+    "?namespace=profile-{region}&locale=en_US"
+)
+
+# Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
+# fetch_character_equipment_full's docstring.
+_TIER_ARMOR_SLOTS = {"HEAD", "SHOULDER", "CHEST", "HANDS", "LEGS"}
 
 
 async def get_token() -> str:
@@ -45,3 +69,151 @@ async def fetch_character_mount_ids(
     except httpx.HTTPStatusError:
         return set()
     return {entry["mount"]["id"] for entry in resp.json().get("mounts", [])}
+
+
+async def fetch_character_profile_summary(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> dict | None:
+    """Returns {"name", "level", "race_name", "class_name", "spec_name"} for the /admin/
+    SimC-export tool, or None if the character isn't found. `spec_name` is None if Blizzard
+    hasn't computed an active spec for this character yet.
+    """
+    url = _PROFILE_URL.format(
+        region=settings.bnet_region, realm=realm, name=name.lower()
+    )
+    resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    data = resp.json()
+    return {
+        "name": data["name"],
+        "level": data["level"],
+        "race_name": data["race"]["name"],
+        "class_name": data["character_class"]["name"],
+        "spec_name": data.get("active_spec", {}).get("name"),
+    }
+
+
+async def fetch_character_equipment_full(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns this character's equipped items, each as {"slot": <Blizzard slot enum, e.g.
+    "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
+    "tier": <bool>, "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
+    "enchant_id": <int | None>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
+    item_level/tier) and SimC profile generation (bonus_ids/gem_ids/enchant_id, needed for an
+    accurate sim -- see shared/simc_profile.py), so both read off one Blizzard call instead of
+    two. `name` comes straight off the equipment response (confirmed
+    present on every entry, no second per-item lookup needed); `item_level` is under
+    `level.value` when present. `tier` is whether the entry has a `set` key at all, restricted to
+    the 5 armor slots the class tier set can actually drop in -- confirmed real that Blizzard
+    also puts a `set` key on some non-tier items (e.g. a paired-ring bonus), so `"set" in entry`
+    alone isn't enough, same issue and same fix as DroptimizerSim.results[].tier (see
+    bot/raidbots_client.py).
+    """
+    url = _EQUIPMENT_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    items: list[dict] = []
+    for entry in resp.json().get("equipped_items", []):
+        enchantments = entry.get("enchantments", [])
+        items.append(
+            {
+                "slot": entry["slot"]["type"],
+                "item_id": entry["item"]["id"],
+                "name": entry["name"],
+                "item_level": entry.get("level", {}).get("value"),
+                "tier": "set" in entry and entry["slot"]["type"] in _TIER_ARMOR_SLOTS,
+                "bonus_ids": entry.get("bonus_list", []),
+                "gem_ids": [
+                    socket["item"]["id"]
+                    for socket in entry.get("sockets", [])
+                    if "item" in socket
+                ],
+                "enchant_id": enchantments[0]["enchantment_id"]
+                if enchantments
+                else None,
+            }
+        )
+    return items
+
+
+async def fetch_character_raid_encounters(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns every raid boss encounter this character has ever engaged, across every
+    expansion/instance/difficulty mode, as {"boss_name", "difficulty_type", "last_kill_timestamp"}
+    (ms epoch, `None` if never killed at that difficulty). Raw and unfiltered -- the caller is
+    responsible for restricting this to the current season's bosses and a specific week's window
+    (see shared/vault.py:current_week_start), since a raid boss can only earn loot/vault credit
+    once per week thanks to the shared weekly lockout across difficulties, so `last_kill_timestamp`
+    falling inside a given week's window reconstructs that week's kills exactly.
+    """
+    url = _ENCOUNTERS_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    encounters: list[dict] = []
+    for expansion in resp.json().get("expansions", []):
+        for instance in expansion.get("instances", []):
+            for mode in instance.get("modes", []):
+                difficulty_type = mode.get("difficulty", {}).get("type")
+                for enc in mode.get("progress", {}).get("encounters", []):
+                    encounters.append(
+                        {
+                            "boss_name": enc["encounter"]["name"],
+                            "difficulty_type": difficulty_type,
+                            "last_kill_timestamp": enc.get("last_kill_timestamp"),
+                        }
+                    )
+    return encounters
+
+
+async def fetch_character_mplus_current_period(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns this character's best Mythic+ run per dungeon for whichever weekly period is
+    currently live, as {"dungeon_name", "keystone_level"}. `[]` if the character has no runs this
+    period. There is no way to retrieve this for a past period -- Blizzard only exposes the
+    *current* period here, and the season-scoped endpoint only has the season's single best run
+    per dungeon, not per-week history -- so a caller wanting weekly history must snapshot this
+    before the period rolls over at reset.
+    """
+    url = _MPLUS_PROFILE_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    best_runs = resp.json().get("current_period", {}).get("best_runs", [])
+    return [
+        {
+            "dungeon_name": run["dungeon"]["name"],
+            "keystone_level": run["keystone_level"],
+        }
+        for run in best_runs
+    ]

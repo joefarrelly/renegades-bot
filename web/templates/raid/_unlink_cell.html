@@ -1,0 +1,14 @@
+{% macro render_unlink_cell(raider) %}
+<td class="px-4 py-3 text-right" id="actions-cell-{{ raider.id }}">
+  <div class="flex gap-1.5 justify-end">
+    {% if raider.discord_id %}
+    <form method="post" action="/raid/roster/{{ raider.id }}/unlink" data-fetch>
+      <button type="submit"
+        class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">
+        Unlink
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</td>
+{% endmacro %}

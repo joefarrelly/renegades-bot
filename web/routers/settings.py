@@ -33,17 +33,21 @@ from bot.tracked_abilities import (
     store_cooldown_export,
 )
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
+from shared.class_data import CLASS_SPECS
 from shared.models import (
     AbilityDisplayName,
     Boss,
     BossFlaggedAbility,
     BossMapImage,
     BossPositionWindow,
+    DroptimizerConsumableOption,
+    DroptimizerConsumablePreset,
     Expansion,
     Fight,
     FightPositionCapture,
     Mount,
     RequiredBuffGroup,
+    SimcTalentPreset,
     Tier,
     TrackedAbility,
     WarcraftLogsReport,
@@ -115,6 +119,34 @@ async def setup_index(
             select(RequiredBuffGroup).order_by(RequiredBuffGroup.label)
         )
     )
+    droptimizer_consumable_options = list(
+        await session.scalars(
+            select(DroptimizerConsumableOption).order_by(
+                DroptimizerConsumableOption.kind, DroptimizerConsumableOption.label
+            )
+        )
+    )
+    droptimizer_consumable_presets = list(
+        await session.scalars(
+            select(DroptimizerConsumablePreset)
+            .options(
+                selectinload(DroptimizerConsumablePreset.flask),
+                selectinload(DroptimizerConsumablePreset.food),
+                selectinload(DroptimizerConsumablePreset.potion),
+            )
+            .order_by(
+                DroptimizerConsumablePreset.wow_class,
+                DroptimizerConsumablePreset.spec,
+            )
+        )
+    )
+    simc_talent_presets = list(
+        await session.scalars(
+            select(SimcTalentPreset).order_by(
+                SimcTalentPreset.wow_class, SimcTalentPreset.spec
+            )
+        )
+    )
     return templates.TemplateResponse(
         "settings/index.html",
         {
@@ -125,33 +157,12 @@ async def setup_index(
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
+            "class_specs": CLASS_SPECS,
             "buff_groups": buff_groups,
+            "droptimizer_consumable_options": droptimizer_consumable_options,
+            "droptimizer_consumable_presets": droptimizer_consumable_presets,
+            "simc_talent_presets": simc_talent_presets,
         },
-    )
-
-
-@router.post("/expansions")
-async def create_expansion(
-    name: str = Form(...),
-    slug: str = Form(...),
-    session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
-    session.add(Expansion(name=name, slug=slug))
-    await session.commit()
-    return RedirectResponse(url="/settings/", status_code=303)
-
-
-@router.get("/expansions/{expansion_id}/edit", response_class=HTMLResponse)
-async def edit_expansion_form(
-    request: Request,
-    expansion_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    expansion = await session.get(Expansion, expansion_id)
-    return templates.TemplateResponse(
-        "settings/expansion_form.html",
-        {"request": request, "user": user, "expansion": expansion},
     )
 
 
@@ -1057,20 +1068,6 @@ async def create_mount(
     return RedirectResponse(url="/settings/", status_code=303)
 
 
-@router.get("/mounts/{mount_id}/edit", response_class=HTMLResponse)
-async def edit_mount_form(
-    request: Request,
-    mount_id: int,
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    mount = await session.get(Mount, mount_id)
-    return templates.TemplateResponse(
-        "settings/mount_form.html",
-        {"request": request, "user": user, "mount": mount},
-    )
-
-
 @router.post("/mounts/{mount_id}/edit")
 async def update_mount(
     mount_id: int,
@@ -1225,6 +1222,225 @@ async def delete_buff_group(
 
 def _parse_ability_ids(raw: str) -> list[int]:
     return [int(part.strip()) for part in raw.split(",") if part.strip()]
+
+
+# ── Droptimizer Consumable Options ────────────────────────────────────────────
+
+
+@router.post("/droptimizer-consumable-options")
+async def create_droptimizer_consumable_option(
+    kind: str = Form(...),
+    label: str = Form(...),
+    slug: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(DroptimizerConsumableOption(kind=kind, label=label, slug=slug))
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/settings/", f"A {kind} with slug {slug!r} already exists"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumable-options/{option_id}/edit")
+async def update_droptimizer_consumable_option(
+    option_id: int,
+    kind: str = Form(...),
+    label: str = Form(...),
+    slug: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    option = await session.get(DroptimizerConsumableOption, option_id)
+    if option:
+        option.kind = kind
+        option.label = label
+        option.slug = slug
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err("/settings/", f"A {kind} with slug {slug!r} already exists"),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumable-options/{option_id}/delete")
+async def delete_droptimizer_consumable_option(
+    option_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    option = await session.get(DroptimizerConsumableOption, option_id)
+    if option is None:
+        return RedirectResponse(url="/settings/", status_code=303)
+    in_use = await session.scalar(
+        select(DroptimizerConsumablePreset.id).where(
+            (DroptimizerConsumablePreset.flask_id == option_id)
+            | (DroptimizerConsumablePreset.food_id == option_id)
+            | (DroptimizerConsumablePreset.potion_id == option_id)
+        )
+    )
+    if in_use is not None:
+        return RedirectResponse(
+            url=_err(
+                "/settings/",
+                f"Can't delete {option.label} -- still used by a consumable preset",
+            ),
+            status_code=303,
+        )
+    await session.delete(option)
+    await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── Droptimizer Consumable Presets ────────────────────────────────────────────
+
+
+def _preset_option_id(raw: str) -> int | None:
+    return int(raw) if raw.strip() else None
+
+
+@router.post("/droptimizer-consumables")
+async def create_droptimizer_consumable_preset(
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    flask_id: str = Form(""),
+    food_id: str = Form(""),
+    potion_id: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        DroptimizerConsumablePreset(
+            wow_class=wow_class,
+            spec=spec,
+            flask_id=_preset_option_id(flask_id),
+            food_id=_preset_option_id(food_id),
+            potion_id=_preset_option_id(potion_id),
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/settings/", f"A preset for {wow_class} {spec} already exists"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumables/{preset_id}/edit")
+async def update_droptimizer_consumable_preset(
+    preset_id: int,
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    flask_id: str = Form(""),
+    food_id: str = Form(""),
+    potion_id: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(DroptimizerConsumablePreset, preset_id)
+    if preset:
+        preset.wow_class = wow_class
+        preset.spec = spec
+        preset.flask_id = _preset_option_id(flask_id)
+        preset.food_id = _preset_option_id(food_id)
+        preset.potion_id = _preset_option_id(potion_id)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err(
+                    "/settings/", f"A preset for {wow_class} {spec} already exists"
+                ),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-consumables/{preset_id}/delete")
+async def delete_droptimizer_consumable_preset(
+    preset_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(DroptimizerConsumablePreset, preset_id)
+    if preset:
+        await session.delete(preset)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── SimC Talent Presets ───────────────────────────────────────────────────────
+
+
+@router.post("/simc-talent-presets")
+async def create_simc_talent_preset(
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    talent_string: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        SimcTalentPreset(
+            wow_class=wow_class, spec=spec, talent_string=talent_string.strip()
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err(
+                "/settings/", f"A talent preset for {wow_class} {spec} already exists"
+            ),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/simc-talent-presets/{preset_id}/edit")
+async def update_simc_talent_preset(
+    preset_id: int,
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    talent_string: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(SimcTalentPreset, preset_id)
+    if preset:
+        preset.wow_class = wow_class
+        preset.spec = spec
+        preset.talent_string = talent_string.strip()
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err(
+                    "/settings/",
+                    f"A talent preset for {wow_class} {spec} already exists",
+                ),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/simc-talent-presets/{preset_id}/delete")
+async def delete_simc_talent_preset(
+    preset_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(SimcTalentPreset, preset_id)
+    if preset:
+        await session.delete(preset)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Tracked Abilities (class cooldowns + universal consumables) ──────────────
@@ -1431,7 +1647,7 @@ async def update_tracked_ability(
     kind: str = Form(...),
     wow_class: str = Form(""),
     cooldown_seconds: int | None = Form(None),
-    fragment: bool = Query(False),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """`fragment=1` (only used by the Class Cooldowns grid's per-card edit form, see
@@ -1470,7 +1686,7 @@ async def update_tracked_ability(
 async def delete_tracked_ability(
     background_tasks: BackgroundTasks,
     tracked_ability_id: int,
-    fragment: bool = Query(False),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """See update_tracked_ability above for what `fragment=1` changes and why."""
@@ -1480,7 +1696,7 @@ async def delete_tracked_ability(
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess)
     if fragment:
-        return JSONResponse({"ok": True})
+        return JSONResponse({"removed": True})
     return RedirectResponse(url="/settings/", status_code=303)
 
 

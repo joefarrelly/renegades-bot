@@ -1,10 +1,11 @@
 import math
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -366,6 +367,20 @@ class Raider(Base):
     discord_tag: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role: Mapped[str] = mapped_column(String(10), default="melee")
+    # Set once per raider in /raid/'s Roster tab (shared/class_data.py:CLASS_SPECS), separate
+    # from `role` (too coarse to pick a talent preset or a spec-reference sim -- "healer" alone
+    # doesn't distinguish Restoration from Preservation) and from Blizzard's armory active_spec
+    # (whatever this character was last logged out as, which may not be the spec they actually
+    # raid as -- e.g. flexing back to their off-role's leveling spec between raids). Used by
+    # scripts/run_raidbots_sims.py to pick a SimcTalentPreset and know which spec to sim a real
+    # raider as, without relying on Raidbots' own armory lookup.
+    sim_spec: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Populated nightly (bot/cogs/sync_kills.py:sync_raider_gear_and_profile) from Blizzard's
+    # character profile-summary endpoint. Feeds the `race=`/`level=` lines of a generated SimC
+    # profile so bot/raidbots_automation.py's paste-based sims never need a live Blizzard call of
+    # their own. Nullable until the first nightly sync runs for a newly added raider.
+    race: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    level: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
     boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
@@ -414,6 +429,31 @@ class OfficerEmail(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime())
 
 
+class AppSetting(Base):
+    """Single-row table (id is always 1) for admin-toggleable feature flags that need to be
+    flippable at runtime from /admin/, unlike an env var kill switch (which needs a redeploy).
+    web/app_settings.py:get_app_settings() is the only place this row should be read or written,
+    creating it with every flag defaulting on if it doesn't exist yet.
+
+    `logs_import_enabled` controls whether /logs/'s manual "Import report" form (super-admin
+    only, for seeding a report into an environment without waiting for the raid-night poller) is
+    shown at all, so the super admin can hide it day to day and only turn it back on when they
+    actually need to import something.
+
+    `raid_bis_ingest_enabled` controls whether /raid/'s BIS tab shows the "Add a Droptimizer sim"
+    manual paste form (open to any officer, unlike the import-report flag above). Only gates the
+    HTTP route (`POST /raid/bis/ingest`), not `web/routers/raid.py:_ingest_droptimizer` itself,
+    which the automated Droptimizer runs (`scripts/run_raidbots_sims.py`) call directly and must
+    keep working regardless of this flag.
+    """
+
+    __tablename__ = "app_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    logs_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class SeasonSurvey(Base):
     """An end-of-tier survey response submitted via Discord."""
 
@@ -430,6 +470,13 @@ class SeasonSurvey(Base):
     alts: Mapped[str | None] = mapped_column(String(500), nullable=True)
     feedback: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # A plain string, matching Tier.season's own type, not a FK -- SeasonSurvey has no need for
+    # a specific Tier/Boss the way Fight does, and this only ever needs to be grouped/filtered the
+    # same way Kills/Boss Loot already group by season. Nullable because rows submitted before
+    # this column existed have no way to know which season they belonged to at insert time (see
+    # the 0075 migration's backfill). Stamped automatically at submission time (bot/cogs/apply.py)
+    # from whichever Tier.season is currently newest -- /post_season_survey takes no arguments.
+    season: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     def __repr__(self) -> str:
         return f"<SeasonSurvey {self.ingame_name} by {self.discord_username}>"
@@ -446,6 +493,10 @@ class BoeItem(Base):
     slot: Mapped[str] = mapped_column(String(20))
     difficulty: Mapped[str] = mapped_column(String(10))
     looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Same plain-string-not-FK season dimension as SeasonSurvey.season -- see that field's
+    # comment. Stamped automatically at /boe_looted time (bot/cogs/boes.py) from whichever
+    # Tier.season is currently newest.
+    season: Mapped[str | None] = mapped_column(String(50), nullable=True)
     sale_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sold_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -456,6 +507,18 @@ class BoeItem(Base):
         DateTime(timezone=True), nullable=True
     )
     gold_traded_notification_sent: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Separate from gold_traded above: gold_traded tracks the raider's 20% cut being handed to
+    # them in-game, this tracks the guild's 80% cut being deposited into the guild bank -- two
+    # independent payout legs of the same sale. Its notification (bot/cogs/boes.py's notify_loop)
+    # always posts to the fallback channel rather than the raider's own, and never @mentions them,
+    # since it's officer bookkeeping about the guild's cut rather than something owed to them.
+    guild_cut_deposited: Mapped[bool] = mapped_column(Boolean, default=False)
+    guild_cut_deposited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    guild_cut_deposited_notification_sent: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )
 
     raider: Mapped["Raider"] = relationship()
 
@@ -780,6 +843,391 @@ class AbilityDisplayName(Base):
 
     def __repr__(self) -> str:
         return f"<AbilityDisplayName {self.ability_id} -> {self.display_name}>"
+
+
+class DroptimizerSim(Base):
+    """One ingested Raidbots Droptimizer report (https://www.raidbots.com), officer-pasted via
+    /raid/'s BIS tab, tied to a specific raider (raider_id set). Answers two loot-council
+    questions: which item is the biggest simmed upgrade per slot (best-in-slot), and whether a
+    specific drop is actually worth taking over what a raider already has.
+
+    `source` is `"raid"`, `"mythicplus"`, or `"crafted"` (Raidbots' "Epic Profession Items" category, confirmed via a
+    real report: `difficulty` starts with `"profession"` rather than `"raid-"`/`"dungeon-"`, and
+    its `instanceLibrary` "encounters" are actual profession names like Blacksmithing/Tailoring).
+
+    `track` distinguishes multiple loot tracks *within* the same source -- confirmed real:
+    raid's `difficulty` is `"raid-mythic"` or `"raid-voidforged-myth"`; Mythic+'s is
+    `"dungeon-mythic10"`, `"dungeon-mythic-weekly10"`, or `"dungeon-voidforged-myth"`; crafted's
+    is `"professionMidnightEpic-285"` vs `"-295"` (different named catalyst tiers). Stored
+    verbatim as Raidbots' own `difficulty` string rather than a derived display label --
+    `simbot.publicTitle` was tried first and rejected, since its last segment is sometimes a
+    boss-kill-progress suffix (e.g. "Myth 6/6") that changes week to week rather than
+    identifying the track, which would make re-running the same track accumulate as a "new"
+    track instead of cleanly replacing the old one. A raider/spec can have one active sim per
+    (source, track, dungeon) at once (see the replace-on-ingest logic in web/routers/raid.py) --
+    without `track`, ingesting a second track of the same source would silently replace the
+    first instead of both contributing to the same merged best-in-slot list.
+
+    `dungeon` is only ever set for `source="mythicplus"` -- Raidbots' Mythic+ `difficulty`
+    string alone (`dungeon-mythic-weekly10`/`dungeon-voidforged-myth`) doesn't distinguish which
+    dungeon was simmed, since we sim each of the 8 current-season dungeons individually rather
+    than in one combined report (their "All Dungeons" option requires Raidbots Premium, which we
+    don't have). Confirmed real: `rawFormData.droptimizer.encounter` holds a Blizzard journal
+    encounter id resolving to a real dungeon name via the report's own `instanceLibrary` (the
+    same library `results`' source labels already resolve against), and is `-1` for a raid/
+    crafted sim or a hypothetical combined "All Dungeons" M+ report -- so `dungeon` is `None` in
+    both of those cases and a real dungeon name only for one of our individual per-dungeon sims.
+    Included in the replace-on-ingest identity match so 8 dungeons' worth of sims per track
+    coexist instead of clobbering down to one row per track.
+
+    `raid_instance_id` is the `source="raid"` equivalent of `dungeon` -- only meaningful for raid
+    sims. Confirmed real: a raid newly released mid-season doesn't automatically fold into
+    Raidbots' combined "Season N Raids" source tile, so it needs its own separate top-level
+    source tile and its own DroptimizerJob (see bot/raidbots_automation.py:SPOREFALL_MYTHIC_JOB),
+    but `track` alone (`difficulty="raid-mythic"`) is identical between that tile and the combined
+    one -- without a further distinguishing field, ingesting one would silently replace the other
+    instead of both contributing to the same merged best-in-slot list. `rawFormData.droptimizer
+    .instance` supplies that: `-91` (a sentinel, confirmed real) for the combined "Season N Raids"
+    tile, or a real positive Blizzard instance id for a raid simmed via its own separate tile.
+    `None` for non-raid sources. Included in the replace-on-ingest identity match, same as
+    `dungeon`.
+
+    Deliberately has no tier/raid-instance FK -- a single Droptimizer report already spans every
+    raid instance released so far in the current season at once (confirmed: a real raid report's
+    own `instanceLibrary` listed multiple separate raid instances together), so there's no single
+    `Tier` row one sim could correctly be scoped to.
+
+    `results` is fully resolved at ingest time (name/icon/item_level/source_label), not a raw
+    copy of Raidbots' payload -- every Droptimizer report embeds its own item and source data
+    (`simbot.meta.itemLibrary`/`instanceLibrary`) that resolves an item id straight to a real
+    boss/dungeon name (e.g. "The Voidspire / Lightblinded Vanguard"), confirmed working even for
+    Raidbots' combined "all dungeons at once" Mythic+ mode, which the profileset result's own
+    `.name` string alone cannot (its leading fields are unreliable and inconsistent between raid
+    and M+ formats). See bot/raidbots_client.py:parse_droptimizer_report.
+
+    `results` also includes one synthetic `is_current=True` entry per equipped slot (from
+    `sim.players[0].gear`, not the profileset candidates -- Raidbots never tests "keep this slot
+    as-is" as a swap candidate, confirmed real by cross-referencing a raider's actual equipped
+    item ids against their own report's results and finding zero matches), at `dps=baseline_dps`,
+    mirroring Raidbots' own report page showing a "Current Gear" row inline in every slot's ranked
+    list. Without this, the currently-equipped item could never legitimately rank as the top pick
+    even when it genuinely is best (e.g. a tier piece whose 4-set bonus outweighs every non-tier
+    alternative by several percent, confirmed real). When an identity has more than one active sim
+    (raid + M+ + crafted), only the most-recently-simmed sim's `is_current` entries are used when
+    merging (see web/routers/raid.py:_rank_candidates) -- each sim's `is_current` dps is anchored
+    to that sim's own baseline_dps, which drifts by a few hundred dps between independent report
+    runs even for identical gear, so blending them would let a stale sim's entry outrank a genuine
+    upgrade purely from that drift.
+
+    """
+
+    __tablename__ = "droptimizer_sims"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[str] = mapped_column(String(30), unique=True)
+    source: Mapped[str] = mapped_column(String(12))
+    track: Mapped[str] = mapped_column(String(50))
+    dungeon: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    raid_instance_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    character_name: Mapped[str] = mapped_column(String(50))
+    baseline_dps: Mapped[float] = mapped_column(Float)
+    simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # [{item_id, name, icon, item_level, slot, dps, source_label, two_handed, tier, is_current}, ...]
+    results: Mapped[list] = mapped_column(JSON)
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerSim {self.character_name} ({self.source})>"
+
+
+class DroptimizerSimRun(Base):
+    """One row per invocation of the /admin/ "Run Raidbots sims" button (bot/raidbots_automation.py,
+    scripts/run_raidbots_sims.py) -- updated in place as the run progresses (not one row per
+    raider) so /admin/ can show live-ish status by reading the single most recent row.
+    Experimental and self-contained by design: see the "Explicit strip-out list" in this
+    feature's plan for every other file this touches.
+
+    `status` is "running", "done", or "failed" (the run itself errored out, not an individual
+    raider). `results` is a JSON list of `{raider, job, ok, error, benign}` appended to as each
+    raider finishes, so a partial run's per-raider outcome is visible even before the run as a
+    whole completes. `pending` is a JSON list of raider names currently submitted to Raidbots and
+    awaiting a finished report (see scripts/run_raidbots_sims.py's batched-submit-then-poll
+    design) -- without it, `completed`/`failed` alone stay at 0 for a long stretch right after a
+    batch is submitted, even though most of the batch is already running on Raidbots, which read
+    as the run being stuck rather than progressing.
+
+    `skipped` counts jobs where Raidbots genuinely had nothing to sim (a source/dungeon selection
+    with no upgrade candidates -- the raider already has the best possible item in every relevant
+    slot from that source, `bot/raidbots_automation.py:NoDroptimizerCandidatesError`) -- a
+    separate bucket from `failed` since it's an expected outcome, not something wrong with the
+    automation. The matching `results` entry has `ok=False` (nothing was ingested) but
+    `benign=True`, so `/admin/`'s "Failure details"/retry-failed flow can tell the two apart:
+    retrying a benign skip would just reproduce the same no-op every time.
+
+    `gear_refresh` is a JSON list of `{raider, ok, error}`, one entry per raider (not per job,
+    unlike `results`) recording whether `scripts/run_raidbots_sims.py:_refresh_raider_gear`'s
+    live Blizzard armory re-fetch succeeded right before that raider's job batch was submitted --
+    shown on `/admin/` alongside each raider's job outcomes so a stale-gear fallback (a failed
+    live refresh silently falls back to last-synced data rather than aborting the batch) is
+    visible instead of silent.
+    """
+
+    __tablename__ = "droptimizer_sim_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    status: Mapped[str] = mapped_column(String(10))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_raider_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    pending: Mapped[list] = mapped_column(JSON, default=list)
+    gear_refresh: Mapped[list] = mapped_column(JSON, default=list)
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerSimRun {self.status} {self.completed}/{self.total}>"
+
+
+class RaiderCurrentGear(Base):
+    """One row per (raider, slot), overwritten every night by the Blizzard armory gear sync
+    (see bot/cogs/sync_kills.py:sync_gear, sync_raider_gear_and_profile) -- a live snapshot of
+    what's actually equipped right now, not a history. `name` is captured directly from
+    Blizzard's equipment API response
+    (confirmed present on every equipped-item entry, no second per-item lookup needed); no icon
+    is stored since Blizzard's equipment endpoint only gives a media *link*, not the icon
+    filename itself, and this repo's icon+Wowhead-link UI convention already falls back to plain
+    text when no icon is available.
+
+    Used on /raid/'s BIS tab to show what a raider actually has equipped in a slot next to their
+    Droptimizer BIS picks, and to flag whether their current item already matches one of them.
+
+    `tier` (from Blizzard's equipment response having a `set` key at all, confirmed real) only
+    drives the "tier" badge shown next to a current-gear item on the BIS tab (informational --
+    Droptimizer only ever tests one slot swap at a time, so its per-slot dps numbers can't tell us
+    whether a *set* of picks would keep the class's 4-set bonus; see the "Own sim"/"Spec
+    reference" tier-piece counts on the BIS tab for that caveat). It does not affect the
+    match/missing check itself -- that's a pure dps-threshold comparison (see
+    web/routers/raid.py:BIS_MATCH_THRESHOLD_PCT) against both this raider's own sim and the spec
+    reference sim, which correctly resolves a tier slot on its own since a tier piece's 4-set-bonus
+    value now shows up directly as that slot's `is_current` candidate outscoring every non-tier
+    alternative (see DroptimizerSim's `is_current` entries above).
+
+    `bonus_ids`/`gem_ids`/`enchant_id` add nothing to the BIS tab itself (which only ever needed
+    item_id/name/item_level/tier), but let a SimC profile be generated straight from this table
+    (shared/simc_profile.py:build_simc_text, via scripts/run_raidbots_sims.py) with no live
+    Blizzard call at sim time -- a real SimC profile line needs the specific bonus-id variant and
+    any socketed gems/enchant to sim accurately, not just which base item is equipped.
+    """
+
+    __tablename__ = "raider_current_gear"
+    __table_args__ = (UniqueConstraint("raider_id", "slot"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    slot: Mapped[str] = mapped_column(String(20))
+    item_id: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(200))
+    item_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tier: Mapped[bool] = mapped_column(Boolean, default=False)
+    bonus_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    gem_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    enchant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<RaiderCurrentGear raider={self.raider_id} ({self.slot}) {self.name}>"
+
+
+class DroptimizerJobGearSnapshot(Base):
+    """One row per (raider, bot/raidbots_automation.py:DroptimizerJob.key), recording the exact
+    gear signature (item_id/bonus_ids/gem_ids/enchant_id per slot, from RaiderCurrentGear) that
+    was actually submitted the last time this job successfully produced an ingested
+    DroptimizerSim. scripts/run_raidbots_sims.py checks this before opening a browser page for a
+    (raider, job) pair: if the raider's current gear still matches this signature exactly, the
+    existing sim already reflects their gear and resubmitting would just reproduce the same
+    result, so the job is skipped (GearUnchangedError, a benign skip) with no page load or
+    submission stagger spent on it.
+
+    Written only after a successful ingest (see scripts/run_raidbots_sims.py:_resolve_ready), not
+    at submission time. A submission that times out or fails leaves the previous snapshot in
+    place rather than recording gear that was never actually confirmed simmed. Compared at
+    item_id/bonus_id/gem_id/enchant_id granularity rather than the coarser item_id-only check
+    /raid/'s BIS tab uses for its "changed since sim" badge (web/routers/raid.py:
+    gear_changed_since_sim), since a re-gem/re-enchant with no item swap can still move dps enough
+    to be worth a fresh sim here.
+    """
+
+    __tablename__ = "droptimizer_job_gear_snapshots"
+    __table_args__ = (UniqueConstraint("raider_id", "job_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    job_key: Mapped[str] = mapped_column(String(50))
+    # [{slot, item_id, bonus_ids, gem_ids, enchant_id}, ...], sorted by slot.
+    gear_signature: Mapped[list] = mapped_column(JSON)
+    simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return (
+            f"<DroptimizerJobGearSnapshot raider={self.raider_id} job={self.job_key}>"
+        )
+
+
+class DroptimizerConsumableOption(Base):
+    """One selectable flask/food/potion value, officer-added via /settings/'s Loot tab before
+    it can be picked on a DroptimizerConsumablePreset -- `slug` is the exact SimC option value
+    (e.g. "flask_of_tempered_swiftness_3"), sourced by picking the value from Raidbots' own
+    Food/Flask/Potion dropdown once and copying the slug it writes into the Custom APL box;
+    `label` is the friendly display name shown in the preset dropdown/list. A flat pool shared
+    across all classes/specs (not per-class), since the same tier flask/food/potion items apply
+    regardless of which spec picks them.
+    """
+
+    __tablename__ = "droptimizer_consumable_options"
+    __table_args__ = (UniqueConstraint("kind", "slug"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # "flask" | "food" | "potion"
+    label: Mapped[str] = mapped_column(String(100))
+    slug: Mapped[str] = mapped_column(String(100))
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerConsumableOption {self.kind} {self.label}>"
+
+
+class DroptimizerConsumablePreset(Base):
+    """Officer-configured flask/food/potion override for one (wow_class, spec), applied by
+    bot/raidbots_automation.py's automated Droptimizer runs via Raidbots' "Custom APL and SimC
+    Options" box instead of leaving Raidbots on its own "SimC Default" -- confirmed real that
+    default reads from the class's SimC APL module rather than the character's own gear, and is
+    often the wrong flask for a given spec. `spec` is free text (e.g. "Frost"), matched at
+    runtime against Raidbots' own spec-chip label combined with class (f"{spec} {wow_class}",
+    e.g. "Frost Death Knight") -- same free-string convention as DroptimizerSim.spec, since no
+    canonical spec enum exists anywhere in this codebase. One preset per (wow_class, spec); no
+    support yet for multiple presets per spec (e.g. different talent builds).
+
+    `flask`/`food`/`potion` are FKs into DroptimizerConsumableOption (picked from a dropdown in
+    /settings/ rather than typed freehand, so a preset can only ever reference a value an officer
+    has already vetted) -- deliberately no `ondelete`, so deleting an in-use option is rejected
+    at the DB level (same convention as BossMapImage, which a BossPositionWindow can't delete out
+    from under); web/routers/settings.py also checks this at the app layer first for a clean
+    error message.
+    """
+
+    __tablename__ = "droptimizer_consumable_presets"
+    __table_args__ = (UniqueConstraint("wow_class", "spec"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    flask_id: Mapped[int | None] = mapped_column(
+        ForeignKey("droptimizer_consumable_options.id"), nullable=True
+    )
+    food_id: Mapped[int | None] = mapped_column(
+        ForeignKey("droptimizer_consumable_options.id"), nullable=True
+    )
+    potion_id: Mapped[int | None] = mapped_column(
+        ForeignKey("droptimizer_consumable_options.id"), nullable=True
+    )
+
+    flask: Mapped["DroptimizerConsumableOption | None"] = relationship(
+        foreign_keys=[flask_id]
+    )
+    food: Mapped["DroptimizerConsumableOption | None"] = relationship(
+        foreign_keys=[food_id]
+    )
+    potion: Mapped["DroptimizerConsumableOption | None"] = relationship(
+        foreign_keys=[potion_id]
+    )
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerConsumablePreset {self.wow_class} {self.spec}>"
+
+
+class SimcTalentPreset(Base):
+    """Officer-configured SimC talent loadout string for one (wow_class, spec), applied by
+    scripts/run_raidbots_sims.py when building a real raider's automated Droptimizer sim --
+    pasted once via /settings/'s Loot tab (an in-game 'Copy Loadout' export, the same string
+    the armory itself can't expose) and reused for every subsequent sim instead of officers
+    pasting it in by hand each time. A raider whose (wow_class, sim_spec) has no preset is
+    skipped rather than simmed with no talents (MissingTalentPresetError). One preset per
+    (wow_class, spec); no support yet for multiple builds per spec (e.g. single-target vs AoE).
+    """
+
+    __tablename__ = "simc_talent_presets"
+    __table_args__ = (UniqueConstraint("wow_class", "spec"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    talent_string: Mapped[str] = mapped_column(Text)
+
+    def __repr__(self) -> str:
+        return f"<SimcTalentPreset {self.wow_class} {self.spec}>"
+
+
+class WeeklyVault(Base):
+    """One row per (raider, week), tracking Great Vault progress for the Raid and Mythic+ rows
+    (World/Delves dropped -- Blizzard's API exposes no completion/progress signal for it at all,
+    only quest name/id). Upserted by bot/cogs/sync_vault.py's scheduled sync rather than appended,
+    so the same week's row just gets overwritten as the week progresses.
+
+    Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
+    are derived from raw activity data. The Raid row is fully reconstructable for any past week
+    from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
+    credit once per week thanks to the shared weekly lockout across difficulties, so filtering
+    that timestamp into a week's window reproduces that week's kills exactly) -- stored here
+    anyway, alongside M+, so the UI reads from one table. The M+ row is forward-only: Blizzard's
+    `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
+    currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
+    per-week history -- once a period rolls over at reset, that week's detail is unrecoverable
+    unless it was captured before then, which is why this needs a periodic sync rather than being
+    computed live like the Raid row could be.
+
+    `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
+    difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
+    mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
+    tuned later without needing to re-sync from Blizzard.
+
+    `season` is stamped at sync time from whichever `Tier.season` was newest then (same "default
+    to newest" idiom as web/season.py:resolve_season), a plain string rather than a FK -- same
+    convention as SeasonSurvey.season/BoeItem.season. Needed so /checks/'s Vault History page can
+    scope its season selector the same way Kills/Surveys/BoEs already do, and so a raid-boss/M+
+    dungeon pool that changes at a season boundary is attributed to the season it was actually
+    earned in rather than whatever season happens to be newest when the page is later viewed.
+    `None` only if no `Tier` rows existed yet at sync time.
+    """
+
+    __tablename__ = "weekly_vaults"
+    __table_args__ = (UniqueConstraint("raider_id", "week_start"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    week_start: Mapped[date] = mapped_column(Date)
+    season: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # [{"boss": "...", "difficulty": "Heroic"}, ...] -- current season's bosses only, one entry
+    # per boss actually killed that week (lockout means at most one difficulty per boss).
+    raid_kills: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"dungeon": "...", "keystone_level": 10}, ...] -- that week's current_period.best_runs.
+    mplus_runs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<WeeklyVault raider={self.raider_id} week={self.week_start}>"
 
 
 class RequiredBuffGroup(Base):

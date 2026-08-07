@@ -1,11 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Admin | RenegadesBot{% endblock %}
+{% macro toggle_row(label, description, flag_name, enabled) %}
+<div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2">
+  <div>
+    <span class="text-sm text-gray-200">{{ label }}</span>
+    <p class="text-xs text-gray-500">{{ description }}</p>
+  </div>
+  <form method="post" action="/admin/settings/toggle/{{ flag_name }}" data-fetch>
+    <button type="submit"
+      class="{% if enabled %}bg-blue-600 hover:bg-blue-500{% else %}bg-gray-700 hover:bg-gray-600 border border-gray-600{% endif %} text-white text-xs font-medium px-3 py-1 rounded transition-colors whitespace-nowrap">
+      {% if enabled %}On{% else %}Off{% endif %}
+    </button>
+  </form>
+</div>
+{% endmacro %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Admin</h1>
 
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl">
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
   <h2 class="text-lg font-semibold text-white mb-1">Officer Access</h2>
-  <p class="text-sm text-gray-500 mb-4">Officers can log in to the web admin. You always have access regardless of this list.</p>
+  <p class="text-sm text-gray-500 mb-4">Officers can log in to the web admin. You always have access regardless of this list. "View as" browses the site as that officer, to verify what they can and can't access -- a banner lets you exit back to your own account.</p>
 
   <div class="mb-4 space-y-2">
     <div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2 border border-yellow-900">
@@ -15,10 +31,17 @@
     {% for officer in officers %}
     <div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2">
       <span class="text-sm text-gray-200">{{ officer.email }}</span>
-      <form method="post" action="/admin/officers/remove/{{ officer.id }}" data-fetch>
-        <button type="submit"
-          class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Remove</button>
-      </form>
+      <span class="flex items-center gap-2">
+        <form method="post" action="/admin/impersonate">
+          <input type="hidden" name="email" value="{{ officer.email }}">
+          <button type="submit" title="Browse the site as this officer"
+            class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-2 py-1 rounded border border-gray-600 transition-colors">View as</button>
+        </form>
+        <form method="post" action="/admin/officers/remove/{{ officer.id }}" data-fetch>
+          <button type="submit"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Remove</button>
+        </form>
+      </span>
     </div>
     {% else %}
     <p class="text-gray-600 text-sm pl-1">No other officers configured.</p>
@@ -35,26 +58,7 @@
   </form>
 </div>
 
-{% if officers %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
-  <h2 class="text-lg font-semibold text-white mb-1">View As</h2>
-  <p class="text-sm text-gray-500 mb-4">Browse the site as another officer to verify what they can and can't access. A banner will let you exit back to your own account.</p>
-  <div class="space-y-2">
-    {% for officer in officers %}
-    <div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2">
-      <span class="text-sm text-gray-200">{{ officer.email }}</span>
-      <form method="post" action="/admin/impersonate">
-        <input type="hidden" name="email" value="{{ officer.email }}">
-        <button type="submit"
-          class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs font-medium px-3 py-1 rounded border border-gray-600 transition-colors">View as</button>
-      </form>
-    </div>
-    {% endfor %}
-  </div>
-</div>
-{% endif %}
-
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 max-w-xl mt-6">
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
   <h2 class="text-lg font-semibold text-white mb-1">Nightly Sync</h2>
   <p class="text-sm text-gray-500 mb-4">
     Runs Blizzard kill/mount sync, talent node sync, the cached boss phase list used by Position
@@ -67,5 +71,291 @@
       Run nightly sync now
     </button>
   </form>
+
+  <h3 class="text-sm font-semibold text-white mt-5 mb-1 pt-4 border-t border-gray-800">Feature Toggles</h3>
+  <p class="text-sm text-gray-500 mb-3">
+    Runtime on/off switches, for things not worth an env var and a redeploy.
+  </p>
+  <div class="space-y-2">
+    {{ toggle_row("Logs: Import report form", "Shows/hides /logs/'s manual \"Import report\" form. Raid-night auto-ingestion is unaffected either way.", "logs_import_enabled", logs_import_enabled) }}
+    {{ toggle_row("Raid: Add a Droptimizer sim form", "Shows/hides the manual paste form on /raid/'s BIS tab. Automated Droptimizer runs are unaffected either way.", "raid_bis_ingest_enabled", raid_bis_ingest_enabled) }}
+  </div>
+</div>
+
+{% if droptimizer_automation_enabled %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 lg:col-span-2">
+  <h2 class="text-lg font-semibold text-white mb-1">Raidbots Droptimizer <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Runs every job type (raid Mythic, raid Voidforged, both profession levels, all 8 dungeons'
+    vault/Voidforged variants) for every active, Discord-linked non-healer raider via
+    headless-browser automation, submitted in batches, and ingests each finished report the same
+    as a manually pasted one on /raid/'s BIS tab.
+  </p>
+
+  <div id="droptimizer-status-box"
+    class="mb-4 bg-gray-800 rounded px-3 py-2 text-sm text-gray-300 space-y-2"
+    {% if not latest_sim_run %}style="display:none"{% endif %}>
+    {% if latest_sim_run %}
+    {% if latest_sim_run.status == "running" %}
+    <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed + latest_sim_run.skipped }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} Currently on: {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
+    {% elif latest_sim_run.status == "failed" %}
+    <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped (no upgrades available).</p>
+    {% else %}
+    <p>Last run finished {{ latest_sim_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_sim_run.finished_at else "" }}: {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped (no upgrades available).</p>
+    {% endif %}
+    {% set status_colors = {"ingested": "text-green-400", "failed": "text-red-400", "skipped": "text-gray-500", "pending": "text-yellow-400"} %}
+    {% if sim_run_subjects %}
+    <div id="droptimizer-subjects" class="divide-y divide-gray-800/60">
+      {% for subject in sim_run_subjects %}
+      <details class="py-1.5 group">
+        <summary class="flex items-center justify-between gap-2 cursor-pointer list-none">
+          <span class="flex items-center gap-2 text-xs">
+            <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+            <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
+            {% if subject.gear_ok is not none %}
+            <span class="{{ 'text-green-400' if subject.gear_ok else 'text-red-400' }}"
+              title="{{ 'Gear refreshed from the armory before this batch ran' if subject.gear_ok else 'Live gear refresh failed -- used the last nightly-synced gear instead' }}">
+              {{ 'Gear synced' if subject.gear_ok else 'Gear stale' }}
+            </span>
+            {% endif %}
+          </span>
+          <span class="flex items-center gap-2 text-xs">
+            {% if subject.pending %}<span class="text-yellow-400">{{ subject.pending }} pending</span>{% endif %}
+            {% if subject.ingested %}<span class="text-green-400">{{ subject.ingested }} ingested</span>{% endif %}
+            {% if subject.failed %}<span class="text-red-400">{{ subject.failed }} failed</span>{% endif %}
+            {% if subject.skipped %}<span class="text-gray-400">{{ subject.skipped }} skipped</span>{% endif %}
+          </span>
+        </summary>
+        <ul class="ml-4 mt-1 mb-1 space-y-0.5">
+          {% for job in subject.jobs %}
+          <li class="flex items-center justify-between gap-2 text-xs">
+            <span class="text-gray-500">{{ job.job }}</span>
+            <span class="{{ status_colors[job.status] }}">{{ job.status }}{% if job.error %}: {{ job.error }}{% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% set failed_count = latest_sim_run.failed %}
+    {% if failed_count and latest_sim_run.status != "running" %}
+    <form method="post" action="/admin/run-raidbots-sims-retry-failed" data-fetch class="mt-2">
+      <input type="hidden" name="source_run_id" value="{{ latest_sim_run.id }}">
+      <button type="submit" data-loading="Starting&hellip;"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors">
+        Retry {{ failed_count }} failed job{{ 's' if failed_count != 1 }}
+      </button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <form method="post" action="/admin/run-raidbots-sims" data-fetch>
+    <button type="submit" id="droptimizer-run-btn" data-loading="Starting&hellip;"
+      {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
+      class="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
+      Run Droptimizer now
+    </button>
+  </form>
+
+  <div class="mt-4 pt-4 border-t border-gray-800">
+    <p class="text-xs text-gray-500 mb-2">
+      Test every job type (raid Mythic, raid Voidforged, both profession levels, all 8 dungeons'
+      vault/Voidforged variants) against a single raider, without touching the full roster.
+    </p>
+    <form method="post" action="/admin/run-raidbots-sims-test" class="flex gap-2" data-fetch>
+      <select name="raider_id" required
+        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
+        <option value="" disabled selected>Select a raider&hellip;</option>
+        {% for raider in droptimizer_test_raiders %}
+        <option value="{{ raider.id }}">{{ raider.character_name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" data-loading="Starting&hellip;"
+        {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
+        Test raider (all jobs)
+      </button>
+    </form>
+  </div>
+
+  <div class="mt-4 pt-4 border-t border-gray-800">
+    <p class="text-xs text-gray-500 mb-2">
+      Deletes every ingested Droptimizer sim (raid, Mythic+, crafted). Use at the start of a new
+      season, since M+ dungeon sims and individually-tiled raid sims have nothing that overwrites
+      stale prior-season data on their own. Current gear (nightly Blizzard sync) is unaffected;
+      re-run Droptimizer sims for the roster afterward.
+    </p>
+    <form method="post" action="/admin/purge-sims" data-fetch>
+      <button type="button"
+        onclick="openConfirm('Delete every ingested Droptimizer sim? This cannot be undone.', () => this.closest('form').requestSubmit())"
+        class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1.5 rounded transition-colors text-sm">
+        Purge all sims
+      </button>
+    </form>
+  </div>
+
+</div>
+<script>
+  // Polls /admin/raidbots-sim-status every 5s while a run is in progress, so an officer
+  // watching the page sees live completed/failed counts instead of having to keep reloading --
+  // same rationale/pattern as base.html's startPullPoller for /logs/. This <script> lives inside
+  // the Droptimizer card (not base.html) since it only applies when that card is rendered, and
+  // base.html's ajax swap handler already re-executes any <script> inside a swapped <main>.
+  (function () {
+    // Mirrors base.html's `class_colors` Jinja global -- duplicated here (not injected via
+    // tojson) since it's a fixed, rarely-changing lookup, same rationale as
+    // web/routers/settings.py's own CLASS_COLORS duplicate.
+    const CLASS_COLORS = {
+      'Warrior': '#C79C6E', 'Paladin': '#F58CBA', 'Hunter': '#ABD473', 'Rogue': '#FFF569',
+      'Priest': '#FFFFFF', 'Death Knight': '#C41E3A', 'Shaman': '#0070DE', 'Mage': '#69CCF0',
+      'Warlock': '#9482C9', 'Monk': '#00FF96', 'Druid': '#FF7D0A', 'Demon Hunter': '#A330C9',
+      'Evoker': '#33937F',
+    };
+    const STATUS_COLORS = {
+      ingested: 'text-green-400', failed: 'text-red-400',
+      skipped: 'text-gray-500', pending: 'text-yellow-400',
+    };
+
+    function renderDroptimizerStatus(data) {
+      const box = document.getElementById('droptimizer-status-box');
+      const btn = document.getElementById('droptimizer-run-btn');
+      if (!box || !btn) return;
+      if (!data.status) {
+        box.style.display = 'none';
+        btn.disabled = false;
+        return;
+      }
+      box.style.display = '';
+      box.innerHTML = '';
+      const summary = document.createElement('p');
+      if (data.status === 'running') {
+        summary.textContent = `Running: ${data.completed + data.failed + data.skipped} of ${data.total} jobs done.` +
+          (data.current_raider_name ? ` Currently on: ${data.current_raider_name}.` : '');
+      } else if (data.status === 'failed') {
+        summary.className = 'text-red-400';
+        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped (no upgrades available).`;
+      } else {
+        summary.textContent = `Last run finished ${data.finished_at || ''}: ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped (no upgrades available).`;
+      }
+      box.appendChild(summary);
+
+      if (data.subjects && data.subjects.length) {
+        const wrap = document.createElement('div');
+        wrap.id = 'droptimizer-subjects';
+        wrap.className = 'divide-y divide-gray-800/60';
+        const raiderClasses = data.raider_classes || {};
+        for (const subject of data.subjects) {
+          const details = document.createElement('details');
+          details.className = 'py-1.5 group';
+
+          const summary = document.createElement('summary');
+          summary.className = 'flex items-center justify-between gap-2 cursor-pointer list-none';
+
+          const left = document.createElement('span');
+          left.className = 'flex items-center gap-2 text-xs';
+          const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          chevron.setAttribute('viewBox', '0 0 8 8');
+          chevron.setAttribute('fill', 'currentColor');
+          chevron.setAttribute('class', 'w-2 h-2 text-gray-600 shrink-0 transition-transform group-open:rotate-90');
+          const chevronPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          chevronPath.setAttribute('d', 'M1 0l6 4-6 4z');
+          chevron.appendChild(chevronPath);
+          left.appendChild(chevron);
+          const nameEl = document.createElement('span');
+          nameEl.className = 'font-medium';
+          nameEl.style.color = CLASS_COLORS[raiderClasses[subject.name]] || '#e5e7eb';
+          nameEl.textContent = subject.name;
+          left.appendChild(nameEl);
+          if (subject.gear_ok !== null && subject.gear_ok !== undefined) {
+            const gearEl = document.createElement('span');
+            gearEl.className = subject.gear_ok ? 'text-green-400' : 'text-red-400';
+            gearEl.title = subject.gear_ok
+              ? 'Gear refreshed from the armory before this batch ran'
+              : 'Live gear refresh failed -- used the last nightly-synced gear instead';
+            gearEl.textContent = subject.gear_ok ? 'Gear synced' : 'Gear stale';
+            left.appendChild(gearEl);
+          }
+          summary.appendChild(left);
+
+          const counts = document.createElement('span');
+          counts.className = 'flex items-center gap-2 text-xs';
+          for (const [key, cls] of [['pending', 'text-yellow-400'], ['ingested', 'text-green-400'], ['failed', 'text-red-400'], ['skipped', 'text-gray-400']]) {
+            if (subject[key]) {
+              const el = document.createElement('span');
+              el.className = cls;
+              el.textContent = `${subject[key]} ${key}`;
+              counts.appendChild(el);
+            }
+          }
+          summary.appendChild(counts);
+          details.appendChild(summary);
+
+          const jobList = document.createElement('ul');
+          jobList.className = 'ml-4 mt-1 mb-1 space-y-0.5';
+          for (const job of subject.jobs || []) {
+            const li = document.createElement('li');
+            li.className = 'flex items-center justify-between gap-2 text-xs';
+            const jobName = document.createElement('span');
+            jobName.className = 'text-gray-500';
+            jobName.textContent = job.job;
+            const jobStatus = document.createElement('span');
+            jobStatus.className = STATUS_COLORS[job.status] || 'text-gray-400';
+            jobStatus.textContent = job.error ? `${job.status}: ${job.error}` : job.status;
+            li.appendChild(jobName);
+            li.appendChild(jobStatus);
+            jobList.appendChild(li);
+          }
+          details.appendChild(jobList);
+
+          wrap.appendChild(details);
+        }
+        box.appendChild(wrap);
+      }
+
+      if (data.failed && data.status !== 'running') {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = '/admin/run-raidbots-sims-retry-failed';
+        form.dataset.fetch = '';
+        form.className = 'mt-2';
+        const hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = 'source_run_id';
+        hidden.value = data.run_id;
+        form.appendChild(hidden);
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'submit';
+        retryBtn.dataset.loading = 'Starting…';
+        retryBtn.className = 'bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors';
+        retryBtn.textContent = `Retry ${data.failed} failed job${data.failed !== 1 ? 's' : ''}`;
+        form.appendChild(retryBtn);
+        box.appendChild(form);
+      }
+
+      btn.disabled = data.status === 'running';
+    }
+
+    function pollDroptimizerStatus() {
+      const intervalId = setInterval(async () => {
+        try {
+          const res = await fetch('/admin/raidbots-sim-status');
+          if (!res.ok) return;
+          const data = await res.json();
+          renderDroptimizerStatus(data);
+          if (data.status !== 'running') clearInterval(intervalId);
+        } catch {
+          // Network blip -- just try again on the next tick.
+        }
+      }, 5000);
+    }
+
+    const runningBtn = document.getElementById('droptimizer-run-btn');
+    if (runningBtn && runningBtn.disabled) pollDroptimizerStatus();
+  })();
+</script>
+{% endif %}
+
 </div>
 {% endblock %}

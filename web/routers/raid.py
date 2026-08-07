@@ -8,17 +8,32 @@ import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, TIER_TOKEN
-from shared.models import Raider, Tier, WowAuditRaid
+from bot.blizzard import get_token
+from bot.cogs.sync_kills import sync_raider_gear_and_profile
+from bot.raidbots_client import (
+    NotADroptimizerError,
+    ReportNotFoundError,
+    extract_report_id,
+    fetch_droptimizer_report,
+    parse_droptimizer_report,
+)
+from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, CLASS_SPECS, TIER_TOKEN
+from shared.models import (
+    DroptimizerSim,
+    Raider,
+    RaiderCurrentGear,
+    Tier,
+    WowAuditRaid,
+)
+from web.app_settings import get_app_settings
 from web.deps import get_session, require_officer
 from web.discord_client import (
-    fetch_user_tag,
     find_feedback_channel_candidates,
-    find_feedback_channel_for_member,
+    find_unclaimed_feedback_members,
 )
 from web.wowaudit_client import (
     fetch_characters,
@@ -39,6 +54,47 @@ def _ok(url: str, msg: str) -> str:
     return f"{url}?msg={quote(msg)}&type=success"
 
 
+async def _unclaimed_candidates(session: AsyncSession) -> list[dict]:
+    linked_ids = set(
+        await session.scalars(
+            select(Raider.discord_id).where(Raider.discord_id.is_not(None))
+        )
+    )
+    async with httpx.AsyncClient(timeout=15) as client:
+        return await find_unclaimed_feedback_members(client, linked_ids)
+
+
+def _discord_cell_fragment(
+    raider: Raider,
+    show_picker: bool,
+    unclaimed_candidates: list[dict],
+    toast: str | None = None,
+    toast_type: str | None = None,
+) -> JSONResponse:
+    """Renders the roster Discord-link cell (see raid/_discord_cell.html) as a JSON fragment for
+    the shared data-fragment-target ajax pattern -- used by link_discord/link_discord_pick/
+    close_discord_cell instead of a full-page redirect, since a link action only ever needs to
+    change one raider's row. Also patches the Unlink button cell (raid/_unlink_cell.html) via
+    `extra_fragments` -- that cell's only condition is raider.discord_id, same as this one's, so
+    it goes stale (no Unlink button appears) the moment a raider gets linked through the picker
+    if it isn't refreshed alongside the Discord cell itself.
+    """
+    html = templates.get_template("raid/_discord_cell.html").module.render_discord_cell(
+        raider, show_picker, unclaimed_candidates
+    )
+    unlink_html = templates.get_template(
+        "raid/_unlink_cell.html"
+    ).module.render_unlink_cell(raider)
+    body: dict[str, Any] = {
+        "html": html,
+        "extra_fragments": {f"#actions-cell-{raider.id}": unlink_html},
+    }
+    if toast:
+        body["toast"] = toast
+        body["toast_type"] = toast_type
+    return JSONResponse(body)
+
+
 VALID_ROLES = {"tank", "healer", "ranged", "melee"}
 
 # The guild raids Wed/Thu -- pulling the next 2 upcoming raid days covers exactly one raid week.
@@ -50,6 +106,51 @@ ROLE_ORDER = {"Tank": 0, "Heal": 1, "Melee": 2, "Ranged": 3}
 # Mythic raid size -- the in-game raid frame this view mirrors is a fixed 4x5 grid regardless of
 # how many are actually selected, so unfilled slots render as empty rather than the grid shrinking.
 RAID_FRAME_SIZE = 20
+
+# The 5 armor slots a class tier set can drop in -- 4 of these 5 are needed for the 4-set bonus.
+TIER_SLOTS = ["head", "shoulder", "chest", "hands", "legs"]
+
+# How close (as a percentage behind that slot's own top pick) a candidate has to be to count as
+# a genuinely viable alternative for the "current gear matches BIS" check -- e.g. two items 0.02%
+# apart are both fine, but a tier slot's #2 pick trailing #1 by several percent (the 4-set bonus
+# breaking on the swap) is a real downgrade, not an equally-good option just because it's "top 3".
+BIS_MATCH_THRESHOLD_PCT = 0.05
+
+# finger1/finger2 and trinket1/trinket2 are interchangeable in-game -- which physical slot a
+# trinket sits in doesn't matter, only that the raider has both of the best two equipped somewhere
+# -- but Droptimizer sims each named slot independently, and its two rankings for a pair can
+# disagree (confirmed real: a spec-reference sim ranked "Emberwing Feather" as trinket2's top pick
+# and a completely different item as trinket1's top pick, with Emberwing Feather nowhere in
+# trinket1's own top 3). Checking a slot's current item only against that same named slot's
+# candidates would wrongly flag a genuinely correct trinket/ring as missing just because the sim
+# happened to rank it under the other slot -- see the bis_item_ids union below.
+_SLOT_PAIRS = {
+    "finger1": "finger2",
+    "finger2": "finger1",
+    "trinket1": "trinket2",
+    "trinket2": "trinket1",
+}
+
+# Standard in-game equipment order, for the BIS tab's per-raider slot table -- matches
+# DroptimizerSim.results[].slot's slugs (see bot/raidbots_client.py).
+SLOT_ORDER = [
+    "head",
+    "neck",
+    "shoulder",
+    "back",
+    "chest",
+    "wrist",
+    "hands",
+    "waist",
+    "legs",
+    "feet",
+    "finger1",
+    "finger2",
+    "trinket1",
+    "trinket2",
+    "main_hand",
+    "off_hand",
+]
 
 
 def _roster_stats(raiders: list[Raider]) -> dict:
@@ -220,6 +321,721 @@ def _swap_list(rosters: list[dict]) -> list[dict]:
     return transitions
 
 
+def _rank_candidates(sims: list[DroptimizerSim]) -> dict[str, list[dict]]:
+    """Returns {slot: [candidates sorted by dps desc]}, deduped by item_id per slot (keeping the
+    higher-dps entry if the same item appears more than once for a slot).
+
+    An identity (raider or spec reference) commonly has more than one active sim at once (raid +
+    M+ + crafted, or two different M+ tracks) -- each sim's `is_current` "keep this slot as-is"
+    entries (see bot/raidbots_client.py) are anchored to *that sim's own* baseline_dps, which
+    drifts by a few hundred dps between independent report runs even for identical gear (RNG/fight
+    style differences), confirmed real. Blending is_current entries from more than one sim into
+    one ranking would compare those mismatched scales directly, letting a stale sim's "current
+    gear" entry outrank a genuine upgrade purely from that drift -- so only the most-recently-simmed
+    sim's is_current entries are kept; every sim still contributes its real swap-candidate
+    (non-current) results.
+
+    Whether an is_current entry is correctly flagged `tier` depends on that report's own
+    itemLibrary happening to include the equipped item -- confirmed real that a narrow report
+    (e.g. one of the individually-simmed Mythic+ dungeons) doesn't embed data for a raid tier
+    piece the raider has equipped from an unrelated source, so bot/raidbots_client.py can't
+    resolve it and reports tier=False even though the item genuinely is tier. Since a real item's
+    tier status is a fixed fact (not something that legitimately differs report to report, unlike
+    baseline_dps), it's patched back in from *any* of the raider's sims that did resolve it,
+    rather than only trusting whichever sim happened to be simmed most recently.
+    """
+    latest_sim = max(sims, key=lambda s: s.simmed_at) if sims else None
+    tier_by_item_id = {
+        result["item_id"]
+        for sim in sims
+        for result in sim.results
+        if result.get("is_current") and result.get("tier")
+    }
+    by_slot: dict[str, dict[int, dict]] = {}
+    for sim in sims:
+        for result in sim.results:
+            if result.get("is_current") and sim is not latest_sim:
+                continue
+            if result.get("is_current") and result["item_id"] in tier_by_item_id:
+                result = {**result, "tier": True}
+            slot_items = by_slot.setdefault(result["slot"], {})
+            item_id = result["item_id"]
+            if item_id not in slot_items or result["dps"] > slot_items[item_id]["dps"]:
+                slot_items[item_id] = result
+    return {
+        slot: sorted(items.values(), key=lambda r: r["dps"], reverse=True)
+        for slot, items in by_slot.items()
+    }
+
+
+def _annotate_upgrade(item: dict, baseline_dps: float) -> dict:
+    """Adds is_upgrade/dps_gain/dps_gain_pct to a candidate, comparing it against the identity's
+    (raider's or reference sim's) own baseline_dps -- the "keep everything as currently equipped"
+    number every Droptimizer report computes for itself. A candidate never beats a strictly higher
+    baseline just by being the top-ranked option among the tested alternatives (see own_baseline_dps
+    below), so this same check applies to spec-reference candidates too, not just a raider's own.
+    """
+    dps_gain = item["dps"] - baseline_dps
+    return {
+        **item,
+        "is_upgrade": dps_gain > 0,
+        "dps_gain": dps_gain,
+        "dps_gain_pct": (dps_gain / baseline_dps) * 100,
+    }
+
+
+def _top_bis(sims: list[DroptimizerSim], n: int | None = 3) -> dict[str, list[dict]]:
+    """Top-`n` distinct candidates per slot (deduped by item_id, keeping the higher-dps entry if
+    the same item appears more than once for a slot), each annotated with `delta`/`delta_pct`
+    (dps/pct behind that slot's own top pick) -- every slot's list is independently informative,
+    so this doesn't attempt any cross-slot resolution (e.g. the same ring/trinket legitimately
+    topping both of its paired slots, or a two-handed weapon pick sitting next to off-hand
+    options); an officer browsing the list can already see both and judge which loadout to go for.
+    `n=None` returns every candidate (still with delta/delta_pct) rather than just the top few --
+    used by the boss-loot view to look up the dps of whatever's currently equipped even when it
+    doesn't rank near the top (see _raider_slot_bis_entries).
+
+    Callers needing an upgrade-over-baseline check (see own_baseline_dps in _bis_context) apply
+    _annotate_upgrade to this function's output themselves -- not baked in here, since the
+    reference sim's own baseline_dps is a different value from a raider's own sim.
+    """
+    ranked = _rank_candidates(sims)
+    top: dict[str, list[dict]] = {}
+    for slot, candidates in ranked.items():
+        best_dps = candidates[0]["dps"]
+        entries = [
+            {
+                **candidate,
+                "delta": best_dps - candidate["dps"],
+                "delta_pct": (best_dps - candidate["dps"]) / best_dps * 100,
+            }
+            for candidate in candidates
+        ]
+        top[slot] = entries if n is None else entries[:n]
+    return top
+
+
+def _bis_item_ids_for_slot(slot: str, own_top: dict[str, list[dict]]) -> set[int]:
+    """Item ids counted as BIS for `slot` -- itself plus its paired slot (see _SLOT_PAIRS) --
+    from own-sim candidates within BIS_MATCH_THRESHOLD_PCT of that slot's own top pick. Shared by
+    _bis_context (per-raider BIS tab) and _raider_bis_drops (boss-loot tab's per-item raider
+    counts) so both views' notion of "BIS" never drifts apart.
+    """
+    match_candidates = own_top.get(slot, [])
+    if slot in _SLOT_PAIRS:
+        match_candidates += own_top.get(_SLOT_PAIRS[slot], [])
+    return {
+        opt["item_id"]
+        for opt in match_candidates
+        if opt["delta_pct"] <= BIS_MATCH_THRESHOLD_PCT
+    }
+
+
+async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str, Any]:
+    """Best-in-slot comparison data for /raid/'s BIS tab, one raider at a time (like /logs/'s
+    Player tab) rather than one big everyone-at-once table -- what an officer actually wants is
+    "how does this specific raider compare," not a wall of every raider in a spec.
+
+    Not scoped to any raid `Tier` -- a single Droptimizer report already spans every raid
+    instance released so far in the current season at once (see DroptimizerSim's docstring), so
+    there's no single tier one sim could correctly be filed under. A newer sim of the same source
+    just replaces the previous one for that identity, so whatever's stored is already "current."
+    """
+    sims = list(await session.scalars(select(DroptimizerSim)))
+
+    raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
+    for sim in sims:
+        raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
+
+    def _sim_summary(sim: DroptimizerSim) -> dict:
+        return {
+            "source": sim.source,
+            "track": sim.track,
+            "dungeon": sim.dungeon,
+            "simmed_at": sim.simmed_at,
+            "imported_at": sim.imported_at,
+            "report_id": sim.report_id,
+        }
+
+    # Fetched for every raider being shown, not just ones with an ingested sim -- the BIS tab
+    # still shows a raider's actual current gear (from the nightly Blizzard sync) even before
+    # any Droptimizer report has been pasted for them.
+    current_gear_rows = list(
+        await session.scalars(
+            select(RaiderCurrentGear).where(
+                RaiderCurrentGear.raider_id.in_([r.id for r in raiders])
+            )
+        )
+        if raiders
+        else []
+    )
+    current_by_raider: dict[int, dict[str, RaiderCurrentGear]] = {}
+    for row in current_gear_rows:
+        current_by_raider.setdefault(row.raider_id, {})[row.slot] = row
+
+    raider_bis = []
+    for raider in raiders:
+        raider_sims = raider_sims_by_id.get(raider.id, [])
+        has_sim = bool(raider_sims)
+        # Without an own sim there's no way to know this raider's actual spec (Raider only
+        # tracks wow_class/role, not spec). own_top/own_baseline_dps all stay empty/None
+        # below, which naturally makes every slot fall back to "current gear only, no BIS
+        # comparison available."
+        wow_class = raider_sims[0].wow_class if has_sim else raider.wow_class
+        spec = raider_sims[0].spec if has_sim else None
+        # Ranked once with nothing truncated so a slot where the equipped item ranks below the
+        # top 3 can still show every item between the top pick and the equipped one (see
+        # own_extra_options below) -- own_top is just this list's first 3 per slot, so the two
+        # views (top-3 always shown, everything else collapsed) never disagree on ranking.
+        own_full = _top_bis(raider_sims, n=None) if has_sim else {}
+        own_top = {slot: options[:3] for slot, options in own_full.items()}
+        latest_own_sim = (
+            max(raider_sims, key=lambda s: s.simmed_at) if has_sim else None
+        )
+        current_gear = current_by_raider.get(raider.id, {})
+        current_gear_updated_at = max(
+            (row.updated_at for row in current_gear.values()), default=None
+        )
+        own_sim_summaries = sorted(
+            (_sim_summary(sim) for sim in raider_sims),
+            key=lambda s: (s["source"], s["track"], s["dungeon"] or ""),
+        )
+
+        # Confirmed against a real report: Raidbots' own "Current Gear" row sits *inside* the
+        # ranked candidate list at its baseline dps, and several candidates in a given slot can
+        # score below it (a slot with no real upgrade available at all) -- so picking the
+        # highest-dps candidate per slot without checking it against the raider's own baseline
+        # risks presenting a downgrade as if it were a recommendation. Uses the most recently
+        # simmed of the raider's own sims as the baseline, since all of them are snapshots of
+        # roughly the same currently-equipped gear.
+        own_baseline_dps = latest_own_sim.baseline_dps if latest_own_sim else None
+
+        # The off-hand options are only relevant if that slot's top main-hand pick is actually
+        # one-handed -- otherwise they'd sit right next to a two-handed weapon and read as
+        # "recommends both a staff and an off-hand."
+        own_main_hand_options = own_top.get("main_hand", [])
+        own_uses_two_hander = bool(
+            own_main_hand_options and own_main_hand_options[0]["two_handed"]
+        )
+
+        rows = []
+        for slot in SLOT_ORDER:
+            own_options = [
+                {**_annotate_upgrade(item, own_baseline_dps), "rank": rank}
+                for rank, item in enumerate(own_top.get(slot, []), start=1)
+            ]
+            current = current_gear.get(slot)
+
+            # If the equipped item ranks below the top 3 shown above, extend the list down to
+            # (and including) wherever it actually sits -- collapsed behind a toggle in the
+            # template -- so a raider who's badly behind on a slot can see exactly how many
+            # upgrades exist rather than just "worse than these 3."
+            own_extra_options = []
+            if current is not None:
+                full_slot_options = own_full.get(slot, [])
+                current_rank = next(
+                    (
+                        i
+                        for i, item in enumerate(full_slot_options, start=1)
+                        if item["item_id"] == current.item_id
+                    ),
+                    None,
+                )
+                if current_rank is not None and current_rank > len(own_options):
+                    own_extra_options = [
+                        {**_annotate_upgrade(item, own_baseline_dps), "rank": rank}
+                        for rank, item in enumerate(full_slot_options, start=1)
+                        if len(own_options) < rank <= current_rank
+                    ]
+            # A slot's top-3 list can span a wide dps range (a tier slot's #2/#3 pick can trail
+            # the #1 pick by several percent purely from the 4-set bonus breaking, confirmed
+            # real) -- being merely "in the top 3" doesn't make an item a viable substitute for
+            # the actual top pick. Only the top pick itself, plus anything within
+            # BIS_MATCH_THRESHOLD_PCT of it (delta_pct, already computed relative to that slot's
+            # own top pick by _top_bis), counts as an acceptable match -- e.g. a +0.02% pick and
+            # the current item it barely edges out are both genuinely fine. finger/trinket pairs
+            # pull candidates from both paired slots (see _SLOT_PAIRS) since which physical slot
+            # a ring/trinket sits in doesn't matter in-game, only whether it's equipped somewhere.
+            bis_item_ids = _bis_item_ids_for_slot(slot, own_top)
+            has_candidates = bool(own_options) or (
+                slot in _SLOT_PAIRS and bool(own_top.get(_SLOT_PAIRS[slot]))
+            )
+
+            if current and has_candidates:
+                current_status = (
+                    "match" if current.item_id in bis_item_ids else "missing"
+                )
+            else:
+                # No own sim to compare against yet -- current gear is shown, but there's
+                # nothing to judge it against yet (see has_sim above).
+                current_status = None
+
+            # The is_current entry in the latest own sim's own results (see _rank_candidates)
+            # records what was actually equipped in that slot at simming time. If today's live
+            # (nightly-synced) item differs, the raider has gotten a real gear change since
+            # their last sim, so own_baseline_dps and every dps/rank number in own_options below
+            # are stale for this slot: a new upgrade might already be equipped without the sim
+            # knowing, or the sim's "top pick" might already have been replaced by something
+            # worse. Only meaningful once a sim exists at all.
+            sim_time_item_id = next(
+                (
+                    item["item_id"]
+                    for item in own_full.get(slot, [])
+                    if item.get("is_current")
+                ),
+                None,
+            )
+            gear_changed_since_sim = bool(
+                current
+                and sim_time_item_id is not None
+                and current.item_id != sim_time_item_id
+            )
+
+            rows.append(
+                {
+                    "slot": slot,
+                    "current": current,
+                    "current_status": current_status,
+                    "own_options": own_options,
+                    "own_extra_options": own_extra_options,
+                    "own_baseline_dps": own_baseline_dps,
+                    "own_offhand_caveat": slot == "off_hand" and own_uses_two_hander,
+                    "gear_changed_since_sim": gear_changed_since_sim,
+                }
+            )
+
+        # Droptimizer only ever tests one slot swap at a time against the currently-equipped
+        # baseline, so independently picking the highest-dps item per tier slot doesn't
+        # guarantee the resulting set of picks still hits the class's 4-set bonus -- flagged
+        # here rather than silently trusted, since the per-item dps numbers alone don't capture
+        # that tradeoff.
+        own_tier_count = sum(
+            1 for slot in TIER_SLOTS if (own_top.get(slot) or [{}])[0].get("tier")
+        )
+
+        gear_changed_slot_count = sum(
+            1 for row in rows if row["gear_changed_since_sim"]
+        )
+
+        raider_bis.append(
+            {
+                "raider": raider,
+                "has_sim": has_sim,
+                "wow_class": wow_class,
+                "spec": spec,
+                "own_tier_count": own_tier_count,
+                "gear_changed_slot_count": gear_changed_slot_count,
+                "current_gear_updated_at": current_gear_updated_at,
+                "own_sim_summaries": own_sim_summaries,
+                "rows": rows,
+            }
+        )
+
+    return {
+        "raider_bis": raider_bis,
+        "bis_match_threshold_pct": BIS_MATCH_THRESHOLD_PCT,
+    }
+
+
+def _source_label_parts(source_label: str) -> tuple[str, str | None] | None:
+    """Splits a DroptimizerSim result's source_label (built by
+    bot/raidbots_client.py:_resolve_source_label) into (instance_name, boss_name) -- boss_name is
+    None for a general/unattributed source ("<Instance> (general)"). Returns None for
+    "Unknown source"/"Currently equipped", which have no instance to attribute at all.
+    """
+    if " / " in source_label:
+        instance, boss = source_label.split(" / ", 1)
+        return instance, boss
+    if source_label.endswith(" (general)"):
+        return source_label[: -len(" (general)")], None
+    return None
+
+
+def _raider_slot_bis_entries(
+    raider: Raider,
+    slot: str,
+    own_top: dict[str, list[dict]],
+    full_ranked: dict[str, list[dict]],
+    current_gear: dict[str, RaiderCurrentGear],
+) -> list[tuple[int, dict]]:
+    """For one raider/slot, returns [(item_id, item_metadata_and_raider_entry), ...] for every
+    candidate within BIS_MATCH_THRESHOLD_PCT of that slot's top pick (own sim only -- no
+    spec-reference fallback, since the boss-loot view only counts raiders who've actually been
+    simmed). `own_top` is the raider's top-3-per-slot ranking, used to decide which candidates
+    clear the BIS threshold at all; `full_ranked` is the same ranking with nothing truncated (see
+    _top_bis(n=None)), used both to look up the dps of whatever's actually equipped even when it
+    doesn't rank near the top of the slot, and to build each candidate's `alternatives` list all
+    the way down to (and one past) wherever the equipped item sits, rather than a fixed top-2/3.
+
+    `own_top`/`full_ranked` are built from Droptimizer's own tested candidate list, which isn't
+    restricted to raid drops -- a raider's equipped item can legitimately be from Mythic+ or
+    crafted and still out-dps every raid item in that slot (e.g. a BIS M+ trinket). A candidate is
+    only surfaced as something the raider still needs (`is_covered=False`) if their current gear's
+    dps is strictly less than that candidate's -- an exact item_id match is just the special case
+    where dps is trivially equal.
+
+    Rings and trinkets can be worn in either of their two named slots interchangeably in-game, but
+    Droptimizer tests each named slot (finger1/finger2, trinket1/trinket2) independently, so
+    coverage checks a candidate against *both* paired slots' current items, not just the one
+    matching the candidate's own named slot -- otherwise a raider whose better ring happens to sit
+    in finger1 would wrongly show as still needing a finger2 candidate their finger1 ring already
+    covers. `_bis_item_ids_for_slot` already applies the same paired-slot merge to decide what
+    counts as BIS at all; this mirrors it for the per-raider coverage check.
+    """
+    candidates = own_top.get(slot, [])
+    bis_ids = _bis_item_ids_for_slot(slot, own_top)
+    current = current_gear.get(slot)
+    paired_slot = _SLOT_PAIRS.get(slot)
+    paired_current = current_gear.get(paired_slot) if paired_slot else None
+
+    def _dps_lookup(
+        gear: RaiderCurrentGear | None, search_slot: str | None
+    ) -> dict | None:
+        if gear is None or search_slot is None:
+            return None
+        return next(
+            (
+                c
+                for c in full_ranked.get(search_slot, [])
+                if c["item_id"] == gear.item_id
+            ),
+            None,
+        )
+
+    # The currently-equipped item in this exact slot always has a real dps entry in its own
+    # slot's results (Droptimizer synthesizes an is_current entry per equipped slot -- see
+    # DroptimizerSim's docstring), so this is only None if the raider has no sim at all.
+    current_match = _dps_lookup(current, slot)
+    current_display = (
+        {
+            "item_id": current.item_id,
+            "name": current.name,
+            "item_level": current.item_level,
+            "tier": current.tier,
+            "icon": current_match.get("icon") if current_match else None,
+            "delta": current_match["delta"] if current_match else None,
+            "delta_pct": current_match["delta_pct"] if current_match else None,
+        }
+        if current
+        else None
+    )
+
+    coverage_dps_entries = [
+        entry
+        for entry in (
+            current_match,
+            _dps_lookup(current, paired_slot),
+            _dps_lookup(paired_current, slot),
+            _dps_lookup(paired_current, paired_slot),
+        )
+        if entry is not None
+    ]
+    best_coverage_dps = (
+        max(entry["dps"] for entry in coverage_dps_entries)
+        if coverage_dps_entries
+        else None
+    )
+    covering_item_ids = {
+        gear.item_id for gear in (current, paired_current) if gear is not None
+    }
+    full_slot_candidates = full_ranked.get(slot, [])
+
+    def _alternatives_through_equipped(candidate_item_id: int) -> list[dict]:
+        """Every candidate ranked between the displayed item and the raider's own equipped item
+        (inclusive), plus one row past it -- so an officer can see exactly how far behind their
+        real gear is, rather than a fixed top-2 slice that could stop short of (or overshoot)
+        where it actually sits. Falls back to a fixed top-2 slice if the equipped item isn't
+        found in this slot's candidate list at all (only possible if current_match is None,
+        i.e. the raider has no sim for this slot).
+        """
+        if current_match is None:
+            return [
+                c for c in full_slot_candidates[:3] if c["item_id"] != candidate_item_id
+            ][:2]
+        equipped_idx = next(
+            (
+                i
+                for i, c in enumerate(full_slot_candidates)
+                if c["item_id"] == current_match["item_id"]
+            ),
+            None,
+        )
+        if equipped_idx is None:
+            return [
+                c for c in full_slot_candidates[:3] if c["item_id"] != candidate_item_id
+            ][:2]
+        window_end = min(equipped_idx + 1, len(full_slot_candidates) - 1)
+        return [
+            c
+            for c in full_slot_candidates[: window_end + 1]
+            if c["item_id"] != candidate_item_id
+        ]
+
+    entries = []
+    for candidate in candidates:
+        if candidate["item_id"] not in bis_ids:
+            continue
+        is_exact_match = candidate["item_id"] in covering_item_ids
+        is_covered = is_exact_match or (
+            best_coverage_dps is not None and best_coverage_dps >= candidate["dps"]
+        )
+        alternatives = _alternatives_through_equipped(candidate["item_id"])
+        entries.append(
+            (
+                candidate["item_id"],
+                {
+                    "item": candidate,
+                    "raider_entry": {
+                        "raider": raider,
+                        "slot": slot,
+                        "is_covered": is_covered,
+                        "is_exact_match": is_exact_match,
+                        "current": current_display,
+                        "alternatives": alternatives,
+                    },
+                },
+            )
+        )
+    return entries
+
+
+def _raider_bis_drops(
+    raiders: list[Raider],
+    raider_sims_by_id: dict[int, list[DroptimizerSim]],
+    current_by_raider: dict[int, dict[str, RaiderCurrentGear]],
+) -> dict[int, dict]:
+    """Item id -> {item metadata, raiders: [...], equipped_raiders: [...]} for every (raider,
+    slot) whose own Mythic raid sim puts an item within BIS_MATCH_THRESHOLD_PCT of that slot's
+    top pick -- the reverse of _bis_context's per-raider view, used by /raid/'s Boss Loot tab to
+    answer "who is this item BIS for." `raiders` only lists raiders still missing the item;
+    raiders whose current gear already covers it (see `is_covered` in _raider_slot_bis_entries --
+    either the exact item, or a different, equal-or-better item from another source such as
+    Mythic+) are counted separately in `equipped_raiders` so the item itself still shows up
+    (rather than disappearing) even when everyone who'd want it already has something as good.
+    """
+    items_by_id: dict[int, dict] = {}
+    seen_raider_items: set[tuple[int, int]] = set()
+    for raider in raiders:
+        raider_sims = raider_sims_by_id.get(raider.id, [])
+        if not raider_sims:
+            continue
+        own_top = _top_bis(raider_sims)
+        full_ranked = _top_bis(raider_sims, n=None)
+        current_gear = current_by_raider.get(raider.id, {})
+        for slot in own_top:
+            for item_id, entry in _raider_slot_bis_entries(
+                raider, slot, own_top, full_ranked, current_gear
+            ):
+                # A slot-paired item (finger1/finger2, trinket1/trinket2) can independently clear
+                # the threshold under both named slots -- dedup so the same raider doesn't get
+                # listed twice under the same item.
+                key = (raider.id, item_id)
+                if key in seen_raider_items:
+                    continue
+                seen_raider_items.add(key)
+                item = entry["item"]
+                bucket = items_by_id.setdefault(
+                    item_id,
+                    {
+                        "item_id": item_id,
+                        "name": item["name"],
+                        "icon": item.get("icon"),
+                        "item_level": item.get("item_level"),
+                        "slot": item["slot"],
+                        "source_label": item["source_label"],
+                        "two_handed": item.get("two_handed", False),
+                        "tier": item.get("tier", False),
+                        "raiders": [],
+                        "equipped_raiders": [],
+                    },
+                )
+                if entry["raider_entry"]["is_covered"]:
+                    bucket["equipped_raiders"].append(entry["raider_entry"])
+                    continue
+                bucket["raiders"].append(entry["raider_entry"])
+    return items_by_id
+
+
+def _bucket_items_by_boss(
+    tiers: list[Tier], items_by_id: dict[int, dict]
+) -> list[dict]:
+    """Groups items_by_id (from _raider_bis_drops) into per-tier boss/other_drops buckets, for
+    each tier in `tiers`, keyed by matching the instance half of an item's source_label against
+    Tier.name (same case-insensitive idiom as _setup_boss_order above). An item whose instance
+    doesn't match any configured tier is skipped -- expected for a stale prior-season sim that
+    hasn't been purged yet (see _boss_loot_context).
+    """
+    sections = []
+    for tier in tiers:
+        boss_by_name = {b.name.lower(): b for b in tier.bosses}
+        items_by_boss_id: dict[int, list[dict]] = {b.id: [] for b in tier.bosses}
+        other_drops: list[dict] = []
+        for item in items_by_id.values():
+            if not item["raiders"]:
+                # Nobody actually needs this one (either nobody's sim puts it near BIS, or
+                # everyone who'd want it is already covered) -- the boss-loot view is now purely
+                # "who has a real upgrade available," so skip it rather than showing an empty card.
+                continue
+            parts = _source_label_parts(item["source_label"])
+            if parts is None:
+                continue
+            instance_name, boss_name = parts
+            if instance_name.strip().lower() != tier.name.strip().lower():
+                continue
+            boss = boss_by_name.get(boss_name.lower()) if boss_name else None
+            if boss is not None:
+                items_by_boss_id[boss.id].append(item)
+            else:
+                other_drops.append(item)
+
+        bosses = []
+        for boss in tier.bosses:
+            boss_items = sorted(
+                items_by_boss_id[boss.id],
+                key=lambda i: (-len(i["raiders"]), i["name"]),
+            )
+            if not boss_items:
+                continue
+            bosses.append(
+                {
+                    "boss": boss,
+                    "items": boss_items,
+                    "bis_slot_count": sum(len(i["raiders"]) for i in boss_items),
+                }
+            )
+        other_drops.sort(key=lambda i: (-len(i["raiders"]), i["name"]))
+        sections.append({"tier": tier, "bosses": bosses, "other_drops": other_drops})
+    return sections
+
+
+def _bucket_items_by_dungeon(
+    dungeon_names: list[str], items_by_id: dict[int, dict]
+) -> list[dict]:
+    """Same idea as _bucket_items_by_boss, but for Mythic+ dungeons -- there's no DB model for a
+    dungeon (unlike Tier/Boss), so `dungeon_names` is just whatever distinct
+    DroptimizerSim.dungeon values are actually present among ingested M+ sims, and items are
+    grouped flat per dungeon rather than further split by boss/trash-mob within it.
+    """
+    sections = []
+    for dungeon in sorted(dungeon_names):
+        items = [
+            item
+            for item in items_by_id.values()
+            if item["raiders"]
+            and (parts := _source_label_parts(item["source_label"])) is not None
+            and parts[0].strip().lower() == dungeon.strip().lower()
+        ]
+        if not items:
+            continue
+        items.sort(key=lambda i: (-len(i["raiders"]), i["name"]))
+        sections.append(
+            {
+                "dungeon": dungeon,
+                "items": items,
+                "bis_slot_count": sum(len(i["raiders"]) for i in items),
+            }
+        )
+    return sections
+
+
+async def _boss_loot_context(session: AsyncSession) -> dict[str, Any]:
+    """Data for /raid/'s Boss Loot tab -- no season filter, unlike Kills/Surveys/BoEs.
+
+    DroptimizerSim has no season dimension: a combined-tile raid sim (raid_instance_id=-91)
+    self-replaces as officers re-sim into the next season's tile, but M+ dungeon sims and
+    individually-tiled raid sims (e.g. a mid-season raid with its own source tile, see
+    DroptimizerSim's docstring) don't -- their `dungeon`/`raid_instance_id` identity means a new
+    season's sim never overwrites the old one, so stale prior-season rows would otherwise linger
+    indefinitely with nothing to filter them out. Officers are expected to use /admin/'s "Purge
+    all sims" at the start of a new season instead, so this tab only ever has one season's worth
+    of sim data live at a time and needs no season selector.
+    """
+    tiers = list(
+        await session.scalars(
+            select(Tier)
+            .options(selectinload(Tier.bosses))
+            .order_by(Tier.order, Tier.name)
+        )
+    )
+
+    raiders = list(
+        await session.scalars(
+            select(Raider)
+            .where(Raider.is_active == True)  # noqa: E712
+            .order_by(Raider.character_name)
+        )
+    )
+    raider_ids = [r.id for r in raiders]
+
+    sims = (
+        list(
+            await session.scalars(
+                select(DroptimizerSim).where(
+                    DroptimizerSim.source == "raid",
+                    DroptimizerSim.track.ilike("%mythic%"),
+                    DroptimizerSim.raider_id.in_(raider_ids),
+                )
+            )
+        )
+        if raiders
+        else []
+    )
+    raider_sims_by_id: dict[int, list[DroptimizerSim]] = {}
+    for sim in sims:
+        raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
+
+    # Mirrors the raid query above but for Mythic+ -- all of a raider's dungeon sims (across
+    # every dungeon they've been simmed for) are combined into one per-slot ranking, same as the
+    # raid side normally only ever has one raid-mythic sim. Droptimizer's own candidate list
+    # already spans every source it knows about regardless of which dungeon was simmed, so this
+    # just needs *a* M+ sim to exist; _bucket_items_by_dungeon does the actual per-dungeon
+    # attribution afterward by matching each item's own source_label.
+    mplus_sims = (
+        list(
+            await session.scalars(
+                select(DroptimizerSim).where(
+                    DroptimizerSim.source == "mythicplus",
+                    DroptimizerSim.dungeon.isnot(None),
+                    DroptimizerSim.raider_id.in_(raider_ids),
+                )
+            )
+        )
+        if raiders
+        else []
+    )
+    raider_mplus_sims_by_id: dict[int, list[DroptimizerSim]] = {}
+    dungeon_names: set[str] = set()
+    for sim in mplus_sims:
+        raider_mplus_sims_by_id.setdefault(sim.raider_id, []).append(sim)
+        dungeon_names.add(sim.dungeon)
+
+    current_gear_rows = (
+        list(
+            await session.scalars(
+                select(RaiderCurrentGear).where(
+                    RaiderCurrentGear.raider_id.in_(raider_ids)
+                )
+            )
+        )
+        if raiders
+        else []
+    )
+    current_by_raider: dict[int, dict[str, RaiderCurrentGear]] = {}
+    for row in current_gear_rows:
+        current_by_raider.setdefault(row.raider_id, {})[row.slot] = row
+
+    items_by_id = _raider_bis_drops(raiders, raider_sims_by_id, current_by_raider)
+    mplus_items_by_id = _raider_bis_drops(
+        raiders, raider_mplus_sims_by_id, current_by_raider
+    )
+    return {
+        "loot_tier_sections": _bucket_items_by_boss(tiers, items_by_id),
+        "loot_dungeon_sections": _bucket_items_by_dungeon(
+            list(dungeon_names), mplus_items_by_id
+        ),
+    }
+
+
 async def _index_context(
     request: Request,
     session: AsyncSession,
@@ -245,13 +1061,18 @@ async def _index_context(
         )
     )
 
+    app_settings = await get_app_settings(session)
     return {
         "request": request,
         "user": user,
         "raids": raids,
         "raiders": raiders,
         "show_all": show_all,
+        "class_specs": CLASS_SPECS,
         "stats": _roster_stats(all_raiders),
+        "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
+        **await _bis_context(session, all_raiders),
+        **await _boss_loot_context(session),
     }
 
 
@@ -263,7 +1084,8 @@ async def raid_index(
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     return templates.TemplateResponse(
-        "raid/index.html", await _index_context(request, session, user, show_all)
+        "raid/index.html",
+        await _index_context(request, session, user, show_all),
     )
 
 
@@ -314,6 +1136,11 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
     raising httpx.HTTPError on failure so the caller can report it.
     """
     characters = await fetch_characters(client)
+    # wowaudit tracks each raider's alts alongside their main under the same team roster
+    # (rank: "Main" | "Alt"). Only mains belong in our roster, so an alt filtered out here
+    # is treated the same as one no longer in wowaudit's list below: deactivated if it was
+    # previously synced in error.
+    characters = [c for c in characters if c["rank"] == "Main"]
 
     existing = list(await session.scalars(select(Raider)))
     existing_by_name = {r.character_name: r for r in existing}
@@ -387,7 +1214,32 @@ async def update_role(
         raise HTTPException(status_code=404, detail="Raider not found")
     raider.role = role
     await session.commit()
-    return RedirectResponse("/raid/", status_code=303)
+    return RedirectResponse(
+        _ok("/raid/", f"{raider.character_name}'s role set to {role.title()}"),
+        status_code=303,
+    )
+
+
+@router.post("/roster/{raider_id}/sim-spec")
+async def update_sim_spec(
+    raider_id: int,
+    sim_spec: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    if sim_spec and sim_spec not in CLASS_SPECS.get(raider.wow_class, []):
+        raise HTTPException(status_code=422, detail="Invalid spec for this class")
+    raider.sim_spec = sim_spec or None
+    await session.commit()
+    msg = (
+        f"{raider.character_name}'s sim spec set to {sim_spec}"
+        if sim_spec
+        else f"{raider.character_name}'s sim spec cleared"
+    )
+    return RedirectResponse(_ok("/raid/", msg), status_code=303)
 
 
 @router.post("/roster/{raider_id}/unlink")
@@ -405,11 +1257,47 @@ async def unlink_raider(
     return RedirectResponse("/raid/", status_code=303)
 
 
+@router.post("/roster/{raider_id}/refresh-gear")
+async def refresh_gear(
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    """Forces a fresh Blizzard gear/race/level pull for one raider (sync_raider_gear_and_profile,
+    the same per-raider work the nightly sync does for everyone) rather than waiting for the next
+    nightly cycle -- for an officer about to run/test a Droptimizer sim who wants this raider's
+    RaiderCurrentGear/race/level current right now.
+    """
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+
+    try:
+        token = await get_token()
+    except httpx.HTTPError as exc:
+        return RedirectResponse(
+            _err("/raid/#bis", f"Could not reach Blizzard: {exc}"), status_code=303
+        )
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        items_touched = await sync_raider_gear_and_profile(
+            client, token, session, raider
+        )
+    await session.commit()
+    return RedirectResponse(
+        _ok(
+            "/raid/#bis",
+            f"Refreshed {raider.character_name}'s gear ({items_touched} items).",
+        ),
+        status_code=303,
+    )
+
+
 @router.post("/roster/{raider_id}/link-discord", response_model=None)
 async def link_discord(
     raider_id: int,
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> JSONResponse:
     raider = await session.get(Raider, raider_id)
     if raider is None:
         raise HTTPException(status_code=404, detail="Raider not found")
@@ -420,18 +1308,24 @@ async def link_discord(
         )
 
     if not candidates:
-        error = (
-            f"No Feedbacks channel found for {raider.character_name}."
+        msg = (
+            f"No Feedbacks channel found for {raider.character_name}, pick from the "
+            "unclaimed list below."
             if candidates is None
-            else f"No non-officer member found with access to {raider.character_name}'s Feedbacks channel."
+            else f"No non-officer member found with access to {raider.character_name}'s "
+            "Feedbacks channel, pick from the unclaimed list below."
         )
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return _discord_cell_fragment(
+            raider, True, await _unclaimed_candidates(session), msg, "info"
+        )
     if len(candidates) > 1:
-        error = (
+        msg = (
             f"{len(candidates)} members have access to {raider.character_name}'s "
-            "Feedbacks channel; use the manual link field instead."
+            "Feedbacks channel, pick the right one below."
         )
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return _discord_cell_fragment(
+            raider, True, await _unclaimed_candidates(session), msg, "info"
+        )
 
     discord_id = candidates[0]["id"]
     already_used = await session.scalar(
@@ -439,53 +1333,74 @@ async def link_discord(
     )
     if already_used is not None:
         error = f"Discord user is already linked to {already_used.character_name}."
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return _discord_cell_fragment(raider, False, [], error, "error")
 
     raider.discord_id = discord_id
     raider.discord_tag = candidates[0]["tag"]
     await session.commit()
-    return RedirectResponse(
-        _ok("/raid/", f"Linked {raider.character_name} via feedback channel."),
-        status_code=303,
+    return _discord_cell_fragment(
+        raider,
+        False,
+        [],
+        f"Linked {raider.character_name} via feedback channel.",
+        "success",
     )
 
 
-@router.post("/roster/{raider_id}/link-discord-manual", response_model=None)
-async def link_discord_manual(
+@router.post("/roster/{raider_id}/link-discord-pick", response_model=None)
+async def link_discord_pick(
     raider_id: int,
     discord_id: str = Form(...),
     session: AsyncSession = Depends(get_session),
-) -> RedirectResponse:
+) -> JSONResponse:
+    """Links a raider to one of the candidates shown by the unclaimed-members picker (see
+    find_unclaimed_feedback_members), offered when "Link via feedback channel" can't
+    resolve to exactly one candidate on its own.
+    """
     raider = await session.get(Raider, raider_id)
     if raider is None:
         raise HTTPException(status_code=404, detail="Raider not found")
-
-    discord_id = discord_id.strip()
-    if not discord_id.isdigit():
-        return RedirectResponse(
-            _err("/raid/", "Discord ID must be numeric."), status_code=303
-        )
 
     already_used = await session.scalar(
         select(Raider).where(Raider.discord_id == discord_id, Raider.id != raider.id)
     )
     if already_used is not None:
         error = f"Discord user is already linked to {already_used.character_name}."
-        return RedirectResponse(_err("/raid/", error), status_code=303)
+        return _discord_cell_fragment(
+            raider, True, await _unclaimed_candidates(session), error, "error"
+        )
 
-    async with httpx.AsyncClient(timeout=15) as client:
-        channel_name = await find_feedback_channel_for_member(client, discord_id)
-        if channel_name is None:
-            error = "No Feedbacks channel found with that Discord user; not linked."
-            return RedirectResponse(_err("/raid/", error), status_code=303)
-        raider.discord_tag = await fetch_user_tag(client, discord_id)
+    candidates = await _unclaimed_candidates(session)
+    match = next((c for c in candidates if c["id"] == discord_id), None)
+    if match is None:
+        error = "That Discord user is no longer an unclaimed candidate; not linked."
+        return _discord_cell_fragment(raider, True, candidates, error, "error")
 
-    raider.discord_id = discord_id
+    raider.discord_id = match["id"]
+    raider.discord_tag = match["tag"]
     await session.commit()
-    return RedirectResponse(
-        _ok("/raid/", f"Linked {raider.character_name}: found in #{channel_name}."),
-        status_code=303,
+    return _discord_cell_fragment(
+        raider,
+        False,
+        [],
+        f"Linked {raider.character_name} to @{match['tag']}.",
+        "success",
     )
+
+
+@router.post("/roster/{raider_id}/discord-cell/close", response_model=None)
+async def close_discord_cell(
+    raider_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    """Re-renders the Discord-link cell back to its closed state -- the picker's Cancel button,
+    which needs *some* server round trip to get the closed-state markup back (rather than
+    duplicating that markup client-side in JS), but makes no changes of its own.
+    """
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    return _discord_cell_fragment(raider, False, [])
 
 
 @router.get("/{raid_id}", response_class=HTMLResponse)
@@ -510,6 +1425,140 @@ async def raid_detail(
             "swaps": _swap_list(rosters),
         },
     )
+
+
+async def _ingest_droptimizer(
+    session: AsyncSession,
+    report_url: str,
+) -> RedirectResponse:
+    report_id = extract_report_id(report_url)
+    if report_id is None:
+        return RedirectResponse(
+            _err("/raid/#bis", "Could not parse a report id from that URL."),
+            status_code=303,
+        )
+
+    async with httpx.AsyncClient() as client:
+        try:
+            data = await fetch_droptimizer_report(client, report_id)
+        except ReportNotFoundError as exc:
+            return RedirectResponse(_err("/raid/#bis", str(exc)), status_code=303)
+        except httpx.HTTPError as exc:
+            return RedirectResponse(
+                _err("/raid/#bis", f"Could not reach Raidbots: {exc}"), status_code=303
+            )
+
+    try:
+        parsed = parse_droptimizer_report(data)
+    except NotADroptimizerError as exc:
+        return RedirectResponse(_err("/raid/#bis", str(exc)), status_code=303)
+
+    # Attribute automatically from the report's own character name rather than asking the
+    # officer to pick from a dropdown -- every sim must belong to a real rostered raider now
+    # that spec-reference sims are gone.
+    matched_raider = await session.scalar(
+        select(Raider).where(Raider.character_name.ilike(parsed["character_name"]))
+    )
+    if matched_raider is None:
+        return RedirectResponse(
+            _err(
+                "/raid/#bis",
+                f"{parsed['character_name']} isn't a rostered raider -- link or add "
+                "them in the Roster tab first.",
+            ),
+            status_code=303,
+        )
+
+    # Replace any sim that's either the exact same Raidbots report (report_id is globally
+    # unique) or the previous active sim for this raider+source+track+dungeon+raid_instance_id
+    # -- so re-pasting a report replaces it, while a raider's raid/M+/crafted sims, multiple loot
+    # tracks within one of those sources (confirmed real: M+ has both "Mythic 10" and "Voidforged
+    # (Myth)"; crafted has "Myth Dawncrest" and "Ascendant Voidcore"), each of the 8
+    # individually-simmed Mythic+ dungeons (via `dungeon`), and a raid simmed via its own separate
+    # source tile rather than the combined "Season N Raids" one (via `raid_instance_id`, see
+    # DroptimizerSim's docstring) all coexist instead of clobbering each other (`dungeon`/
+    # `raid_instance_id` are None for sources they don't apply to, so those comparisons are a
+    # no-op there).
+    existing_rows = list(
+        await session.scalars(
+            select(DroptimizerSim).where(
+                or_(
+                    DroptimizerSim.report_id == report_id,
+                    (DroptimizerSim.raider_id == matched_raider.id)
+                    & (DroptimizerSim.source == parsed["source"])
+                    & (DroptimizerSim.track == parsed["track"])
+                    & (DroptimizerSim.dungeon == parsed["dungeon"])
+                    & (DroptimizerSim.raid_instance_id == parsed["raid_instance_id"]),
+                )
+            )
+        )
+    )
+    for row in existing_rows:
+        await session.delete(row)
+    if existing_rows:
+        await session.flush()
+
+    session.add(
+        DroptimizerSim(
+            report_id=report_id,
+            source=parsed["source"],
+            track=parsed["track"],
+            dungeon=parsed["dungeon"],
+            raid_instance_id=parsed["raid_instance_id"],
+            wow_class=parsed["wow_class"],
+            spec=parsed["spec"],
+            raider_id=matched_raider.id,
+            character_name=parsed["character_name"],
+            baseline_dps=parsed["baseline_dps"],
+            simmed_at=parsed["simmed_at"],
+            imported_at=datetime.now(timezone.utc),
+            results=parsed["results"],
+        )
+    )
+    await session.commit()
+    track_label = (
+        f"{parsed['track']}, {parsed['dungeon']}"
+        if parsed["dungeon"]
+        else parsed["track"]
+    )
+    return RedirectResponse(
+        _ok(
+            "/raid/#bis",
+            f"Ingested {parsed['source']} ({track_label}) sim for "
+            f"{parsed['character_name']}, {parsed['wow_class']} {parsed['spec']}.",
+        ),
+        status_code=303,
+    )
+
+
+@router.post("/bis/ingest", response_model=None)
+async def ingest_sim(
+    report_url: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    """Gated on AppSetting.raid_bis_ingest_enabled the same way the form itself is hidden, so a
+    stale tab with the form still showing can't bypass the toggle. Doesn't gate
+    _ingest_droptimizer itself, since the automated Droptimizer runs
+    (scripts/run_raidbots_sims.py) call that function directly, not this route.
+    """
+    app_settings = await get_app_settings(session)
+    if not app_settings.raid_bis_ingest_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+    return await _ingest_droptimizer(session, report_url)
+
+
+@router.post("/bis/{sim_id}/delete")
+async def delete_bis_sim(
+    sim_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> RedirectResponse:
+    sim = await session.get(DroptimizerSim, sim_id)
+    if sim is None:
+        raise HTTPException(status_code=404, detail="Sim not found")
+    await session.delete(sim)
+    await session.commit()
+    return RedirectResponse(_ok("/raid/#bis", "Removed sim."), status_code=303)
 
 
 @router.post("/{raid_id}/boss-order")

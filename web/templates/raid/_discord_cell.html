@@ -1,0 +1,43 @@
+{% macro render_discord_cell(raider, show_picker, unclaimed_candidates) %}
+<td class="px-4 py-3" id="discord-cell-{{ raider.id }}"
+  {% if show_picker %}data-open-group="roster-discord-picker" data-close-url="/raid/roster/{{ raider.id }}/discord-cell/close"{% endif %}>
+  {% if raider.discord_id %}
+  <span class="text-green-400">@{{ raider.discord_tag or raider.discord_id }}</span>
+  {% elif show_picker %}
+  <div class="flex flex-wrap items-center gap-1.5">
+    {% if unclaimed_candidates %}
+    <form method="post" action="/raid/roster/{{ raider.id }}/link-discord-pick"
+      data-fetch data-fragment-target="#discord-cell-{{ raider.id }}" data-lock-group="roster-discord-link" class="flex items-center gap-1">
+      <select name="discord_id" required
+        class="bg-gray-800 border border-gray-700 rounded px-1.5 py-1 text-xs text-white focus:outline-none focus:border-yellow-500 cursor-pointer">
+        <option value="" disabled selected>Pick a Discord user…</option>
+        {% for c in unclaimed_candidates %}
+        <option value="{{ c.id }}">@{{ c.tag }} (#{{ c.channel_name }})</option>
+        {% endfor %}
+      </select>
+      <button type="submit" data-loading="Linking…"
+        class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">
+        Link
+      </button>
+    </form>
+    {% else %}
+    <span class="text-xs text-gray-400">No unclaimed Feedbacks members found.</span>
+    {% endif %}
+    <form method="post" action="/raid/roster/{{ raider.id }}/discord-cell/close"
+      data-fetch data-fragment-target="#discord-cell-{{ raider.id }}" data-lock-group="roster-discord-link">
+      <button type="submit"
+        class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">
+        Cancel
+      </button>
+    </form>
+  </div>
+  {% else %}
+  <form method="post" action="/raid/roster/{{ raider.id }}/link-discord" data-fetch data-fragment-target="#discord-cell-{{ raider.id }}" data-lock-group="roster-discord-link">
+    <button type="submit" data-loading="Linking…"
+      class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors whitespace-nowrap">
+      Link via feedback channel
+    </button>
+  </form>
+  {% endif %}
+</td>
+{% endmacro %}

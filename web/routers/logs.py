@@ -9,7 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -36,9 +36,12 @@ from shared.models import (
     FightAbilityUsage,
     FightPositionCapture,
     FightRawEvents,
+    Tier,
     WarcraftLogsReport,
 )
+from web.app_settings import get_app_settings
 from web.deps import get_session, require_officer, require_super_admin
+from web.season import resolve_season
 
 router = APIRouter(prefix="/logs", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -608,18 +611,48 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
 @router.get("/", response_class=HTMLResponse)
 async def logs_index(
     request: Request,
+    season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    reports = list(
-        await session.scalars(
-            select(WarcraftLogsReport)
-            .where(WarcraftLogsReport.ignored.is_(False))
-            .order_by(WarcraftLogsReport.start_time.desc())
+    all_seasons, season = await resolve_season(session, season)
+
+    query = select(WarcraftLogsReport).where(WarcraftLogsReport.ignored.is_(False))
+    if season is not None:
+        # A report belongs to `season` if any of its fights resolve (by boss name) to a Boss in
+        # that season's Tier -- but a report with no fights resolving to *any* known Boss (still
+        # mid-poll with nothing ingested yet, or every fight's boss has since been deleted from
+        # Settings) can't be classified at all, and should still show rather than silently
+        # disappear from every season's list.
+        matching_reports = (
+            select(Fight.report_id)
+            .join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
+            .join(Tier, Boss.tier_id == Tier.id)
+            .where(Tier.season == season)
         )
+        known_reports = select(Fight.report_id).join(
+            Boss, func.lower(Boss.name) == func.lower(Fight.boss_name)
+        )
+        query = query.where(
+            or_(
+                WarcraftLogsReport.id.in_(matching_reports),
+                WarcraftLogsReport.id.not_in(known_reports),
+            )
+        )
+    reports = list(
+        await session.scalars(query.order_by(WarcraftLogsReport.start_time.desc()))
     )
+    app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
-        "logs/index.html", {"request": request, "user": user, "reports": reports}
+        "logs/index.html",
+        {
+            "request": request,
+            "user": user,
+            "reports": reports,
+            "all_seasons": all_seasons,
+            "current_season": season,
+            "logs_import_enabled": app_settings.logs_import_enabled,
+        },
     )
 
 
@@ -632,8 +665,13 @@ async def import_report(
     """Manually ingests a single report by URL/code through the same path as the raid-night
     poller (bot.cogs.logs.ingest_report), for pulling a handful of test logs into an
     environment (e.g. prod) to set up flagged abilities/position windows without waiting for
-    the next raid night.
+    the next raid night. Gated on AppSetting.logs_import_enabled the same way the form itself
+    is hidden, so a stale tab with the form still showing can't bypass the toggle.
     """
+    app_settings = await get_app_settings(session)
+    if not app_settings.logs_import_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
     code = _extract_report_code(report_url)
     if code is None:
         raise HTTPException(
@@ -657,10 +695,17 @@ async def import_report(
 @router.get("/bosses", response_class=HTMLResponse)
 async def bosses_index(
     request: Request,
+    season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    rows = await session.execute(
+    # Fight has no FK to Boss/Tier (see shared/models.py), so a boss's season is resolved by
+    # matching Fight.boss_name against a current Boss row by name (same lower() idiom used for
+    # BossFlaggedAbility/AbilityDisplayName matching elsewhere) -- boss names never repeat across
+    # seasons, so this is unambiguous.
+    all_seasons, season = await resolve_season(session, season)
+
+    query = (
         select(
             Fight.boss_name,
             Fight.difficulty,
@@ -669,9 +714,17 @@ async def bosses_index(
         )
         .join(WarcraftLogsReport, Fight.report_id == WarcraftLogsReport.id)
         .where(WarcraftLogsReport.ignored.is_(False))
-        .group_by(Fight.boss_name, Fight.difficulty)
-        .order_by(func.max(WarcraftLogsReport.start_time).desc())
     )
+    if season is not None:
+        query = (
+            query.join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
+            .join(Tier, Boss.tier_id == Tier.id)
+            .where(Tier.season == season)
+        )
+    query = query.group_by(Fight.boss_name, Fight.difficulty).order_by(
+        func.max(WarcraftLogsReport.start_time).desc()
+    )
+    rows = await session.execute(query)
     bosses = [
         {
             "boss_name": r[0],
@@ -684,7 +737,14 @@ async def bosses_index(
         for r in rows
     ]
     return templates.TemplateResponse(
-        "logs/bosses.html", {"request": request, "user": user, "bosses": bosses}
+        "logs/bosses.html",
+        {
+            "request": request,
+            "user": user,
+            "bosses": bosses,
+            "all_seasons": all_seasons,
+            "current_season": season,
+        },
     )
 
 
