@@ -136,11 +136,16 @@ RAIDBOTS_WEIRD_ERROR_TEXT = (
 # scripts/run_raidbots_sims.py's pre-emptive skip, checked against Raider.sim_spec + wow_class
 # *before* a profile is even built -- no live page to scrape now that spec is known upfront). The
 # exact 7 healer specs in the game, unlike the raid roster, essentially never change, so a static
-# name list is safe here. Augmentation Evoker deals almost no personal damage by design (its kit
-# buffs other raid members' damage instead), so a solo Patchwerk sim's "personal dps" is a
-# near-meaningless number for it too -- confirmed real: an ingested Augmentation sim showed
-# baseline (currently-equipped) dps around 14x lower than every swap candidate, making
-# Droptimizer recommend abandoning the class's whole tier set for essentially any item.
+# name list is safe here.
+#
+# Augmentation Evoker deals almost no personal damage by design (its kit buffs other raid
+# members' damage instead), so a solo Patchwerk sim's "personal dps" is a near-meaningless number
+# for it too (confirmed real: an ingested Augmentation sim showed baseline dps ~14x lower than
+# every swap candidate) -- it was excluded here for that reason at one point, but deliberately put
+# back: unlike a healer spec, Augmentation has nowhere else to go (questionablyepic.com/live only
+# covers the 7 healer specs, not Augmentation), so excluding it from both automations just made it
+# disappear from gearing coverage entirely rather than moving it somewhere more meaningful. Still
+# simmed via Raidbots, imperfect number and all, rather than not simmed at all.
 NON_DPS_SPEC_NAMES = {
     "Restoration Druid",
     "Restoration Shaman",
@@ -149,7 +154,6 @@ NON_DPS_SPEC_NAMES = {
     "Holy Paladin",
     "Mistweaver Monk",
     "Preservation Evoker",
-    "Augmentation Evoker",
 }
 
 
@@ -179,12 +183,12 @@ class SimcProfileRejectedError(SimFailedError):
 class NonDpsSpecError(SimFailedError):
     """Raised by the caller (scripts/run_raidbots_sims.py) when a raider's Raider.sim_spec
     matches NON_DPS_SPEC_NAMES -- Raidbots can sim these specs fine, we just don't want a
-    single-target DPS sim run against a spec whose personal-damage number isn't a meaningful BIS
-    signal (a healer's actual role, or Augmentation Evoker's near-zero personal damage). Checked
-    before a profile is even built, so a non-DPS raider's job never opens a browser page at all --
-    unlike the old armory-lookup flow, which had to load the character first to discover its
-    live spec, this is a pure local check now that spec is known upfront. A subclass of
-    SimFailedError for the same reason as NoDroptimizerCandidatesError above."""
+    single-target DPS sim run against a healer's actual role, since personal damage isn't a
+    meaningful BIS signal there. Checked before a profile is even built, so a non-DPS raider's job
+    never opens a browser page at all -- unlike the old armory-lookup flow, which had to load the
+    character first to discover its live spec, this is a pure local check now that spec is known
+    upfront. A subclass of SimFailedError for the same reason as NoDroptimizerCandidatesError
+    above."""
 
 
 class MissingSimSpecError(SimFailedError):

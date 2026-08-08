@@ -1214,6 +1214,113 @@ class DroptimizerCraftedStatsPreset(Base):
         return f"<DroptimizerCraftedStatsPreset {self.wow_class} {self.spec}>"
 
 
+class QeUpgradeFinderSim(Base):
+    """One ingested questionablyepic.com/live ("QE Live") Upgrade Finder result, tied to a
+    specific raider (raider_id, unique) -- the healer equivalent of DroptimizerSim, populated by
+    bot/qe_automation.py + scripts/run_qe_upgrade_finder.py rather than an officer paste.
+
+    Unlike DroptimizerSim, this is a single overwritten row per raider rather than one row per
+    (source, track, dungeon): QE Live only ever reflects one "current" spec/gear state for a
+    character at a time (there's no separate track/instance dimension to distinguish), so a new
+    ingest simply replaces the previous one. `spec` is a healer spec free-text string (e.g.
+    "Mistweaver Monk"), same convention as DroptimizerSim.spec -- see
+    bot.qe_automation.HEALER_SPEC_TILES for the fixed set of 7 healer specs this is ever
+    populated with.
+
+    `uf_settings` is QE's own `ufSettings` block verbatim (raid difficulties, dungeon/crafted
+    item level, crafted secondary stats) -- kept for context on what a given result was computed
+    against, not currently surfaced anywhere.
+
+    `results` is QE's `results` array from its `addUpgradeReport.php` POST body (captured via a
+    Playwright request listener -- QE has no fetchable report/data.json the way Raidbots does,
+    this POST body is the closest equivalent), covering every drop_loc (Raid/Dungeon/Crafted/
+    Delves) in one payload since QE computes all of them together regardless of which UI tab is
+    active. `item_id` only -- QE's payload has no item name/icon, resolved separately at ingest
+    time via a new Blizzard Item API lookup (bot/blizzard.py:fetch_item_info, memoized per script
+    run since ids repeat across raiders). `perc_diff` is the `%` value shown in QE's own UI and
+    the metric this feature actually surfaces; `raw_diff` is QE's own internal "how many
+    primary-stat points this is worth" score (confirmed via live testing it is NOT raw HPS,
+    despite QE Live being an HPS-focused tool) -- kept alongside for reference only.
+    """
+
+    __tablename__ = "qe_upgrade_finder_sims"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(
+        ForeignKey("raiders.id", ondelete="CASCADE"), unique=True
+    )
+    character_name: Mapped[str] = mapped_column(String(50))
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    uf_settings: Mapped[dict] = mapped_column(JSON)
+    # [{item_id, name, icon, drop_loc, drop_difficulty, item_level, raw_diff, perc_diff}, ...]
+    results: Mapped[list] = mapped_column(JSON)
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<QeUpgradeFinderSim {self.character_name} ({self.spec})>"
+
+
+class QeUpgradeFinderRun(Base):
+    """One row per invocation of the healer Upgrade Finder automation (bot/qe_automation.py,
+    scripts/run_qe_upgrade_finder.py) -- mirrors DroptimizerSimRun field-for-field, updated in
+    place as the run progresses rather than one row per raider.
+
+    Unlike DroptimizerSimRun, `pending` is normally empty/unused: QE's "GO!" result is captured
+    synchronously via a Playwright request listener (bot/qe_automation.py:
+    submit_and_capture_result), not a queued multi-minute sim polled later, so there's no
+    submitted-but-not-yet-finished window worth tracking. Kept as a field anyway for structural
+    parity with DroptimizerSimRun and in case a future change needs it.
+    """
+
+    __tablename__ = "qe_upgrade_finder_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    status: Mapped[str] = mapped_column(String(10))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_raider_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    pending: Mapped[list] = mapped_column(JSON, default=list)
+
+    def __repr__(self) -> str:
+        return f"<QeUpgradeFinderRun {self.status} {self.completed}/{self.total}>"
+
+
+class QeGearSnapshot(Base):
+    """One row per raider (unique), recording the exact gear signature last successfully
+    submitted to QE Live -- the QE equivalent of DroptimizerJobGearSnapshot, simpler since QE has
+    only one "job" per raider (not a job-key matrix like Raidbots' ~20 jobs): a raider whose
+    current gear still matches this signature is skipped (QeGearUnchangedError, benign) before a
+    browser page is ever opened. Written only after a successful ingest, same rationale as
+    DroptimizerJobGearSnapshot.
+    """
+
+    __tablename__ = "qe_gear_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(
+        ForeignKey("raiders.id", ondelete="CASCADE"), unique=True
+    )
+    # [{slot, item_id, bonus_ids, gem_ids, enchant_id}, ...], sorted by slot.
+    gear_signature: Mapped[list] = mapped_column(JSON)
+    simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<QeGearSnapshot raider={self.raider_id}>"
+
+
 class WeeklyVault(Base):
     """One row per (raider, week), tracking Great Vault progress for the Raid, Mythic+, and (via
     world_baseline/world_clears, prey_clears, weekly_quest_clears below) a partial proxy for the

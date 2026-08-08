@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""Runs questionablyepic.com/live's ("QE Live") healer Upgrade Finder for every active,
+Discord-linked healer raider via a headless browser (bot/qe_automation.py) and ingests each
+result into shared.models.QeUpgradeFinderSim.
+
+The healer equivalent of scripts/run_raidbots_sims.py, substantially simpler: QE Live has no
+job matrix (Raidbots simulates ~20 separate source/dungeon/level combinations per raider; QE
+Live's single "Upgrade Finder" run already covers Raid/Dungeon/Crafted/Delves upgrades together
+in one result), no talent system (so no SimcTalentPreset lookup), and no queued/multi-minute sim
+step (QE's "GO!" computes and uploads its result synchronously, captured directly rather than
+submitted-then-polled).
+
+Every submission pastes an already-built SimC profile string into QE Live's Import Gear form,
+built the same way Raidbots automation builds one -- _raider_simc_text/_gear_signature are
+imported straight from scripts/run_raidbots_sims.py rather than duplicated, since the logic is
+identical (RaiderCurrentGear/Raider.race/Raider.level via shared/simc_profile.py); this script
+always calls it with talent_string=None since QE Live doesn't use talents.
+
+Usage (from inside the bot/web container, or standalone -- no FastAPI request needed):
+    python scripts/run_qe_upgrade_finder.py <run_id> [mode] [target]
+
+`run_id` is the id of a QeUpgradeFinderRun row already created by web/routers/admin.py's
+run_qe_upgrade_finder_now/run_qe_upgrade_finder_test -- this script only updates that row as it
+progresses, it doesn't create it (same rationale as run_raidbots_sims.py).
+
+`mode`/`target` select one of three flows:
+  - (omitted): the normal all-healers flow -- every active, Discord-linked raider whose
+    (wow_class, sim_spec) is one of QE Live's 7 supported healer specs (see
+    bot.qe_automation.HEALER_SPEC_TILES); every other raider is skipped as a benign
+    QeNonHealerSpecError.
+  - `raider <character_name>`: just that one raider, for verifying the automation against a
+    single healer before trusting a full run (see /admin/'s "Test a single raider" form).
+  - `retry <source_run_id>`: re-runs only the raiders that failed non-benignly on a previous run.
+
+Unlike Raidbots automation (one browser page reused across ~20 jobs for the same raider, relying
+on the form auto-restoring its previous state), each raider here gets a fresh
+`browser.new_context()` off one Chromium browser launched for the whole run -- QE Live's
+onboarding modal only needs to run once per *context* cleanly, and there's no per-job overhead to
+amortize away by reusing a page across the whole run the way Raidbots' ~20-job matrix has.
+Submissions across raiders are still staggered with a random delay, same as Raidbots automation,
+so a scheduled run doesn't look scripted.
+
+Experimental and self-contained: see bot/qe_automation.py's module docstring for what to delete
+to remove this feature.
+"""
+
+import asyncio
+import logging
+import random
+import sys
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import httpx  # noqa: E402
+from playwright.async_api import async_playwright  # noqa: E402
+from sqlalchemy import select  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
+
+from bot.blizzard import fetch_item_info, get_token  # noqa: E402
+from bot.qe_automation import (  # noqa: E402
+    HEALER_SPEC_TILES,
+    QeGearUnchangedError,
+    QeMissingSimSpecError,
+    QeNonHealerSpecError,
+    QeSimFailedError,
+    configure_upgrade_finder,
+    import_gear,
+    onboard_if_needed,
+    submit_and_capture_result,
+)
+from scripts.run_raidbots_sims import (  # noqa: E402
+    BROWSER_USER_AGENT,
+    BROWSER_VIEWPORT,
+    SUBMIT_STAGGER_MAX_SECONDS,
+    SUBMIT_STAGGER_MIN_SECONDS,
+    _active_linked_raiders,
+    _gear_by_raider,
+    _gear_signature,
+    _raider_simc_text,
+)
+from shared.database import AsyncSessionLocal  # noqa: E402
+from shared.models import (  # noqa: E402
+    QeGearSnapshot,
+    QeUpgradeFinderRun,
+    QeUpgradeFinderSim,
+    Raider,
+    RaiderCurrentGear,
+)
+
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+
+
+def _raider_precheck(raider: Raider, gear_rows: list[RaiderCurrentGear]) -> None:
+    """Raises if `raider` can't be run through QE Live at all: no Sim Spec set, a spec QE Live
+    doesn't support (anything but the 7 healer specs), or no synced gear/profile data yet. Every
+    reason is checked once per raider (see _partition_healers), same rationale as Raidbots
+    automation's _raider_precheck.
+    """
+    spec_name = raider.sim_spec
+    if spec_name is None:
+        raise QeMissingSimSpecError(
+            f"{raider.character_name} has no Sim Spec set -- configure one in "
+            "/raid/'s Roster tab."
+        )
+    if (raider.wow_class, spec_name) not in HEALER_SPEC_TILES:
+        raise QeNonHealerSpecError(
+            f"{raider.character_name} is {spec_name} {raider.wow_class} -- QE Live's Upgrade "
+            "Finder only supports healer specs, not run."
+        )
+    if raider.race is None or raider.level is None or not gear_rows:
+        raise QeSimFailedError(
+            f"{raider.character_name} has no synced gear/profile data yet -- wait for the "
+            "nightly sync or use Refresh Gear on /raid/'s BIS tab."
+        )
+
+
+def _is_healer_raider(raider: Raider) -> bool:
+    """True if `raider.sim_spec` is set and is one of QE Live's 7 supported healer specs (see
+    bot.qe_automation.HEALER_SPEC_TILES). Used to pre-filter the default all-healers flow's
+    candidate list (see main()) so a DPS/tank raider, or one with no sim_spec set, is never
+    enumerated, run, or shown at all -- previously such a raider was included and then produced a
+    "skipped" result, which cluttered /admin/'s run summary with one row per non-healer raider on
+    the roster for no useful signal (an officer testing a specific non-healer raider via "raider"
+    mode still gets a clear QeNonHealerSpecError/QeMissingSimSpecError, since that path
+    deliberately doesn't use this filter).
+    """
+    return (
+        raider.sim_spec is not None
+        and (raider.wow_class, raider.sim_spec) in HEALER_SPEC_TILES
+    )
+
+
+def _partition_healers(
+    raiders: list[Raider], gear_by_raider: dict[int, list[RaiderCurrentGear]]
+) -> tuple[list[Raider], list[tuple[Raider, str, bool]]]:
+    """Splits `raiders` into those that pass _raider_precheck and those that don't (raider,
+    message, benign) -- mirrors Raidbots automation's _partition_simmable_raiders, simpler since
+    there's only one "job" per raider here, so a skip is recorded once, not once per job.
+    """
+    eligible = []
+    skipped = []
+    for raider in raiders:
+        gear_rows = gear_by_raider.get(raider.id, [])
+        try:
+            _raider_precheck(raider, gear_rows)
+        except (QeMissingSimSpecError, QeNonHealerSpecError) as exc:
+            skipped.append((raider, str(exc), True))
+        except QeSimFailedError as exc:
+            skipped.append((raider, str(exc), False))
+        else:
+            eligible.append(raider)
+    return eligible, skipped
+
+
+async def _gear_snapshot_by_raider(
+    session: AsyncSession, raider_ids: list[int]
+) -> dict[int, list[dict]]:
+    """Loads every QeGearSnapshot for `raider_ids` up front, grouped by raider_id -- same
+    rationale as Raidbots automation's _gear_snapshots_by_raider (the session closes before the
+    Playwright loop runs).
+    """
+    rows = list(
+        await session.scalars(
+            select(QeGearSnapshot).where(QeGearSnapshot.raider_id.in_(raider_ids))
+        )
+    )
+    return {row.raider_id: row.gear_signature for row in rows}
+
+
+async def _record_result(
+    run_id: int, raider_name: str, ok: bool, error: str | None, benign: bool = False
+) -> None:
+    """Mirrors Raidbots automation's _record_result, minus the job_key dimension -- one result
+    per raider, not per (raider, job).
+    """
+    async with AsyncSessionLocal() as session:
+        run = await session.get(QeUpgradeFinderRun, run_id)
+        run.completed += 1 if ok else 0
+        if not ok:
+            if benign:
+                run.skipped += 1
+            else:
+                run.failed += 1
+        run.results = [
+            *run.results,
+            {"raider": raider_name, "ok": ok, "error": error, "benign": benign},
+        ]
+        await session.commit()
+    if not error:
+        log.info("%s: QE Live result ingested.", raider_name)
+    elif benign:
+        log.info("%s: %s", raider_name, error)
+    else:
+        log.warning("%s: %s", raider_name, error)
+
+
+async def _set_status(run_id: int, current_raider_name: str) -> None:
+    async with AsyncSessionLocal() as session:
+        run = await session.get(QeUpgradeFinderRun, run_id)
+        run.current_raider_name = current_raider_name[:50]
+        await session.commit()
+
+
+async def _resolve_item_info(
+    cache: dict[int, dict], client: httpx.AsyncClient, token: str | None, item_id: int
+) -> dict:
+    """Resolves {"name", "icon"} for `item_id` via bot.blizzard.fetch_item_info, memoized in
+    `cache` for the lifetime of one script run since the same items repeat across raiders (raid/
+    dungeon/crafted item pools are shared). Falls back to a plain "Item <id>" name with no icon
+    (this app's established fallback convention, see RaiderCurrentGear's docstring) if there's no
+    Blizzard token or the lookup fails, rather than aborting the whole run over one item.
+    """
+    if item_id in cache:
+        return cache[item_id]
+    info = {"name": f"Item {item_id}", "icon": None}
+    if token is not None:
+        try:
+            info = await fetch_item_info(client, token, item_id)
+        except httpx.HTTPError as exc:
+            log.warning("Could not resolve item %s: %s", item_id, exc)
+    cache[item_id] = info
+    return info
+
+
+async def _ingest_qe_result(
+    session: AsyncSession,
+    raider: Raider,
+    payload: dict,
+    item_cache: dict[int, dict],
+    client: httpx.AsyncClient,
+    token: str | None,
+) -> None:
+    """Resolves item names/icons and upserts `payload` (QE Live's addUpgradeReport.php POST body,
+    see bot/qe_automation.py:submit_and_capture_result) into QeUpgradeFinderSim, replacing any
+    existing row for this raider -- QE Live only ever reflects one "current" result per raider,
+    unlike DroptimizerSim's multi-track history.
+    """
+    results = []
+    for entry in payload.get("results", []):
+        info = await _resolve_item_info(item_cache, client, token, entry["item"])
+        results.append(
+            {
+                "item_id": entry["item"],
+                "name": info["name"],
+                "icon": info["icon"],
+                "drop_loc": entry.get("dropLoc"),
+                "drop_difficulty": entry.get("dropDifficulty"),
+                "item_level": entry.get("level"),
+                "raw_diff": entry.get("rawDiff"),
+                "perc_diff": entry.get("percDiff"),
+            }
+        )
+
+    try:
+        simmed_at = parsedate_to_datetime(payload["timeCreated"])
+    except (KeyError, TypeError, ValueError):
+        simmed_at = datetime.now(timezone.utc)
+
+    now = datetime.now(timezone.utc)
+    existing = await session.scalar(
+        select(QeUpgradeFinderSim).where(QeUpgradeFinderSim.raider_id == raider.id)
+    )
+    if existing is None:
+        session.add(
+            QeUpgradeFinderSim(
+                raider_id=raider.id,
+                character_name=raider.character_name,
+                wow_class=raider.wow_class,
+                spec=raider.sim_spec,
+                simmed_at=simmed_at,
+                imported_at=now,
+                uf_settings=payload.get("ufSettings", {}),
+                results=results,
+            )
+        )
+    else:
+        existing.character_name = raider.character_name
+        existing.wow_class = raider.wow_class
+        existing.spec = raider.sim_spec
+        existing.simmed_at = simmed_at
+        existing.imported_at = now
+        existing.uf_settings = payload.get("ufSettings", {})
+        existing.results = results
+    await session.commit()
+
+
+async def _record_gear_snapshot(raider_id: int, gear_signature: list[dict]) -> None:
+    """Upserts the gear signature actually submitted for `raider_id` once its result has been
+    confirmed ingested -- mirrors Raidbots automation's _record_gear_snapshot, simpler (no
+    job_key). Written only here, not at submission time, same rationale as the Raidbots version.
+    """
+    async with AsyncSessionLocal() as session:
+        existing = await session.scalar(
+            select(QeGearSnapshot).where(QeGearSnapshot.raider_id == raider_id)
+        )
+        now = datetime.now(timezone.utc)
+        if existing is None:
+            session.add(
+                QeGearSnapshot(
+                    raider_id=raider_id, gear_signature=gear_signature, simmed_at=now
+                )
+            )
+        else:
+            existing.gear_signature = gear_signature
+            existing.simmed_at = now
+        await session.commit()
+
+
+def _retry_targets(source_run: QeUpgradeFinderRun) -> set[str]:
+    """Character names that failed non-benignly on `source_run` -- see main()'s "retry" mode."""
+    return {
+        entry["raider"]
+        for entry in source_run.results
+        if not entry["ok"] and not entry.get("benign")
+    }
+
+
+async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
+    skipped_raiders: list[tuple[Raider, str, bool]] = []
+
+    async with AsyncSessionLocal() as session:
+        run = await session.get(QeUpgradeFinderRun, run_id)
+        if run is None:
+            log.error("QeUpgradeFinderRun %s not found.", run_id)
+            return
+
+        if mode == "raider":
+            raider = await session.scalar(
+                select(Raider).where(Raider.character_name == target)
+            )
+            if raider is None:
+                log.error("Test raider %r not found.", target)
+                run.status = "failed"
+                await session.commit()
+                return
+            candidates = [raider]
+        elif mode == "retry":
+            source_run = await session.get(QeUpgradeFinderRun, int(target))
+            if source_run is None:
+                log.error("Source run %s not found.", target)
+                run.status = "failed"
+                await session.commit()
+                return
+            names = _retry_targets(source_run)
+            candidates = list(
+                await session.scalars(
+                    select(Raider).where(Raider.character_name.in_(names))
+                )
+            )
+            if not candidates:
+                log.error("No retryable failures found for run %s.", target)
+                run.status = "failed"
+                await session.commit()
+                return
+        else:
+            candidates = [
+                r for r in await _active_linked_raiders(session) if _is_healer_raider(r)
+            ]
+
+        gear_by_raider = await _gear_by_raider(session, [r.id for r in candidates])
+        gear_snapshot_by_raider = await _gear_snapshot_by_raider(
+            session, [r.id for r in candidates]
+        )
+        eligible, skipped_raiders = _partition_healers(candidates, gear_by_raider)
+        run.total = len(candidates)
+        await session.commit()
+
+    # Recorded up front, synchronously, before the browser even launches -- same rationale as
+    # Raidbots automation's equivalent block.
+    for skipped_raider, message, benign in skipped_raiders:
+        await _record_result(
+            run_id, skipped_raider.character_name, False, message, benign=benign
+        )
+
+    try:
+        item_token = await get_token()
+    except httpx.HTTPError as exc:
+        log.warning(
+            "Could not get a Blizzard token for item name/icon resolution -- results will "
+            "show plain 'Item <id>' names instead: %s",
+            exc,
+        )
+        item_token = None
+
+    item_cache: dict[int, dict] = {}
+    run_status = "done"
+    try:
+        async with (
+            async_playwright() as playwright,
+            httpx.AsyncClient(timeout=15) as item_client,
+        ):
+            browser = await playwright.chromium.launch()
+
+            for raider in eligible:
+                gear_rows = gear_by_raider.get(raider.id, [])
+                existing_signature = gear_snapshot_by_raider.get(raider.id)
+                await _set_status(run_id, f"Submitting {raider.character_name}")
+
+                try:
+                    _raider_precheck(raider, gear_rows)
+                    gear_signature = _gear_signature(gear_rows)
+                    if (
+                        existing_signature is not None
+                        and gear_signature == existing_signature
+                    ):
+                        raise QeGearUnchangedError(
+                            f"{raider.character_name}'s gear hasn't changed since the last "
+                            "QE Live run, skipped."
+                        )
+
+                    raw_text = _raider_simc_text(raider, gear_rows, None)
+                    context = await browser.new_context(
+                        user_agent=BROWSER_USER_AGENT, viewport=BROWSER_VIEWPORT
+                    )
+                    try:
+                        page = await context.new_page()
+                        await onboard_if_needed(page, raider.wow_class, raider.sim_spec)
+                        await import_gear(page, raw_text)
+                        await configure_upgrade_finder(page)
+                        payload = await submit_and_capture_result(page)
+                    finally:
+                        await context.close()
+                except (
+                    QeNonHealerSpecError,
+                    QeMissingSimSpecError,
+                    QeGearUnchangedError,
+                ) as exc:
+                    await _record_result(
+                        run_id, raider.character_name, False, str(exc), benign=True
+                    )
+                except QeSimFailedError as exc:
+                    await _record_result(run_id, raider.character_name, False, str(exc))
+                except Exception as exc:  # noqa: BLE001 - one raider's failure must not abort the run
+                    await _record_result(
+                        run_id,
+                        raider.character_name,
+                        False,
+                        f"Unexpected error: {exc}",
+                    )
+                else:
+                    async with AsyncSessionLocal() as session:
+                        fresh_raider = await session.get(Raider, raider.id)
+                        await _ingest_qe_result(
+                            session,
+                            fresh_raider,
+                            payload,
+                            item_cache,
+                            item_client,
+                            item_token,
+                        )
+                    await _record_gear_snapshot(raider.id, gear_signature)
+                    await _record_result(run_id, raider.character_name, True, None)
+
+                await asyncio.sleep(
+                    random.uniform(
+                        SUBMIT_STAGGER_MIN_SECONDS, SUBMIT_STAGGER_MAX_SECONDS
+                    )
+                )
+
+            await browser.close()
+    except Exception:
+        log.exception("QE Live upgrade finder run %s failed", run_id)
+        run_status = "failed"
+        raise
+    finally:
+        async with AsyncSessionLocal() as session:
+            run = await session.get(QeUpgradeFinderRun, run_id)
+            run.status = run_status
+            run.current_raider_name = None
+            run.finished_at = datetime.now(timezone.utc)
+            await session.commit()
+
+    print(
+        f"QE Live upgrade finder run {run_id} finished: "
+        f"{run.completed} succeeded, {run.failed} failed.",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    arg_mode = sys.argv[2] if len(sys.argv) > 2 else None
+    arg_target = sys.argv[3] if len(sys.argv) > 3 else None
+    asyncio.run(main(int(sys.argv[1]), arg_mode, arg_target))

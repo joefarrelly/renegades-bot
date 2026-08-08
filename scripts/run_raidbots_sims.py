@@ -156,8 +156,8 @@ async def _record_result(
     /admin/ can group results by raider itself.
 
     `benign=True` (NoDroptimizerCandidatesError -- Raidbots had no upgrade candidates to offer;
-    NonDpsSpecError -- the raider's sim_spec isn't simmed by policy (healer, or Augmentation
-    Evoker); MissingSimSpecError -- no sim_spec configured at all; or MissingTalentPresetError --
+    NonDpsSpecError -- the raider's sim_spec is a healer spec, not simmed by policy;
+    MissingSimSpecError -- no sim_spec configured at all; or MissingTalentPresetError --
     no SimcTalentPreset for that class/spec -- none of these are an automation problem) counts
     toward `run.skipped` instead of `run.failed`, and is flagged in
     the stored result so /admin/'s Failure details/retry-failed flow can exclude it -- retrying a
@@ -707,14 +707,11 @@ async def _retry_work_items(
 
 
 async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
-    """Every active, Discord-linked raider -- healers and Augmentation Evoker are still excluded
-    from real DPS sims (questionablyepic.com/live already covers healer simming separately), but
-    now per-raider via Raider.sim_spec once each raider's job actually runs
-    (bot.raidbots_automation.NON_DPS_SPEC_NAMES, checked in _submit_raider_job) rather than the
-    coarse Raider.role field here -- role is manually set and can go stale in exactly the way
-    sim_spec doesn't (see Raider.sim_spec's own docstring). Shared by the normal all-raiders flow
-    and the `job` mode (see module docstring), so both flows always agree on who counts as a real
-    roster member to consider.
+    """Every active, Discord-linked raider, regardless of spec -- the neutral base roster query
+    shared by both this script's DPS flow (via _active_dps_raiders below) and
+    scripts/run_qe_upgrade_finder.py's healer flow (which imports this function directly and
+    applies its own healer filter), so both always agree on who counts as a real roster member to
+    consider before either applies its own spec-eligibility filter.
     """
     return list(
         await session.scalars(
@@ -724,6 +721,36 @@ async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
             )
         )
     )
+
+
+def _is_dps_raider(raider: Raider) -> bool:
+    """True if `raider.sim_spec` is set and isn't one of NON_DPS_SPEC_NAMES's 7 healer specs --
+    questionablyepic.com/live's own automation (scripts/run_qe_upgrade_finder.py) covers healer
+    simming separately, so a healer spec isn't a meaningful Droptimizer candidate. Augmentation
+    Evoker is NOT excluded here despite its near-zero personal damage (see
+    bot.raidbots_automation.NON_DPS_SPEC_NAMES's docstring) -- unlike a healer spec it has nowhere
+    else to go (QE Live doesn't cover it either), so it's still simmed via Raidbots rather than
+    disappearing from gearing coverage entirely. A raider with no sim_spec set can't be classified
+    either way, so is excluded here too.
+    """
+    return (
+        raider.sim_spec is not None
+        and f"{raider.sim_spec} {raider.wow_class}" not in NON_DPS_SPEC_NAMES
+    )
+
+
+async def _active_dps_raiders(session: AsyncSession) -> list[Raider]:
+    """_active_linked_raiders filtered to real Droptimizer candidates (see _is_dps_raider) --
+    used by the default all-raiders flow and the `job` mode, so a healer/no-sim-spec raider is
+    excluded from the roster up front rather than being included and then generating a skip
+    result for every one of ALL_JOBS's ~20 jobs (previously the case: _raider_precheck already
+    rejected them per-job, but that meant every healer raider still cluttered /admin/'s run
+    summary with ~20 "skipped" rows apiece). Not used by "raider" mode (an explicit single-raider
+    test should still surface a clear NonDpsSpecError/MissingSimSpecError if the chosen raider
+    turns out not to be DPS-eligible, rather than silently no-op) or "retry" mode (already scoped
+    to specific previously-attempted raiders).
+    """
+    return [r for r in await _active_linked_raiders(session) if _is_dps_raider(r)]
 
 
 async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
@@ -777,7 +804,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            raiders = await _active_linked_raiders(session)
+            raiders = await _active_dps_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
             gear_snapshots_by_raider = await _gear_snapshots_by_raider(
                 session, [r.id for r in raiders]
@@ -806,7 +833,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 return
             run.total = len(work_items)
         else:
-            raiders = await _active_linked_raiders(session)
+            raiders = await _active_dps_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
             gear_snapshots_by_raider = await _gear_snapshots_by_raider(
                 session, [r.id for r in raiders]
