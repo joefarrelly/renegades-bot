@@ -47,11 +47,6 @@ _ITEM_URL = (
     "/data/wow/item/{item_id}"
     "?namespace=static-{region}&locale=en_US"
 )
-_ITEM_MEDIA_URL = (
-    "https://{region}.api.blizzard.com"
-    "/data/wow/media/item/{item_id}"
-    "?namespace=static-{region}&locale=en_US"
-)
 
 # Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
 # fetch_character_equipment_full's docstring.
@@ -305,39 +300,29 @@ async def fetch_character_completed_quest_ids(
     return {q["id"] for q in resp.json().get("quests", [])}
 
 
-async def fetch_item_info(client: httpx.AsyncClient, token: str, item_id: int) -> dict:
-    """Returns {"name": str, "icon": str | None} for a single item id, via Blizzard's static
-    Item API -- unlike fetch_character_equipment_full above, this works for an item a character
-    doesn't currently have equipped (e.g. a QE Live/Droptimizer upgrade candidate), which is the
-    only reason this function exists; nothing else in this codebase needs a standalone per-item
-    lookup, since every other item name usage (RaiderCurrentGear, DroptimizerSim.results) already
-    gets a name for free as a side effect of a whole-character/whole-report fetch.
+def _item_tier_from_response(data: dict) -> bool:
+    """Whether a plain `/data/wow/item/{id}` response's own item is a class tier-set piece --
+    confirmed live that response's `preview_item.set` carries real itemSetId data (unlike the
+    equipped-item response used by fetch_character_equipment_full, which needs no `preview_item`
+    nesting). Restricted to the 5 armor slots the class tier set can actually drop in
+    (`_TIER_ARMOR_SLOTS`), same rationale and same caveat as fetch_character_equipment_full's
+    `tier` field: Blizzard also puts a `set` key on some non-tier items (e.g. a paired-ring
+    bonus), so `"set" in preview_item` alone isn't enough.
+    """
+    return (
+        "set" in data.get("preview_item", {})
+        and data.get("inventory_type", {}).get("type") in _TIER_ARMOR_SLOTS
+    )
 
-    `icon` is the bare icon filename (no path/extension, e.g. "inv_sword_04") matching this
-    repo's UI convention (see CLAUDE.md: `https://wow.zamimg.com/images/wow/icons/small/{icon}`)
-    -- resolved via a second call to the item's own /media endpoint, since Blizzard's plain item
-    endpoint only gives a name, not an icon (same limitation RaiderCurrentGear's docstring notes
-    for the equipment endpoint). Best-effort: `icon` is None if the media lookup fails or the
-    response has no "icon" asset, since a name-only fallback (plain text, no icon) is already an
-    established, acceptable pattern in this app rather than something to treat as an error.
+
+async def fetch_item_tier(client: httpx.AsyncClient, token: str, item_id: int) -> bool:
+    """Whether `item_id` is a class tier-set piece, via Blizzard's static Item API -- unlike
+    fetch_character_equipment_full above, this works for an item a character doesn't currently
+    have equipped (e.g. a QE Live upgrade candidate). Only `tier` is resolved (a single call, no
+    /media call for an icon) since every current caller already has name/icon from elsewhere (QE
+    Live ingestion gets both from its own DOM scrape, see bot/qe_automation.py:scrape_upgrades_by_slot).
     """
     name_url = _ITEM_URL.format(region=settings.bnet_region, item_id=item_id)
     resp = await client.get(name_url, headers={"Authorization": f"Bearer {token}"})
     resp.raise_for_status()
-    name = resp.json()["name"]
-
-    icon = None
-    media_url = _ITEM_MEDIA_URL.format(region=settings.bnet_region, item_id=item_id)
-    try:
-        media_resp = await client.get(
-            media_url, headers={"Authorization": f"Bearer {token}"}
-        )
-        media_resp.raise_for_status()
-        for asset in media_resp.json().get("assets", []):
-            if asset.get("key") == "icon":
-                icon = asset["value"].rsplit("/", 1)[-1].removesuffix(".jpg")
-                break
-    except httpx.HTTPError:
-        pass
-
-    return {"name": name, "icon": icon}
+    return _item_tier_from_response(resp.json())

@@ -1,6 +1,10 @@
 """Drives questionablyepic.com/live ("QE Live") with a headless browser (Playwright) to run its
-healer-focused Upgrade Finder, since QE Live has no API of its own -- only a real browser session
-clicking through its UI can produce a result.
+healer-focused Upgrade Finder, since computing a *new* result requires a real browser session
+clicking through QE Live's UI -- there is no submit-a-sim API. Reading back an *existing* result
+is a different story: every completed run gets a real, persisted, publicly-readable report at
+`questionablyepic.com/live/upgradereport/<id>` (confirmed live), backed by a genuine JSON API
+(`getUpgradeReport.php?reportID=<id>`, see fetch_qe_report_summary) -- much closer to Raidbots'
+data.json than the "no API at all" framing above suggests, just undocumented.
 
 Purely paste-driven, same idiom as bot/raidbots_automation.py: every submission pastes an
 already-built SimC profile string for a real roster raider (scripts/run_qe_upgrade_finder.py
@@ -9,9 +13,19 @@ builds it from RaiderCurrentGear/Raider.race/Raider.level, shared/simc_profile.p
 its own (it uses a "Playstyle" dropdown that already defaults to a sensible per-spec value), so
 unlike Raidbots this module never needs a talent string or a SimcTalentPreset lookup.
 
+Two ingestion paths share this module: the automated flow (scripts/run_qe_upgrade_finder.py)
+drives a full onboard/import/configure/submit sequence and reads the result straight off the live
+page; the manual-paste flow (web/routers/raid.py:_ingest_qe_report, wired into the same "Add a
+sim" form Droptimizer report URLs use) instead takes an officer-pasted report URL, resolves
+character/spec via the plain HTTP JSON API above, then still needs a real browser
+(scrape_report_by_id) to read slot/source/tier data -- confirmed live that reloading a report's
+own URL fresh lands straight on the same populated "Upgrades By Slot" view a fresh submission
+does, so no gear re-import is needed, just a page load.
+
 Experimental: this module has no DB access and is the only place that talks to QE Live's UI, so
-it (plus scripts/run_qe_upgrade_finder.py, which calls it) can be deleted outright if this turns
-out unreliable, with nothing elsewhere depending on it.
+it (plus scripts/run_qe_upgrade_finder.py, which calls it, and web/routers/raid.py's
+_ingest_qe_report/_upsert_qe_sim, which call it for the manual-paste path) can be deleted outright
+if this turns out unreliable, with nothing elsewhere depending on it.
 
 QE Live is a React (MUI) app with no server-rendered `<option>`/native controls for its sliders
 or dropdowns -- selectors below were derived by loading the live site with a headless browser and
@@ -52,24 +66,55 @@ visible UI alone:
   checked by default, so a first pass that assumed both defaulted correctly under-configured every
   import (a real mistake caught during manual testing before this module was written).
 - Clicking "GO!" fires `POST https://questionablyepic.com/api/addUpgradeReport.php` with the
-  entire computed result as its JSON request body (QE's own telemetry/Hall-of-Fame upload) --
-  this is the closest equivalent to Raidbots' fetchable data.json, except it's an outgoing
-  request rather than a response, so it must be captured via a Playwright request listener
-  registered before the click, not fetched afterward. Confirmed real this one payload covers
-  every dropLoc (Raid/Dungeon/Crafted/Delves) at once regardless of which top-nav tab is active,
-  so there's no need to click through DUNGEON/CRAFTED/DELVES separately.
+  entire computed result as its JSON request body (QE's own telemetry/Hall-of-Fame upload),
+  captured via a Playwright request listener registered before the click since it's an outgoing
+  request rather than a fetchable response. This payload has no slot and no boss/dungeon
+  attribution per item (just item id/dropLoc/dropDifficulty/percDiff), so as of the DOM-scraping
+  rework below it's kept only best-effort for `timeCreated`/`ufSettings` context -- the real
+  result data comes from scrape_upgrades_by_slot instead (see its docstring).
+- QE Live's "Upgrades By Slot" tab (confirmed live via a DOM spike, not derivable from the POST
+  body above) renders every candidate item -- not just genuine upgrades -- grouped into 14 real
+  equipment-slot accordions, each item card a real Wowhead link (`item=<id>`), a real Blizzard
+  icon path, and a "Source: <boss/dungeon/profession name>" line, giving item_id/name/icon/
+  item_level/perc_diff/source with zero Blizzard API calls needed. Confirmed this tab's own
+  candidate list already spans every dropLoc (Raid/Dungeon/Crafted/Delves) at once, same as the
+  POST body above, so scraping just this one tab (not also RAID/DUNGEON/CRAFTED/DELVES) is a
+  complete result set.
 """
 
 import asyncio
 import json
 import logging
+import re
 
-from playwright.async_api import Page, TimeoutError as PlaywrightTimeoutError
+import httpx
+from playwright.async_api import (
+    Page,
+    TimeoutError as PlaywrightTimeoutError,
+    async_playwright,
+)
+
+from bot.blizzard import fetch_item_tier
 
 log = logging.getLogger(__name__)
 
 
 QE_LIVE_URL = "https://questionablyepic.com/live/"
+
+# A saved QE Live report's own shareable URL, confirmed live to exist (unlike the old assumption
+# that QE Live had no persisted-report equivalent to Raidbots' data.json) -- reloading this URL
+# fresh lands on the same fully-computed results view a live "Go!" submission does, with no gear
+# re-import needed. `reportID` is an opaque alphanumeric slug, not a numeric id.
+QE_REPORT_ID_RE = re.compile(r"upgradereport/([A-Za-z0-9]+)")
+
+# Same desktop Chrome UA/viewport used by scripts/run_raidbots_sims.py's own browser automation --
+# duplicated rather than imported (bot shouldn't depend on scripts/), same rationale as
+# bot/raidbots_client.py's own duplicate of _TIER_ARMOR_SLOTS.
+BROWSER_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+BROWSER_VIEWPORT = {"width": 1366, "height": 900}
 
 # (wow_class, spec) -> the class tile's visible text on QE Live's onboarding screen. QE Live only
 # ever shows these 7 tiles -- it's a healer-only tool, so this dict doubles as both the tile
@@ -126,6 +171,15 @@ class QeGearUnchangedError(QeSimFailedError):
     what's equipped, so resubmitting would just reproduce it. Checked before a profile is even
     built, so an unchanged raider's run never opens a browser page at all. A subclass of
     QeSimFailedError, treated as a benign skip the same way Raidbots' GearUnchangedError is."""
+
+
+class QeReportNotFoundError(Exception):
+    """Raised when a pasted QE Live report id doesn't resolve to a real report
+    (getUpgradeReport.php returns no usable data) -- mirrors
+    bot/raidbots_client.py:ReportNotFoundError for the manual paste flow on /raid/'s BIS tab.
+    Unlike Raidbots, QE Live's own reports have no confirmed retention window, so this is treated
+    as "not found" rather than "expired."
+    """
 
 
 async def _dismiss_cookie_consent(page: Page) -> None:
@@ -324,9 +378,17 @@ async def configure_upgrade_finder(page: Page) -> None:
 
 async def submit_and_capture_result(page: Page) -> dict:
     """Clicks "GO!" and returns the parsed JSON body of the `addUpgradeReport.php` POST it
-    triggers -- QE Live's own telemetry upload of the full computed result, captured via a
-    request listener registered before the click since it's an outgoing request, not a
-    fetchable response (see module docstring).
+    triggers, if one arrives within RESULT_CAPTURE_TIMEOUT_MS -- QE Live's own telemetry upload
+    of the full computed result, captured via a request listener registered before the click
+    since it's an outgoing request, not a fetchable response (see module docstring).
+
+    Best-effort only: `{}` on a capture timeout rather than raising, since
+    scrape_upgrades_by_slot below (not this payload) is the actual source of truth for
+    QeUpgradeFinderSim.results as of the DOM-scraping rework (this POST body has no slot and no
+    boss/dungeon attribution -- see that function's docstring). Only `timeCreated`/`ufSettings`
+    are still sourced from here, both non-essential context. Still raises if the "Go!" click
+    itself fails, since that means the sim never even started and there's nothing to scrape
+    afterward either.
     """
     loop = asyncio.get_running_loop()
     result_future: asyncio.Future[dict] = loop.create_future()
@@ -335,22 +397,296 @@ async def submit_and_capture_result(page: Page) -> dict:
         if _UPGRADE_REPORT_URL_FRAGMENT in request.url and not result_future.done():
             try:
                 payload = json.loads(request.post_data or "{}")
-            except json.JSONDecodeError as exc:
-                result_future.set_exception(
-                    QeSimFailedError(f"Could not parse QE Live's result payload: {exc}")
-                )
+            except json.JSONDecodeError:
+                result_future.set_result({})
                 return
             result_future.set_result(payload)
 
     page.on("request", on_request)
     try:
         await _click_with_consent_retry(page, "Go!", force=True)
-        return await asyncio.wait_for(
-            result_future, timeout=RESULT_CAPTURE_TIMEOUT_MS / 1000
-        )
-    except (PlaywrightTimeoutError, TimeoutError) as exc:
-        raise QeSimFailedError(
-            f"QE Live never produced a result within {RESULT_CAPTURE_TIMEOUT_MS // 1000}s."
-        ) from exc
+        try:
+            return await asyncio.wait_for(
+                result_future, timeout=RESULT_CAPTURE_TIMEOUT_MS / 1000
+            )
+        except (PlaywrightTimeoutError, TimeoutError):
+            log.warning(
+                "QE Live never produced an addUpgradeReport.php payload within %ss -- "
+                "continuing with DOM-scraped results only.",
+                RESULT_CAPTURE_TIMEOUT_MS // 1000,
+            )
+            return {}
     finally:
         page.remove_listener("request", on_request)
+
+
+# QE Live's own "Upgrades By Slot" tab label -> this repo's slot slugs (see
+# bot/cogs/sync_kills.py:_SLOT_SLUGS / web/routers/raid.py:SLOT_ORDER). Ring/Trinkets/Weapons
+# are QE's own single generic buckets -- confirmed live QE doesn't distinguish finger1/finger2 or
+# trinket1/trinket2 the way an equipped-item response does (a candidate ring is just "a ring"),
+# so those map to a generic "finger"/"trinket" slug rather than the paired ones DroptimizerSim
+# uses; callers comparing against RaiderCurrentGear need to check both paired slots, same idea as
+# web/routers/raid.py:_SLOT_PAIRS. "Off-Hands" (QE's own bucket for real off-hand items, e.g.
+# caster off-hands/shields, confirmed distinct from "Weapons" in QE's own UI) maps directly to
+# off_hand.
+_QE_SLOT_SLUGS = {
+    "Helm": "head",
+    "Neck": "neck",
+    "Shoulders": "shoulder",
+    "Cape": "back",
+    "Chest": "chest",
+    "Bracers": "wrist",
+    "Gloves": "hands",
+    "Belt": "waist",
+    "Legs": "legs",
+    "Boots": "feet",
+    "Ring": "finger",
+    "Trinkets": "trinket",
+    "Weapons": "main_hand",
+    "Off-Hands": "off_hand",
+}
+
+# Extracts every slot accordion's candidate items directly from QE Live's own rendered DOM --
+# confirmed live (see the "Wire QeUpgradeFinderSim..." plan's spike) that each item card is a
+# real Wowhead link (`item=<id>` in the href), a real Blizzard icon path
+# (`/live/Images/Icons/<icon>.jpg`), a plain-text name/item-level/percent-upgrade, and a
+# "Source: <boss/dungeon/profession name>" line (blank for some crafted/catalyst items) -- giving
+# item_id/name/icon/item_level/perc_diff/source all in one place with zero Blizzard API calls
+# needed, unlike the old addUpgradeReport.php-only approach (item_id only, name/icon resolved
+# separately via a Blizzard API call per item). Runs entirely client-side via page.evaluate rather than
+# chained Playwright locator calls per item -- confirmed live this page renders ~190 candidate
+# items across the 14 slots, and per-item locator round trips at that volume were noticeably
+# slower than one JS pass returning structured JSON directly.
+_EXTRACT_SLOT_ITEMS_JS = r"""
+() => {
+  const results = [];
+  const accordions = document.querySelectorAll('.MuiAccordion-root');
+  for (const acc of accordions) {
+    const summary = acc.querySelector('.MuiAccordionSummary-root');
+    if (!summary) continue;
+    const headerMatch = summary.innerText.trim().match(/^(.*?)\s*-\s*\d+\s*Upgrades?$/i);
+    if (!headerMatch) continue;
+    const slotLabel = headerMatch[1].trim();
+    const details = acc.querySelector('.MuiAccordionDetails-root');
+    if (!details) continue;
+    for (const link of details.querySelectorAll('a[href*="wowhead.com"]')) {
+      const idMatch = (link.getAttribute('href') || '').match(/item=(\d+)/);
+      if (!idMatch) continue;
+      const card = link.closest('.MuiCard-root');
+      if (!card) continue;
+      const img = link.querySelector('img');
+      const nameEl = card.querySelector('h6');
+      const cardText = card.innerText;
+      const ilvlMatch = cardText.match(/^\s*(\d+)/);
+      const percMatch = cardText.match(/([+-]?\d+(\.\d+)?%|\+0(?!\d))/);
+      const sourceMatch = cardText.match(/Source:\s*(.*)/);
+      results.push({
+        slot_label: slotLabel,
+        item_id: parseInt(idMatch[1], 10),
+        name: nameEl ? nameEl.innerText.trim() : null,
+        icon: img ? img.getAttribute('src') : null,
+        item_level: ilvlMatch ? parseInt(ilvlMatch[1], 10) : null,
+        perc_text: percMatch ? percMatch[0] : null,
+        source: sourceMatch ? sourceMatch[1].trim() : "",
+      });
+    }
+  }
+  return results;
+}
+"""
+
+
+def _parse_perc_text(perc_text: str | None) -> float:
+    """QE Live renders every candidate's upgrade value as e.g. "+0.05%" or "+0" (no "%" suffix
+    for a flat zero, confirmed live) -- both parse to a plain float percentage.
+    """
+    if not perc_text:
+        return 0.0
+    return float(perc_text.rstrip("%"))
+
+
+async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
+    """Navigates to QE Live's "Upgrades By Slot" tab, expands every one of its 14 slot
+    accordions (all start collapsed), and returns every candidate item across every slot as
+    `[{item_id, name, icon, item_level, perc_diff, slot, source}, ...]` -- the source of truth
+    for QeUpgradeFinderSim.results (see _EXTRACT_SLOT_ITEMS_JS's docstring for why this replaced
+    the old addUpgradeReport.php-only approach). Confirmed live this tab's per-slot candidate
+    list already spans every drop_loc (Raid/Dungeon/Crafted/Delves) QE Live knows about, not just
+    one -- so unlike the old RAID/DUNGEON/CRAFTED/DELVES tabs, this single tab is a complete
+    result set on its own.
+
+    Must be called after either submit_and_capture_result (i.e. after "Go!" has actually computed
+    a result) or a direct page.goto of an existing report's own shareable URL (see
+    fetch_qe_report_summary's docstring) -- confirmed live that reloading a saved report's URL
+    fresh lands straight on this same fully-populated results view with no re-submission needed;
+    calling this before either would just expand a stale/empty results view.
+    """
+    await _dismiss_cookie_consent(page)
+    await _click_with_consent_retry(page, "Upgrades By Slot")
+    await page.wait_for_timeout(1500)
+    await _dismiss_cookie_consent(page)
+
+    headers = page.locator(".MuiAccordionSummary-root")
+    header_count = await headers.count()
+    for i in range(header_count):
+        try:
+            await headers.nth(i).click(force=True, timeout=5000)
+            await page.wait_for_timeout(200)
+        except PlaywrightTimeoutError:
+            # A single slot failing to expand shouldn't blank out every other slot's results.
+            log.warning("Could not expand slot accordion %s of %s.", i, header_count)
+
+    raw_items = await page.evaluate(_EXTRACT_SLOT_ITEMS_JS)
+    items = []
+    for entry in raw_items:
+        slot = _QE_SLOT_SLUGS.get(entry["slot_label"])
+        if slot is None:
+            log.warning("Unrecognized QE Live slot label %r.", entry["slot_label"])
+            continue
+        items.append(
+            {
+                "item_id": entry["item_id"],
+                "name": entry["name"],
+                "icon": entry["icon"].rsplit("/", 1)[-1].removesuffix(".jpg")
+                if entry["icon"]
+                else None,
+                "item_level": entry["item_level"],
+                "perc_diff": _parse_perc_text(entry["perc_text"]),
+                "slot": slot,
+                "source": entry["source"],
+            }
+        )
+    return items
+
+
+def extract_qe_report_id(url_or_id: str) -> str | None:
+    """Accepts either a full QE Live report URL
+    (`https://questionablyepic.com/live/upgradereport/<id>`) or a bare report id -- same
+    convention as bot/raidbots_client.py:extract_report_id.
+    """
+    value = url_or_id.strip()
+    match = QE_REPORT_ID_RE.search(value)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"[A-Za-z0-9]+", value):
+        return value
+    return None
+
+
+async def fetch_qe_report_summary(client: httpx.AsyncClient, report_id: str) -> dict:
+    """Returns `{character_name, spec, simmed_at}` for an existing QE Live report, via a plain
+    GET to `getUpgradeReport.php` -- confirmed live this is a real, persisted, publicly-readable
+    JSON API keyed by the same opaque id in the report's own shareable URL (no auth, same
+    "anyone with the link can read it" shape as Raidbots' data.json), not just a client-rendered
+    React page. The response body is itself a JSON-encoded string (confirmed live: `resp.json()`
+    returns a `str`, not a `dict`), so it needs a second `json.loads` to get the real object.
+
+    Only used for attribution (matching a roster raider by `playername`) and `simmed_at` -- slot/
+    source/tier data still needs scrape_report_by_id, since this payload has the same drop_loc/
+    dropDifficulty-only shape as the addUpgradeReport.php POST body (see QeUpgradeFinderSim's
+    docstring), not the richer "Upgrades By Slot" tab data.
+    """
+    resp = await client.get(
+        "https://questionablyepic.com/api/getUpgradeReport.php",
+        params={"reportID": report_id},
+        timeout=30,
+    )
+    if resp.status_code == 404:
+        raise QeReportNotFoundError(f"QE Live report {report_id!r} not found.")
+    resp.raise_for_status()
+    try:
+        data = json.loads(resp.json())
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise QeReportNotFoundError(
+            f"QE Live report {report_id!r} returned an unexpected response."
+        ) from exc
+    if not data.get("playername"):
+        raise QeReportNotFoundError(f"QE Live report {report_id!r} not found.")
+    return {
+        "character_name": data["playername"],
+        "spec": data.get("spec"),
+        "simmed_at": data.get("timeCreated"),
+    }
+
+
+async def scrape_report_by_id(report_id: str) -> list[dict]:
+    """Launches its own standalone browser, navigates directly to an existing QE Live report's
+    shareable URL, and returns scrape_upgrades_by_slot's result -- the manual-paste equivalent of
+    the full onboard/import/configure/submit flow scripts/run_qe_upgrade_finder.py drives for an
+    automated run, since a report that already exists needs none of that (confirmed live:
+    reloading the URL fresh lands straight on the populated "Upgrades By Slot" tab). Self-contained
+    (owns its own `async_playwright()`/browser lifecycle) since, unlike the automated flow, a
+    manual paste from /raid/'s BIS tab has no existing page/context to reuse.
+    """
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        try:
+            context = await browser.new_context(
+                user_agent=BROWSER_USER_AGENT, viewport=BROWSER_VIEWPORT
+            )
+            page = await context.new_page()
+            try:
+                await page.goto(
+                    f"{QE_LIVE_URL}upgradereport/{report_id}",
+                    timeout=PAGE_LOAD_TIMEOUT_MS,
+                )
+            except PlaywrightTimeoutError as exc:
+                raise QeSimFailedError(
+                    f"QE Live report {report_id!r} did not load in time."
+                ) from exc
+            await page.wait_for_timeout(2000)
+            return await scrape_upgrades_by_slot(page)
+        finally:
+            await browser.close()
+
+
+# The 5 armor slots the class tier set can actually drop in -- QE Live's own scraped items (see
+# scrape_upgrades_by_slot above) have no tier flag at all, so it's resolved here via a Blizzard
+# Item API lookup (bot/blizzard.py:fetch_item_tier), restricted to just these slots to avoid a
+# wasted API call per candidate for slots that can never be tier (rings/trinkets/weapons/...).
+# Same slugs as web/routers/raid.py:TIER_SLOTS, duplicated here rather than imported to keep this
+# module free of any dependency on the web package (same rationale bot/raidbots_client.py gives
+# for its own duplicate of this set).
+TIER_ELIGIBLE_SLOTS = {"head", "shoulder", "chest", "hands", "legs"}
+
+
+async def resolve_item_tier(
+    cache: dict[int, bool], client: httpx.AsyncClient, token: str | None, item_id: int
+) -> bool:
+    """Resolves whether `item_id` is a class tier-set piece, memoized in `cache` for the lifetime
+    of one caller (a script run, or one manual-paste request) since the same tier items repeat
+    across every healer/report sharing a raid tier's item pool. Falls back to `False` if there's
+    no Blizzard token or the lookup fails, rather than aborting over one item.
+    """
+    if item_id in cache:
+        return cache[item_id]
+    tier = False
+    if token is not None:
+        try:
+            tier = await fetch_item_tier(client, token, item_id)
+        except httpx.HTTPError as exc:
+            log.warning("Could not resolve tier for item %s: %s", item_id, exc)
+    cache[item_id] = tier
+    return tier
+
+
+async def annotate_tier(
+    slot_items: list[dict],
+    tier_cache: dict[int, bool],
+    client: httpx.AsyncClient,
+    token: str | None,
+) -> list[dict]:
+    """Adds a `tier` bool to every item in `slot_items` whose slot is tier-eligible (`False` for
+    every other slot, no API call needed) -- see TIER_ELIGIBLE_SLOTS/resolve_item_tier.
+    """
+    return [
+        {
+            **item,
+            "tier": (
+                await resolve_item_tier(tier_cache, client, token, item["item_id"])
+                if item["slot"] in TIER_ELIGIBLE_SLOTS
+                else False
+            ),
+        }
+        for item in slot_items
+    ]
