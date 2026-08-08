@@ -432,8 +432,8 @@ class OfficerEmail(Base):
 class AppSetting(Base):
     """Single-row table (id is always 1) for admin-toggleable feature flags that need to be
     flippable at runtime from /admin/, unlike an env var kill switch (which needs a redeploy).
-    web/app_settings.py:get_app_settings() is the only place this row should be read or written,
-    creating it with every flag defaulting on if it doesn't exist yet.
+    shared/app_settings.py:get_app_settings() is the only place this row should be read or
+    written, creating it with every flag defaulting on if it doesn't exist yet.
 
     `logs_import_enabled` controls whether /logs/'s manual "Import report" form (super-admin
     only, for seeding a report into an environment without waiting for the raid-night poller) is
@@ -445,6 +445,13 @@ class AppSetting(Base):
     HTTP route (`POST /raid/bis/ingest`), not `web/routers/raid.py:_ingest_droptimizer` itself,
     which the automated Droptimizer runs (`scripts/run_raidbots_sims.py`) call directly and must
     keep working regardless of this flag.
+
+    `checks_synced_at` is stamped by `shared/app_settings.py:touch_checks_synced_at()` at the end
+    of a successful `sync_kills()`/`sync_mounts()`/`sync_vault()` run (both the shared 2-hour
+    background loop in `bot/cogs/sync_vault.py` and any of `/admin/`'s individual "Sync ..."
+    buttons), so `/checks/`'s "Last synced" indicator reflects whichever of the three most
+    recently completed rather than needing a per-tab timestamp. Left unset (`None`) if every sync
+    has ever failed before reaching that point (e.g. no Blizzard token).
     """
 
     __tablename__ = "app_settings"
@@ -452,6 +459,7 @@ class AppSetting(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     logs_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    checks_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SeasonSurvey(Base):
