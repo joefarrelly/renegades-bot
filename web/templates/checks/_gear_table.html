@@ -1,0 +1,31 @@
+{% macro render_gear_table(rows, weeks, class_colors) %}
+<div class="overflow-x-auto border border-gray-800 rounded-lg">
+<table class="text-sm border-collapse w-full">
+  <thead>
+    <tr class="border-b border-gray-800">
+      <th class="sticky left-0 bg-gray-900 px-4 py-2 text-left text-gray-400 font-medium whitespace-nowrap">Raider</th>
+      {% for week in weeks %}
+      <th class="px-3 py-2 text-center text-gray-400 font-medium whitespace-nowrap">{{ week.strftime('%-d %b') }}</th>
+      {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr class="border-b border-gray-800 last:border-0">
+      <td class="sticky left-0 bg-gray-950 px-4 py-2 font-medium whitespace-nowrap" style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">{{ row.raider.character_name }}</td>
+      {% for cell in row.cells %}
+      {% if cell is none %}
+      <td class="px-3 py-2 text-center text-gray-600">-</td>
+      {% else %}
+      <td class="gear-cell-{{ cell.tint }} px-3 py-2 text-center font-medium tabular-nums"
+        title="{{ cell.ilvl }} avg equipped item level">{{ cell.ilvl }}</td>
+      {% endif %}
+      {% endfor %}
+    </tr>
+    {% else %}
+    <tr><td class="px-4 py-4 text-gray-500">No gear snapshots yet for this season.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endmacro %}
