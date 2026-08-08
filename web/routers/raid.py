@@ -127,6 +127,13 @@ TIER_SLOTS = ["head", "shoulder", "chest", "hands", "legs"]
 # breaking on the swap) is a real downgrade, not an equally-good option just because it's "top 3".
 BIS_MATCH_THRESHOLD_PCT = 0.05
 
+# Below this, a candidate's gain over current gear rounds to "+0.00%" on screen -- sim noise
+# (run-to-run RNG/fight-style drift), not a real, actionable upgrade. Used by both the DPS side
+# (_raider_slot_bis_entries's is_covered check) and the healer side (_healer_bis_context's
+# genuine_raw filter) to keep the Boss Loot tab from listing a raider as "needing" an item that's
+# a wash with what they already have.
+NEGLIGIBLE_UPGRADE_PCT = 0.005
+
 # finger1/finger2 and trinket1/trinket2 are interchangeable in-game -- which physical slot a
 # trinket sits in doesn't matter, only that the raider has both of the best two equipped somewhere
 # -- but Droptimizer sims each named slot independently, and its two rankings for a pair can
@@ -750,7 +757,9 @@ async def _healer_bis_context(
             # separate baseline_dps subtraction) -- so, unlike _bis_context's own_baseline_dps
             # dance, the best genuine candidate's perc_diff directly answers "how far behind is
             # current gear," with no indirection needed.
-            genuine_raw = [c for c in candidates if c["perc_diff"] > 0]
+            genuine_raw = [
+                c for c in candidates if c["perc_diff"] > NEGLIGIBLE_UPGRADE_PCT
+            ]
             current = current_gear.get(slot)
             best_gain = genuine_raw[0]["perc_diff"] if genuine_raw else 0.0
 
@@ -920,9 +929,12 @@ def _raider_slot_bis_entries(
             None,
         )
 
-    # The currently-equipped item in this exact slot always has a real dps entry in its own
-    # slot's results (Droptimizer synthesizes an is_current entry per equipped slot -- see
-    # DroptimizerSim's docstring), so this is only None if the raider has no sim at all.
+    # The item actually equipped in this slot when the sim ran always has a real dps entry in its
+    # own slot's results (Droptimizer synthesizes an is_current entry per equipped slot -- see
+    # DroptimizerSim's docstring). So this is only None if the raider's live (nightly-synced)
+    # gear.item_id has since diverged from that -- a real gear change since their last sim, same
+    # condition _bis_context calls gear_changed_since_sim -- not "no sim at all" (the caller
+    # already guarantees a sim exists here, see _raider_bis_drops).
     current_match = _dps_lookup(current, slot)
     current_display = (
         {
@@ -933,6 +945,7 @@ def _raider_slot_bis_entries(
             "icon": current_match.get("icon") if current_match else None,
             "delta": current_match["delta"] if current_match else None,
             "delta_pct": current_match["delta_pct"] if current_match else None,
+            "gear_changed_since_sim": current_match is None,
         }
         if current
         else None
@@ -995,9 +1008,21 @@ def _raider_slot_bis_entries(
             continue
         is_exact_match = candidate["item_id"] in covering_item_ids
         is_covered = is_exact_match or (
-            best_coverage_dps is not None and best_coverage_dps >= candidate["dps"]
+            best_coverage_dps is not None
+            and best_coverage_dps
+            >= candidate["dps"] * (1 - NEGLIGIBLE_UPGRADE_PCT / 100)
         )
         alternatives = _alternatives_through_equipped(candidate["item_id"])
+        # How much of a real dps upgrade this specific candidate is over the raider's own
+        # currently-equipped item in this slot -- distinct from candidate["delta_pct"], which is
+        # relative to the slot's #1 pick, not to what the raider actually has on. Used to sort
+        # the Boss Loot tab by "biggest upgrade" rather than raw raider count. None when there's
+        # no current-gear dps to compare against (no sim data for whatever's equipped).
+        upgrade_pct = (
+            (candidate["dps"] - current_match["dps"]) / current_match["dps"] * 100
+            if current_match is not None and current_match["dps"] > 0
+            else None
+        )
         entries.append(
             (
                 candidate["item_id"],
@@ -1006,10 +1031,12 @@ def _raider_slot_bis_entries(
                     "raider_entry": {
                         "raider": raider,
                         "slot": slot,
+                        "kind": "dps",
                         "is_covered": is_covered,
                         "is_exact_match": is_exact_match,
                         "current": current_display,
                         "alternatives": alternatives,
+                        "upgrade_pct": upgrade_pct,
                     },
                 },
             )
@@ -1055,7 +1082,6 @@ def _raider_bis_drops(
                 bucket = items_by_id.setdefault(
                     item_id,
                     {
-                        "kind": "dps",
                         "item_id": item_id,
                         "name": item["name"],
                         "icon": item.get("icon"),
@@ -1073,6 +1099,45 @@ def _raider_bis_drops(
                     continue
                 bucket["raiders"].append(entry["raider_entry"])
     return items_by_id
+
+
+def _item_max_upgrade_pct(item: dict) -> float:
+    """Highest upgrade_pct among an item's raiders -- how big an upgrade this item is for
+    whichever raider it'd help most, used to sort Boss Loot's item cards. `upgrade_pct` is None
+    for a dps raider entry with no current-gear dps to compare against (rare); treated as 0 so it
+    still sorts, just last among items that do have a real number.
+    """
+    return (
+        max((r.get("upgrade_pct") or 0.0) for r in item["raiders"])
+        if item["raiders"]
+        else 0.0
+    )
+
+
+def _merge_duplicate_items(items: list[dict]) -> list[dict]:
+    """Merges DPS and healer item entries that share the same real item_id into one card (a raid
+    item can be BIS for both a DPS raider's own sim and a healer's QE Live result, e.g. a shared
+    trinket) -- item.kind was moved onto each raider entry (see _raider_slot_bis_entries/
+    _healer_bis_drops) specifically so a merged card can hold both kinds of raider at once.
+    Metadata (icon/item_level/tier/two_handed) is filled in from whichever source has it, since
+    DPS/healer sims don't always resolve the same fields (e.g. QE Live's DOM has no two_handed
+    flag). Raiders are sorted by upgrade_pct descending within the merged card.
+    """
+    merged: dict[int, dict] = {}
+    order: list[int] = []
+    for item in items:
+        item_id = item["item_id"]
+        if item_id not in merged:
+            merged[item_id] = {**item, "raiders": list(item["raiders"])}
+            order.append(item_id)
+        else:
+            merged[item_id]["raiders"].extend(item["raiders"])
+            for key in ("icon", "item_level", "tier", "two_handed"):
+                if not merged[item_id].get(key) and item.get(key):
+                    merged[item_id][key] = item[key]
+    for item in merged.values():
+        item["raiders"].sort(key=lambda r: -(r.get("upgrade_pct") or 0.0))
+    return [merged[i] for i in order]
 
 
 def _bucket_items_by_boss(
@@ -1129,8 +1194,8 @@ def _bucket_items_by_boss(
         bosses = []
         for boss in tier.bosses:
             boss_items = sorted(
-                items_by_boss_id[boss.id],
-                key=lambda i: (-len(i["raiders"]), i["name"]),
+                _merge_duplicate_items(items_by_boss_id[boss.id]),
+                key=lambda i: (-_item_max_upgrade_pct(i), i["name"]),
             )
             if not boss_items:
                 continue
@@ -1141,7 +1206,8 @@ def _bucket_items_by_boss(
                     "bis_slot_count": sum(len(i["raiders"]) for i in boss_items),
                 }
             )
-        other_drops.sort(key=lambda i: (-len(i["raiders"]), i["name"]))
+        other_drops = _merge_duplicate_items(other_drops)
+        other_drops.sort(key=lambda i: (-_item_max_upgrade_pct(i), i["name"]))
         sections.append({"tier": tier, "bosses": bosses, "other_drops": other_drops})
     return sections
 
@@ -1182,7 +1248,8 @@ def _bucket_items_by_dungeon(
         ]
         if not items:
             continue
-        items.sort(key=lambda i: (-len(i["raiders"]), i["name"]))
+        items = _merge_duplicate_items(items)
+        items.sort(key=lambda i: (-_item_max_upgrade_pct(i), i["name"]))
         sections.append(
             {
                 "dungeon": dungeon,
@@ -1236,7 +1303,6 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
                 bucket = items_by_id.setdefault(
                     item["item_id"],
                     {
-                        "kind": "healer",
                         "item_id": item["item_id"],
                         "name": item["name"],
                         "icon": item["icon"],
@@ -1250,7 +1316,9 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
                 bucket["raiders"].append(
                     {
                         "raider": hb["raider"],
+                        "kind": "healer",
                         "perc_diff": item["perc_diff"],
+                        "upgrade_pct": item["perc_diff"],
                         # The physical slot this evaluation came from (finger1/finger2,
                         # trinket1/trinket2 -- see HEALER_SLOT_ORDER), not the generic slot in
                         # `item["slot"]`/the bucket above -- real candidates keep QE's own generic
@@ -1266,6 +1334,7 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
                         # a synthetic "keep as-is" entry the way Droptimizer does -- so this is
                         # name/ilvl only, no delta.
                         "current": row["current"],
+                        "gear_changed_since_sim": row["gear_changed_since_sim"],
                     }
                 )
     return items_by_id
