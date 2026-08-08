@@ -1,31 +1,43 @@
-{# Expects `item` in scope. `item.kind` is "dps" (see web/routers/raid.py:_raider_bis_drops) or
-   "healer" (see _healer_bis_drops), merged into the same boss/dungeon buckets
-   (_bucket_items_by_boss/_bucket_items_by_dungeon) rather than shown as a separate section, so
-   an officer sees one card per boss/dungeon with both kinds of upgrade together.
+{# Expects `item` in scope. Each entry in `item.raiders` carries its own `entry.kind`, "dps" (see
+   web/routers/raid.py:_raider_slot_bis_entries) or "healer" (see _healer_bis_drops), rather than
+   one kind per card -- a real item can be BIS for both a DPS raider's own sim and a healer's QE
+   Live result at once (e.g. a shared trinket), and `_merge_duplicate_items` merges those into one
+   card by item_id so an officer isn't shown the same item twice. `item.raiders` is sorted by
+   `entry.upgrade_pct` descending (see `_item_max_upgrade_pct`, which also drives the card
+   ordering within a boss/dungeon section) -- the raider each item would help most shows first.
 
-   DPS: {item_id, name, icon, item_level, slot, source_label, two_handed, tier,
-   raiders: [{raider, slot, current, is_exact_match, alternatives}]}. `raiders` only lists
-   raiders whose current gear doesn't already cover this item's dps (a raider who already has
-   this item, or something else equal-or-better, e.g. from Mythic+, is left out entirely -- this
-   view is about who has a real upgrade available). `entry.current` (when present) is the
-   raider's actual equipped item for this slot, with delta/delta_pct always filled in (looked up
-   from the raider's full, untruncated candidate ranking -- see _top_bis(n=None) -- since the
-   equipped item itself is always present there, even when it doesn't rank near the top).
-   `entry.alternatives` runs from the top of the slot's own ranking down through (and one past)
-   wherever the equipped item sits -- see _raider_slot_bis_entries:_alternatives_through_equipped
-   -- so it's already one of `entry.alternatives` in the normal case, and the Equipped badge
-   renders inline on that row instead of as a separate one.
+   DPS entries: {raider, slot, kind, current, is_exact_match, alternatives, upgrade_pct}.
+   `item.raiders` only lists raiders whose current gear doesn't already cover this item's dps (a
+   raider who already has this item, or something else equal-or-better, e.g. from Mythic+, is
+   left out entirely -- this view is about who has a real upgrade available). `entry.current`
+   (when present) is the raider's actual equipped item for this slot, with delta/delta_pct always
+   filled in (looked up from the raider's full, untruncated candidate ranking -- see
+   _top_bis(n=None) -- since the equipped item itself is always present there, even when it
+   doesn't rank near the top) -- unless `entry.current.gear_changed_since_sim` is true, in which
+   case delta/delta_pct are None (the item equipped today has no entry in a sim run against
+   different gear) and a "changed since sim" badge renders instead. `entry.upgrade_pct` is this
+   specific item's dps gain over that equipped item (distinct from delta/delta_pct on
+   `entry.alternatives`, which are relative to the slot's #1 pick, not to what the raider has on)
+   -- None if there's no current-gear dps to compare against. `entry.alternatives` runs from the
+   top of the slot's own ranking down through (and one past) wherever the equipped item sits --
+   see _raider_slot_bis_entries:_alternatives_through_equipped -- so it's already one of
+   `entry.alternatives` in the normal case, and the Equipped badge renders inline on that row
+   instead of as a separate one.
 
-   Healer: {item_id, name, icon, item_level, slot, source, raiders: [{raider, perc_diff,
-   current}]} -- simpler than DPS, since QE Live never reports a downgrade (every non-upgrade
-   candidate floors to perc_diff=0, see QeUpgradeFinderSim's docstring), so every raider listed
-   is by definition missing a genuine upgrade. `current` (from RaiderCurrentGear, see
-   _healer_bis_drops) is name/ilvl only -- no dps/percent delta, since QE Live's candidate list
-   has no synthetic "keep as-is" entry the way Droptimizer does. `item.slot`/`entry.current` are
-   always the one physical slot this row came from (finger1/finger2, trinket1/trinket2 shown
-   separately, same as DPS -- see HEALER_SLOT_ORDER), even though the same real item can appear
-   under both of a raider's ring/trinket slots (deduped in _healer_bis_drops so they're only
-   listed once here, under whichever slot's row was processed first).
+   Healer entries: {raider, slot, kind, perc_diff, upgrade_pct, current, gear_changed_since_sim}
+   -- simpler than DPS, since QE Live never reports a downgrade (every non-upgrade candidate
+   floors to perc_diff=0, see QeUpgradeFinderSim's docstring), so every raider listed is by
+   definition missing a genuine upgrade; `upgrade_pct` is just `perc_diff` under the shared name
+   the two kinds sort by. `current` (from RaiderCurrentGear, see _healer_bis_drops) is name/ilvl
+   only -- no dps/percent delta, since QE Live's candidate list has no synthetic "keep as-is"
+   entry the way Droptimizer does. `gear_changed_since_sim` (from _healer_bis_context's own
+   QeGearSnapshot comparison, unlike DPS's own item-id-lookup version -- see _healer_bis_drops)
+   sits directly on the entry rather than nested under `current`, since there's no per-slot
+   dps/delta pair for it to replace here. `entry.slot`/`entry.current` are always the one physical
+   slot this row came from (finger1/finger2, trinket1/trinket2 shown separately, same as DPS --
+   see HEALER_SLOT_ORDER), even though the same real item can appear under both of a raider's
+   ring/trinket slots (deduped in _healer_bis_drops so they're only listed once here, under
+   whichever slot's row was processed first).
 
    Items with nobody in `raiders` are dropped entirely before reaching this template, so every
    card here always has at least one raider to show -- no "missing" badge needed either way. #}
@@ -46,7 +58,7 @@
   <div class="space-y-2">
     {% for entry in item.raiders %}
     <div class="border-t border-gray-800 pt-2">
-      {% if item.kind == 'healer' %}
+      {% if entry.kind == 'healer' %}
       <div class="flex items-center gap-2">
         <span class="font-medium" style="color: {{ class_colors.get(entry.raider.wow_class, '#ffffff') }}">{{ entry.raider.character_name }}</span>
         <span class="text-xs text-gray-500">{{ entry.slot }}</span>
@@ -61,6 +73,10 @@
           <span class="text-xs text-green-400 border border-green-900 bg-green-950 rounded px-1 py-0.5">Equipped</span>
           {% if entry.current.item_level %}<span class="text-cyan-400 text-xs border border-cyan-800 rounded px-1">{{ entry.current.item_level }}</span>{% endif %}
           {% if entry.current.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
+          {% if entry.gear_changed_since_sim %}
+          <span title="This item wasn't equipped when the last sim ran, so upgrade % doesn't account for it."
+            class="text-yellow-400 text-xs border border-yellow-800 rounded px-1">changed since sim</span>
+          {% endif %}
         </div>
       </div>
       {% endif %}
@@ -68,6 +84,9 @@
       <div class="flex items-center gap-2">
         <span class="font-medium" style="color: {{ class_colors.get(entry.raider.wow_class, '#ffffff') }}">{{ entry.raider.character_name }}</span>
         <span class="text-xs text-gray-500">{{ entry.slot }}</span>
+        {% if entry.upgrade_pct is not none %}
+        <span class="text-green-400">+{{ '%.2f' | format(entry.upgrade_pct) }}%</span>
+        {% endif %}
       </div>
       {% set alt_ids = entry.alternatives | map(attribute='item_id') | list %}
       {% if entry.alternatives or entry.current %}
@@ -93,6 +112,9 @@
           <span class="text-xs text-green-400 border border-green-900 bg-green-950 rounded px-1 py-0.5">Equipped</span>
           {% if entry.current.delta is not none %}
           <span class="text-red-400">-{{ entry.current.delta | round | int }} dps (-{{ '%.2f' | format(entry.current.delta_pct) }}%)</span>
+          {% elif entry.current.gear_changed_since_sim %}
+          <span title="This item wasn't equipped when the last sim ran, so upgrade % doesn't account for it."
+            class="text-yellow-400 text-xs border border-yellow-800 rounded px-1">changed since sim</span>
           {% endif %}
         </div>
         {% endif %}
