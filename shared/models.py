@@ -1188,6 +1188,32 @@ class SimcTalentPreset(Base):
         return f"<SimcTalentPreset {self.wow_class} {self.spec}>"
 
 
+class DroptimizerCraftedStatsPreset(Base):
+    """Officer-configured override for one (wow_class, spec) of Raidbots' crafted-gear
+    "Preferred Stats" dropdown (shown only on the Epic Profession Items source, i.e.
+    bot.raidbots_automation.PROFESSION_JOBS), applied by bot/raidbots_automation.py's automated
+    Droptimizer runs -- confirmed real that dropdown defaults to "Crit/Haste" regardless of spec,
+    which isn't necessarily the right secondary-stat pair for every spec. `preferred_stats` is
+    one of the exact react-select option labels Raidbots itself shows (see
+    bot.raidbots_automation.PREFERRED_STATS_OPTIONS, e.g. "Crit/Mastery") -- picked from a
+    dropdown in /settings/'s Loot tab rather than typed freehand. `spec` is free text, same
+    convention as DroptimizerConsumablePreset.spec. One preset per (wow_class, spec); a raider
+    with no preset just leaves Raidbots on its own default rather than being skipped, since this
+    is far less consequential than a missing talent preset.
+    """
+
+    __tablename__ = "droptimizer_crafted_stats_presets"
+    __table_args__ = (UniqueConstraint("wow_class", "spec"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wow_class: Mapped[str] = mapped_column(String(30))
+    spec: Mapped[str] = mapped_column(String(30))
+    preferred_stats: Mapped[str] = mapped_column(String(20))
+
+    def __repr__(self) -> str:
+        return f"<DroptimizerCraftedStatsPreset {self.wow_class} {self.spec}>"
+
+
 class WeeklyVault(Base):
     """One row per (raider, week), tracking Great Vault progress for the Raid, Mythic+, and (via
     world_baseline/world_clears, prey_clears, weekly_quest_clears below) a partial proxy for the
