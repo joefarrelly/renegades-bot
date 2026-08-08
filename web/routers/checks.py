@@ -9,7 +9,15 @@ from sqlalchemy.orm import selectinload
 
 from shared.app_settings import get_app_settings
 from shared.models import Boss, Mount, MountStatus, Raider, Tier, WeeklyVault
-from shared.vault import current_week_start
+from shared.vault import (
+    MPLUS_SLOT_THRESHOLDS,
+    OPTIONS_TARGET,
+    RAID_SLOT_THRESHOLDS,
+    WORLD_SLOT_THRESHOLDS,
+    current_week_start,
+    meets_mplus_requirement,
+    world_activity_count,
+)
 from web.deps import get_session, require_officer
 from web.season import resolve_season
 
@@ -35,14 +43,12 @@ CLASS_COLORS = {
 
 # Real vault mechanics: N distinct bosses killed / M+ dungeons run this week unlocks each of the
 # 3 reward slots, valued at the highest difficulty/keystone level among the kills/runs counted
-# toward that slot.
-_RAID_SLOT_THRESHOLDS = (2, 4, 6)
-_MPLUS_SLOT_THRESHOLDS = (1, 4, 8)
+# toward that slot. Thresholds live in shared/vault.py, shared with the reminder cog.
+_RAID_SLOT_THRESHOLDS = RAID_SLOT_THRESHOLDS
+_MPLUS_SLOT_THRESHOLDS = MPLUS_SLOT_THRESHOLDS
 _DIFFICULTY_RANK = {"LFR": 0, "NORMAL": 1, "HEROIC": 2, "MYTHIC": 3}
-# The officer-set weekly requirement: fill all 3 M+ vault slots at this keystone level or above.
 # Raid slots aren't checked against a requirement -- which bosses get killed is dictated by the
 # roster/officers, not a raider's own choice, so there's nothing to hold an individual to there.
-_MPLUS_REQUIREMENT_LEVEL = 10
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -171,51 +177,9 @@ def _mplus_slot_cells(mplus_runs: list[dict]) -> list[dict]:
     ]
 
 
-# Same 2/4/8 shape as M+ -- Joe's working assumption, not a Blizzard-documented number.
-_WORLD_SLOT_THRESHOLDS = (2, 4, 8)
-
-
-def _world_activity_count(
-    world_clears: list[dict] | None,
-    prey_clears: list[dict] | None,
-    weekly_quest_clears: list[dict] | None,
-    haranir_clears: list[dict] | None,
-    abundance_clears: list[dict] | None,
-    fortify_clears: list[dict] | None,
-    special_assignment_clears: list[dict] | None,
-    stormarion_clears: list[dict] | None,
-) -> int:
-    """Combined count of World-eligible activities this week, across every tracked source
-    (Delves, Prey Hunts, Weekly Quests, Legends of the Haranir, Abundance Weekly, Fortify the
-    Runestones, Special Assignments, Stormarion Assault -- Zone Events has no usable API signal
-    at all beyond Fortify the Runestones, see WeeklyVault's docstring). `prey_clears` and
-    `special_assignment_clears` are the only two where the list length is a genuine count of
-    separate activities; the rest each only ever contribute 0 or 1 regardless of how many entries
-    they hold -- completing any single Meta Quest flips every flavor variant to completed
-    simultaneously (confirmed real), and Haranir/Abundance/Fortify/Stormarion are each just one
-    activity with (for Haranir) two different ways of being satisfied, not separate credits.
-    `special_assignment_clears`/`stormarion_clears` currently always resolve empty (a confirmed
-    permanent Blizzard API bug), so they contribute nothing in practice today, but cost nothing to
-    include either.
-    """
-    delve_count = sum(entry["count"] for entry in (world_clears or []))
-    prey_count = len(prey_clears or [])
-    weekly_quest_count = 1 if weekly_quest_clears else 0
-    haranir_count = 1 if haranir_clears else 0
-    abundance_count = 1 if abundance_clears else 0
-    fortify_count = 1 if fortify_clears else 0
-    special_assignment_count = len(special_assignment_clears or [])
-    stormarion_count = 1 if stormarion_clears else 0
-    return (
-        delve_count
-        + prey_count
-        + weekly_quest_count
-        + haranir_count
-        + abundance_count
-        + fortify_count
-        + special_assignment_count
-        + stormarion_count
-    )
+# Thresholds/counting logic live in shared/vault.py, shared with the reminder cog.
+_WORLD_SLOT_THRESHOLDS = WORLD_SLOT_THRESHOLDS
+_world_activity_count = world_activity_count
 
 
 def _world_slot_cells(count: int) -> list[dict]:
@@ -229,10 +193,7 @@ def _world_slot_cells(count: int) -> list[dict]:
     ]
 
 
-# Having any 3 slots unlocked, in any combination across Raid/M+/World, guarantees the maximum
-# catch-up currency from a bad vault roll regardless of which category they came from -- so the
-# combined "Options" column only ever distinguishes 0/1/2 from "3 or more", not the exact total.
-_OPTIONS_TARGET = 3
+_OPTIONS_TARGET = OPTIONS_TARGET
 
 
 def _options_cell(*slot_cell_groups: list[dict]) -> dict:
@@ -240,20 +201,6 @@ def _options_cell(*slot_cell_groups: list[dict]) -> dict:
     if filled >= _OPTIONS_TARGET:
         return {"text": f"{_OPTIONS_TARGET}+", "filled": True}
     return {"text": str(filled), "filled": False}
-
-
-def _meets_mplus_requirement(mplus_runs: list[dict]) -> bool:
-    """All 3 M+ vault slots filled at _MPLUS_REQUIREMENT_LEVEL or above -- since slots are the
-    1st/4th/8th-highest run this week, this is equivalent to having at least 8 runs where the
-    8th-highest itself clears the bar (the 1st/4th are then guaranteed to as well).
-    """
-    if len(mplus_runs) < _MPLUS_SLOT_THRESHOLDS[-1]:
-        return False
-    ranked = sorted(mplus_runs, key=lambda r: r["keystone_level"], reverse=True)
-    return (
-        ranked[_MPLUS_SLOT_THRESHOLDS[-1] - 1]["keystone_level"]
-        >= _MPLUS_REQUIREMENT_LEVEL
-    )
 
 
 def _active_linked_raiders(session: AsyncSession):
@@ -325,7 +272,7 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "prev2_options": _options_cell(
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
-                "meets_requirement": _meets_mplus_requirement(current.mplus_runs or [])
+                "meets_requirement": meets_mplus_requirement(current.mplus_runs or [])
                 if current
                 else False,
             }
