@@ -1073,6 +1073,34 @@ class RaiderCurrentGear(Base):
         return f"<RaiderCurrentGear raider={self.raider_id} ({self.slot}) {self.name}>"
 
 
+class RaiderGearSnapshot(Base):
+    """One row per (raider, date), recording that night's equipped item level -- appended nightly
+    by bot/cogs/sync_kills.py:sync_raider_gear_and_profile (piggybacking on the same Blizzard
+    profile-summary call already made there for race/level) rather than overwritten like
+    RaiderCurrentGear, so a trend graph of gearing progress week over week (or day over day) can
+    be built without a separate history table per slot. `equipped_item_level` is Blizzard's own
+    computed figure (the profile-summary endpoint's `equipped_item_level` field, matching the
+    in-game character sheet exactly) rather than a naive average recomputed from
+    RaiderCurrentGear rows, since Blizzard's own weighting (e.g. two-handed weapons, off-hand
+    rules) isn't worth reimplementing. Upserted by date (`raider_id`, `date` unique together), so
+    a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
+    snapshotted just updates that day's row to the latest read rather than creating a duplicate.
+    """
+
+    __tablename__ = "raider_gear_snapshots"
+    __table_args__ = (UniqueConstraint("raider_id", "date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    date: Mapped[date] = mapped_column(Date)
+    equipped_item_level: Mapped[int] = mapped_column(Integer)
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<RaiderGearSnapshot raider={self.raider_id} {self.date} ilvl={self.equipped_item_level}>"
+
+
 class DroptimizerJobGearSnapshot(Base):
     """One row per (raider, bot/raidbots_automation.py:DroptimizerJob.key), recording the exact
     gear signature (item_id/bonus_ids/gem_ids/enchant_id per slot, from RaiderCurrentGear) that

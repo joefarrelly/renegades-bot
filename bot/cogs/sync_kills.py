@@ -22,6 +22,7 @@ from shared.models import (
     Boss,
     Raider,
     RaiderCurrentGear,
+    RaiderGearSnapshot,
     RaiderKill,
 )
 
@@ -188,6 +189,18 @@ async def sync_raider_gear_and_profile(
     if profile is not None:
         raider.race = profile["race_name"]
         raider.level = profile["level"]
+        if profile["equipped_item_level"] is not None:
+            today = now.date()
+            snapshot = await session.scalar(
+                select(RaiderGearSnapshot).where(
+                    RaiderGearSnapshot.raider_id == raider.id,
+                    RaiderGearSnapshot.date == today,
+                )
+            )
+            if snapshot is None:
+                snapshot = RaiderGearSnapshot(raider_id=raider.id, date=today)
+                session.add(snapshot)
+            snapshot.equipped_item_level = profile["equipped_item_level"]
 
     return items_touched
 
