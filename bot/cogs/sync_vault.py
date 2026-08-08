@@ -2,6 +2,11 @@
 Blizzard API, running every 2 hours on the clock (00:00, 02:00, ... 22:00 UTC). See
 shared/models.py:WeeklyVault for why this needs a periodic sync rather than being computed live
 like the Kills tracker.
+
+The same 2-hour loop also drives sync_kills()/sync_mounts() (see run_checks_sync() below) --
+those used to only run as part of the nightly 1am UTC loop in bot/cogs/sync_kills.py, but
+/checks/'s Kills and Mounts tabs benefit from the same tighter cadence Vault already has, so they
+were folded in here rather than kept on two different schedules.
 """
 
 import datetime
@@ -19,6 +24,9 @@ from bot.blizzard import (
     fetch_character_raid_encounters,
     get_token,
 )
+from bot.cogs.mounts import sync_mounts
+from bot.cogs.sync_kills import sync_kills
+from shared.app_settings import touch_checks_synced_at
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, Tier, WeeklyVault
 from shared.vault import LONDON, RESET_TIME, current_week_start
@@ -417,6 +425,32 @@ async def sync_vault() -> tuple[int, int]:
     return len(raiders), rows_updated
 
 
+async def run_checks_sync() -> None:
+    """Runs Kills, Mounts, and Vault sync back to back and, only if every step actually ran (not
+    just returned its usual "nothing to do" zeroes), stamps AppSetting.checks_synced_at for
+    /checks/'s "Last synced" indicator. A Blizzard token failure is checked up front (the same
+    preflight the old /checks/ "Sync from Blizzard" button used) rather than inferred from a
+    (0, 0) return, since sync_kills()/sync_mounts()/sync_vault() each swallow a token failure
+    per-raider and return (0, 0) either way -- indistinguishable from "nothing to sync" otherwise.
+    """
+    try:
+        await get_token()
+    except httpx.HTTPError as exc:
+        log.error("Checks sync aborted, Blizzard token error: %s", exc)
+        return
+
+    checked, added = await sync_kills()
+    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
+    checked, updated = await sync_mounts()
+    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
+    checked, updated = await sync_vault()
+    log.info("Vault sync: %d raiders checked, %d rows updated", checked, updated)
+
+    async with AsyncSessionLocal() as session:
+        await touch_checks_synced_at(session)
+        await session.commit()
+
+
 class SyncVault(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -427,8 +461,7 @@ class SyncVault(commands.Cog):
 
     @tasks.loop(time=SYNC_TIMES)
     async def sync_loop(self) -> None:
-        checked, updated = await sync_vault()
-        log.info("Vault sync: %d raiders checked, %d rows updated", checked, updated)
+        await run_checks_sync()
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:

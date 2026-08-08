@@ -21,6 +21,7 @@ from bot.raidbots_client import (
     fetch_droptimizer_report,
     parse_droptimizer_report,
 )
+from shared.app_settings import get_app_settings
 from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, CLASS_SPECS, TIER_TOKEN
 from shared.models import (
     DroptimizerSim,
@@ -29,7 +30,6 @@ from shared.models import (
     Tier,
     WowAuditRaid,
 )
-from web.app_settings import get_app_settings
 from web.deps import get_session, require_officer
 from web.discord_client import (
     find_feedback_channel_candidates,

@@ -6,12 +6,10 @@
 {% block content %}
 <div class="flex items-center justify-between mb-6">
   <h1 class="text-2xl font-bold text-yellow-400">Checks</h1>
-  <form method="post" action="/checks/sync" data-fetch>
-    <button type="submit" data-loading="Syncing…"
-      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-      Sync from Blizzard
-    </button>
-  </form>
+  {% if checks_synced_at %}
+  <span id="checks-last-synced" class="text-sm text-gray-400"
+    data-synced-at="{{ checks_synced_at.isoformat() }}">Last synced {{ checks_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+  {% endif %}
 </div>
 
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="checks-tabs">
@@ -21,7 +19,7 @@
 </div>
 
 <div id="panel-kills" class="checks-panel hidden">
-  <p class="text-sm text-gray-500 mb-6">Synced from Blizzard every 24 hours.</p>
+  <p class="text-sm text-gray-500 mb-6">Synced from Blizzard every 2 hours.</p>
 
   {% if not all_seasons %}
   <p class="text-gray-500">No raid tiers configured yet. Add them via <a href="/settings/" class="text-blue-400 hover:text-blue-300">Settings</a>.</p>
@@ -233,6 +231,34 @@
 </div>
 
 <script>
+  // Appends a "(X ago)" relative-time suffix onto the server-rendered exact timestamp --
+  // computed once on load rather than kept ticking, since a page refresh is the only thing that
+  // would meaningfully change it (syncs run every 2 hours).
+  (function renderLastSynced() {
+    const el = document.getElementById('checks-last-synced');
+    if (!el) return;
+    const syncedAt = new Date(el.dataset.syncedAt);
+    const minutes = Math.max(0, Math.round((Date.now() - syncedAt.getTime()) / 60000));
+    let relative;
+    if (minutes < 1) {
+      relative = 'just now';
+    } else if (minutes >= 24 * 60) {
+      // Syncs run every 2 hours, so this should never actually happen -- a stale sync loop is
+      // more informative shown this way than as a specific but wrong hour count.
+      relative = 'over 24 hours ago';
+    } else if (minutes < 60) {
+      relative = `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+    } else {
+      const hours = Math.floor(minutes / 60);
+      const remainder = minutes % 60;
+      const hourPart = `${hours} hour${hours === 1 ? '' : 's'}`;
+      relative = remainder
+        ? `${hourPart} ${remainder} minute${remainder === 1 ? '' : 's'} ago`
+        : `${hourPart} ago`;
+    }
+    el.textContent += ` (${relative})`;
+  })();
+
   function selectChecksTab(tab) {
     const btn = document.querySelector(`.checks-tab[data-tab="${tab}"]`);
     if (!btn) return;

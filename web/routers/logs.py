@@ -28,6 +28,7 @@ from bot.wcl_analysis import (
 )
 from bot.wcl_client import fetch_fight_phase_data, get_token
 from bot.wcl_positions import capture_position_window
+from shared.app_settings import get_app_settings
 from shared.models import (
     Boss,
     BossAssignmentNote,
@@ -39,7 +40,6 @@ from shared.models import (
     Tier,
     WarcraftLogsReport,
 )
-from web.app_settings import get_app_settings
 from web.deps import get_session, require_officer, require_super_admin
 from web.season import resolve_season
 
