@@ -1,7 +1,5 @@
 import datetime
-from urllib.parse import quote
 
-import httpx
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
@@ -9,10 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from bot.blizzard import get_token
-from bot.cogs.mounts import sync_mounts
-from bot.cogs.sync_kills import sync_kills
-from bot.cogs.sync_vault import sync_vault
+from shared.app_settings import get_app_settings
 from shared.models import Boss, Mount, MountStatus, Raider, Tier, WeeklyVault
 from shared.vault import current_week_start
 from web.deps import get_session, require_officer
@@ -51,16 +46,6 @@ _MPLUS_REQUIREMENT_LEVEL = 10
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
-
-
-def _err(url: str, msg: str) -> str:
-    sep = "&" if "?" in url else "?"
-    return f"{url}{sep}msg={quote(msg)}"
-
-
-def _ok(url: str, msg: str) -> str:
-    sep = "&" if "?" in url else "?"
-    return f"{url}{sep}msg={quote(msg)}&type=success"
 
 
 async def _kills_context(session: AsyncSession, season: str | None) -> dict:
@@ -465,11 +450,13 @@ async def checks_index(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    app_settings = await get_app_settings(session)
     context = {
         "request": request,
         "user": user,
         "vault_show_raid": show_raid,
         "vault_show_world": show_world,
+        "checks_synced_at": app_settings.checks_synced_at,
     }
     context.update(await _kills_context(session, season))
     context.update(await _mounts_context(session))
@@ -513,34 +500,6 @@ async def vault_history(
     context = {"request": request, "user": user}
     context.update(await _vault_history_context(session, season))
     return templates.TemplateResponse("checks/vault_history.html", context)
-
-
-@router.post("/sync", response_model=None)
-async def sync_all(
-    user: dict = Depends(require_officer),
-) -> RedirectResponse:
-    try:
-        # sync_kills()/sync_mounts() swallow a Blizzard token failure per-raider and just
-        # return (0, 0), so a real auth/API failure would otherwise look identical to "nothing
-        # to sync" -- check the token up front to give the button a real error to report.
-        await get_token()
-    except httpx.HTTPError as exc:
-        return RedirectResponse(
-            _err("/checks/", f"Blizzard API error: {exc}"), status_code=303
-        )
-
-    checked, kills_added = await sync_kills()
-    _, mounts_updated = await sync_mounts()
-    _, vault_rows_updated = await sync_vault()
-    return RedirectResponse(
-        _ok(
-            "/checks/",
-            f"Synced {checked} raiders: {kills_added} new kills, "
-            f"{mounts_updated} mount statuses updated, "
-            f"{vault_rows_updated} vault rows updated.",
-        ),
-        status_code=303,
-    )
 
 
 async def _set_wants(

@@ -9,15 +9,14 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.cogs.mounts import sync_mounts
-from bot.cogs.sync_kills import sync_gear, sync_kills
-from bot.cogs.sync_vault import sync_vault
+from bot.cogs.sync_kills import sync_gear
+from bot.cogs.sync_vault import run_checks_sync
 from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
+from shared.app_settings import get_app_settings
 from shared.models import DroptimizerSim, DroptimizerSimRun, OfficerEmail, Raider
-from web.app_settings import get_app_settings
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
@@ -157,47 +156,19 @@ async def stop_impersonation(
     return RedirectResponse("/admin/", status_code=303)
 
 
-@router.post("/sync/kills")
-async def sync_kills_now(
+@router.post("/sync/checks")
+async def sync_checks_now(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    checked, added = await sync_kills()
-    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
-    return RedirectResponse(
-        _ok("/admin/", f"Kill sync: {checked} raiders checked, {added} new kills."),
-        status_code=303,
-    )
-
-
-@router.post("/sync/mounts")
-async def sync_mounts_now(
-    user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
-    checked, updated = await sync_mounts()
-    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
-    return RedirectResponse(
-        _ok(
-            "/admin/",
-            f"Mount sync: {checked} raiders checked, {updated} statuses updated.",
-        ),
-        status_code=303,
-    )
-
-
-@router.post("/sync/vault")
-async def sync_vault_now(
-    user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
-    """Runs sync_vault() on demand instead of waiting for its own separate 2-hour loop
-    (bot/cogs/sync_vault.py) -- not part of the 1am UTC nightly sync loop the other /admin/
-    "Sync ..." buttons mirror, so it needs its own trigger here.
+    """Runs Kills, Mounts, and Vault together on demand instead of waiting for their shared
+    2-hour loop (bot/cogs/sync_vault.py:run_checks_sync()) -- kept as one combined button, not
+    three separate ones, since /checks/'s "Last synced" indicator (AppSetting.checks_synced_at)
+    only reflects a full, successful run of all three together; a button that ran just one of
+    them wouldn't update it and would be misleading.
     """
-    checked, updated = await sync_vault()
-    log.info("Vault sync: %d raiders checked, %d rows updated", checked, updated)
+    await run_checks_sync()
     return RedirectResponse(
-        _ok(
-            "/admin/", f"Vault sync: {checked} raiders checked, {updated} rows updated."
-        ),
+        _ok("/admin/", "Checks sync (kills, mounts, vault) complete."),
         status_code=303,
     )
 

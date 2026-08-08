@@ -13,7 +13,6 @@ from bot.blizzard import (
     fetch_character_profile_summary,
     get_token,
 )
-from bot.cogs.mounts import sync_mounts
 from bot.config import settings
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import reanalyze_all_fights
@@ -224,18 +223,16 @@ async def sync_gear() -> tuple[int, int]:
 
 
 async def run_nightly_sync(include_talents: bool = False) -> None:
-    """Runs every step of the nightly sync in sequence: Blizzard kills/mounts, talent nodes
-    (only weekly from the scheduled loop, but always when include_talents=True), cached boss
-    phase data, and fight reanalysis. Safe to call outside the scheduled loop (see the "Run
-    nightly sync now" admin trigger in web/routers/admin.py) since it only awaits I/O-bound
-    steps directly -- reanalyze_all_fights() is CPU-bound with no `await` in its per-fight loop,
-    so this is only called directly from the bot process, never from a web request handler (see
-    bot.wcl_reanalyze.spawn_reanalyze_subprocess for the web-safe equivalent).
+    """Runs every step of the nightly sync in sequence: talent nodes (only weekly from the
+    scheduled loop, but always when include_talents=True), cached boss phase data, gear, and
+    fight reanalysis. Kills/mounts are not part of this loop -- they run on the same 2-hour
+    schedule as Vault instead (bot/cogs/sync_vault.py:run_checks_sync()). Safe to call outside
+    the scheduled loop (see the "Run nightly sync now" admin trigger in web/routers/admin.py)
+    since it only awaits I/O-bound steps directly -- reanalyze_all_fights() is CPU-bound with no
+    `await` in its per-fight loop, so this is only called directly from the bot process, never
+    from a web request handler (see bot.wcl_reanalyze.spawn_reanalyze_subprocess for the
+    web-safe equivalent).
     """
-    checked, added = await sync_kills()
-    log.info("Kill sync: %d raiders checked, %d new kills", checked, added)
-    checked, updated = await sync_mounts()
-    log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
     if include_talents:
         node_count, cooldown_count = await sync_talent_nodes()
         log.info("Talent node sync: %d nodes, %d cooldowns", node_count, cooldown_count)
