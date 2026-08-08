@@ -391,5 +391,196 @@
 </script>
 {% endif %}
 
+{% if qe_automation_enabled %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 lg:col-span-2">
+  <h2 class="text-lg font-semibold text-white mb-1">QE Live Upgrade Finder (Healers) <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Runs questionablyepic.com/live's Upgrade Finder for every active, Discord-linked healer
+    raider via headless-browser automation, and stores each result (Raid/Dungeon/Crafted/Delves
+    upgrades, shown as a % HPS gain) for the raider.
+  </p>
+
+  <div id="qe-status-box"
+    class="mb-4 bg-gray-800 rounded px-3 py-2 text-sm text-gray-300 space-y-2"
+    {% if not latest_qe_run %}style="display:none"{% endif %}>
+    {% if latest_qe_run %}
+    {% if latest_qe_run.status == "running" %}
+    <p>Running: {{ latest_qe_run.completed + latest_qe_run.failed + latest_qe_run.skipped }} of {{ latest_qe_run.total }} raiders done.{% if latest_qe_run.current_raider_name %} Currently on: {{ latest_qe_run.current_raider_name }}.{% endif %}</p>
+    {% elif latest_qe_run.status == "failed" %}
+    <p class="text-red-400">Last run failed after {{ latest_qe_run.completed }} succeeded, {{ latest_qe_run.failed }} failed, {{ latest_qe_run.skipped }} skipped.</p>
+    {% else %}
+    <p>Last run finished {{ latest_qe_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_qe_run.finished_at else "" }}: {{ latest_qe_run.completed }} succeeded, {{ latest_qe_run.failed }} failed, {{ latest_qe_run.skipped }} skipped.</p>
+    {% endif %}
+    {% set qe_status_colors = {"ingested": "text-green-400", "failed": "text-red-400", "skipped": "text-gray-500"} %}
+    {% if qe_run_subjects %}
+    <div id="qe-subjects" class="divide-y divide-gray-800/60">
+      {% for subject in qe_run_subjects %}
+      <div class="flex items-center justify-between gap-2 py-1.5 text-xs">
+        <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
+        <span class="{{ qe_status_colors[subject.status] }}">{{ subject.status }}{% if subject.error %}: {{ subject.error }}{% endif %}</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% set qe_failed_count = latest_qe_run.failed %}
+    {% if qe_failed_count and latest_qe_run.status != "running" %}
+    <form method="post" action="/admin/run-qe-upgrade-finder-retry-failed" data-fetch class="mt-2">
+      <input type="hidden" name="source_run_id" value="{{ latest_qe_run.id }}">
+      <button type="submit" data-loading="Starting&hellip;"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors">
+        Retry {{ qe_failed_count }} failed raider{{ 's' if qe_failed_count != 1 }}
+      </button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <form method="post" action="/admin/run-qe-upgrade-finder" data-fetch>
+    <button type="submit" id="qe-run-btn" data-loading="Starting&hellip;"
+      {% if latest_qe_run and latest_qe_run.status == "running" %}disabled{% endif %}
+      class="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
+      Run QE Live upgrade finder now
+    </button>
+  </form>
+
+  <div class="mt-4 pt-4 border-t border-gray-800">
+    <p class="text-xs text-gray-500 mb-2">
+      Test the Upgrade Finder against a single healer raider, without touching the full roster.
+    </p>
+    <form method="post" action="/admin/run-qe-upgrade-finder-test" class="flex gap-2" data-fetch>
+      <select name="raider_id" required
+        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
+        <option value="" disabled selected>Select a healer&hellip;</option>
+        {% for raider in qe_test_raiders %}
+        <option value="{{ raider.id }}">{{ raider.character_name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" data-loading="Starting&hellip;"
+        {% if latest_qe_run and latest_qe_run.status == "running" %}disabled{% endif %}
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
+        Test raider
+      </button>
+    </form>
+  </div>
+
+  <div class="mt-4 pt-4 border-t border-gray-800">
+    <p class="text-xs text-gray-500 mb-2">
+      Deletes every ingested QE Live result. Use at the start of a new season, since results have
+      no season scoping of their own. Current gear (nightly Blizzard sync) is unaffected; re-run
+      the upgrade finder for the roster afterward.
+    </p>
+    <form method="post" action="/admin/purge-qe-sims" data-fetch>
+      <button type="button"
+        onclick="openConfirm('Delete every ingested QE Live result? This cannot be undone.', () => this.closest('form').requestSubmit())"
+        class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1.5 rounded transition-colors text-sm">
+        Purge all results
+      </button>
+    </form>
+  </div>
+
+</div>
+<script>
+  // Polls /admin/qe-run-status every 5s while a run is in progress -- mirrors the Droptimizer
+  // card's own poller above, simpler since QE Live subjects have no per-job breakdown (one
+  // "job" per raider, not a job-key matrix).
+  (function () {
+    const CLASS_COLORS = {
+      'Warrior': '#C79C6E', 'Paladin': '#F58CBA', 'Hunter': '#ABD473', 'Rogue': '#FFF569',
+      'Priest': '#FFFFFF', 'Death Knight': '#C41E3A', 'Shaman': '#0070DE', 'Mage': '#69CCF0',
+      'Warlock': '#9482C9', 'Monk': '#00FF96', 'Druid': '#FF7D0A', 'Demon Hunter': '#A330C9',
+      'Evoker': '#33937F',
+    };
+    const STATUS_COLORS = {
+      ingested: 'text-green-400', failed: 'text-red-400', skipped: 'text-gray-500',
+    };
+
+    function renderQeStatus(data) {
+      const box = document.getElementById('qe-status-box');
+      const btn = document.getElementById('qe-run-btn');
+      if (!box || !btn) return;
+      if (!data.status) {
+        box.style.display = 'none';
+        btn.disabled = false;
+        return;
+      }
+      box.style.display = '';
+      box.innerHTML = '';
+      const summary = document.createElement('p');
+      if (data.status === 'running') {
+        summary.textContent = `Running: ${data.completed + data.failed + data.skipped} of ${data.total} raiders done.` +
+          (data.current_raider_name ? ` Currently on: ${data.current_raider_name}.` : '');
+      } else if (data.status === 'failed') {
+        summary.className = 'text-red-400';
+        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped.`;
+      } else {
+        summary.textContent = `Last run finished ${data.finished_at || ''}: ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped.`;
+      }
+      box.appendChild(summary);
+
+      if (data.subjects && data.subjects.length) {
+        const wrap = document.createElement('div');
+        wrap.id = 'qe-subjects';
+        wrap.className = 'divide-y divide-gray-800/60';
+        const raiderClasses = data.raider_classes || {};
+        for (const subject of data.subjects) {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2 py-1.5 text-xs';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'font-medium';
+          nameEl.style.color = CLASS_COLORS[raiderClasses[subject.name]] || '#e5e7eb';
+          nameEl.textContent = subject.name;
+          const statusEl = document.createElement('span');
+          statusEl.className = STATUS_COLORS[subject.status] || 'text-gray-400';
+          statusEl.textContent = subject.error ? `${subject.status}: ${subject.error}` : subject.status;
+          row.appendChild(nameEl);
+          row.appendChild(statusEl);
+          wrap.appendChild(row);
+        }
+        box.appendChild(wrap);
+      }
+
+      if (data.failed && data.status !== 'running') {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = '/admin/run-qe-upgrade-finder-retry-failed';
+        form.dataset.fetch = '';
+        form.className = 'mt-2';
+        const hidden = document.createElement('input');
+        hidden.type = 'hidden';
+        hidden.name = 'source_run_id';
+        hidden.value = data.run_id;
+        form.appendChild(hidden);
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'submit';
+        retryBtn.dataset.loading = 'Starting…';
+        retryBtn.className = 'bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors';
+        retryBtn.textContent = `Retry ${data.failed} failed raider${data.failed !== 1 ? 's' : ''}`;
+        form.appendChild(retryBtn);
+        box.appendChild(form);
+      }
+
+      btn.disabled = data.status === 'running';
+    }
+
+    function pollQeStatus() {
+      const intervalId = setInterval(async () => {
+        try {
+          const res = await fetch('/admin/qe-run-status');
+          if (!res.ok) return;
+          const data = await res.json();
+          renderQeStatus(data);
+          if (data.status !== 'running') clearInterval(intervalId);
+        } catch {
+          // Network blip -- just try again on the next tick.
+        }
+      }, 5000);
+    }
+
+    const runningBtn = document.getElementById('qe-run-btn');
+    if (runningBtn && runningBtn.disabled) pollQeStatus();
+  })();
+</script>
+{% endif %}
+
 </div>
 {% endblock %}
