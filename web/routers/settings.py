@@ -48,6 +48,7 @@ from shared.models import (
     Fight,
     FightPositionCapture,
     Mount,
+    Raider,
     RequiredBuffGroup,
     SimcTalentPreset,
     Tier,
@@ -157,6 +158,18 @@ async def setup_index(
             )
         )
     )
+    # Same active/Discord-linked population the Tuesday vault reminder cog itself considers
+    # (bot/cogs/vault_reminders.py), so a raider not shown here would never be reminded anyway.
+    vault_raiders = list(
+        await session.scalars(
+            select(Raider)
+            .where(
+                Raider.is_active == True,  # noqa: E712
+                Raider.discord_id.is_not(None),
+            )
+            .order_by(Raider.character_name)
+        )
+    )
     return templates.TemplateResponse(
         "settings/index.html",
         {
@@ -174,6 +187,7 @@ async def setup_index(
             "simc_talent_presets": simc_talent_presets,
             "droptimizer_crafted_stats_presets": droptimizer_crafted_stats_presets,
             "preferred_stats_options": PREFERRED_STATS_OPTIONS,
+            "vault_raiders": vault_raiders,
         },
     )
 
@@ -1115,6 +1129,31 @@ async def delete_mount(
                 ),
                 status_code=303,
             )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── Vault reminder overrides (bot/cogs/vault_reminders.py) ────────────────────
+
+
+@router.post("/roster/{raider_id}/vault-flags", response_model=None)
+async def update_vault_flags(
+    raider_id: int,
+    vault_mplus_done: str = Form(""),
+    vault_fully_done: str = Form(""),
+    fragment: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse | JSONResponse:
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    raider.vault_mplus_done = bool(vault_mplus_done)
+    raider.vault_fully_done = bool(vault_fully_done)
+    await session.commit()
+    if fragment:
+        html = templates.get_template(
+            "settings/_vault_row.html"
+        ).module.render_vault_row(raider, CLASS_COLORS)
+        return JSONResponse({"html": html})
     return RedirectResponse(url="/settings/", status_code=303)
 
 

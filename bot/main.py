@@ -20,6 +20,7 @@ COGS = [
     "bot.cogs.sync_kills",
     "bot.cogs.sync_qe_upgrade_finder",
     "bot.cogs.sync_vault",
+    "bot.cogs.vault_reminders",
 ]
 
 

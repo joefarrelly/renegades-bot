@@ -381,6 +381,21 @@ class Raider(Base):
     # their own. Nullable until the first nightly sync runs for a newly added raider.
     race: Mapped[str | None] = mapped_column(String(30), nullable=True)
     level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Officer-set, managed in /settings/'s Vault tab -- season-long manual overrides for
+    # bot/cogs/vault_reminders.py's Tuesday-morning M+ vault reminder, for a raider who's decided
+    # they're done chasing that reward this season (e.g. already has their full BIS list). Persist
+    # until an officer unsets them; no automatic per-week/per-season reset.
+    # `vault_mplus_done`: the reminder switches from "3 M+ slots at +10+" to "fewer than 3 total
+    # vault options across Raid/M+/World this week" (shared/vault.py:vault_option_count) -- they
+    # can still be nudged if their vault is genuinely empty, just not held to the M+-specific bar.
+    vault_mplus_done: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # `vault_fully_done`: blocks the Tuesday reminder outright, regardless of vault_mplus_done or
+    # this week's actual vault state.
+    vault_fully_done: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
     boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
@@ -1479,6 +1494,13 @@ class WeeklyVault(Base):
     # single activity (0 or 1, like abundance_clears/fortify_clears) rather than a per-item count.
     stormarion_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Set once bot/cogs/vault_reminders.py has sent this raider their Tuesday-8am-London gentle
+    # nudge for this week (missing the 3-M+-slots-at-+10 requirement) -- naturally scoped per week
+    # since it lives on this same (raider, week_start) row, so a fresh week's row starts False
+    # with no explicit reset needed.
+    mplus_reminder_sent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     def __repr__(self) -> str:
         return f"<WeeklyVault raider={self.raider_id} week={self.week_start}>"
