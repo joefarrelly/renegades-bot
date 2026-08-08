@@ -1140,75 +1140,135 @@ def _merge_duplicate_items(items: list[dict]) -> list[dict]:
     return [merged[i] for i in order]
 
 
+def _bucket_items_for_tier(
+    tier: Tier,
+    items_by_id: dict[int, dict],
+    healer_items_by_id: dict[int, dict],
+) -> tuple[dict[int, list[dict]], list[dict]]:
+    """Sorts one difficulty track's items into this tier's bosses (keyed by boss id) plus a
+    catch-all other_drops list, matching the instance half of an item's source_label against
+    Tier.name (same case-insensitive idiom as _setup_boss_order above). An item whose instance
+    doesn't match this tier is skipped -- expected for a stale prior-season sim that hasn't been
+    purged yet (see _boss_loot_context), or simply an item from a different tier.
+
+    `healer_items_by_id` (from _healer_bis_drops) is merged in the same way -- matched directly
+    against `Boss.name` (a healer item's bare `source` has no raid-tier prefix to parse the way
+    source_label does, see QeUpgradeFinderSim's docstring). A healer item that doesn't match a
+    boss in this tier (dungeon/profession/blank source) is dropped entirely rather than added to
+    other_drops -- consistent with DPS crafted-source sims, which _boss_loot_context already
+    excludes from this tab the same way.
+    """
+    boss_by_name = {b.name.lower(): b for b in tier.bosses}
+    items_by_boss_id: dict[int, list[dict]] = {b.id: [] for b in tier.bosses}
+    other_drops: list[dict] = []
+    for item in items_by_id.values():
+        if not item["raiders"]:
+            # Nobody actually needs this one (either nobody's sim puts it near BIS, or everyone
+            # who'd want it is already covered) -- the boss-loot view is now purely "who has a
+            # real upgrade available," so skip it rather than showing an empty card.
+            continue
+        parts = _source_label_parts(item["source_label"])
+        if parts is None:
+            continue
+        instance_name, boss_name = parts
+        if instance_name.strip().lower() != tier.name.strip().lower():
+            continue
+        boss = boss_by_name.get(boss_name.lower()) if boss_name else None
+        if boss is not None:
+            items_by_boss_id[boss.id].append(item)
+        else:
+            other_drops.append(item)
+
+    for item in healer_items_by_id.values():
+        if not item["raiders"]:
+            continue
+        boss = boss_by_name.get((item["source"] or "").strip().lower())
+        if boss is not None:
+            items_by_boss_id[boss.id].append(item)
+
+    return items_by_boss_id, other_drops
+
+
+def _difficulty_bucket(items: list[dict]) -> dict | None:
+    """Wraps a difficulty track's merged/sorted items into the {items, bis_piece_count} shape
+    the boss-loot template renders one badge from, or None if this track has nothing to show for
+    this boss/other_drops bucket -- lets the template skip an empty Heroic/Mythic badge and
+    subsection entirely rather than rendering one with a "0" count.
+    """
+    if not items:
+        return None
+    return {"items": items, "bis_piece_count": sum(len(i["raiders"]) for i in items)}
+
+
 def _bucket_items_by_boss(
     tiers: list[Tier],
-    items_by_id: dict[int, dict],
+    mythic_items_by_id: dict[int, dict],
+    heroic_items_by_id: dict[int, dict],
     healer_items_by_id: dict[int, dict] | None = None,
 ) -> list[dict]:
-    """Groups items_by_id (from _raider_bis_drops) into per-tier boss/other_drops buckets, for
-    each tier in `tiers`, keyed by matching the instance half of an item's source_label against
-    Tier.name (same case-insensitive idiom as _setup_boss_order above). An item whose instance
-    doesn't match any configured tier is skipped -- expected for a stale prior-season sim that
-    hasn't been purged yet (see _boss_loot_context).
+    """Groups mythic_items_by_id/heroic_items_by_id (each from _raider_bis_drops, run
+    separately per raid difficulty track -- see _boss_loot_context) into per-tier boss/
+    other_drops buckets, each holding an independent Mythic and Heroic sub-bucket so an officer
+    can see at a glance which bosses are worth killing on which difficulty. Healer items (which
+    QE Live never attributes to a specific difficulty) are only ever merged into the Mythic
+    sub-bucket.
 
-    `healer_items_by_id` (from _healer_bis_drops) is merged into the same boss buckets rather
-    than shown as a separate section, so an officer sees one card per boss with both DPS and
-    healer upgrades together -- matched directly against `Boss.name` (a healer item's bare
-    `source` has no raid-tier prefix to parse the way source_label does, see
-    QeUpgradeFinderSim's docstring). A healer item that doesn't match a boss in this tier
-    (dungeon/profession/blank source) is dropped from this tab entirely rather than added to
-    `other_drops` -- consistent with DPS crafted-source sims, which _boss_loot_context already
-    excludes from this tab the same way.
+    A raid item's Heroic version is only surfaced here if it's still a real upgrade over a
+    raider's actual current gear (the same is_covered check _raider_bis_drops already applies) --
+    so once a raider's current gear already includes the Mythic version of an item (or anything
+    else as good), the Heroic entry drops out on its own with no extra "only show Heroic if
+    Mythic is BIS" special-casing needed.
     """
     healer_items_by_id = healer_items_by_id or {}
     sections = []
     for tier in tiers:
-        boss_by_name = {b.name.lower(): b for b in tier.bosses}
-        items_by_boss_id: dict[int, list[dict]] = {b.id: [] for b in tier.bosses}
-        other_drops: list[dict] = []
-        for item in items_by_id.values():
-            if not item["raiders"]:
-                # Nobody actually needs this one (either nobody's sim puts it near BIS, or
-                # everyone who'd want it is already covered) -- the boss-loot view is now purely
-                # "who has a real upgrade available," so skip it rather than showing an empty card.
-                continue
-            parts = _source_label_parts(item["source_label"])
-            if parts is None:
-                continue
-            instance_name, boss_name = parts
-            if instance_name.strip().lower() != tier.name.strip().lower():
-                continue
-            boss = boss_by_name.get(boss_name.lower()) if boss_name else None
-            if boss is not None:
-                items_by_boss_id[boss.id].append(item)
-            else:
-                other_drops.append(item)
-
-        for item in healer_items_by_id.values():
-            if not item["raiders"]:
-                continue
-            boss = boss_by_name.get((item["source"] or "").strip().lower())
-            if boss is not None:
-                items_by_boss_id[boss.id].append(item)
+        mythic_by_boss_id, mythic_other = _bucket_items_for_tier(
+            tier, mythic_items_by_id, healer_items_by_id
+        )
+        heroic_by_boss_id, heroic_other = _bucket_items_for_tier(
+            tier, heroic_items_by_id, {}
+        )
 
         bosses = []
         for boss in tier.bosses:
-            boss_items = sorted(
-                _merge_duplicate_items(items_by_boss_id[boss.id]),
-                key=lambda i: (-_item_max_upgrade_pct(i), i["name"]),
+            mythic_bucket = _difficulty_bucket(
+                sorted(
+                    _merge_duplicate_items(mythic_by_boss_id[boss.id]),
+                    key=lambda i: (-_item_max_upgrade_pct(i), i["name"]),
+                )
             )
-            if not boss_items:
+            heroic_bucket = _difficulty_bucket(
+                sorted(
+                    _merge_duplicate_items(heroic_by_boss_id[boss.id]),
+                    key=lambda i: (-_item_max_upgrade_pct(i), i["name"]),
+                )
+            )
+            if mythic_bucket is None and heroic_bucket is None:
                 continue
             bosses.append(
-                {
-                    "boss": boss,
-                    "items": boss_items,
-                    "bis_slot_count": sum(len(i["raiders"]) for i in boss_items),
-                }
+                {"boss": boss, "mythic": mythic_bucket, "heroic": heroic_bucket}
             )
-        other_drops = _merge_duplicate_items(other_drops)
-        other_drops.sort(key=lambda i: (-_item_max_upgrade_pct(i), i["name"]))
-        sections.append({"tier": tier, "bosses": bosses, "other_drops": other_drops})
+
+        other_drops_mythic = _difficulty_bucket(
+            sorted(
+                _merge_duplicate_items(mythic_other),
+                key=lambda i: (-_item_max_upgrade_pct(i), i["name"]),
+            )
+        )
+        other_drops_heroic = _difficulty_bucket(
+            sorted(
+                _merge_duplicate_items(heroic_other),
+                key=lambda i: (-_item_max_upgrade_pct(i), i["name"]),
+            )
+        )
+        sections.append(
+            {
+                "tier": tier,
+                "bosses": bosses,
+                "other_drops_mythic": other_drops_mythic,
+                "other_drops_heroic": other_drops_heroic,
+            }
+        )
     return sections
 
 
@@ -1254,7 +1314,7 @@ def _bucket_items_by_dungeon(
             {
                 "dungeon": dungeon,
                 "items": items,
-                "bis_slot_count": sum(len(i["raiders"]) for i in items),
+                "bis_piece_count": sum(len(i["raiders"]) for i in items),
             }
         )
     return sections
@@ -1388,6 +1448,27 @@ async def _boss_loot_context(
     for sim in sims:
         raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
 
+    # Heroic-track raid sims, kept in their own per-raider ranking rather than merged with the
+    # Mythic ones above -- a Heroic item should only surface on this tab if it's still a real
+    # upgrade over a raider's actual current gear (see _bucket_items_by_boss's docstring), not
+    # merely because it scores lower than something Mythic-track.
+    heroic_sims = (
+        list(
+            await session.scalars(
+                select(DroptimizerSim).where(
+                    DroptimizerSim.source == "raid",
+                    DroptimizerSim.track == "raid-heroic",
+                    DroptimizerSim.raider_id.in_(raider_ids),
+                )
+            )
+        )
+        if raiders
+        else []
+    )
+    raider_heroic_sims_by_id: dict[int, list[DroptimizerSim]] = {}
+    for sim in heroic_sims:
+        raider_heroic_sims_by_id.setdefault(sim.raider_id, []).append(sim)
+
     # Mirrors the raid query above but for Mythic+ -- all of a raider's dungeon sims (across
     # every dungeon they've been simmed for) are combined into one per-slot ranking, same as the
     # raid side normally only ever has one raid-mythic sim. Droptimizer's own candidate list
@@ -1429,13 +1510,16 @@ async def _boss_loot_context(
         current_by_raider.setdefault(row.raider_id, {})[row.slot] = row
 
     items_by_id = _raider_bis_drops(raiders, raider_sims_by_id, current_by_raider)
+    heroic_items_by_id = _raider_bis_drops(
+        raiders, raider_heroic_sims_by_id, current_by_raider
+    )
     mplus_items_by_id = _raider_bis_drops(
         raiders, raider_mplus_sims_by_id, current_by_raider
     )
     healer_items_by_id = _healer_bis_drops(healer_bis)
     return {
         "loot_tier_sections": _bucket_items_by_boss(
-            tiers, items_by_id, healer_items_by_id
+            tiers, items_by_id, heroic_items_by_id, healer_items_by_id
         ),
         "loot_dungeon_sections": _bucket_items_by_dungeon(
             list(dungeon_names), mplus_items_by_id, healer_items_by_id
