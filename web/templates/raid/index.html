@@ -507,43 +507,87 @@
   <p class="text-gray-500">No raid tiers configured yet. Add them via <a href="/settings/" class="text-blue-400 hover:text-blue-300">Settings</a>.</p>
   {% else %}
 
+  <div class="flex items-center gap-2 mb-4">
+    <button type="button" onclick="setBossLootDetailsOpen(true)"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Expand all</button>
+    <button type="button" onclick="setBossLootDetailsOpen(false)"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Collapse all</button>
+  </div>
+
   {% for section in loot_tier_sections %}
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-3 uppercase tracking-wide">{{ section.tier.name }}</h2>
 
-    {% if not section.bosses and not section.other_drops %}
+    {% if not section.bosses and not section.other_drops_mythic and not section.other_drops_heroic %}
     <p class="text-gray-600 text-sm">No BIS drops found for this tier yet.</p>
     {% endif %}
 
     {% for boss_entry in section.bosses %}
-    <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+    <details open class="boss-loot-details bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
       <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
         <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
         <h3 class="font-semibold text-white">{{ boss_entry.boss.name }}</h3>
-        <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
-          {{ boss_entry.bis_slot_count }} BIS slot{{ 's' if boss_entry.bis_slot_count != 1 }}
+        {% if boss_entry.mythic %}
+        <span class="text-xs text-orange-300 border border-orange-900 rounded px-1.5 py-0.5">
+          {{ boss_entry.mythic.bis_piece_count }} Mythic BIS piece{{ 's' if boss_entry.mythic.bis_piece_count != 1 }}
         </span>
+        {% endif %}
+        {% if boss_entry.heroic %}
+        <span class="text-xs text-blue-300 border border-blue-900 rounded px-1.5 py-0.5">
+          {{ boss_entry.heroic.bis_piece_count }} Heroic BIS piece{{ 's' if boss_entry.heroic.bis_piece_count != 1 }}
+        </span>
+        {% endif %}
       </summary>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {% for item in boss_entry['items'] %}
-        {% include "raid/_loot_item_card.html" %}
-        {% endfor %}
+      {% if boss_entry.mythic %}
+      <div class="mb-4">
+        <div class="text-xs text-orange-300 uppercase tracking-wide mb-2">Mythic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in boss_entry.mythic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
       </div>
+      {% endif %}
+      {% if boss_entry.heroic %}
+      <div>
+        <div class="text-xs text-blue-300 uppercase tracking-wide mb-2">Heroic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in boss_entry.heroic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </details>
     {% endfor %}
 
-    {% if section.other_drops %}
-    <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+    {% if section.other_drops_mythic or section.other_drops_heroic %}
+    <details open class="boss-loot-details bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
       <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
         <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
         <h3 class="font-semibold text-gray-400">Other drops</h3>
         <span class="text-xs text-gray-500">Not attributed to a specific boss by Raidbots.</span>
       </summary>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {% for item in section.other_drops %}
-        {% include "raid/_loot_item_card.html" %}
-        {% endfor %}
+      {% if section.other_drops_mythic %}
+      <div class="mb-4">
+        <div class="text-xs text-orange-300 uppercase tracking-wide mb-2">Mythic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in section.other_drops_mythic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
       </div>
+      {% endif %}
+      {% if section.other_drops_heroic %}
+      <div>
+        <div class="text-xs text-blue-300 uppercase tracking-wide mb-2">Heroic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in section.other_drops_heroic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </details>
     {% endif %}
   </section>
@@ -554,12 +598,12 @@
   <p class="text-gray-600 text-sm">No Mythic+ BIS drops found yet.</p>
   {% else %}
   {% for section in loot_dungeon_sections %}
-  <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+  <details open class="boss-loot-details bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
     <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
       <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
       <h3 class="font-semibold text-white">{{ section.dungeon }}</h3>
       <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
-        {{ section.bis_slot_count }} BIS slot{{ 's' if section.bis_slot_count != 1 }}
+        {{ section.bis_piece_count }} BIS piece{{ 's' if section.bis_piece_count != 1 }}
       </span>
     </summary>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -593,6 +637,10 @@
       selectRaidTab(btn.dataset.tab);
     });
   });
+
+  function setBossLootDetailsOpen(open) {
+    document.querySelectorAll('.boss-loot-details').forEach(d => { d.open = open; });
+  }
 
   document.querySelectorAll('.bis-badge').forEach(badge => {
     badge.addEventListener('click', () => {
