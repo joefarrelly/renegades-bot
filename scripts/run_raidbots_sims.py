@@ -80,6 +80,7 @@ from bot.cogs.sync_kills import sync_raider_gear_and_profile  # noqa: E402
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
     NON_DPS_SPEC_NAMES,
+    PROFESSION_SOURCE_LABEL,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
     GearUnchangedError,
@@ -94,6 +95,7 @@ from bot.raidbots_automation import (  # noqa: E402
 from shared.database import AsyncSessionLocal  # noqa: E402
 from shared.models import (  # noqa: E402
     DroptimizerConsumablePreset,
+    DroptimizerCraftedStatsPreset,
     DroptimizerJobGearSnapshot,
     DroptimizerSimRun,
     Raider,
@@ -319,6 +321,18 @@ async def _all_consumable_presets(
             )
         )
     )
+
+
+async def _crafted_stats_by_class_spec(
+    session: AsyncSession,
+) -> dict[tuple[str, str], str]:
+    """(wow_class, spec) -> preferred_stats, for every configured
+    DroptimizerCraftedStatsPreset. Only ever consulted for PROFESSION_SOURCE_LABEL jobs (see
+    bot.raidbots_automation.PREFERRED_STATS_OPTIONS) -- a raider whose (wow_class, sim_spec) has
+    no preset here just leaves Raidbots on its own default, unlike a missing talent preset.
+    """
+    presets = list(await session.scalars(select(DroptimizerCraftedStatsPreset)))
+    return {(p.wow_class, p.spec): p.preferred_stats for p in presets}
 
 
 async def _gear_by_raider(
@@ -548,6 +562,7 @@ async def _submit_raider_job(
     talent_string: str | None,
     consumable_preset: DroptimizerConsumablePreset | None,
     existing_signature: list[dict] | None,
+    preferred_stats: str | None = None,
 ) -> str:
     """Validates `raider` has everything needed to build a SimC profile, then submits via
     submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
@@ -559,6 +574,9 @@ async def _submit_raider_job(
     raider yet. If the raider's current gear matches it exactly, the existing sim is still valid
     and resubmitting would only reproduce it, so this raises GearUnchangedError instead:
     another benign skip, same treatment as NoDroptimizerCandidatesError.
+
+    `preferred_stats` is a no-op for every job whose source isn't PROFESSION_SOURCE_LABEL (see
+    bot.raidbots_automation._select_source_and_configure).
     """
     _raider_precheck(raider, gear_rows, talent_string)
     if (
@@ -571,7 +589,7 @@ async def _submit_raider_job(
         )
     raw_text = _raider_simc_text(raider, gear_rows, talent_string)
     return await submit_paste_job(
-        page, raider.character_name, raw_text, job, consumable_preset
+        page, raider.character_name, raw_text, job, consumable_preset, preferred_stats
     )
 
 
@@ -582,6 +600,7 @@ def _raider_work_items(
     gear_by_raider: dict[int, list[RaiderCurrentGear]],
     talent_by_class_spec: dict[tuple[str, str], str],
     gear_snapshots_by_raider: dict[int, dict[str, list]],
+    crafted_stats_by_class_spec: dict[tuple[str, str], str],
 ) -> list[WorkItem]:
     preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     return [
@@ -597,6 +616,9 @@ def _raider_work_items(
                 talent_by_class_spec.get((r.wow_class, r.sim_spec)),
                 preset_by_class_spec.get((r.wow_class, r.sim_spec)),
                 gear_snapshots_by_raider.get(r.id, {}).get(j.key),
+                crafted_stats_by_class_spec.get((r.wow_class, r.sim_spec))
+                if j.source_label == PROFESSION_SOURCE_LABEL
+                else None,
             ),
         )
         for raider in raiders
@@ -630,6 +652,7 @@ async def _retry_work_items(
     consumable_presets = await _all_consumable_presets(session)
     preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     talent_by_class_spec = await _talent_by_class_spec(session)
+    crafted_stats_by_class_spec = await _crafted_stats_by_class_spec(session)
     job_by_key = {job.key: job for job in ALL_JOBS}
 
     entries: list[tuple[Raider, DroptimizerJob]] = []
@@ -672,6 +695,9 @@ async def _retry_work_items(
                 talent_by_class_spec.get((r.wow_class, r.sim_spec)),
                 preset_by_class_spec.get((r.wow_class, r.sim_spec)),
                 gear_snapshots_by_raider.get(r.id, {}).get(j.key),
+                crafted_stats_by_class_spec.get((r.wow_class, r.sim_spec))
+                if j.source_label == PROFESSION_SOURCE_LABEL
+                else None,
             ),
         )
         for raider, job in entries
@@ -714,6 +740,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
 
         consumable_presets = await _all_consumable_presets(session)
         talent_by_class_spec = await _talent_by_class_spec(session)
+        crafted_stats_by_class_spec = await _crafted_stats_by_class_spec(session)
 
         if mode == "raider":
             raider = await session.scalar(
@@ -739,6 +766,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 gear_by_raider,
                 talent_by_class_spec,
                 gear_snapshots_by_raider,
+                crafted_stats_by_class_spec,
             )
             run.total = len(jobs_for_mode)
         elif mode == "job":
@@ -765,6 +793,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 gear_by_raider,
                 talent_by_class_spec,
                 gear_snapshots_by_raider,
+                crafted_stats_by_class_spec,
             )
             run.total = len(raiders)
         elif mode == "retry":
@@ -793,6 +822,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 gear_by_raider,
                 talent_by_class_spec,
                 gear_snapshots_by_raider,
+                crafted_stats_by_class_spec,
             )
             run.total = len(raiders) * len(jobs_for_mode)
 

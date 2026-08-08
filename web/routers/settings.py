@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from bot.raidbots_automation import PREFERRED_STATS_OPTIONS
 from bot.tracked_abilities import (
     WOW_CLASSES,
     backfill_tracked_abilities,
@@ -42,6 +43,7 @@ from shared.models import (
     BossPositionWindow,
     DroptimizerConsumableOption,
     DroptimizerConsumablePreset,
+    DroptimizerCraftedStatsPreset,
     Expansion,
     Fight,
     FightPositionCapture,
@@ -147,6 +149,14 @@ async def setup_index(
             )
         )
     )
+    droptimizer_crafted_stats_presets = list(
+        await session.scalars(
+            select(DroptimizerCraftedStatsPreset).order_by(
+                DroptimizerCraftedStatsPreset.wow_class,
+                DroptimizerCraftedStatsPreset.spec,
+            )
+        )
+    )
     return templates.TemplateResponse(
         "settings/index.html",
         {
@@ -162,6 +172,8 @@ async def setup_index(
             "droptimizer_consumable_options": droptimizer_consumable_options,
             "droptimizer_consumable_presets": droptimizer_consumable_presets,
             "simc_talent_presets": simc_talent_presets,
+            "droptimizer_crafted_stats_presets": droptimizer_crafted_stats_presets,
+            "preferred_stats_options": PREFERRED_STATS_OPTIONS,
         },
     )
 
@@ -1437,6 +1449,88 @@ async def delete_simc_talent_preset(
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     preset = await session.get(SimcTalentPreset, preset_id)
+    if preset:
+        await session.delete(preset)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── Droptimizer Crafted Stats Presets ─────────────────────────────────────────
+
+
+@router.post("/droptimizer-crafted-stats")
+async def create_droptimizer_crafted_stats_preset(
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    preferred_stats: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    if preferred_stats not in PREFERRED_STATS_OPTIONS:
+        return RedirectResponse(
+            url=_err(
+                "/settings/", f"Unknown preferred stats option {preferred_stats!r}"
+            ),
+            status_code=303,
+        )
+    session.add(
+        DroptimizerCraftedStatsPreset(
+            wow_class=wow_class, spec=spec, preferred_stats=preferred_stats
+        )
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err(
+                "/settings/",
+                f"A crafted stats preset for {wow_class} {spec} already exists",
+            ),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-crafted-stats/{preset_id}/edit")
+async def update_droptimizer_crafted_stats_preset(
+    preset_id: int,
+    wow_class: str = Form(...),
+    spec: str = Form(...),
+    preferred_stats: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    if preferred_stats not in PREFERRED_STATS_OPTIONS:
+        return RedirectResponse(
+            url=_err(
+                "/settings/", f"Unknown preferred stats option {preferred_stats!r}"
+            ),
+            status_code=303,
+        )
+    preset = await session.get(DroptimizerCraftedStatsPreset, preset_id)
+    if preset:
+        preset.wow_class = wow_class
+        preset.spec = spec
+        preset.preferred_stats = preferred_stats
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err(
+                    "/settings/",
+                    f"A crafted stats preset for {wow_class} {spec} already exists",
+                ),
+                status_code=303,
+            )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/droptimizer-crafted-stats/{preset_id}/delete")
+async def delete_droptimizer_crafted_stats_preset(
+    preset_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    preset = await session.get(DroptimizerCraftedStatsPreset, preset_id)
     if preset:
         await session.delete(preset)
         await session.commit()
