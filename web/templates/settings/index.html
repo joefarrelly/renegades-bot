@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "settings/_tracked_ability_card.html" import render_card %}
+{% from "settings/_vault_row.html" import render_vault_row %}
 {% block title %}Settings | RenegadesBot{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Settings</h1>
@@ -9,6 +10,7 @@
   <button type="button" data-tab="mounts" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
   <button type="button" data-tab="logs" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Logs</button>
   <button type="button" data-tab="loot" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Loot</button>
+  <button type="button" data-tab="vault" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Vault</button>
 </div>
 
 <div id="panel-raids" class="setup-panel">
@@ -1153,6 +1155,42 @@
   </div>
 </div>
 
+</div>
+
+<div id="panel-vault" class="setup-panel hidden">
+{# ── Vault reminders ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3">Vault</h2>
+<p class="text-gray-400 text-sm mb-4">
+  Overrides for the Tuesday-morning Mythic+ vault reminder. "Done with M+ vault" relaxes the
+  check to only remind if a raider has fewer than 3 total vault options this week; "Done with
+  vault (fully)" stops the reminder for them altogether. Both persist until unset here.
+</p>
+<table class="w-full text-sm">
+  <thead>
+    <tr class="text-left text-gray-400 border-b border-gray-800">
+      <th class="px-4 py-2 font-medium">Raider</th>
+      <th class="px-4 py-2 font-medium">Done with M+ vault</th>
+      <th class="px-4 py-2 font-medium">Done with vault (fully)</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for raider in vault_raiders %}
+    {{ render_vault_row(raider, class_colors) }}
+    {% else %}
+    <tr><td colspan="3" class="px-4 py-4 text-gray-500">No active, Discord-linked raiders.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{# A <form> can't legally sit between <td>s inside a <tr> (browsers foster-parent it out of the
+   table, breaking the association) -- each row's two checkboxes (settings/_vault_row.html)
+   instead reference one of these out-of-table forms via the form="" attribute, so both submit
+   together as a single request regardless of DOM position. Fragment-scoped (not a full-page
+   swap) so a page refresh mid-save can't cancel the request and silently lose the toggle -- same
+   fix as /raid/'s Sim Spec selector (web/templates/raid/_sim_spec_cell.html). #}
+{% for raider in vault_raiders %}
+<form id="vault-flags-{{ raider.id }}" method="post" action="/settings/roster/{{ raider.id }}/vault-flags" data-fetch
+  data-fragment-target="#vault-row-{{ raider.id }}"></form>
+{% endfor %}
 </div>
 
 <script>
