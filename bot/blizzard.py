@@ -42,6 +42,11 @@ _QUESTS_COMPLETED_URL = (
     "/profile/wow/character/{realm}/{name}/quests/completed"
     "?namespace=profile-{region}&locale=en_US"
 )
+_ITEM_URL = (
+    "https://{region}.api.blizzard.com"
+    "/data/wow/item/{item_id}"
+    "?namespace=static-{region}&locale=en_US"
+)
 
 # Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
 # fetch_character_equipment_full's docstring.
@@ -293,3 +298,31 @@ async def fetch_character_completed_quest_ids(
     except httpx.HTTPStatusError:
         return set()
     return {q["id"] for q in resp.json().get("quests", [])}
+
+
+def _item_tier_from_response(data: dict) -> bool:
+    """Whether a plain `/data/wow/item/{id}` response's own item is a class tier-set piece --
+    confirmed live that response's `preview_item.set` carries real itemSetId data (unlike the
+    equipped-item response used by fetch_character_equipment_full, which needs no `preview_item`
+    nesting). Restricted to the 5 armor slots the class tier set can actually drop in
+    (`_TIER_ARMOR_SLOTS`), same rationale and same caveat as fetch_character_equipment_full's
+    `tier` field: Blizzard also puts a `set` key on some non-tier items (e.g. a paired-ring
+    bonus), so `"set" in preview_item` alone isn't enough.
+    """
+    return (
+        "set" in data.get("preview_item", {})
+        and data.get("inventory_type", {}).get("type") in _TIER_ARMOR_SLOTS
+    )
+
+
+async def fetch_item_tier(client: httpx.AsyncClient, token: str, item_id: int) -> bool:
+    """Whether `item_id` is a class tier-set piece, via Blizzard's static Item API -- unlike
+    fetch_character_equipment_full above, this works for an item a character doesn't currently
+    have equipped (e.g. a QE Live upgrade candidate). Only `tier` is resolved (a single call, no
+    /media call for an icon) since every current caller already has name/icon from elsewhere (QE
+    Live ingestion gets both from its own DOM scrape, see bot/qe_automation.py:scrape_upgrades_by_slot).
+    """
+    name_url = _ITEM_URL.format(region=settings.bnet_region, item_id=item_id)
+    resp = await client.get(name_url, headers={"Authorization": f"Bearer {token}"})
+    resp.raise_for_status()
+    return _item_tier_from_response(resp.json())

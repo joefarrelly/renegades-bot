@@ -11,12 +11,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.cogs.sync_kills import sync_gear
 from bot.cogs.sync_vault import run_checks_sync
+from bot.qe_automation import HEALER_SPEC_TILES
+from bot.qe_run_control import reserve_qe_run, spawn_qe_sim_subprocess
+from bot.raidbots_automation import NON_DPS_SPEC_NAMES
 from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
 from shared.app_settings import get_app_settings
-from shared.models import DroptimizerSim, DroptimizerSimRun, OfficerEmail, Raider
+from shared.models import (
+    DroptimizerSim,
+    DroptimizerSimRun,
+    OfficerEmail,
+    QeUpgradeFinderRun,
+    QeUpgradeFinderSim,
+    Raider,
+)
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
@@ -42,14 +52,35 @@ async def admin_index(
     latest_sim_run = await session.scalar(
         select(DroptimizerSimRun).order_by(DroptimizerSimRun.id.desc()).limit(1)
     )
-    droptimizer_test_raiders = list(
+    active_raiders = list(
         await session.scalars(
             select(Raider)
             .where(Raider.is_active.is_(True))
             .order_by(Raider.character_name)
         )
     )
+    # Filtered to real Droptimizer candidates (mirrors scripts/run_raidbots_sims.py:
+    # _is_dps_raider) so a healer never even appears as a pickable option here -- picking one via
+    # this dropdown used to succeed (submitting a spec Raidbots can technically sim but that we
+    # don't want DPS-simmed by policy) and only failed with a NonDpsSpecError after the fact.
+    droptimizer_test_raiders = [
+        raider
+        for raider in active_raiders
+        if raider.sim_spec is not None
+        and f"{raider.sim_spec} {raider.wow_class}" not in NON_DPS_SPEC_NAMES
+    ]
     sim_run_subjects = _sim_run_subjects(latest_sim_run) if latest_sim_run else []
+
+    latest_qe_run = await session.scalar(
+        select(QeUpgradeFinderRun).order_by(QeUpgradeFinderRun.id.desc()).limit(1)
+    )
+    qe_test_raiders = [
+        raider
+        for raider in active_raiders
+        if (raider.wow_class, raider.sim_spec) in HEALER_SPEC_TILES
+    ]
+    qe_run_subjects = _qe_run_subjects(latest_qe_run) if latest_qe_run else []
+
     app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
         "admin/index.html",
@@ -62,9 +93,15 @@ async def admin_index(
             "latest_sim_run": latest_sim_run,
             "sim_run_subjects": sim_run_subjects,
             "raider_classes": await _raider_classes(
-                session, [s["name"] for s in sim_run_subjects]
+                session,
+                [s["name"] for s in sim_run_subjects]
+                + [s["name"] for s in qe_run_subjects],
             ),
             "droptimizer_test_raiders": droptimizer_test_raiders,
+            "qe_automation_enabled": settings.qe_automation_enabled,
+            "latest_qe_run": latest_qe_run,
+            "qe_run_subjects": qe_run_subjects,
+            "qe_test_raiders": qe_test_raiders,
             "logs_import_enabled": app_settings.logs_import_enabled,
             "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
         },
@@ -288,6 +325,20 @@ async def purge_all_sims(
     return RedirectResponse("/admin/", status_code=303)
 
 
+@router.post("/purge-qe-sims")
+async def purge_all_qe_sims(
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Deletes every ingested QeUpgradeFinderSim, same season-transition rationale as
+    purge_all_sims -- QeUpgradeFinderSim has no season column either.
+    """
+    result = await session.execute(delete(QeUpgradeFinderSim))
+    await session.commit()
+    log.info("Purged %d QeUpgradeFinderSim rows", result.rowcount)
+    return RedirectResponse("/admin/", status_code=303)
+
+
 def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     """One row per raider/profile the run has touched so far, in the order each was first seen
     across `results` then `pending`, with counts of ingested/failed/skipped/still-pending jobs,
@@ -478,6 +529,134 @@ async def raidbots_sim_status(
         else None,
         "results": run.results,
         "pending": run.pending,
+        "subjects": subjects,
+        "raider_classes": await _raider_classes(session, [s["name"] for s in subjects]),
+    }
+
+
+def _qe_run_subjects(run: QeUpgradeFinderRun) -> list[dict]:
+    """One row per raider the run has touched so far -- mirrors _sim_run_subjects, simpler since
+    there's only one "job" per raider here (not a job-key matrix), so each raider contributes at
+    most one entry to `run.results` rather than one per job.
+    """
+    subjects = []
+    for item in run.results:
+        if item["ok"]:
+            status = "ingested"
+        elif item.get("benign"):
+            status = "skipped"
+        else:
+            status = "failed"
+        subjects.append(
+            {"name": item["raider"], "status": status, "error": item.get("error")}
+        )
+    return subjects
+
+
+async def _start_qe_run(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession,
+    mode: str | None,
+    target: str | None,
+) -> RedirectResponse:
+    """Shared body for the QE Live trigger routes below -- mirrors _start_raidbots_run, its own
+    independent reserve_qe_run/spawn_qe_sim_subprocess guard (see bot/qe_run_control.py) so a
+    Raidbots run in progress never blocks a QE Live run or vice versa.
+    """
+    run = await reserve_qe_run(session)
+    if run is None:
+        return RedirectResponse(
+            "/admin/?msg=A+QE+Live+upgrade+finder+run+is+already+in+progress.",
+            status_code=303,
+        )
+
+    background_tasks.add_task(spawn_qe_sim_subprocess, run.id, mode, target)
+    return RedirectResponse("/admin/", status_code=303)
+
+
+@router.post("/run-qe-upgrade-finder")
+async def run_qe_upgrade_finder_now(
+    background_tasks: BackgroundTasks,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: runs questionablyepic.com/live's Upgrade Finder for every active,
+    Discord-linked healer raider via headless-browser automation (bot/qe_automation.py,
+    scripts/run_qe_upgrade_finder.py). Gated by settings.qe_automation_enabled as a quick kill
+    switch.
+    """
+    if not settings.qe_automation_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+    return await _start_qe_run(background_tasks, session, None, None)
+
+
+@router.post("/run-qe-upgrade-finder-test")
+async def run_qe_upgrade_finder_test(
+    background_tasks: BackgroundTasks,
+    raider_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: runs QE Live's Upgrade Finder against a single named healer raider, for
+    verifying the automation works before wiring it into run_qe_upgrade_finder_now's real
+    all-healers flow. Shares the same QeUpgradeFinderRun tracking/subprocess/one-run-at-a-time
+    guard as that route.
+    """
+    if not settings.qe_automation_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+
+    return await _start_qe_run(
+        background_tasks, session, "raider", raider.character_name
+    )
+
+
+@router.post("/run-qe-upgrade-finder-retry-failed")
+async def run_qe_upgrade_finder_retry_failed(
+    background_tasks: BackgroundTasks,
+    source_run_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: re-runs only the raiders that failed non-benignly on a previous QE Live run
+    (see scripts/run_qe_upgrade_finder.py:_retry_targets). Shares the same QeUpgradeFinderRun
+    tracking/subprocess/one-run-at-a-time guard as run_qe_upgrade_finder_now.
+    """
+    if not settings.qe_automation_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    return await _start_qe_run(background_tasks, session, "retry", str(source_run_id))
+
+
+@router.get("/qe-run-status")
+async def qe_run_status(
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> dict:
+    """Cheap poll target mirroring raidbots_sim_status, for the /admin/ page's QE Live Upgrade
+    Finder card.
+    """
+    run = await session.scalar(
+        select(QeUpgradeFinderRun).order_by(QeUpgradeFinderRun.id.desc()).limit(1)
+    )
+    if run is None:
+        return {"status": None}
+    subjects = _qe_run_subjects(run)
+    return {
+        "run_id": run.id,
+        "status": run.status,
+        "total": run.total,
+        "completed": run.completed,
+        "failed": run.failed,
+        "skipped": run.skipped,
+        "current_raider_name": run.current_raider_name,
+        "finished_at": run.finished_at.strftime("%Y-%m-%d %H:%M UTC")
+        if run.finished_at
+        else None,
+        "results": run.results,
         "subjects": subjects,
         "raider_classes": await _raider_classes(session, [s["name"] for s in subjects]),
     }

@@ -80,6 +80,7 @@ from bot.cogs.sync_kills import sync_raider_gear_and_profile  # noqa: E402
 from bot.raidbots_automation import (  # noqa: E402
     ALL_JOBS,
     NON_DPS_SPEC_NAMES,
+    PROFESSION_SOURCE_LABEL,
     RUN_TIMEOUT_MS,
     DroptimizerJob,
     GearUnchangedError,
@@ -94,6 +95,7 @@ from bot.raidbots_automation import (  # noqa: E402
 from shared.database import AsyncSessionLocal  # noqa: E402
 from shared.models import (  # noqa: E402
     DroptimizerConsumablePreset,
+    DroptimizerCraftedStatsPreset,
     DroptimizerJobGearSnapshot,
     DroptimizerSimRun,
     Raider,
@@ -154,8 +156,8 @@ async def _record_result(
     /admin/ can group results by raider itself.
 
     `benign=True` (NoDroptimizerCandidatesError -- Raidbots had no upgrade candidates to offer;
-    NonDpsSpecError -- the raider's sim_spec isn't simmed by policy (healer, or Augmentation
-    Evoker); MissingSimSpecError -- no sim_spec configured at all; or MissingTalentPresetError --
+    NonDpsSpecError -- the raider's sim_spec is a healer spec, not simmed by policy;
+    MissingSimSpecError -- no sim_spec configured at all; or MissingTalentPresetError --
     no SimcTalentPreset for that class/spec -- none of these are an automation problem) counts
     toward `run.skipped` instead of `run.failed`, and is flagged in
     the stored result so /admin/'s Failure details/retry-failed flow can exclude it -- retrying a
@@ -319,6 +321,18 @@ async def _all_consumable_presets(
             )
         )
     )
+
+
+async def _crafted_stats_by_class_spec(
+    session: AsyncSession,
+) -> dict[tuple[str, str], str]:
+    """(wow_class, spec) -> preferred_stats, for every configured
+    DroptimizerCraftedStatsPreset. Only ever consulted for PROFESSION_SOURCE_LABEL jobs (see
+    bot.raidbots_automation.PREFERRED_STATS_OPTIONS) -- a raider whose (wow_class, sim_spec) has
+    no preset here just leaves Raidbots on its own default, unlike a missing talent preset.
+    """
+    presets = list(await session.scalars(select(DroptimizerCraftedStatsPreset)))
+    return {(p.wow_class, p.spec): p.preferred_stats for p in presets}
 
 
 async def _gear_by_raider(
@@ -548,6 +562,7 @@ async def _submit_raider_job(
     talent_string: str | None,
     consumable_preset: DroptimizerConsumablePreset | None,
     existing_signature: list[dict] | None,
+    preferred_stats: str | None = None,
 ) -> str:
     """Validates `raider` has everything needed to build a SimC profile, then submits via
     submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
@@ -559,6 +574,9 @@ async def _submit_raider_job(
     raider yet. If the raider's current gear matches it exactly, the existing sim is still valid
     and resubmitting would only reproduce it, so this raises GearUnchangedError instead:
     another benign skip, same treatment as NoDroptimizerCandidatesError.
+
+    `preferred_stats` is a no-op for every job whose source isn't PROFESSION_SOURCE_LABEL (see
+    bot.raidbots_automation._select_source_and_configure).
     """
     _raider_precheck(raider, gear_rows, talent_string)
     if (
@@ -571,7 +589,7 @@ async def _submit_raider_job(
         )
     raw_text = _raider_simc_text(raider, gear_rows, talent_string)
     return await submit_paste_job(
-        page, raider.character_name, raw_text, job, consumable_preset
+        page, raider.character_name, raw_text, job, consumable_preset, preferred_stats
     )
 
 
@@ -582,6 +600,7 @@ def _raider_work_items(
     gear_by_raider: dict[int, list[RaiderCurrentGear]],
     talent_by_class_spec: dict[tuple[str, str], str],
     gear_snapshots_by_raider: dict[int, dict[str, list]],
+    crafted_stats_by_class_spec: dict[tuple[str, str], str],
 ) -> list[WorkItem]:
     preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     return [
@@ -597,6 +616,9 @@ def _raider_work_items(
                 talent_by_class_spec.get((r.wow_class, r.sim_spec)),
                 preset_by_class_spec.get((r.wow_class, r.sim_spec)),
                 gear_snapshots_by_raider.get(r.id, {}).get(j.key),
+                crafted_stats_by_class_spec.get((r.wow_class, r.sim_spec))
+                if j.source_label == PROFESSION_SOURCE_LABEL
+                else None,
             ),
         )
         for raider in raiders
@@ -630,6 +652,7 @@ async def _retry_work_items(
     consumable_presets = await _all_consumable_presets(session)
     preset_by_class_spec = {(p.wow_class, p.spec): p for p in consumable_presets}
     talent_by_class_spec = await _talent_by_class_spec(session)
+    crafted_stats_by_class_spec = await _crafted_stats_by_class_spec(session)
     job_by_key = {job.key: job for job in ALL_JOBS}
 
     entries: list[tuple[Raider, DroptimizerJob]] = []
@@ -672,6 +695,9 @@ async def _retry_work_items(
                 talent_by_class_spec.get((r.wow_class, r.sim_spec)),
                 preset_by_class_spec.get((r.wow_class, r.sim_spec)),
                 gear_snapshots_by_raider.get(r.id, {}).get(j.key),
+                crafted_stats_by_class_spec.get((r.wow_class, r.sim_spec))
+                if j.source_label == PROFESSION_SOURCE_LABEL
+                else None,
             ),
         )
         for raider, job in entries
@@ -681,14 +707,11 @@ async def _retry_work_items(
 
 
 async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
-    """Every active, Discord-linked raider -- healers and Augmentation Evoker are still excluded
-    from real DPS sims (questionablyepic.com/live already covers healer simming separately), but
-    now per-raider via Raider.sim_spec once each raider's job actually runs
-    (bot.raidbots_automation.NON_DPS_SPEC_NAMES, checked in _submit_raider_job) rather than the
-    coarse Raider.role field here -- role is manually set and can go stale in exactly the way
-    sim_spec doesn't (see Raider.sim_spec's own docstring). Shared by the normal all-raiders flow
-    and the `job` mode (see module docstring), so both flows always agree on who counts as a real
-    roster member to consider.
+    """Every active, Discord-linked raider, regardless of spec -- the neutral base roster query
+    shared by both this script's DPS flow (via _active_dps_raiders below) and
+    scripts/run_qe_upgrade_finder.py's healer flow (which imports this function directly and
+    applies its own healer filter), so both always agree on who counts as a real roster member to
+    consider before either applies its own spec-eligibility filter.
     """
     return list(
         await session.scalars(
@@ -698,6 +721,36 @@ async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
             )
         )
     )
+
+
+def _is_dps_raider(raider: Raider) -> bool:
+    """True if `raider.sim_spec` is set and isn't one of NON_DPS_SPEC_NAMES's 7 healer specs --
+    questionablyepic.com/live's own automation (scripts/run_qe_upgrade_finder.py) covers healer
+    simming separately, so a healer spec isn't a meaningful Droptimizer candidate. Augmentation
+    Evoker is NOT excluded here despite its near-zero personal damage (see
+    bot.raidbots_automation.NON_DPS_SPEC_NAMES's docstring) -- unlike a healer spec it has nowhere
+    else to go (QE Live doesn't cover it either), so it's still simmed via Raidbots rather than
+    disappearing from gearing coverage entirely. A raider with no sim_spec set can't be classified
+    either way, so is excluded here too.
+    """
+    return (
+        raider.sim_spec is not None
+        and f"{raider.sim_spec} {raider.wow_class}" not in NON_DPS_SPEC_NAMES
+    )
+
+
+async def _active_dps_raiders(session: AsyncSession) -> list[Raider]:
+    """_active_linked_raiders filtered to real Droptimizer candidates (see _is_dps_raider) --
+    used by the default all-raiders flow and the `job` mode, so a healer/no-sim-spec raider is
+    excluded from the roster up front rather than being included and then generating a skip
+    result for every one of ALL_JOBS's ~20 jobs (previously the case: _raider_precheck already
+    rejected them per-job, but that meant every healer raider still cluttered /admin/'s run
+    summary with ~20 "skipped" rows apiece). Not used by "raider" mode (an explicit single-raider
+    test should still surface a clear NonDpsSpecError/MissingSimSpecError if the chosen raider
+    turns out not to be DPS-eligible, rather than silently no-op) or "retry" mode (already scoped
+    to specific previously-attempted raiders).
+    """
+    return [r for r in await _active_linked_raiders(session) if _is_dps_raider(r)]
 
 
 async def main(run_id: int, mode: str | None = None, target: str | None = None) -> None:
@@ -714,6 +767,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
 
         consumable_presets = await _all_consumable_presets(session)
         talent_by_class_spec = await _talent_by_class_spec(session)
+        crafted_stats_by_class_spec = await _crafted_stats_by_class_spec(session)
 
         if mode == "raider":
             raider = await session.scalar(
@@ -739,6 +793,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 gear_by_raider,
                 talent_by_class_spec,
                 gear_snapshots_by_raider,
+                crafted_stats_by_class_spec,
             )
             run.total = len(jobs_for_mode)
         elif mode == "job":
@@ -749,7 +804,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 run.status = "failed"
                 await session.commit()
                 return
-            raiders = await _active_linked_raiders(session)
+            raiders = await _active_dps_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
             gear_snapshots_by_raider = await _gear_snapshots_by_raider(
                 session, [r.id for r in raiders]
@@ -765,6 +820,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 gear_by_raider,
                 talent_by_class_spec,
                 gear_snapshots_by_raider,
+                crafted_stats_by_class_spec,
             )
             run.total = len(raiders)
         elif mode == "retry":
@@ -777,7 +833,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 return
             run.total = len(work_items)
         else:
-            raiders = await _active_linked_raiders(session)
+            raiders = await _active_dps_raiders(session)
             gear_by_raider = await _gear_by_raider(session, [r.id for r in raiders])
             gear_snapshots_by_raider = await _gear_snapshots_by_raider(
                 session, [r.id for r in raiders]
@@ -793,6 +849,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 gear_by_raider,
                 talent_by_class_spec,
                 gear_snapshots_by_raider,
+                crafted_stats_by_class_spec,
             )
             run.total = len(raiders) * len(jobs_for_mode)
 

@@ -23,6 +23,32 @@
 </div>
 {% endmacro %}
 
+{% macro healer_upgrade_item(item) %}
+<div class="rounded {{ 'bg-blue-500/5 border border-blue-900/50 px-1.5 py-1 -mx-1.5' if item.is_current }}">
+  <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">
+    <span class="text-[10px] font-bold leading-none px-1.5 py-0.5 rounded-full border {{ 'bg-yellow-500/10 text-yellow-400 border-yellow-600' if item.rank == 1 else ('bg-gray-400/10 text-gray-300 border-gray-500' if item.rank == 2 else ('bg-orange-700/10 text-orange-400 border-orange-700' if item.rank == 3 else 'bg-gray-800 text-gray-500 border-gray-700')) }}">#{{ item.rank }}</span>
+    {% if item.icon %}<img src="https://wow.zamimg.com/images/wow/icons/small/{{ item.icon }}.jpg" class="w-5 h-5 rounded">{% endif %}
+    <span class="text-white">{{ item.name }}</span>
+    {% if item.item_level %}<span class="text-cyan-400 text-xs border border-cyan-800 rounded px-1">{{ item.item_level }}</span>{% endif %}
+    {% if item.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
+    {% if item.is_current %}
+    <span class="text-blue-400 text-xs border border-blue-700 rounded px-1">equipped</span>
+    {% else %}
+    <span class="text-green-400 text-xs border border-green-800 rounded px-1">+{{ '%.2f' | format(item.perc_diff) }}%</span>
+    {% endif %}
+  </a>
+  <div class="text-xs text-gray-400 pl-7">
+    {% if item.is_current %}
+    Currently equipped{{ ' · top pick' if item.rank == 1 }}
+    {% elif item.source %}
+    {{ item.source }}
+    {% else %}
+    <span class="text-gray-600">unknown source</span>
+    {% endif %}
+  </div>
+</div>
+{% endmacro %}
+
 {% block content %}
 <div class="flex items-center justify-between mb-6">
   <h1 class="text-2xl font-bold text-yellow-400">Raid</h1>
@@ -227,16 +253,18 @@
 <div id="panel-bis" class="raid-panel hidden">
   {% if raid_bis_ingest_enabled %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-8">
-    <h3 class="font-semibold text-white mb-3">Add a Droptimizer sim</h3>
+    <h3 class="font-semibold text-white mb-3">Add a sim</h3>
     <p class="text-xs text-gray-500 mb-3">
-      Run a Droptimizer on Raidbots (raid or M+), then paste the resulting report URL here. Sims
-      are attributed automatically by matching the report's character name against the roster.
-      Adding a newer sim of the same type (raid/M+) for the same raider replaces the previous one.
+      Run a Droptimizer on Raidbots (raid or M+) or an Upgrade Finder on questionablyepic.com/live
+      (healers), then paste the resulting report URL here -- both are accepted from the same
+      field. Sims are attributed automatically by matching the report's character name against
+      the roster. Adding a newer sim of the same type for the same raider replaces the previous
+      one.
     </p>
     <form method="post" action="/raid/bis/ingest" data-fetch class="flex items-end gap-2 flex-wrap">
       <div class="flex-1 min-w-64">
         <label class="block text-xs text-gray-500 mb-1">Report URL</label>
-        <input name="report_url" placeholder="https://www.raidbots.com/simbot/report/..." required
+        <input name="report_url" placeholder="https://www.raidbots.com/simbot/report/... or https://questionablyepic.com/live/upgradereport/..." required
           class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-yellow-500">
       </div>
       <button type="submit" data-loading="Ingesting…"
@@ -247,21 +275,23 @@
   </div>
   {% endif %}
 
-  {% if not raider_bis %}
+  {% if not bis_chips %}
   <p class="text-gray-500">No active raiders.</p>
   {% else %}
   <div class="flex flex-wrap gap-1.5 mb-6">
-    {% for rb in raider_bis %}
-    <button type="button" data-bis-badge="{{ rb.raider.id }}"
+    {% for chip in bis_chips %}
+    <button type="button" data-bis-badge="{{ chip.raider.id }}"
       class="bis-badge text-xs font-medium px-2.5 py-1 rounded-full border transition-colors {{ 'border-white' if loop.first else 'border-transparent' }}"
-      style="color: {{ class_colors.get(rb.raider.wow_class, '#ffffff') }}; background-color: {{ 'rgba(255,255,255,0.1)' if loop.first else 'transparent' }};">
-      {{ rb.raider.character_name }}
+      style="color: {{ class_colors.get(chip.raider.wow_class, '#ffffff') }}; background-color: {{ 'rgba(255,255,255,0.1)' if loop.first else 'transparent' }};">
+      {{ chip.raider.character_name }}
     </button>
     {% endfor %}
   </div>
 
-  {% for rb in raider_bis %}
-  <div class="bis-panel {{ 'hidden' if not loop.first }}" data-raider-id="{{ rb.raider.id }}">
+  {% for chip in bis_chips %}
+  <div class="bis-panel {{ 'hidden' if not loop.first }}" data-raider-id="{{ chip.raider.id }}">
+    {% if chip.kind == 'dps' %}
+    {% set rb = chip.data %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
       <h3 class="font-semibold mb-1" style="color: {{ class_colors.get(rb.wow_class, '#ffffff') }}">
         {{ rb.raider.character_name }} - {{ rb.wow_class }}{{ ' ' + rb.spec if rb.spec }}
@@ -389,6 +419,76 @@
         {% endfor %}
       </div>
     </div>
+    {% else %}
+    {% set hb = chip.data %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
+      <h3 class="font-semibold mb-1" style="color: {{ class_colors.get(hb.raider.wow_class, '#ffffff') }}">
+        {{ hb.raider.character_name }}{{ ' - ' + hb.spec if hb.spec }}
+      </h3>
+      <p class="text-xs text-gray-500 mb-3">
+        From questionablyepic.com/live's Upgrade Finder (experimental). Percent is the HPS gain
+        QE Live itself reports for swapping in that item instead of what's currently equipped;
+        QE Live only ever reports genuine upgrades, so a slot with nothing shown below has no
+        upgrade available right now.
+      </p>
+      {% if not hb.has_sim %}
+      <p class="text-xs text-gray-400 mb-3">No QE Live run ingested yet for this raider.</p>
+      {% else %}
+      <p class="text-xs text-gray-400 mb-3">Last run {{ hb.simmed_at.strftime('%d %b %Y %H:%M') }}.</p>
+      {% if hb.gear_changed_slot_count %}
+      <p class="text-xs text-yellow-400 mb-3">
+        Gear changed in {{ hb.gear_changed_slot_count }} slot{{ 's' if hb.gear_changed_slot_count != 1 }} since the last QE Live run.
+        Those slots are marked below; re-run to get accurate numbers for them.
+      </p>
+      {% endif %}
+      <p class="text-xs text-gray-400 italic mb-3">
+        <span class="text-green-400 not-italic">✓</span> in the Current gear column means nothing
+        beats it by more than {{ '%.2f' | format(bis_match_threshold_pct) }}% HPS;
+        <span class="text-red-400 not-italic">✗</span> means a real upgrade is available below.
+      </p>
+      {% endif %}
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        {% for row in hb.rows %}
+        <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
+          <div class="text-xs text-gray-500 uppercase tracking-wide mb-2">{{ row.slot }}</div>
+
+          <div class="text-xs text-gray-600 uppercase tracking-wide mb-1">Current gear</div>
+          {% if row.current %}
+          <div class="flex items-center gap-1.5 flex-wrap">
+            {% if row.current_status == 'match' %}
+            <span class="text-green-400">✓</span>
+            {% elif row.current_status == 'missing' %}
+            <span class="text-red-400">✗</span>
+            {% endif %}
+            <a href="https://www.wowhead.com/item={{ row.current.item_id }}" class="inline-flex items-center gap-1.5">
+              <span class="text-white hover:text-yellow-400">{{ row.current.name }}</span>
+              {% if row.current.item_level %}<span class="text-cyan-400 text-xs border border-cyan-800 rounded px-1">{{ row.current.item_level }}</span>{% endif %}
+              {% if row.current.tier %}<span class="text-purple-400 text-xs border border-purple-800 rounded px-1">tier</span>{% endif %}
+            </a>
+            {% if row.gear_changed_since_sim %}
+            <span title="This item wasn't equipped when the last QE Live run happened, so the ranking below doesn't account for it."
+              class="text-yellow-400 text-xs border border-yellow-800 rounded px-1">changed since sim</span>
+            {% endif %}
+          </div>
+          {% else %}
+          <span class="text-gray-600">-</span>
+          {% endif %}
+
+          <div class="text-xs text-gray-600 uppercase tracking-wide mt-3 mb-1">{{ hb.raider.character_name }}'s sim</div>
+          {% if row.upgrades %}
+          <div class="space-y-1.5">
+            {% for item in row.upgrades %}
+            {{ healer_upgrade_item(item) }}
+            {% endfor %}
+          </div>
+          {% else %}
+          <span class="text-gray-600">-</span>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
   </div>
   {% endfor %}
   {% endif %}
@@ -396,52 +496,98 @@
 
 <div id="panel-loot" class="raid-panel hidden">
   <p class="text-sm text-gray-500 mb-6">
-    Raid and Mythic+ drops that are a real upgrade (within {{ '%.2f' | format(bis_match_threshold_pct) }}%
-    dps of the top pick, and not already covered by something equal-or-better a raider already has)
-    for at least one raider's own Droptimizer sim. Only raiders who've actually been simmed are counted.
+    Raid and Mythic+ drops that are a real upgrade for at least one raider's own sim -- DPS: within
+    {{ '%.2f' | format(bis_match_threshold_pct) }}% dps of the top pick, and not already covered by
+    something equal-or-better a raider already has (Droptimizer). Healers: whatever
+    questionablyepic.com/live's Upgrade Finder itself reports as a genuine upgrade (experimental).
+    Only raiders who've actually been simmed/run are counted.
   </p>
 
   {% if not loot_tier_sections %}
   <p class="text-gray-500">No raid tiers configured yet. Add them via <a href="/settings/" class="text-blue-400 hover:text-blue-300">Settings</a>.</p>
   {% else %}
 
+  <div class="flex items-center gap-2 mb-4">
+    <button type="button" onclick="setBossLootDetailsOpen(true)"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Expand all</button>
+    <button type="button" onclick="setBossLootDetailsOpen(false)"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Collapse all</button>
+  </div>
+
   {% for section in loot_tier_sections %}
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-3 uppercase tracking-wide">{{ section.tier.name }}</h2>
 
-    {% if not section.bosses and not section.other_drops %}
+    {% if not section.bosses and not section.other_drops_mythic and not section.other_drops_heroic %}
     <p class="text-gray-600 text-sm">No BIS drops found for this tier yet.</p>
     {% endif %}
 
     {% for boss_entry in section.bosses %}
-    <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+    <details open class="boss-loot-details bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
       <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
         <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
         <h3 class="font-semibold text-white">{{ boss_entry.boss.name }}</h3>
-        <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
-          {{ boss_entry.bis_slot_count }} BIS slot{{ 's' if boss_entry.bis_slot_count != 1 }}
+        {% if boss_entry.mythic %}
+        <span class="text-xs text-orange-300 border border-orange-900 rounded px-1.5 py-0.5">
+          {{ boss_entry.mythic.bis_piece_count }} Mythic BIS piece{{ 's' if boss_entry.mythic.bis_piece_count != 1 }}
         </span>
+        {% endif %}
+        {% if boss_entry.heroic %}
+        <span class="text-xs text-blue-300 border border-blue-900 rounded px-1.5 py-0.5">
+          {{ boss_entry.heroic.bis_piece_count }} Heroic BIS piece{{ 's' if boss_entry.heroic.bis_piece_count != 1 }}
+        </span>
+        {% endif %}
       </summary>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {% for item in boss_entry['items'] %}
-        {% include "raid/_loot_item_card.html" %}
-        {% endfor %}
+      {% if boss_entry.mythic %}
+      <div class="mb-4">
+        <div class="text-xs text-orange-300 uppercase tracking-wide mb-2">Mythic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in boss_entry.mythic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
       </div>
+      {% endif %}
+      {% if boss_entry.heroic %}
+      <div>
+        <div class="text-xs text-blue-300 uppercase tracking-wide mb-2">Heroic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in boss_entry.heroic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </details>
     {% endfor %}
 
-    {% if section.other_drops %}
-    <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+    {% if section.other_drops_mythic or section.other_drops_heroic %}
+    <details open class="boss-loot-details bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
       <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
         <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
         <h3 class="font-semibold text-gray-400">Other drops</h3>
         <span class="text-xs text-gray-500">Not attributed to a specific boss by Raidbots.</span>
       </summary>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {% for item in section.other_drops %}
-        {% include "raid/_loot_item_card.html" %}
-        {% endfor %}
+      {% if section.other_drops_mythic %}
+      <div class="mb-4">
+        <div class="text-xs text-orange-300 uppercase tracking-wide mb-2">Mythic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in section.other_drops_mythic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
       </div>
+      {% endif %}
+      {% if section.other_drops_heroic %}
+      <div>
+        <div class="text-xs text-blue-300 uppercase tracking-wide mb-2">Heroic</div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {% for item in section.other_drops_heroic['items'] %}
+          {% include "raid/_loot_item_card.html" %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
     </details>
     {% endif %}
   </section>
@@ -452,12 +598,12 @@
   <p class="text-gray-600 text-sm">No Mythic+ BIS drops found yet.</p>
   {% else %}
   {% for section in loot_dungeon_sections %}
-  <details open class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
+  <details open class="boss-loot-details bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4 group">
     <summary class="flex items-center gap-2 mb-3 cursor-pointer list-none">
       <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
       <h3 class="font-semibold text-white">{{ section.dungeon }}</h3>
       <span class="text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5">
-        {{ section.bis_slot_count }} BIS slot{{ 's' if section.bis_slot_count != 1 }}
+        {{ section.bis_piece_count }} BIS piece{{ 's' if section.bis_piece_count != 1 }}
       </span>
     </summary>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -491,6 +637,10 @@
       selectRaidTab(btn.dataset.tab);
     });
   });
+
+  function setBossLootDetailsOpen(open) {
+    document.querySelectorAll('.boss-loot-details').forEach(d => { d.open = open; });
+  }
 
   document.querySelectorAll('.bis-badge').forEach(badge => {
     badge.addEventListener('click', () => {

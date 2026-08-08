@@ -15,6 +15,7 @@ class WebSettings(BaseSettings):
     bnet_region: str = "eu"
     wowaudit_api_key: str
     droptimizer_automation_enabled: bool = True
+    qe_automation_enabled: bool = True
 
     discord_token: str
     discord_guild_id: int

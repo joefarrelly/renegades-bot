@@ -505,26 +505,34 @@
   // elsewhere on this page), so without a guard this would attach a second, third, ... observer.
   if (!window.__cooldownGridObserverBound) {
     window.__cooldownGridObserverBound = true;
-    const cooldownsList = document.getElementById('class-cooldowns-list');
-    new MutationObserver((records) => {
-      const touchedGrids = new Set();
-      for (const record of records) {
-        if (record.target.dataset?.classGrid) touchedGrids.add(record.target);
-        for (const node of record.addedNodes) {
-          if (node.nodeType !== 1 || !node.id?.startsWith('tracked-row-')) continue;
-          const grid = node.closest('[data-class-grid]');
-          if (grid && grid.dataset.classGrid !== node.dataset.wowClass) {
-            const oldSection = grid.closest('[data-class-section]');
-            node.remove();
-            removeSectionIfEmpty(oldSection);
-            insertCooldownCard(node.dataset.wowClass, node.outerHTML);
+    // Deferred to the next frame: on a real (non-ajax) page load the browser runs this script
+    // before #class-cooldowns-list (below it in the document, same ordering issue as
+    // insertCooldownCard's own comment above) has been parsed into the DOM yet, so querying it
+    // synchronously here would return null and MutationObserver.observe would throw -- and
+    // since the guard above is already set by then, that failure would permanently block this
+    // from ever attaching, even once the element exists after a later ajax swap.
+    requestAnimationFrame(() => {
+      const cooldownsList = document.getElementById('class-cooldowns-list');
+      new MutationObserver((records) => {
+        const touchedGrids = new Set();
+        for (const record of records) {
+          if (record.target.dataset?.classGrid) touchedGrids.add(record.target);
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1 || !node.id?.startsWith('tracked-row-')) continue;
+            const grid = node.closest('[data-class-grid]');
+            if (grid && grid.dataset.classGrid !== node.dataset.wowClass) {
+              const oldSection = grid.closest('[data-class-section]');
+              node.remove();
+              removeSectionIfEmpty(oldSection);
+              insertCooldownCard(node.dataset.wowClass, node.outerHTML);
+            }
           }
         }
-      }
-      // A grid that lost its last row (delete, or the move-out above) needs its section cleaned
-      // up too -- re-check every grid this batch of mutations touched.
-      touchedGrids.forEach(grid => removeSectionIfEmpty(grid.closest('[data-class-section]')));
-    }).observe(cooldownsList, { childList: true, subtree: true });
+        // A grid that lost its last row (delete, or the move-out above) needs its section
+        // cleaned up too -- re-check every grid this batch of mutations touched.
+        touchedGrids.forEach(grid => removeSectionIfEmpty(grid.closest('[data-class-section]')));
+      }).observe(cooldownsList, { childList: true, subtree: true });
+    });
   }
 
   // Handled here instead of the shared data-fetch pattern (see base.html) -- that swaps the
@@ -866,12 +874,12 @@
       {{ option_select('flask_id', droptimizer_consumable_options, 'flask', none) }}
     </div>
     <div>
-      <label class="block text-xs text-gray-400 mb-1">Food</label>
-      {{ option_select('food_id', droptimizer_consumable_options, 'food', none) }}
-    </div>
-    <div>
       <label class="block text-xs text-gray-400 mb-1">Potion</label>
       {{ option_select('potion_id', droptimizer_consumable_options, 'potion', none) }}
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Food</label>
+      {{ option_select('food_id', droptimizer_consumable_options, 'food', none) }}
     </div>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
@@ -904,7 +912,7 @@
       <button type="button" class="close-consumable-preset-modal text-gray-500 hover:text-white text-xl leading-none -m-2 p-2 rounded hover:bg-gray-800 transition-colors">&times;</button>
     </div>
     <div id="consumable-preset-modal-view">
-      <p id="consumable-preset-modal-summary" class="text-sm text-gray-400 mb-4"></p>
+      <p id="consumable-preset-modal-summary" class="text-sm text-gray-400 mb-4 whitespace-pre-line"></p>
       <div class="flex justify-end gap-3">
         <button type="button" id="consumable-preset-modal-edit-btn"
           class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">Edit</button>
@@ -934,12 +942,12 @@
         {{ option_select('flask_id', droptimizer_consumable_options, 'flask', none, id='consumable-preset-modal-flask', width_class='w-full') }}
       </div>
       <div>
-        <label class="block text-xs text-gray-400 mb-1">Food</label>
-        {{ option_select('food_id', droptimizer_consumable_options, 'food', none, id='consumable-preset-modal-food', width_class='w-full') }}
-      </div>
-      <div>
         <label class="block text-xs text-gray-400 mb-1">Potion</label>
         {{ option_select('potion_id', droptimizer_consumable_options, 'potion', none, id='consumable-preset-modal-potion', width_class='w-full') }}
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Food</label>
+        {{ option_select('food_id', droptimizer_consumable_options, 'food', none, id='consumable-preset-modal-food', width_class='w-full') }}
       </div>
       <div class="flex justify-end gap-3 pt-1">
         <button type="button" id="consumable-preset-modal-cancel-btn"
@@ -1046,10 +1054,114 @@
   </div>
 </div>
 
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Crafted Stats by Spec</h2>
+<p class="text-sm text-gray-500 mb-4">Overrides Raidbots' "Preferred Stats" dropdown for the automated Droptimizer profession-item sims (/admin/'s "Run Droptimizer now"), which otherwise defaults to Crit/Haste for every spec regardless of whether that's actually a good pair for it. A spec with no preset here just leaves Raidbots on its own default.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Crafted Stats Preset</h3>
+  <form method="post" action="/settings/droptimizer-crafted-stats" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Class</label>
+      <select name="wow_class" required class="spec-class-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
+        {% for cls in wow_classes %}
+        <option value="{{ cls }}">{{ cls }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Spec</label>
+      <select name="spec" required class="spec-select bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-40"></select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Preferred stats</label>
+      <select name="preferred_stats" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        {% for option in preferred_stats_options %}
+        <option value="{{ option }}">{{ option }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% if droptimizer_crafted_stats_presets %}
+<div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 mb-8">
+  {% for preset in droptimizer_crafted_stats_presets %}
+  <button type="button"
+    class="crafted-stats-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-center justify-center text-center gap-0.5 px-2 py-3 transition-colors"
+    style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};"
+    data-preset-id="{{ preset.id }}" data-wow-class="{{ preset.wow_class }}" data-spec="{{ preset.spec }}" data-color="{{ class_colors.get(preset.wow_class, '#4b5563') }}" data-preferred-stats="{{ preset.preferred_stats }}">
+    <span class="font-semibold text-sm leading-tight truncate w-full" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }}</span>
+    <span class="text-gray-400 text-xs leading-tight truncate w-full">{{ preset.spec }}</span>
+  </button>
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No crafted stats presets configured yet.</p>
+{% endif %}
+
+<!-- Crafted Stats Preset modal (shared; populated per-card via JS) -->
+<div id="crafted-stats-preset-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+  <div id="crafted-stats-preset-modal-panel" class="bg-gray-900 border border-gray-700 border-l-4 rounded-lg p-6 w-full max-w-md shadow-xl">
+    <div class="flex items-center justify-between mb-4">
+      <h2 id="crafted-stats-preset-modal-title" class="text-lg font-semibold text-gray-200"></h2>
+      <button type="button" class="close-crafted-stats-preset-modal text-gray-500 hover:text-white text-xl leading-none -m-2 p-2 rounded hover:bg-gray-800 transition-colors">&times;</button>
+    </div>
+    <div id="crafted-stats-preset-modal-view">
+      <p id="crafted-stats-preset-modal-summary" class="text-sm text-gray-300 mb-4"></p>
+      <div class="flex justify-end gap-3">
+        <button type="button" id="crafted-stats-preset-modal-edit-btn"
+          class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">Edit</button>
+        <form id="crafted-stats-preset-modal-delete-form" method="post" data-fetch>
+          <button type="button" id="crafted-stats-preset-modal-delete-btn"
+            class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form id="crafted-stats-preset-modal-edit-form" method="post" data-fetch class="hidden space-y-4">
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Class</label>
+        <select id="crafted-stats-preset-modal-class" name="wow_class" required
+          class="spec-class-select w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white" onchange="updateSpecOptions(this)">
+          {% for cls in wow_classes %}
+          <option value="{{ cls }}">{{ cls }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Spec</label>
+        <select id="crafted-stats-preset-modal-spec" name="spec" required
+          class="spec-select w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white"></select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Preferred stats</label>
+        <select id="crafted-stats-preset-modal-preferred-stats" name="preferred_stats" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+          {% for option in preferred_stats_options %}
+          <option value="{{ option }}">{{ option }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="flex justify-end gap-3 pt-1">
+        <button type="button" id="crafted-stats-preset-modal-cancel-btn"
+          class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+        <button type="submit"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 </div>
 
 <script>
-  const CLASS_SPECS = {{ class_specs | tojson }};
+  // `var`, not `const` -- every ajax data-fetch swap on this page replaces and re-executes
+  // every <script> in <main> (see base.html), and a top-level `const` lives in a page-wide
+  // lexical scope shared across script tags, so it throws "redeclaration" the next time any
+  // form on the page submits, silently killing this whole block (including every
+  // updateSpecOptions()/preset-card click handler below). `var` tolerates re-declaration.
+  var CLASS_SPECS = {{ class_specs | tojson }};
 
   // Populates a `.spec-select` sibling from its `.spec-class-select`'s current value, keeping
   // whatever spec is already selected (or the select's `data-initial`, set on an edit form's
@@ -1086,11 +1198,12 @@
     title.textContent = `${d.wowClass} – ${d.spec}`;
     title.style.color = d.color || '';
     document.getElementById('consumable-preset-modal-panel').style.borderLeftColor = d.color || '';
-    const parts = [];
-    if (d.flaskLabel) parts.push(`Flask: ${d.flaskLabel}`);
-    if (d.foodLabel) parts.push(`Food: ${d.foodLabel}`);
-    if (d.potionLabel) parts.push(`Potion: ${d.potionLabel}`);
-    document.getElementById('consumable-preset-modal-summary').textContent = parts.length ? parts.join(', ') : 'No overrides set';
+    const parts = [
+      `Flask: ${d.flaskLabel || 'SimC Default'}`,
+      `Potion: ${d.potionLabel || 'SimC Default'}`,
+      `Food: ${d.foodLabel || 'SimC Default'}`,
+    ];
+    document.getElementById('consumable-preset-modal-summary').textContent = parts.join('\n');
 
     const editForm = document.getElementById('consumable-preset-modal-edit-form');
     editForm.action = `/settings/droptimizer-consumables/${d.presetId}/edit`;
@@ -1187,6 +1300,52 @@
       await navigator.clipboard.writeText(btn.dataset.copy);
       showToast('Talent string copied', 'success');
     });
+  });
+
+  function openCraftedStatsPresetModal(d) {
+    const title = document.getElementById('crafted-stats-preset-modal-title');
+    title.textContent = `${d.wowClass} – ${d.spec}`;
+    title.style.color = d.color || '';
+    document.getElementById('crafted-stats-preset-modal-panel').style.borderLeftColor = d.color || '';
+    document.getElementById('crafted-stats-preset-modal-summary').textContent = `Preferred stats: ${d.preferredStats}`;
+
+    const editForm = document.getElementById('crafted-stats-preset-modal-edit-form');
+    editForm.action = `/settings/droptimizer-crafted-stats/${d.presetId}/edit`;
+    document.getElementById('crafted-stats-preset-modal-delete-form').action = `/settings/droptimizer-crafted-stats/${d.presetId}/delete`;
+    document.getElementById('crafted-stats-preset-modal-delete-btn').onclick = () => openConfirm(
+      `Delete the ${d.wowClass} ${d.spec} crafted stats preset?`,
+      () => document.getElementById('crafted-stats-preset-modal-delete-form').requestSubmit()
+    );
+
+    const classSelect = document.getElementById('crafted-stats-preset-modal-class');
+    classSelect.value = d.wowClass;
+    document.getElementById('crafted-stats-preset-modal-spec').dataset.initial = d.spec;
+    updateSpecOptions(classSelect);
+    document.getElementById('crafted-stats-preset-modal-preferred-stats').value = d.preferredStats;
+
+    document.getElementById('crafted-stats-preset-modal-view').classList.remove('hidden');
+    editForm.classList.add('hidden');
+    document.getElementById('crafted-stats-preset-modal').classList.remove('hidden');
+  }
+
+  function closeCraftedStatsPresetModal() {
+    document.getElementById('crafted-stats-preset-modal').classList.add('hidden');
+  }
+
+  document.querySelectorAll('.crafted-stats-preset-card-btn').forEach(btn => {
+    btn.addEventListener('click', () => openCraftedStatsPresetModal(btn.dataset));
+  });
+  document.getElementById('crafted-stats-preset-modal-edit-btn')?.addEventListener('click', () => {
+    document.getElementById('crafted-stats-preset-modal-view').classList.add('hidden');
+    document.getElementById('crafted-stats-preset-modal-edit-form').classList.remove('hidden');
+  });
+  document.getElementById('crafted-stats-preset-modal-cancel-btn')?.addEventListener('click', () => {
+    document.getElementById('crafted-stats-preset-modal-edit-form').classList.add('hidden');
+    document.getElementById('crafted-stats-preset-modal-view').classList.remove('hidden');
+  });
+  document.querySelector('.close-crafted-stats-preset-modal')?.addEventListener('click', closeCraftedStatsPresetModal);
+  document.getElementById('crafted-stats-preset-modal')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeCraftedStatsPresetModal();
   });
 
   // Edit Expansion / Edit Mount modals -- same pattern as settings/tiers.html's Edit Raid

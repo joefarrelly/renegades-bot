@@ -68,6 +68,27 @@ SPOREFALL_SOURCE_LABEL = "Sporefall"
 PROFESSION_SOURCE_LABEL = "Epic Profession Items"
 MPLUS_SOURCE_LABEL = "Mythic+ Dungeons"
 
+# The 12 option labels of the "Preferred Stats" react-select combobox shown only on the Epic
+# Profession Items panel (crafted gear's selectable 2-of-3 secondary stats) -- confirmed live by
+# opening the combobox with a headless browser and reading its rendered option list; not
+# officer-managed like DroptimizerConsumableOption since this set is small and fixed by
+# Raidbots' own UI, not game data that changes over time. Defaults to "Crit/Haste" with no
+# selection made.
+PREFERRED_STATS_OPTIONS = [
+    "Crit/Haste",
+    "Crit/Mastery",
+    "Crit/Vers",
+    "Haste/Crit",
+    "Haste/Mastery",
+    "Haste/Vers",
+    "Mastery/Crit",
+    "Mastery/Haste",
+    "Mastery/Vers",
+    "Vers/Crit",
+    "Vers/Haste",
+    "Vers/Mastery",
+]
+
 # The 8 current-season Mythic+ dungeon tile labels (see the "Dungeons" tile grid shown once
 # "Mythic+ Dungeons" is selected as the source) -- Raidbots' own "All Dungeons" combined option
 # requires Raidbots Premium (confirmed real: labeled "Requires Raidbots Premium" on the tile
@@ -115,11 +136,16 @@ RAIDBOTS_WEIRD_ERROR_TEXT = (
 # scripts/run_raidbots_sims.py's pre-emptive skip, checked against Raider.sim_spec + wow_class
 # *before* a profile is even built -- no live page to scrape now that spec is known upfront). The
 # exact 7 healer specs in the game, unlike the raid roster, essentially never change, so a static
-# name list is safe here. Augmentation Evoker deals almost no personal damage by design (its kit
-# buffs other raid members' damage instead), so a solo Patchwerk sim's "personal dps" is a
-# near-meaningless number for it too -- confirmed real: an ingested Augmentation sim showed
-# baseline (currently-equipped) dps around 14x lower than every swap candidate, making
-# Droptimizer recommend abandoning the class's whole tier set for essentially any item.
+# name list is safe here.
+#
+# Augmentation Evoker deals almost no personal damage by design (its kit buffs other raid
+# members' damage instead), so a solo Patchwerk sim's "personal dps" is a near-meaningless number
+# for it too (confirmed real: an ingested Augmentation sim showed baseline dps ~14x lower than
+# every swap candidate) -- it was excluded here for that reason at one point, but deliberately put
+# back: unlike a healer spec, Augmentation has nowhere else to go (questionablyepic.com/live only
+# covers the 7 healer specs, not Augmentation), so excluding it from both automations just made it
+# disappear from gearing coverage entirely rather than moving it somewhere more meaningful. Still
+# simmed via Raidbots, imperfect number and all, rather than not simmed at all.
 NON_DPS_SPEC_NAMES = {
     "Restoration Druid",
     "Restoration Shaman",
@@ -128,7 +154,6 @@ NON_DPS_SPEC_NAMES = {
     "Holy Paladin",
     "Mistweaver Monk",
     "Preservation Evoker",
-    "Augmentation Evoker",
 }
 
 
@@ -158,12 +183,12 @@ class SimcProfileRejectedError(SimFailedError):
 class NonDpsSpecError(SimFailedError):
     """Raised by the caller (scripts/run_raidbots_sims.py) when a raider's Raider.sim_spec
     matches NON_DPS_SPEC_NAMES -- Raidbots can sim these specs fine, we just don't want a
-    single-target DPS sim run against a spec whose personal-damage number isn't a meaningful BIS
-    signal (a healer's actual role, or Augmentation Evoker's near-zero personal damage). Checked
-    before a profile is even built, so a non-DPS raider's job never opens a browser page at all --
-    unlike the old armory-lookup flow, which had to load the character first to discover its
-    live spec, this is a pure local check now that spec is known upfront. A subclass of
-    SimFailedError for the same reason as NoDroptimizerCandidatesError above."""
+    single-target DPS sim run against a healer's actual role, since personal damage isn't a
+    meaningful BIS signal there. Checked before a profile is even built, so a non-DPS raider's job
+    never opens a browser page at all -- unlike the old armory-lookup flow, which had to load the
+    character first to discover its live spec, this is a pure local check now that spec is known
+    upfront. A subclass of SimFailedError for the same reason as NoDroptimizerCandidatesError
+    above."""
 
 
 class MissingSimSpecError(SimFailedError):
@@ -336,6 +361,34 @@ async def _select_highest_upgrade_track(page: Page) -> None:
     await highest_option.click(force=True)
 
 
+async def _select_preferred_stats(page: Page, preferred_stats: str) -> None:
+    """Sets the "Preferred Stats" react-select combobox shown on the Epic Profession Items
+    panel (crafted gear's selectable secondary stats) to one of PREFERRED_STATS_OPTIONS.
+
+    Its own `role=combobox` `<input>` is an invisible a11y "dummy input" positioned off-screen by
+    react-select -- clicking it directly raises Playwright's "outside of viewport" error, unlike
+    the input `_select_highest_upgrade_track` clicks for "Upgrade up to" (that one is on-screen).
+    The visible control div next to the "Preferred Stats:" label is what needs the real click
+    instead -- confirmed live the same way as everywhere else in this module: a JS-dispatched
+    click never opens the menu, only a genuine mouse event does.
+    """
+    control = page.locator(
+        "xpath=//p[contains(text(), 'Preferred Stats')]/following-sibling::div"
+        "//div[contains(@class, '-control')]"
+    )
+    if await control.count() == 0:
+        raise SimFailedError("Could not find the 'Preferred Stats' dropdown.")
+    await control.first.click(force=True)
+    option = page.get_by_text(preferred_stats, exact=True)
+    try:
+        await option.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2)
+    except PlaywrightTimeoutError as exc:
+        raise SimFailedError(
+            f"'Preferred Stats' option {preferred_stats!r} never appeared."
+        ) from exc
+    await option.click(force=True)
+
+
 async def _verify_sim_defaults(page: Page) -> None:
     """Applies to every job type (raid, profession, dungeon) -- Fight Style/Number of
     Bosses/Fight Length are a page-wide setting independent of which source is selected.
@@ -418,9 +471,16 @@ async def _click_tile(locator: Locator) -> None:
     await locator.evaluate("el => el.click()")
 
 
-async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
+async def _select_source_and_configure(
+    page: Page, job: DroptimizerJob, preferred_stats: str | None = None
+) -> None:
     """Clicks the source (and dungeon/level) tile(s) for `job` and sets its upgrade options.
     Called by submit_paste_job once a pasted profile (real raider or spec-reference) has loaded.
+
+    `preferred_stats`, if given, is only applied for a PROFESSION_SOURCE_LABEL job -- that's the
+    only source whose "Items to Sim" panel has a "Preferred Stats" dropdown at all (see
+    _select_preferred_stats). Ignored for every other job type, same as consumable_preset being
+    a no-op when unset.
 
     `.first` on the level tile specifically -- a bare item-level number like "295" is short
     enough that it also appears throughout the "Items to Sim" candidate list once a source has
@@ -453,6 +513,8 @@ async def _select_source_and_configure(page: Page, job: DroptimizerJob) -> None:
         if job.level_label:
             await _click_tile(page.get_by_text(job.level_label, exact=False).first)
             await _configure_fixed_level_options(page)
+            if job.source_label == PROFESSION_SOURCE_LABEL and preferred_stats:
+                await _select_preferred_stats(page, preferred_stats)
         elif job.difficulty_label:
             # Confirmed real for Sporefall: picking a Raid Difficulty tile (unlike the older
             # "Season 1 Raids" flow, which needs no difficulty click at all) lands directly on
@@ -573,6 +635,7 @@ async def submit_paste_job(
     raw_text: str,
     job: DroptimizerJob,
     consumable_preset: DroptimizerConsumablePreset | None = None,
+    preferred_stats: str | None = None,
 ) -> str:
     """Configures and submits one Droptimizer run from a pasted SimC profile (`raw_text`) per
     `job`'s (source, dungeon, level) combination, returning its report id as soon as the run is
@@ -613,11 +676,13 @@ async def submit_paste_job(
     own source/dungeon/level tiles silently resubmitted the *previous* job's leftover
     configuration under the newly-pasted text instead of this one's.
 
-    `consumable_preset`, if given, is already resolved by the caller against (wow_class, spec) --
-    unlike the old armory flow, there's no live page to scrape a spec chip off, since the caller
-    already knows exactly which spec `raw_text` was built for. Applied last, after the
-    source/dungeon/level tile clicks above, since those trigger a page re-render that would
-    otherwise wipe out anything already typed into the Custom APL box.
+    `consumable_preset`/`preferred_stats`, if given, are already resolved by the caller against
+    (wow_class, spec) -- unlike the old armory flow, there's no live page to scrape a spec chip
+    off, since the caller already knows exactly which spec `raw_text` was built for.
+    `consumable_preset` is applied last, after the source/dungeon/level tile clicks above, since
+    those trigger a page re-render that would otherwise wipe out anything already typed into the
+    Custom APL box; `preferred_stats` is applied by _select_source_and_configure itself, right
+    after the same tile clicks that reveal its dropdown in the first place.
     """
     await page.goto(BLANK_DROPTIMIZER_URL, timeout=PAGE_LOAD_TIMEOUT_MS)
 
@@ -634,7 +699,7 @@ async def submit_paste_job(
     except PlaywrightTimeoutError as exc:
         raise SimFailedError(f"Profile {label!r} never loaded on Raidbots.") from exc
 
-    await _select_source_and_configure(page, job)
+    await _select_source_and_configure(page, job, preferred_stats)
 
     if consumable_preset is not None:
         await _apply_consumable_preset(page, consumable_preset)
@@ -654,6 +719,7 @@ async def run_droptimizer_sim(
     raw_text: str,
     job: DroptimizerJob = RAID_MYTHIC_JOB,
     consumable_preset: DroptimizerConsumablePreset | None = None,
+    preferred_stats: str | None = None,
 ) -> str:
     """Submits one Droptimizer run per `job` and blocks until it's actually finished, returning
     the report id. Convenience wrapper around submit_paste_job + is_report_ready for one-off/
@@ -661,7 +727,9 @@ async def run_droptimizer_sim(
     docstring) -- scripts/run_raidbots_sims.py uses the two separately instead, so it can submit
     many raiders/profiles without blocking on each one in turn.
     """
-    report_id = await submit_paste_job(page, label, raw_text, job, consumable_preset)
+    report_id = await submit_paste_job(
+        page, label, raw_text, job, consumable_preset, preferred_stats
+    )
     deadline = asyncio.get_running_loop().time() + RUN_TIMEOUT_MS / 1000
     while asyncio.get_running_loop().time() < deadline:
         if await is_report_ready(report_id):
