@@ -1085,6 +1085,12 @@ class RaiderGearSnapshot(Base):
     rules) isn't worth reimplementing. Upserted by date (`raider_id`, `date` unique together), so
     a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
     snapshotted just updates that day's row to the latest read rather than creating a duplicate.
+    `season` is stamped at snapshot time from whichever `Tier.season` was newest then, same
+    "default to newest" idiom as `WeeklyVault.season` -- lets `/checks/`'s Gear tab scope its
+    season picker the same way Kills/Vault already do. Feeds the Gear tab's week-over-week
+    average-item-level table and drilldown chart, bucketed into the same Wed-6am-London weeks as
+    the Great Vault (`shared/vault.py:current_week_start`) for one consistent notion of "week"
+    across the app.
     """
 
     __tablename__ = "raider_gear_snapshots"
@@ -1094,6 +1100,7 @@ class RaiderGearSnapshot(Base):
     raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
     date: Mapped[date] = mapped_column(Date)
     equipped_item_level: Mapped[int] = mapped_column(Integer)
+    season: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     raider: Mapped["Raider"] = relationship()
 
