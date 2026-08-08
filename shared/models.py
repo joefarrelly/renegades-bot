@@ -1229,18 +1229,34 @@ class QeUpgradeFinderSim(Base):
 
     `uf_settings` is QE's own `ufSettings` block verbatim (raid difficulties, dungeon/crafted
     item level, crafted secondary stats) -- kept for context on what a given result was computed
-    against, not currently surfaced anywhere.
+    against, not currently surfaced anywhere. Sourced best-effort from the `addUpgradeReport.php`
+    POST body QE's own UI fires on "Go!" (captured via a Playwright request listener); `results`
+    below does not depend on this payload arriving.
 
-    `results` is QE's `results` array from its `addUpgradeReport.php` POST body (captured via a
-    Playwright request listener -- QE has no fetchable report/data.json the way Raidbots does,
-    this POST body is the closest equivalent), covering every drop_loc (Raid/Dungeon/Crafted/
-    Delves) in one payload since QE computes all of them together regardless of which UI tab is
-    active. `item_id` only -- QE's payload has no item name/icon, resolved separately at ingest
-    time via a new Blizzard Item API lookup (bot/blizzard.py:fetch_item_info, memoized per script
-    run since ids repeat across raiders). `perc_diff` is the `%` value shown in QE's own UI and
-    the metric this feature actually surfaces; `raw_diff` is QE's own internal "how many
-    primary-stat points this is worth" score (confirmed via live testing it is NOT raw HPS,
-    despite QE Live being an HPS-focused tool) -- kept alongside for reference only.
+    `results` is `[{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]`,
+    scraped directly from QE Live's own rendered "Upgrades By Slot" tab
+    (bot/qe_automation.py:scrape_upgrades_by_slot) rather than the addUpgradeReport.php POST body
+    -- confirmed live that tab's DOM has everything needed except `tier` with zero further
+    Blizzard API calls (a real Wowhead item link, a real Blizzard icon path, plain-text item
+    level/percent-upgrade), unlike the POST body (item id only, no slot, no boss/dungeon
+    attribution). `slot` is one of this repo's own slot slugs (bot/qe_automation.py:_QE_SLOT_SLUGS
+    maps QE's 14 UI slot labels to them) -- `finger`/`trinket` are QE's own single generic
+    buckets, not the finger1/finger2/trinket1/trinket2 pairing DroptimizerSim uses, since QE
+    doesn't distinguish which physical slot a ring/trinket sits in (web/routers/raid.py's
+    `_HEALER_QE_SLOT` re-splits them into separate finger1/finger2 cards at display time, sharing
+    this same underlying candidate list). `source` is QE's own "Source: <boss/dungeon/profession
+    name>" text per candidate (blank for some crafted/catalyst items) -- a bare name with no
+    raid-tier prefix, unlike DroptimizerSim's `source_label`, so matching it to a `Tier`/`Boss`
+    means looking up by boss name directly rather than parsing an "Instance / Boss" string.
+    `perc_diff` is the `%` value shown in QE's own UI and the metric this feature actually
+    surfaces; QE Live's Upgrade Finder only ever reports genuine upgrades, so a non-upgrade
+    candidate is always exactly `0.0`, never negative -- confirmed live scraping the full (not
+    just genuine-upgrade) candidate list per slot, not just the "N Upgrades" subset, so a slot
+    with a real upgrade still shows every candidate around it for context. `tier` (unlike every
+    other field, not available from QE's own DOM at all) is resolved separately via
+    bot/blizzard.py:fetch_item_tier, restricted to the 5 armor slots the class tier set can
+    actually drop in (scripts/run_qe_upgrade_finder.py:_TIER_ELIGIBLE_SLOTS) to avoid a wasted API
+    call per candidate for slots that can never be tier.
     """
 
     __tablename__ = "qe_upgrade_finder_sims"
@@ -1255,7 +1271,7 @@ class QeUpgradeFinderSim(Base):
     simmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     uf_settings: Mapped[dict] = mapped_column(JSON)
-    # [{item_id, name, icon, drop_loc, drop_difficulty, item_level, raw_diff, perc_diff}, ...]
+    # [{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]
     results: Mapped[list] = mapped_column(JSON)
 
     raider: Mapped["Raider"] = relationship()

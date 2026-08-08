@@ -59,16 +59,18 @@ from playwright.async_api import async_playwright  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
-from bot.blizzard import fetch_item_info, get_token  # noqa: E402
+from bot.blizzard import get_token  # noqa: E402
 from bot.qe_automation import (  # noqa: E402
     HEALER_SPEC_TILES,
     QeGearUnchangedError,
     QeMissingSimSpecError,
     QeNonHealerSpecError,
     QeSimFailedError,
+    annotate_tier,
     configure_upgrade_finder,
     import_gear,
     onboard_if_needed,
+    scrape_upgrades_by_slot,
     submit_and_capture_result,
 )
 from scripts.run_raidbots_sims import (  # noqa: E402
@@ -85,10 +87,10 @@ from shared.database import AsyncSessionLocal  # noqa: E402
 from shared.models import (  # noqa: E402
     QeGearSnapshot,
     QeUpgradeFinderRun,
-    QeUpgradeFinderSim,
     Raider,
     RaiderCurrentGear,
 )
+from web.routers.raid import _upsert_qe_sim  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -205,86 +207,25 @@ async def _set_status(run_id: int, current_raider_name: str) -> None:
         await session.commit()
 
 
-async def _resolve_item_info(
-    cache: dict[int, dict], client: httpx.AsyncClient, token: str | None, item_id: int
-) -> dict:
-    """Resolves {"name", "icon"} for `item_id` via bot.blizzard.fetch_item_info, memoized in
-    `cache` for the lifetime of one script run since the same items repeat across raiders (raid/
-    dungeon/crafted item pools are shared). Falls back to a plain "Item <id>" name with no icon
-    (this app's established fallback convention, see RaiderCurrentGear's docstring) if there's no
-    Blizzard token or the lookup fails, rather than aborting the whole run over one item.
-    """
-    if item_id in cache:
-        return cache[item_id]
-    info = {"name": f"Item {item_id}", "icon": None}
-    if token is not None:
-        try:
-            info = await fetch_item_info(client, token, item_id)
-        except httpx.HTTPError as exc:
-            log.warning("Could not resolve item %s: %s", item_id, exc)
-    cache[item_id] = info
-    return info
-
-
 async def _ingest_qe_result(
     session: AsyncSession,
     raider: Raider,
     payload: dict,
-    item_cache: dict[int, dict],
-    client: httpx.AsyncClient,
-    token: str | None,
+    slot_items: list[dict],
 ) -> None:
-    """Resolves item names/icons and upserts `payload` (QE Live's addUpgradeReport.php POST body,
-    see bot/qe_automation.py:submit_and_capture_result) into QeUpgradeFinderSim, replacing any
-    existing row for this raider -- QE Live only ever reflects one "current" result per raider,
-    unlike DroptimizerSim's multi-track history.
+    """Resolves `simmed_at` from `payload` (best-effort, may be `{}`, see
+    submit_and_capture_result) and delegates the actual upsert to
+    web/routers/raid.py:_upsert_qe_sim -- shared with that module's own manual-paste flow
+    (_ingest_qe_report) so both ingestion paths write QeUpgradeFinderSim identically, same
+    reuse pattern as scripts/run_raidbots_sims.py importing _ingest_droptimizer.
     """
-    results = []
-    for entry in payload.get("results", []):
-        info = await _resolve_item_info(item_cache, client, token, entry["item"])
-        results.append(
-            {
-                "item_id": entry["item"],
-                "name": info["name"],
-                "icon": info["icon"],
-                "drop_loc": entry.get("dropLoc"),
-                "drop_difficulty": entry.get("dropDifficulty"),
-                "item_level": entry.get("level"),
-                "raw_diff": entry.get("rawDiff"),
-                "perc_diff": entry.get("percDiff"),
-            }
-        )
-
     try:
         simmed_at = parsedate_to_datetime(payload["timeCreated"])
     except (KeyError, TypeError, ValueError):
         simmed_at = datetime.now(timezone.utc)
-
-    now = datetime.now(timezone.utc)
-    existing = await session.scalar(
-        select(QeUpgradeFinderSim).where(QeUpgradeFinderSim.raider_id == raider.id)
+    await _upsert_qe_sim(
+        session, raider, simmed_at, payload.get("ufSettings", {}), slot_items
     )
-    if existing is None:
-        session.add(
-            QeUpgradeFinderSim(
-                raider_id=raider.id,
-                character_name=raider.character_name,
-                wow_class=raider.wow_class,
-                spec=raider.sim_spec,
-                simmed_at=simmed_at,
-                imported_at=now,
-                uf_settings=payload.get("ufSettings", {}),
-                results=results,
-            )
-        )
-    else:
-        existing.character_name = raider.character_name
-        existing.wow_class = raider.wow_class
-        existing.spec = raider.sim_spec
-        existing.simmed_at = simmed_at
-        existing.imported_at = now
-        existing.uf_settings = payload.get("ufSettings", {})
-        existing.results = results
     await session.commit()
 
 
@@ -380,13 +321,13 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         item_token = await get_token()
     except httpx.HTTPError as exc:
         log.warning(
-            "Could not get a Blizzard token for item name/icon resolution -- results will "
-            "show plain 'Item <id>' names instead: %s",
+            "Could not get a Blizzard token for tier resolution -- results will show no tier "
+            "badges: %s",
             exc,
         )
         item_token = None
 
-    item_cache: dict[int, dict] = {}
+    tier_cache: dict[int, bool] = {}
     run_status = "done"
     try:
         async with (
@@ -422,8 +363,12 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                         await import_gear(page, raw_text)
                         await configure_upgrade_finder(page)
                         payload = await submit_and_capture_result(page)
+                        slot_items = await scrape_upgrades_by_slot(page)
                     finally:
                         await context.close()
+                    slot_items = await annotate_tier(
+                        slot_items, tier_cache, item_client, item_token
+                    )
                 except (
                     QeNonHealerSpecError,
                     QeMissingSimSpecError,
@@ -448,9 +393,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                             session,
                             fresh_raider,
                             payload,
-                            item_cache,
-                            item_client,
-                            item_token,
+                            slot_items,
                         )
                     await _record_gear_snapshot(raider.id, gear_signature)
                     await _record_result(run_id, raider.character_name, True, None)
