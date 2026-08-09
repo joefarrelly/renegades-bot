@@ -23,6 +23,18 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgresql+asyncpg://renegades:renegades@localhost:5432/renegades
+      DISCORD_TOKEN: test-discord-token
+      DISCORD_GUILD_ID: "1"
+      BNET_CLIENT_ID: test-bnet-client-id
+      BNET_CLIENT_SECRET: test-bnet-client-secret
+      WARCRAFTLOGS_CLIENT_ID: test-wcl-client-id
+      WARCRAFTLOGS_CLIENT_SECRET: test-wcl-client-secret
+      WARCRAFTLOGS_GUILD_ID: "1"
+      SECRET_KEY: test-secret-key
+      GOOGLE_CLIENT_ID: test-google-client-id
+      GOOGLE_CLIENT_SECRET: test-google-client-secret
+      SUPER_ADMIN_EMAIL: test@example.com
+      WOWAUDIT_API_KEY: test-wowaudit-api-key
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
