@@ -262,7 +262,7 @@ async def create_season(
     name: str = Form(...),
     preseason_start_date: date = Form(...),
     season_start_date: date = Form(...),
-    end_date: date | None = Form(None),
+    end_date: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
@@ -271,7 +271,7 @@ async def create_season(
             name=name,
             preseason_start_date=preseason_start_date,
             season_start_date=season_start_date,
-            end_date=end_date,
+            end_date=date.fromisoformat(end_date) if end_date else None,
         )
     )
     try:
@@ -292,7 +292,7 @@ async def update_season(
     name: str = Form(...),
     preseason_start_date: date = Form(...),
     season_start_date: date = Form(...),
-    end_date: date | None = Form(None),
+    end_date: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     season = await session.get(Season, season_id)
@@ -301,7 +301,7 @@ async def update_season(
         season.name = name
         season.preseason_start_date = preseason_start_date
         season.season_start_date = season_start_date
-        season.end_date = end_date
+        season.end_date = date.fromisoformat(end_date) if end_date else None
         await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
 
