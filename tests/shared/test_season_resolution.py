@@ -24,10 +24,11 @@ async def test_stays_on_old_season_at_utc_midnight_on_switchover_day(
     comparing bare calendar dates flipped the season hours too early.
     """
     expansion = await _make_expansion(session)
-    season1 = Season(expansion_id=expansion.id, name="Season 1")
+    season1 = Season(expansion_id=expansion.id, name="Season 1", slug="season-1")
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
+        slug="season-2",
         preseason_start_date=date(2000, 8, 9),
     )
     session.add_all([season1, season2])
@@ -41,10 +42,11 @@ async def test_stays_on_old_season_at_utc_midnight_on_switchover_day(
 async def test_switches_at_bst_reset_boundary(session: AsyncSession) -> None:
     """BST (summer): the Wed 6am London reset is 5am UTC."""
     expansion = await _make_expansion(session)
-    season1 = Season(expansion_id=expansion.id, name="Season 1")
+    season1 = Season(expansion_id=expansion.id, name="Season 1", slug="season-1")
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
+        slug="season-2",
         preseason_start_date=date(2000, 8, 9),
     )
     session.add_all([season1, season2])
@@ -62,10 +64,11 @@ async def test_switches_at_gmt_reset_boundary(session: AsyncSession) -> None:
     confirming the boundary tracks Europe/London local time rather than a fixed UTC offset.
     """
     expansion = await _make_expansion(session)
-    season1 = Season(expansion_id=expansion.id, name="Season 1")
+    season1 = Season(expansion_id=expansion.id, name="Season 1", slug="season-1")
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
+        slug="season-2",
         preseason_start_date=date(2000, 1, 5),
     )
     session.add_all([season1, season2])
@@ -82,16 +85,21 @@ async def test_falls_back_to_undated_season_when_nothing_has_started(
     session: AsyncSession,
 ) -> None:
     expansion = await _make_expansion(session)
-    season1 = Season(expansion_id=expansion.id, name="Season 1")
+    season1 = Season(expansion_id=expansion.id, name="Season 1", slug="season-1")
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
+        slug="season-2",
         preseason_start_date=date(2099, 1, 1),
     )
     session.add_all([season1, season2])
     await session.flush()
 
-    result = await current_season(session, now=datetime(2026, 8, 1, tzinfo=UTC))
+    # Year 2000, not a recent date: needs `started` to be genuinely empty across the *whole*
+    # table (see the comment below), and this repo's shared dev DB always has real Season rows
+    # whose own preseason_start_date keeps advancing over time -- a fixed recent "now" will
+    # eventually be overtaken by one of those and start failing (as happened here).
+    result = await current_season(session, now=datetime(2000, 6, 1, tzinfo=UTC))
     assert result.id == season1.id
 
 

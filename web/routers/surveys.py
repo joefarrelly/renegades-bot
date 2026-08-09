@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.class_data import ARMOR_TYPE, TIER_TOKEN
-from shared.models import Raider, Season, SeasonSurvey
+from shared.models import Raider, SeasonSurvey
 from web.deps import get_session, require_officer
 from web.season import resolve_season
 
@@ -44,15 +44,16 @@ templates = Jinja2Templates(directory="web/templates")
 @router.get("/", response_class=HTMLResponse)
 async def applications_index(
     request: Request,
+    expansion: str | None = None,
     season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    all_seasons, season = await resolve_season(session, season)
+    all_seasons, season = await resolve_season(session, expansion, season)
 
     query = select(SeasonSurvey).order_by(SeasonSurvey.submitted_at.desc())
     if season is not None:
-        query = query.where(SeasonSurvey.season.has(Season.name == season))
+        query = query.where(SeasonSurvey.season_id == season.id)
     surveys = list(await session.scalars(query))
 
     by_role: dict[str, list[SeasonSurvey]] = {

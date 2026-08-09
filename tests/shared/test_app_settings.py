@@ -10,7 +10,9 @@ async def _make_season(session: AsyncSession, suffix: str) -> Season:
     )
     session.add(expansion)
     await session.flush()
-    season = Season(expansion_id=expansion.id, name=f"Season {suffix}")
+    season = Season(
+        expansion_id=expansion.id, name=f"Season {suffix}", slug=f"season-{suffix}"
+    )
     session.add(season)
     await session.flush()
     return season

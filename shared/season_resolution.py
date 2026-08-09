@@ -8,6 +8,7 @@ from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from shared.models import Season
 from shared.vault import current_week_start
@@ -39,7 +40,9 @@ async def current_season(
     all dated further in the past than the current one's.
     """
     effective_date = current_week_start(now)
-    seasons = list(await session.scalars(select(Season)))
+    seasons = list(
+        await session.scalars(select(Season).options(selectinload(Season.expansion)))
+    )
     if not seasons:
         return None
 
