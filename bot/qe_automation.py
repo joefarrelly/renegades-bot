@@ -1,9 +1,9 @@
 """Drives questionablyepic.com/live ("QE Live") with a headless browser (Playwright) to run its
 healer-focused Upgrade Finder, since computing a *new* result requires a real browser session
-clicking through QE Live's UI -- there is no submit-a-sim API. Reading back an *existing* result
+clicking through QE Live's UI: there is no submit-a-sim API. Reading back an *existing* result
 is a different story: every completed run gets a real, persisted, publicly-readable report at
 `questionablyepic.com/live/upgradereport/<id>` (confirmed live), backed by a genuine JSON API
-(`getUpgradeReport.php?reportID=<id>`, see fetch_qe_report_summary) -- much closer to Raidbots'
+(`getUpgradeReport.php?reportID=<id>`, see fetch_qe_report_summary): much closer to Raidbots'
 data.json than the "no API at all" framing above suggests, just undocumented.
 
 Purely paste-driven, same idiom as bot/raidbots_automation.py: every submission pastes an
@@ -18,7 +18,7 @@ drives a full onboard/import/configure/submit sequence and reads the result stra
 page; the manual-paste flow (web/routers/raid.py:_ingest_qe_report, wired into the same "Add a
 sim" form Droptimizer report URLs use) instead takes an officer-pasted report URL, resolves
 character/spec via the plain HTTP JSON API above, then still needs a real browser
-(scrape_report_by_id) to read slot/source/tier data -- confirmed live that reloading a report's
+(scrape_report_by_id) to read slot/source/tier data: confirmed live that reloading a report's
 own URL fresh lands straight on the same populated "Upgrades By Slot" view a fresh submission
 does, so no gear re-import is needed, just a page load.
 
@@ -28,14 +28,14 @@ _ingest_qe_report/_upsert_qe_sim, which call it for the manual-paste path) can b
 if this turns out unreliable, with nothing elsewhere depending on it.
 
 QE Live is a React (MUI) app with no server-rendered `<option>`/native controls for its sliders
-or dropdowns -- selectors below were derived by loading the live site with a headless browser and
+or dropdowns: selectors below were derived by loading the live site with a headless browser and
 inspecting its rendered DOM/network traffic (real MUI class names, `input[type="range"]`
 min/max/value attributes, the outgoing `addUpgradeReport.php` POST body), not guessed from the
 visible UI alone:
 
 - Every label/button lookup in this module uses the plain substring `text=` locator engine
   (`page.locator(f"text={label}")`, case-insensitive substring match), never `get_by_text` with an
-  exact/regex match -- confirmed real that several of QE Live's real buttons ("Accept" on the
+  exact/regex match: confirmed real that several of QE Live's real buttons ("Accept" on the
   consent modal, "Import Gear" in the top nav) don't resolve to a single clean text node an exact
   match can hit (likely a nested icon/span or extra whitespace), so an exact match silently finds
   nothing and times out with no error, while the same label matches fine via substring. Costly to
@@ -44,25 +44,25 @@ visible UI alone:
   extended.
 - The onboarding modal (era/class tile/"BEGIN!") is a genuine blocking MUI modal (its backdrop
   intercepts every click on the page behind it, confirmed by a Playwright click timing out with
-  "subtree intercepts pointer events") that only appears once per fresh browser context -- there
+  "subtree intercepts pointer events") that only appears once per fresh browser context: there
   is no login, so nothing persists it across contexts. Class tiles map 1:1 to a healer spec, not
   a class (see HEALER_SPEC_TILES).
 - A separate cookie/ad-consent modal (also blocking) appears on first load of a fresh context, AND
   confirmed real to independently reappear again at multiple later points too (after "Begin!",
-  before "Import Gear", before "Upgrade Finder", before "Go!" -- presumably an async CMP
-  re-rendering on each SPA route change) -- a single dismiss right after page load is nowhere near
+  before "Import Gear", before "Upgrade Finder", before "Go!": presumably an async CMP
+  re-rendering on each SPA route change): a single dismiss right after page load is nowhere near
   enough. Every function in this module calls _dismiss_cookie_consent defensively immediately
   before its own first click, since a swallowed click lands silently on the modal's backdrop
   instead of the intended element with no exception raised, and this was confirmed to happen at
   every one of those points during manual testing, not just onboarding.
 - The Mythic+ Key Level slider is a real `<input type="range" min="0" max="13">` (index-based,
-  13 marked breakpoints from 246 to 289 ilvl) -- confirmed against two different real characters
+  13 marked breakpoints from 246 to 289 ilvl): confirmed against two different real characters
   that focusing it and pressing `End` only moves it one step (a site quirk fighting the native
   jump-to-max behavior, not per-character), while repeated `ArrowRight` presses reliably drive it
   to true max and clamp safely there. The Crafted Gear slider (input index 1) already defaults to
   max on its own, but is driven the same way defensively.
 - Both "Upgrade ALL to Max Level" and "Upgrade Vault to Max Level" checkboxes in the Import Gear
-  modal must be checked before Submit -- confirmed real that only "Upgrade Vault to Max Level" is
+  modal must be checked before Submit: confirmed real that only "Upgrade Vault to Max Level" is
   checked by default, so a first pass that assumed both defaulted correctly under-configured every
   import (a real mistake caught during manual testing before this module was written).
 - Clicking "GO!" fires `POST https://questionablyepic.com/api/addUpgradeReport.php` with the
@@ -70,10 +70,10 @@ visible UI alone:
   captured via a Playwright request listener registered before the click since it's an outgoing
   request rather than a fetchable response. This payload has no slot and no boss/dungeon
   attribution per item (just item id/dropLoc/dropDifficulty/percDiff), so as of the DOM-scraping
-  rework below it's kept only best-effort for `timeCreated`/`ufSettings` context -- the real
+  rework below it's kept only best-effort for `timeCreated`/`ufSettings` context: the real
   result data comes from scrape_upgrades_by_slot instead (see its docstring).
 - QE Live's "Upgrades By Slot" tab (confirmed live via a DOM spike, not derivable from the POST
-  body above) renders every candidate item -- not just genuine upgrades -- grouped into 14 real
+  body above) renders every candidate item: not just genuine upgrades: grouped into 14 real
   equipment-slot accordions, each item card a real Wowhead link (`item=<id>`), a real Blizzard
   icon path, and a "Source: <boss/dungeon/profession name>" line, giving item_id/name/icon/
   item_level/perc_diff/source with zero Blizzard API calls needed. Confirmed this tab's own
@@ -102,7 +102,7 @@ log = logging.getLogger(__name__)
 QE_LIVE_URL = "https://questionablyepic.com/live/"
 
 # A saved QE Live report's own shareable URL, confirmed live to exist (unlike the old assumption
-# that QE Live had no persisted-report equivalent to Raidbots' data.json) -- reloading this URL
+# that QE Live had no persisted-report equivalent to Raidbots' data.json): reloading this URL
 # fresh lands on the same fully-computed results view a live "Go!" submission does, with no gear
 # re-import needed. `reportID` is an opaque alphanumeric slug, not a numeric id.
 QE_REPORT_ID_RE = re.compile(r"upgradereport/([A-Za-z0-9]+)")
@@ -117,7 +117,7 @@ BROWSER_USER_AGENT = (
 BROWSER_VIEWPORT = {"width": 1366, "height": 900}
 
 # (wow_class, spec) -> the class tile's visible text on QE Live's onboarding screen. QE Live only
-# ever shows these 7 tiles -- it's a healer-only tool, so this dict doubles as both the tile
+# ever shows these 7 tiles: it's a healer-only tool, so this dict doubles as both the tile
 # lookup and the full healer-spec allowlist (its keys) that scripts/run_qe_upgrade_finder.py
 # checks a raider's (wow_class, sim_spec) against.
 HEALER_SPEC_TILES: dict[tuple[str, str], str] = {
@@ -154,15 +154,15 @@ class QeSimFailedError(Exception):
 class QeNonHealerSpecError(QeSimFailedError):
     """Raised by the caller (scripts/run_qe_upgrade_finder.py) when a raider's
     (Raider.wow_class, Raider.sim_spec) isn't one of the 7 healer specs QE Live supports (see
-    HEALER_SPEC_TILES) -- checked before a profile is even built, so a non-healer raider's run
+    HEALER_SPEC_TILES): checked before a profile is even built, so a non-healer raider's run
     never opens a browser page at all. A subclass of QeSimFailedError, treated as a benign skip
     the same way Raidbots' NonDpsSpecError is."""
 
 
 class QeMissingSimSpecError(QeSimFailedError):
-    """Raised by the caller when a raider has no Raider.sim_spec set -- there's no way to know
+    """Raised by the caller when a raider has no Raider.sim_spec set: there's no way to know
     which QE Live class tile to pick without it. A subclass of QeSimFailedError, treated as a
-    benign skip -- the fix is an officer setting Sim Spec in /raid/'s Roster tab, not retrying."""
+    benign skip: the fix is an officer setting Sim Spec in /raid/'s Roster tab, not retrying."""
 
 
 class QeGearUnchangedError(QeSimFailedError):
@@ -175,7 +175,7 @@ class QeGearUnchangedError(QeSimFailedError):
 
 class QeReportNotFoundError(Exception):
     """Raised when a pasted QE Live report id doesn't resolve to a real report
-    (getUpgradeReport.php returns no usable data) -- mirrors
+    (getUpgradeReport.php returns no usable data): mirrors
     bot/raidbots_client.py:ReportNotFoundError for the manual paste flow on /raid/'s BIS tab.
     Unlike Raidbots, QE Live's own reports have no confirmed retention window, so this is treated
     as "not found" rather than "expired."
@@ -185,13 +185,13 @@ class QeReportNotFoundError(Exception):
 async def _dismiss_cookie_consent(page: Page) -> None:
     """QE Live shows a blocking ad/cookie-consent modal (its backdrop intercepts clicks on
     everything behind it, same as the onboarding modal) that can appear more than once in a
-    single browser context -- confirmed real that a fresh context's first load *and* the
+    single browser context: confirmed real that a fresh context's first load *and* the
     navigation right after clicking "Begin!" can each independently trigger the consent tool to
     (re-)render, presumably an async CMP re-initializing on the SPA route change. A single
     dismiss right after page load is not enough: a second one reappearing after "Begin!" was
     confirmed to silently eat the forced class-tile click that ran just before it (the click
     landed on the still-present consent backdrop instead), leaving the default class selected
-    instead of the one actually requested -- caught by comparing the resulting Current Spec text
+    instead of the one actually requested: caught by comparing the resulting Current Spec text
     against what was asked for (see onboard_if_needed). Callers should call this defensively
     before every click that might otherwise land on a consent modal, not just once. A no-op if
     no consent modal is present.
@@ -231,12 +231,12 @@ async def _click_with_consent_retry(
 
 async def onboard_if_needed(page: Page, wow_class: str, spec: str) -> None:
     """Navigates `page` to QE_LIVE_URL and clears its onboarding modal (era/class tile/"BEGIN!")
-    if this is a fresh browser context showing it -- a no-op (beyond the navigation) otherwise.
+    if this is a fresh browser context showing it: a no-op (beyond the navigation) otherwise.
     `wow_class`/`spec` select which class tile to click via HEALER_SPEC_TILES; the "World of
     Warcraft: Midnight" era tile is already the default selection, so it's never clicked.
 
     Owns its own navigation (rather than expecting the caller to `page.goto` first) the same way
-    bot/raidbots_automation.py:submit_paste_job does -- a real omitted-goto bug during this
+    bot/raidbots_automation.py:submit_paste_job does: a real omitted-goto bug during this
     module's own testing (a caller assumed onboard_if_needed would land on a real page and never
     navigated at all) manifested as every later click in the flow timing out against a blank
     page, which looked identical to the consent-modal races documented elsewhere in this module
@@ -244,7 +244,7 @@ async def onboard_if_needed(page: Page, wow_class: str, spec: str) -> None:
 
     Dismisses the cookie-consent modal at every step that could otherwise be silently intercepted
     by it (see _dismiss_cookie_consent), and verifies the resulting "Current Spec" nav text
-    actually matches `spec`/`wow_class` before returning -- raises loudly instead of silently
+    actually matches `spec`/`wow_class` before returning: raises loudly instead of silently
     proceeding against the wrong character's spec if a swallowed click left the wrong (usually
     default) tile selected.
     """
@@ -256,7 +256,7 @@ async def onboard_if_needed(page: Page, wow_class: str, spec: str) -> None:
     try:
         await begin_button.wait_for(state="visible", timeout=5000)
     except PlaywrightTimeoutError:
-        return  # Not a fresh context -- already onboarded (shouldn't happen with new_context()
+        return  # Not a fresh context: already onboarded (shouldn't happen with new_context()
         # per raider, but harmless either way).
 
     tile_text = HEALER_SPEC_TILES.get((wow_class, spec))
@@ -275,7 +275,7 @@ async def onboard_if_needed(page: Page, wow_class: str, spec: str) -> None:
     await _dismiss_cookie_consent(page)
 
     # Scoped to the "Current Spec" nav dropdown specifically (via its aria-labelledby
-    # association), NOT a page-wide get_by_text -- confirmed real that a generic text search for
+    # association), NOT a page-wide get_by_text: confirmed real that a generic text search for
     # e.g. "Mistweaver Monk" also matches that spec's demo character card further down the same
     # page, which stays present regardless of which class tile was actually selected, so it would
     # make this check a false positive no matter what onboarding actually selected.
@@ -289,14 +289,14 @@ async def onboard_if_needed(page: Page, wow_class: str, spec: str) -> None:
     expected_spec_text = f"{spec} {wow_class}"
     if actual_spec_text.lower() != expected_spec_text.lower():
         raise QeSimFailedError(
-            f"Onboarding selected {actual_spec_text!r}, not {expected_spec_text!r} -- a "
+            f"Onboarding selected {actual_spec_text!r}, not {expected_spec_text!r}: a "
             "consent modal or other overlay likely intercepted the class tile click."
         )
 
 
 async def _set_checkbox_by_label(page: Page, label_text: str, checked: bool) -> None:
     """QE Live renders checkboxes as an MUI FormControlLabel (a native `<input type="checkbox">`
-    wrapped in a styled control, next to its label text in the same `<label>` element) -- located
+    wrapped in a styled control, next to its label text in the same `<label>` element): located
     by the label text, not a name/id attribute, since none is documented for this form. Checks
     the current state first rather than always clicking, since "Upgrade Vault to Max Level" is
     already checked by default and a blind click would wrongly uncheck it.
@@ -311,12 +311,12 @@ async def _set_checkbox_by_label(page: Page, label_text: str, checked: bool) -> 
 async def import_gear(page: Page, simc_text: str) -> None:
     """Pastes `simc_text` into QE Live's "Import Gear" modal and submits it, ticking both
     "Upgrade ALL to Max Level" (unchecked by default) and "Upgrade Vault to Max Level" (checked
-    by default, ticked defensively too) -- both are required, confirmed real that leaving either
+    by default, ticked defensively too): both are required, confirmed real that leaving either
     unset under-configures the import (see module docstring).
     """
     try:
         await _click_with_consent_retry(page, "Import Gear")
-        # :visible, not .last -- confirmed real that this can resolve to two textareas (a
+        # :visible, not .last: confirmed real that this can resolve to two textareas (a
         # hidden, readonly, aria-hidden a11y decoy plus the genuine visible input), and which one
         # ends up last in DOM order isn't consistent run to run, so .last sometimes grabbed the
         # decoy and every following click/fill on it silently failed.
@@ -332,14 +332,14 @@ async def import_gear(page: Page, simc_text: str) -> None:
         raise QeSimFailedError(f"Could not import gear: {exc}") from exc
 
     # No explicit "import finished" signal is exposed (the modal just closes and the character
-    # card updates) -- a short fixed wait matches what was confirmed reliable during manual
+    # card updates): a short fixed wait matches what was confirmed reliable during manual
     # testing, avoiding a made-up selector for "modal closed" that could break silently.
     await page.wait_for_timeout(2500)
 
 
 async def _drive_slider_to_max(page: Page, slider_index: int) -> None:
     """Focuses the `slider_index`-th `input[type="range"]` on the page and presses ArrowRight
-    repeatedly to drive it to its own max -- NOT `End`, which was confirmed live to move the
+    repeatedly to drive it to its own max: NOT `End`, which was confirmed live to move the
     slider only one step regardless of starting position (a site quirk in how QE Live's
     controlled-input re-render fights the browser's native jump-to-max behavior). Safe to call on
     a slider that's already at max: extra ArrowRight presses past the ceiling are no-ops.
@@ -358,7 +358,7 @@ async def configure_upgrade_finder(page: Page) -> None:
     (already the default, and safe to re-drive since a range slider just clamps at its ceiling).
 
     Heroic (Max) + Mythic (Max) raid difficulty, Playstyle, and the Secondaries (crafted stat)
-    dropdown are deliberately left untouched, NOT clicked defensively -- confirmed real (across
+    dropdown are deliberately left untouched, NOT clicked defensively: confirmed real (across
     two different real healer characters) that Heroic (Max)/Mythic (Max) are already the default
     difficulty selection, and these render as toggle buttons in a "select up to two" group rather
     than a one-way selection, so a defensive click on an already-active one would risk deselecting
@@ -378,14 +378,14 @@ async def configure_upgrade_finder(page: Page) -> None:
 
 async def submit_and_capture_result(page: Page) -> dict:
     """Clicks "GO!" and returns the parsed JSON body of the `addUpgradeReport.php` POST it
-    triggers, if one arrives within RESULT_CAPTURE_TIMEOUT_MS -- QE Live's own telemetry upload
+    triggers, if one arrives within RESULT_CAPTURE_TIMEOUT_MS: QE Live's own telemetry upload
     of the full computed result, captured via a request listener registered before the click
     since it's an outgoing request, not a fetchable response (see module docstring).
 
     Best-effort only: `{}` on a capture timeout rather than raising, since
     scrape_upgrades_by_slot below (not this payload) is the actual source of truth for
     QeUpgradeFinderSim.results as of the DOM-scraping rework (this POST body has no slot and no
-    boss/dungeon attribution -- see that function's docstring). Only `timeCreated`/`ufSettings`
+    boss/dungeon attribution: see that function's docstring). Only `timeCreated`/`ufSettings`
     are still sourced from here, both non-essential context. Still raises if the "Go!" click
     itself fails, since that means the sim never even started and there's nothing to scrape
     afterward either.
@@ -411,7 +411,7 @@ async def submit_and_capture_result(page: Page) -> dict:
             )
         except (PlaywrightTimeoutError, TimeoutError):
             log.warning(
-                "QE Live never produced an addUpgradeReport.php payload within %ss -- "
+                "QE Live never produced an addUpgradeReport.php payload within %ss: "
                 "continuing with DOM-scraped results only.",
                 RESULT_CAPTURE_TIMEOUT_MS // 1000,
             )
@@ -422,7 +422,7 @@ async def submit_and_capture_result(page: Page) -> dict:
 
 # QE Live's own "Upgrades By Slot" tab label -> this repo's slot slugs (see
 # bot/cogs/sync_kills.py:_SLOT_SLUGS / web/routers/raid.py:SLOT_ORDER). Ring/Trinkets/Weapons
-# are QE's own single generic buckets -- confirmed live QE doesn't distinguish finger1/finger2 or
+# are QE's own single generic buckets: confirmed live QE doesn't distinguish finger1/finger2 or
 # trinket1/trinket2 the way an equipped-item response does (a candidate ring is just "a ring"),
 # so those map to a generic "finger"/"trinket" slug rather than the paired ones DroptimizerSim
 # uses; callers comparing against RaiderCurrentGear need to check both paired slots, same idea as
@@ -450,11 +450,11 @@ _QE_SLOT_SLUGS = {
 # confirmed live (see the "Wire QeUpgradeFinderSim..." plan's spike) that each item card is a
 # real Wowhead link (`item=<id>` in the href), a real Blizzard icon path
 # (`/live/Images/Icons/<icon>.jpg`), a plain-text name/item-level/percent-upgrade, and a
-# "Source: <boss/dungeon/profession name>" line (blank for some crafted/catalyst items) -- giving
+# "Source: <boss/dungeon/profession name>" line (blank for some crafted/catalyst items): giving
 # item_id/name/icon/item_level/perc_diff/source all in one place with zero Blizzard API calls
 # needed, unlike the old addUpgradeReport.php-only approach (item_id only, name/icon resolved
 # separately via a Blizzard API call per item). Runs entirely client-side via page.evaluate rather than
-# chained Playwright locator calls per item -- confirmed live this page renders ~190 candidate
+# chained Playwright locator calls per item: confirmed live this page renders ~190 candidate
 # items across the 14 slots, and per-item locator round trips at that volume were noticeably
 # slower than one JS pass returning structured JSON directly.
 _EXTRACT_SLOT_ITEMS_JS = r"""
@@ -498,7 +498,7 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
 
 def _parse_perc_text(perc_text: str | None) -> float:
     """QE Live renders every candidate's upgrade value as e.g. "+0.05%" or "+0" (no "%" suffix
-    for a flat zero, confirmed live) -- both parse to a plain float percentage.
+    for a flat zero, confirmed live): both parse to a plain float percentage.
     """
     if not perc_text:
         return 0.0
@@ -508,16 +508,16 @@ def _parse_perc_text(perc_text: str | None) -> float:
 async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
     """Navigates to QE Live's "Upgrades By Slot" tab, expands every one of its 14 slot
     accordions (all start collapsed), and returns every candidate item across every slot as
-    `[{item_id, name, icon, item_level, perc_diff, slot, source}, ...]` -- the source of truth
+    `[{item_id, name, icon, item_level, perc_diff, slot, source}, ...]`: the source of truth
     for QeUpgradeFinderSim.results (see _EXTRACT_SLOT_ITEMS_JS's docstring for why this replaced
     the old addUpgradeReport.php-only approach). Confirmed live this tab's per-slot candidate
     list already spans every drop_loc (Raid/Dungeon/Crafted/Delves) QE Live knows about, not just
-    one -- so unlike the old RAID/DUNGEON/CRAFTED/DELVES tabs, this single tab is a complete
+    one: so unlike the old RAID/DUNGEON/CRAFTED/DELVES tabs, this single tab is a complete
     result set on its own.
 
     Must be called after either submit_and_capture_result (i.e. after "Go!" has actually computed
     a result) or a direct page.goto of an existing report's own shareable URL (see
-    fetch_qe_report_summary's docstring) -- confirmed live that reloading a saved report's URL
+    fetch_qe_report_summary's docstring): confirmed live that reloading a saved report's URL
     fresh lands straight on this same fully-populated results view with no re-submission needed;
     calling this before either would just expand a stale/empty results view.
     """
@@ -561,7 +561,7 @@ async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
 
 def extract_qe_report_id(url_or_id: str) -> str | None:
     """Accepts either a full QE Live report URL
-    (`https://questionablyepic.com/live/upgradereport/<id>`) or a bare report id -- same
+    (`https://questionablyepic.com/live/upgradereport/<id>`) or a bare report id: same
     convention as bot/raidbots_client.py:extract_report_id.
     """
     value = url_or_id.strip()
@@ -575,13 +575,13 @@ def extract_qe_report_id(url_or_id: str) -> str | None:
 
 async def fetch_qe_report_summary(client: httpx.AsyncClient, report_id: str) -> dict:
     """Returns `{character_name, spec, simmed_at}` for an existing QE Live report, via a plain
-    GET to `getUpgradeReport.php` -- confirmed live this is a real, persisted, publicly-readable
+    GET to `getUpgradeReport.php`: confirmed live this is a real, persisted, publicly-readable
     JSON API keyed by the same opaque id in the report's own shareable URL (no auth, same
     "anyone with the link can read it" shape as Raidbots' data.json), not just a client-rendered
     React page. The response body is itself a JSON-encoded string (confirmed live: `resp.json()`
     returns a `str`, not a `dict`), so it needs a second `json.loads` to get the real object.
 
-    Only used for attribution (matching a roster raider by `playername`) and `simmed_at` -- slot/
+    Only used for attribution (matching a roster raider by `playername`) and `simmed_at`: slot/
     source/tier data still needs scrape_report_by_id, since this payload has the same drop_loc/
     dropDifficulty-only shape as the addUpgradeReport.php POST body (see QeUpgradeFinderSim's
     docstring), not the richer "Upgrades By Slot" tab data.
@@ -611,7 +611,7 @@ async def fetch_qe_report_summary(client: httpx.AsyncClient, report_id: str) -> 
 
 async def scrape_report_by_id(report_id: str) -> list[dict]:
     """Launches its own standalone browser, navigates directly to an existing QE Live report's
-    shareable URL, and returns scrape_upgrades_by_slot's result -- the manual-paste equivalent of
+    shareable URL, and returns scrape_upgrades_by_slot's result: the manual-paste equivalent of
     the full onboard/import/configure/submit flow scripts/run_qe_upgrade_finder.py drives for an
     automated run, since a report that already exists needs none of that (confirmed live:
     reloading the URL fresh lands straight on the populated "Upgrades By Slot" tab). Self-contained
@@ -640,7 +640,7 @@ async def scrape_report_by_id(report_id: str) -> list[dict]:
             await browser.close()
 
 
-# The 5 armor slots the class tier set can actually drop in -- QE Live's own scraped items (see
+# The 5 armor slots the class tier set can actually drop in: QE Live's own scraped items (see
 # scrape_upgrades_by_slot above) have no tier flag at all, so it's resolved here via a Blizzard
 # Item API lookup (bot/blizzard.py:fetch_item_tier), restricted to just these slots to avoid a
 # wasted API call per candidate for slots that can never be tier (rings/trinkets/weapons/...).
@@ -677,7 +677,7 @@ async def annotate_tier(
     token: str | None,
 ) -> list[dict]:
     """Adds a `tier` bool to every item in `slot_items` whose slot is tier-eligible (`False` for
-    every other slot, no API call needed) -- see TIER_ELIGIBLE_SLOTS/resolve_item_tier.
+    every other slot, no API call needed): see TIER_ELIGIBLE_SLOTS/resolve_item_tier.
     """
     return [
         {

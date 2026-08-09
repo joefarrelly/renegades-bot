@@ -83,10 +83,10 @@ def _discord_cell_fragment(
     toast_type: str | None = None,
 ) -> JSONResponse:
     """Renders the roster Discord-link cell (see raid/_discord_cell.html) as a JSON fragment for
-    the shared data-fragment-target ajax pattern -- used by link_discord/link_discord_pick/
+    the shared data-fragment-target ajax pattern: used by link_discord/link_discord_pick/
     close_discord_cell instead of a full-page redirect, since a link action only ever needs to
     change one raider's row. Also patches the Unlink button cell (raid/_unlink_cell.html) via
-    `extra_fragments` -- that cell's only condition is raider.discord_id, same as this one's, so
+    `extra_fragments`: that cell's only condition is raider.discord_id, same as this one's, so
     it goes stale (no Unlink button appears) the moment a raider gets linked through the picker
     if it isn't refreshed alongside the Discord cell itself.
     """
@@ -108,40 +108,40 @@ def _discord_cell_fragment(
 
 VALID_ROLES = {"tank", "healer", "ranged", "melee"}
 
-# The guild raids Wed/Thu -- pulling the next 2 upcoming raid days covers exactly one raid week.
+# The guild raids Wed/Thu: pulling the next 2 upcoming raid days covers exactly one raid week.
 UPCOMING_RAID_DAYS = 2
 
 # wowaudit's own per-character role (Tank/Heal/Ranged/Melee), display order for the lineup table.
 ROLE_ORDER = {"Tank": 0, "Heal": 1, "Melee": 2, "Ranged": 3}
 
-# Mythic raid size -- the in-game raid frame this view mirrors is a fixed 4x5 grid regardless of
+# Mythic raid size: the in-game raid frame this view mirrors is a fixed 4x5 grid regardless of
 # how many are actually selected, so unfilled slots render as empty rather than the grid shrinking.
 RAID_FRAME_SIZE = 20
 
-# The 5 armor slots a class tier set can drop in -- 4 of these 5 are needed for the 4-set bonus.
+# The 5 armor slots a class tier set can drop in: 4 of these 5 are needed for the 4-set bonus.
 TIER_SLOTS = ["head", "shoulder", "chest", "hands", "legs"]
 
 # How close (as a percentage behind that slot's own top pick) a candidate has to be to count as
-# a genuinely viable alternative for the "current gear matches BIS" check -- e.g. two items 0.02%
+# a genuinely viable alternative for the "current gear matches BIS" check: e.g. two items 0.02%
 # apart are both fine, but a tier slot's #2 pick trailing #1 by several percent (the 4-set bonus
 # breaking on the swap) is a real downgrade, not an equally-good option just because it's "top 3".
 BIS_MATCH_THRESHOLD_PCT = 0.05
 
-# Below this, a candidate's gain over current gear rounds to "+0.00%" on screen -- sim noise
+# Below this, a candidate's gain over current gear rounds to "+0.00%" on screen: sim noise
 # (run-to-run RNG/fight-style drift), not a real, actionable upgrade. Used by both the DPS side
 # (_raider_slot_bis_entries's is_covered check) and the healer side (_healer_bis_context's
 # genuine_raw filter) to keep the Boss Loot tab from listing a raider as "needing" an item that's
 # a wash with what they already have.
 NEGLIGIBLE_UPGRADE_PCT = 0.005
 
-# finger1/finger2 and trinket1/trinket2 are interchangeable in-game -- which physical slot a
+# finger1/finger2 and trinket1/trinket2 are interchangeable in-game: which physical slot a
 # trinket sits in doesn't matter, only that the raider has both of the best two equipped somewhere
-# -- but Droptimizer sims each named slot independently, and its two rankings for a pair can
+#: but Droptimizer sims each named slot independently, and its two rankings for a pair can
 # disagree (confirmed real: a spec-reference sim ranked "Emberwing Feather" as trinket2's top pick
 # and a completely different item as trinket1's top pick, with Emberwing Feather nowhere in
 # trinket1's own top 3). Checking a slot's current item only against that same named slot's
 # candidates would wrongly flag a genuinely correct trinket/ring as missing just because the sim
-# happened to rank it under the other slot -- see the bis_item_ids union below.
+# happened to rank it under the other slot: see the bis_item_ids union below.
 _SLOT_PAIRS = {
     "finger1": "finger2",
     "finger2": "finger1",
@@ -149,7 +149,7 @@ _SLOT_PAIRS = {
     "trinket2": "trinket1",
 }
 
-# Standard in-game equipment order, for the BIS tab's per-raider slot table -- matches
+# Standard in-game equipment order, for the BIS tab's per-raider slot table: matches
 # DroptimizerSim.results[].slot's slugs (see bot/raidbots_client.py).
 SLOT_ORDER = [
     "head",
@@ -171,10 +171,10 @@ SLOT_ORDER = [
 ]
 
 # Same shape as SLOT_ORDER above, one card per physical slot (finger1/finger2, trinket1/trinket2
-# shown separately, like DPS) -- QE Live itself only ever gives one shared "finger"/"trinket"
+# shown separately, like DPS): QE Live itself only ever gives one shared "finger"/"trinket"
 # candidate pool per raider (see bot/qe_automation.py:_QE_SLOT_SLUGS, QE doesn't distinguish which
 # physical ring/trinket slot a candidate would replace), so both cards rank the *same* candidates
-# (via _HEALER_QE_SLOT below) -- they only differ in which of the raider's two actually-equipped
+# (via _HEALER_QE_SLOT below): they only differ in which of the raider's two actually-equipped
 # items is merged in as that card's own "currently equipped" entry (see _healer_bis_context),
 # same idea as DPS's own two independently-ranked (and sometimes disagreeing) finger1/finger2
 # columns, just derived from one shared list instead of two independently-simmed ones.
@@ -188,9 +188,9 @@ _HEALER_QE_SLOT = {
     "trinket2": "trinket",
 }
 
-# How many of a slot's upgrade candidates (already filtered to perc_diff > 0 -- QE Live never
+# How many of a slot's upgrade candidates (already filtered to perc_diff > 0: QE Live never
 # reports a negative/non-upgrade delta, see QeUpgradeFinderSim's docstring) to show before
-# collapsing the rest -- generous relative to BIS's DPS top-3, since a healer slot rarely has more
+# collapsing the rest: generous relative to BIS's DPS top-3, since a healer slot rarely has more
 # than one or two genuine upgrades at once.
 HEALER_BIS_TOP_N = 5
 
@@ -222,11 +222,11 @@ def _roster_stats(raiders: list[Raider]) -> dict:
 
 def _selection_grid(raid: WowAuditRaid) -> dict:
     """Builds a boss-by-character selection table from encounters[].selections (wowaudit's raw
-    per-boss lineup data -- the same data its own "selections_image" is rendered from). Rows are
+    per-boss lineup data: the same data its own "selections_image" is rendered from). Rows are
     every character referenced by at least one enabled encounter, sorted tank/healer/melee/ranged
     then by name within each group.
     """
-    # Keyed by the top-level signup, not signup["character"] -- character.role is the character's
+    # Keyed by the top-level signup, not signup["character"]: character.role is the character's
     # default/roster-configured role in wowaudit, while signup.role is their role for this
     # specific raid (e.g. flexing an offspec), which is what the lineup table should show.
     signup_by_character_id = {s["character"]["id"]: s for s in raid.signups}
@@ -272,7 +272,7 @@ def _selection_grid(raid: WowAuditRaid) -> dict:
 
 async def _setup_boss_order(session: AsyncSession, instance: str) -> dict[str, int]:
     """Maps lowercase boss name -> Boss.order for the raid tier matching wowaudit's instance
-    name -- the fallback ordering used when a raid has no officer-set boss_order override (see
+    name: the fallback ordering used when a raid has no officer-set boss_order override (see
     WowAuditRaid.boss_order), rather than whatever order wowaudit's API happens to return
     encounters in.
     """
@@ -368,17 +368,17 @@ def _rank_candidates(sims: list[DroptimizerSim]) -> dict[str, list[dict]]:
     higher-dps entry if the same item appears more than once for a slot).
 
     An identity (raider or spec reference) commonly has more than one active sim at once (raid +
-    M+ + crafted, or two different M+ tracks) -- each sim's `is_current` "keep this slot as-is"
+    M+ + crafted, or two different M+ tracks): each sim's `is_current` "keep this slot as-is"
     entries (see bot/raidbots_client.py) are anchored to *that sim's own* baseline_dps, which
     drifts by a few hundred dps between independent report runs even for identical gear (RNG/fight
     style differences), confirmed real. Blending is_current entries from more than one sim into
     one ranking would compare those mismatched scales directly, letting a stale sim's "current
-    gear" entry outrank a genuine upgrade purely from that drift -- so only the most-recently-simmed
+    gear" entry outrank a genuine upgrade purely from that drift: so only the most-recently-simmed
     sim's is_current entries are kept; every sim still contributes its real swap-candidate
     (non-current) results.
 
     Whether an is_current entry is correctly flagged `tier` depends on that report's own
-    itemLibrary happening to include the equipped item -- confirmed real that a narrow report
+    itemLibrary happening to include the equipped item: confirmed real that a narrow report
     (e.g. one of the individually-simmed Mythic+ dungeons) doesn't embed data for a raid tier
     piece the raider has equipped from an unrelated source, so bot/raidbots_client.py can't
     resolve it and reports tier=False even though the item genuinely is tier. Since a real item's
@@ -412,7 +412,7 @@ def _rank_candidates(sims: list[DroptimizerSim]) -> dict[str, list[dict]]:
 
 def _annotate_upgrade(item: dict, baseline_dps: float) -> dict:
     """Adds is_upgrade/dps_gain/dps_gain_pct to a candidate, comparing it against the identity's
-    (raider's or reference sim's) own baseline_dps -- the "keep everything as currently equipped"
+    (raider's or reference sim's) own baseline_dps: the "keep everything as currently equipped"
     number every Droptimizer report computes for itself. A candidate never beats a strictly higher
     baseline just by being the top-ranked option among the tested alternatives (see own_baseline_dps
     below), so this same check applies to spec-reference candidates too, not just a raider's own.
@@ -429,7 +429,7 @@ def _annotate_upgrade(item: dict, baseline_dps: float) -> dict:
 def _top_bis(sims: list[DroptimizerSim], n: int | None = 3) -> dict[str, list[dict]]:
     """Top-`n` distinct candidates per slot (deduped by item_id, keeping the higher-dps entry if
     the same item appears more than once for a slot), each annotated with `delta`/`delta_pct`
-    (dps/pct behind that slot's own top pick) -- every slot's list is independently informative,
+    (dps/pct behind that slot's own top pick): every slot's list is independently informative,
     so this doesn't attempt any cross-slot resolution (e.g. the same ring/trinket legitimately
     topping both of its paired slots, or a two-handed weapon pick sitting next to off-hand
     options); an officer browsing the list can already see both and judge which loadout to go for.
@@ -438,7 +438,7 @@ def _top_bis(sims: list[DroptimizerSim], n: int | None = 3) -> dict[str, list[di
     doesn't rank near the top (see _raider_slot_bis_entries).
 
     Callers needing an upgrade-over-baseline check (see own_baseline_dps in _bis_context) apply
-    _annotate_upgrade to this function's output themselves -- not baked in here, since the
+    _annotate_upgrade to this function's output themselves: not baked in here, since the
     reference sim's own baseline_dps is a different value from a raider's own sim.
     """
     ranked = _rank_candidates(sims)
@@ -458,7 +458,7 @@ def _top_bis(sims: list[DroptimizerSim], n: int | None = 3) -> dict[str, list[di
 
 
 def _bis_item_ids_for_slot(slot: str, own_top: dict[str, list[dict]]) -> set[int]:
-    """Item ids counted as BIS for `slot` -- itself plus its paired slot (see _SLOT_PAIRS) --
+    """Item ids counted as BIS for `slot`: itself plus its paired slot (see _SLOT_PAIRS) --
     from own-sim candidates within BIS_MATCH_THRESHOLD_PCT of that slot's own top pick. Shared by
     _bis_context (per-raider BIS tab) and _raider_bis_drops (boss-loot tab's per-item raider
     counts) so both views' notion of "BIS" never drifts apart.
@@ -475,10 +475,10 @@ def _bis_item_ids_for_slot(slot: str, own_top: dict[str, list[dict]]) -> set[int
 
 async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str, Any]:
     """Best-in-slot comparison data for /raid/'s BIS tab, one raider at a time (like /logs/'s
-    Player tab) rather than one big everyone-at-once table -- what an officer actually wants is
+    Player tab) rather than one big everyone-at-once table: what an officer actually wants is
     "how does this specific raider compare," not a wall of every raider in a spec.
 
-    Not scoped to any raid `Tier` -- a single Droptimizer report already spans every raid
+    Not scoped to any raid `Tier`: a single Droptimizer report already spans every raid
     instance released so far in the current season at once (see DroptimizerSim's docstring), so
     there's no single tier one sim could correctly be filed under. A newer sim of the same source
     just replaces the previous one for that identity, so whatever's stored is already "current."
@@ -499,7 +499,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             "report_id": sim.report_id,
         }
 
-    # Fetched for every raider being shown, not just ones with an ingested sim -- the BIS tab
+    # Fetched for every raider being shown, not just ones with an ingested sim: the BIS tab
     # still shows a raider's actual current gear (from the nightly Blizzard sync) even before
     # any Droptimizer report has been pasted for them.
     current_gear_rows = list(
@@ -527,7 +527,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         spec = raider_sims[0].spec if has_sim else None
         # Ranked once with nothing truncated so a slot where the equipped item ranks below the
         # top 3 can still show every item between the top pick and the equipped one (see
-        # own_extra_options below) -- own_top is just this list's first 3 per slot, so the two
+        # own_extra_options below): own_top is just this list's first 3 per slot, so the two
         # views (top-3 always shown, everything else collapsed) never disagree on ranking.
         own_full = _top_bis(raider_sims, n=None) if has_sim else {}
         own_top = {slot: options[:3] for slot, options in own_full.items()}
@@ -545,7 +545,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
 
         # Confirmed against a real report: Raidbots' own "Current Gear" row sits *inside* the
         # ranked candidate list at its baseline dps, and several candidates in a given slot can
-        # score below it (a slot with no real upgrade available at all) -- so picking the
+        # score below it (a slot with no real upgrade available at all): so picking the
         # highest-dps candidate per slot without checking it against the raider's own baseline
         # risks presenting a downgrade as if it were a recommendation. Uses the most recently
         # simmed of the raider's own sims as the baseline, since all of them are snapshots of
@@ -553,7 +553,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         own_baseline_dps = latest_own_sim.baseline_dps if latest_own_sim else None
 
         # The off-hand options are only relevant if that slot's top main-hand pick is actually
-        # one-handed -- otherwise they'd sit right next to a two-handed weapon and read as
+        # one-handed: otherwise they'd sit right next to a two-handed weapon and read as
         # "recommends both a staff and an off-hand."
         own_main_hand_options = own_top.get("main_hand", [])
         own_uses_two_hander = bool(
@@ -569,8 +569,8 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
             current = current_gear.get(slot)
 
             # If the equipped item ranks below the top 3 shown above, extend the list down to
-            # (and including) wherever it actually sits -- collapsed behind a toggle in the
-            # template -- so a raider who's badly behind on a slot can see exactly how many
+            # (and including) wherever it actually sits: collapsed behind a toggle in the
+            # template: so a raider who's badly behind on a slot can see exactly how many
             # upgrades exist rather than just "worse than these 3."
             own_extra_options = []
             if current is not None:
@@ -591,10 +591,10 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                     ]
             # A slot's top-3 list can span a wide dps range (a tier slot's #2/#3 pick can trail
             # the #1 pick by several percent purely from the 4-set bonus breaking, confirmed
-            # real) -- being merely "in the top 3" doesn't make an item a viable substitute for
+            # real): being merely "in the top 3" doesn't make an item a viable substitute for
             # the actual top pick. Only the top pick itself, plus anything within
             # BIS_MATCH_THRESHOLD_PCT of it (delta_pct, already computed relative to that slot's
-            # own top pick by _top_bis), counts as an acceptable match -- e.g. a +0.02% pick and
+            # own top pick by _top_bis), counts as an acceptable match: e.g. a +0.02% pick and
             # the current item it barely edges out are both genuinely fine. finger/trinket pairs
             # pull candidates from both paired slots (see _SLOT_PAIRS) since which physical slot
             # a ring/trinket sits in doesn't matter in-game, only whether it's equipped somewhere.
@@ -608,7 +608,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
                     "match" if current.item_id in bis_item_ids else "missing"
                 )
             else:
-                # No own sim to compare against yet -- current gear is shown, but there's
+                # No own sim to compare against yet: current gear is shown, but there's
                 # nothing to judge it against yet (see has_sim above).
                 current_status = None
 
@@ -648,7 +648,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
 
         # Droptimizer only ever tests one slot swap at a time against the currently-equipped
         # baseline, so independently picking the highest-dps item per tier slot doesn't
-        # guarantee the resulting set of picks still hits the class's 4-set bonus -- flagged
+        # guarantee the resulting set of picks still hits the class's 4-set bonus: flagged
         # here rather than silently trusted, since the per-item dps numbers alone don't capture
         # that tradeoff.
         own_tier_count = sum(
@@ -683,15 +683,15 @@ async def _healer_bis_context(
     session: AsyncSession, raiders: list[Raider]
 ) -> dict[str, Any]:
     """Best-in-slot comparison data for /raid/'s BIS tab's Healers section, the QE Live Upgrade
-    Finder equivalent of _bis_context above -- a parallel view rather than merged into
+    Finder equivalent of _bis_context above: a parallel view rather than merged into
     raider_bis, since QeUpgradeFinderSim's data shape is meaningfully different from
-    DroptimizerSim's: percent-only (no dps/baseline to compute an is_upgrade delta from -- QE
+    DroptimizerSim's: percent-only (no dps/baseline to compute an is_upgrade delta from: QE
     Live already floors every non-upgrade candidate to 0%, see QeUpgradeFinderSim's docstring),
     and no downgrade detection.
 
-    Scoped to raiders with `role == "healer"` -- the same population the QE Live automation
+    Scoped to raiders with `role == "healer"`: the same population the QE Live automation
     itself targets (bot/qe_automation.py:HEALER_SPEC_TILES, scripts/run_qe_upgrade_finder.py's
-    Sim Spec check) -- rather than "has a QeUpgradeFinderSim row", so a healer who hasn't been
+    Sim Spec check): rather than "has a QeUpgradeFinderSim row", so a healer who hasn't been
     run yet still gets a card (mirrors _bis_context showing every raider regardless of has_sim).
     """
     healer_raiders = [r for r in raiders if r.role == "healer"]
@@ -754,7 +754,7 @@ async def _healer_bis_context(
             )
             # QE Live's own perc_diff is already "% HPS gained by swapping to this candidate
             # instead of what's currently equipped" (unlike Droptimizer's dps, which needs a
-            # separate baseline_dps subtraction) -- so, unlike _bis_context's own_baseline_dps
+            # separate baseline_dps subtraction): so, unlike _bis_context's own_baseline_dps
             # dance, the best genuine candidate's perc_diff directly answers "how far behind is
             # current gear," with no indirection needed.
             genuine_raw = [
@@ -764,14 +764,14 @@ async def _healer_bis_context(
             best_gain = genuine_raw[0]["perc_diff"] if genuine_raw else 0.0
 
             # A candidate only counts as this slot's real BIS pick if it's within
-            # BIS_MATCH_THRESHOLD_PCT of the best genuine gain -- same idiom as the DPS side's
+            # BIS_MATCH_THRESHOLD_PCT of the best genuine gain: same idiom as the DPS side's
             # _bis_item_ids_for_slot, so e.g. a slot's #2/#3 pick trailing the top by several
             # percent doesn't get treated as an equally-good alternative just for being a
             # "genuine" (perc_diff > 0) upgrade. Tagged per-item (not filtered out of `upgrades`
             # entirely) since the BIS tab's own ranked list still wants to show every real
-            # candidate for context -- only _healer_bis_drops (Boss Loot) uses this to decide
+            # candidate for context: only _healer_bis_drops (Boss Loot) uses this to decide
             # which items are worth surfacing as "who needs this." Copies each candidate rather
-            # than mutating it in place -- `candidates` holds the same dict objects `sim.results`
+            # than mutating it in place: `candidates` holds the same dict objects `sim.results`
             # does, shared across finger1/finger2's independent passes over this slot.
             genuine = [
                 {
@@ -783,7 +783,7 @@ async def _healer_bis_context(
 
             # Same BIS_MATCH_THRESHOLD_PCT idiom as the DPS side: a candidate beating current
             # gear by less than the threshold isn't a real enough gain to call current gear
-            # "missing" -- only flip to missing once the best genuine candidate clears it. `None`
+            # "missing": only flip to missing once the best genuine candidate clears it. `None`
             # (not shown) rather than a default "match" when there's no sim at all, since there's
             # nothing to judge current gear against yet (mirrors _bis_context's has_sim gating).
             current_status = None
@@ -805,14 +805,14 @@ async def _healer_bis_context(
             )
 
             # Mirrors DroptimizerSim's synthetic is_current entry (see its docstring) so the
-            # ranked list reads the same way DPS's does -- "Currently equipped" at its own rank
+            # ranked list reads the same way DPS's does: "Currently equipped" at its own rank
             # rather than only shown separately above. Unlike Droptimizer, QE Live's own
             # candidate list never includes what's already worn (its percent is defined relative
             # to swapping away from current gear, so the current item's own value is trivially
-            # 0.0) -- synthesized here instead. finger1/finger2 (and trinket1/trinket2) share the
+            # 0.0): synthesized here instead. finger1/finger2 (and trinket1/trinket2) share the
             # same `genuine` candidate pool (via qe_slot above) but each merges in only its own
             # physical slot's current item, so the two cards end up independently ranked even
-            # though QE itself never distinguished them -- same idea as DPS's own two
+            # though QE itself never distinguished them: same idea as DPS's own two
             # independently-simmed finger1/finger2 rankings. Only added once a sim exists, since
             # there's nothing to rank a current item's position against otherwise.
             ranked = list(genuine)
@@ -866,7 +866,7 @@ async def _healer_bis_context(
 
 def _source_label_parts(source_label: str) -> tuple[str, str | None] | None:
     """Splits a DroptimizerSim result's source_label (built by
-    bot/raidbots_client.py:_resolve_source_label) into (instance_name, boss_name) -- boss_name is
+    bot/raidbots_client.py:_resolve_source_label) into (instance_name, boss_name): boss_name is
     None for a general/unattributed source ("<Instance> (general)"). Returns None for
     "Unknown source"/"Currently equipped", which have no instance to attribute at all.
     """
@@ -886,7 +886,7 @@ def _raider_slot_bis_entries(
     current_gear: dict[str, RaiderCurrentGear],
 ) -> list[tuple[int, dict]]:
     """For one raider/slot, returns [(item_id, item_metadata_and_raider_entry), ...] for every
-    candidate within BIS_MATCH_THRESHOLD_PCT of that slot's top pick (own sim only -- no
+    candidate within BIS_MATCH_THRESHOLD_PCT of that slot's top pick (own sim only: no
     spec-reference fallback, since the boss-loot view only counts raiders who've actually been
     simmed). `own_top` is the raider's top-3-per-slot ranking, used to decide which candidates
     clear the BIS threshold at all; `full_ranked` is the same ranking with nothing truncated (see
@@ -895,16 +895,16 @@ def _raider_slot_bis_entries(
     the way down to (and one past) wherever the equipped item sits, rather than a fixed top-2/3.
 
     `own_top`/`full_ranked` are built from Droptimizer's own tested candidate list, which isn't
-    restricted to raid drops -- a raider's equipped item can legitimately be from Mythic+ or
+    restricted to raid drops: a raider's equipped item can legitimately be from Mythic+ or
     crafted and still out-dps every raid item in that slot (e.g. a BIS M+ trinket). A candidate is
     only surfaced as something the raider still needs (`is_covered=False`) if their current gear's
-    dps is strictly less than that candidate's -- an exact item_id match is just the special case
+    dps is strictly less than that candidate's: an exact item_id match is just the special case
     where dps is trivially equal.
 
     Rings and trinkets can be worn in either of their two named slots interchangeably in-game, but
     Droptimizer tests each named slot (finger1/finger2, trinket1/trinket2) independently, so
     coverage checks a candidate against *both* paired slots' current items, not just the one
-    matching the candidate's own named slot -- otherwise a raider whose better ring happens to sit
+    matching the candidate's own named slot: otherwise a raider whose better ring happens to sit
     in finger1 would wrongly show as still needing a finger2 candidate their finger1 ring already
     covers. `_bis_item_ids_for_slot` already applies the same paired-slot merge to decide what
     counts as BIS at all; this mirrors it for the per-raider coverage check.
@@ -930,10 +930,10 @@ def _raider_slot_bis_entries(
         )
 
     # The item actually equipped in this slot when the sim ran always has a real dps entry in its
-    # own slot's results (Droptimizer synthesizes an is_current entry per equipped slot -- see
+    # own slot's results (Droptimizer synthesizes an is_current entry per equipped slot: see
     # DroptimizerSim's docstring). So this is only None if the raider's live (nightly-synced)
-    # gear.item_id has since diverged from that -- a real gear change since their last sim, same
-    # condition _bis_context calls gear_changed_since_sim -- not "no sim at all" (the caller
+    # gear.item_id has since diverged from that: a real gear change since their last sim, same
+    # condition _bis_context calls gear_changed_since_sim: not "no sim at all" (the caller
     # already guarantees a sim exists here, see _raider_bis_drops).
     current_match = _dps_lookup(current, slot)
     current_display = (
@@ -973,7 +973,7 @@ def _raider_slot_bis_entries(
 
     def _alternatives_through_equipped(candidate_item_id: int) -> list[dict]:
         """Every candidate ranked between the displayed item and the raider's own equipped item
-        (inclusive), plus one row past it -- so an officer can see exactly how far behind their
+        (inclusive), plus one row past it: so an officer can see exactly how far behind their
         real gear is, rather than a fixed top-2 slice that could stop short of (or overshoot)
         where it actually sits. Falls back to a fixed top-2 slice if the equipped item isn't
         found in this slot's candidate list at all (only possible if current_match is None,
@@ -1014,7 +1014,7 @@ def _raider_slot_bis_entries(
         )
         alternatives = _alternatives_through_equipped(candidate["item_id"])
         # How much of a real dps upgrade this specific candidate is over the raider's own
-        # currently-equipped item in this slot -- distinct from candidate["delta_pct"], which is
+        # currently-equipped item in this slot: distinct from candidate["delta_pct"], which is
         # relative to the slot's #1 pick, not to what the raider actually has on. Used to sort
         # the Boss Loot tab by "biggest upgrade" rather than raw raider count. None when there's
         # no current-gear dps to compare against (no sim data for whatever's equipped).
@@ -1051,7 +1051,7 @@ def _raider_bis_drops(
 ) -> dict[int, dict]:
     """Item id -> {item metadata, raiders: [...], equipped_raiders: [...]} for every (raider,
     slot) whose own Mythic raid sim puts an item within BIS_MATCH_THRESHOLD_PCT of that slot's
-    top pick -- the reverse of _bis_context's per-raider view, used by /raid/'s Boss Loot tab to
+    top pick: the reverse of _bis_context's per-raider view, used by /raid/'s Boss Loot tab to
     answer "who is this item BIS for." `raiders` only lists raiders still missing the item;
     raiders whose current gear already covers it (see `is_covered` in _raider_slot_bis_entries --
     either the exact item, or a different, equal-or-better item from another source such as
@@ -1072,7 +1072,7 @@ def _raider_bis_drops(
                 raider, slot, own_top, full_ranked, current_gear
             ):
                 # A slot-paired item (finger1/finger2, trinket1/trinket2) can independently clear
-                # the threshold under both named slots -- dedup so the same raider doesn't get
+                # the threshold under both named slots: dedup so the same raider doesn't get
                 # listed twice under the same item.
                 key = (raider.id, item_id)
                 if key in seen_raider_items:
@@ -1102,7 +1102,7 @@ def _raider_bis_drops(
 
 
 def _item_max_upgrade_pct(item: dict) -> float:
-    """Highest upgrade_pct among an item's raiders -- how big an upgrade this item is for
+    """Highest upgrade_pct among an item's raiders: how big an upgrade this item is for
     whichever raider it'd help most, used to sort Boss Loot's item cards. `upgrade_pct` is None
     for a dps raider entry with no current-gear dps to compare against (rare); treated as 0 so it
     still sorts, just last among items that do have a real number.
@@ -1117,7 +1117,7 @@ def _item_max_upgrade_pct(item: dict) -> float:
 def _merge_duplicate_items(items: list[dict]) -> list[dict]:
     """Merges DPS and healer item entries that share the same real item_id into one card (a raid
     item can be BIS for both a DPS raider's own sim and a healer's QE Live result, e.g. a shared
-    trinket) -- item.kind was moved onto each raider entry (see _raider_slot_bis_entries/
+    trinket): item.kind was moved onto each raider entry (see _raider_slot_bis_entries/
     _healer_bis_drops) specifically so a merged card can hold both kinds of raider at once.
     Metadata (icon/item_level/tier/two_handed) is filled in from whichever source has it, since
     DPS/healer sims don't always resolve the same fields (e.g. QE Live's DOM has no two_handed
@@ -1148,14 +1148,14 @@ def _bucket_items_for_tier(
     """Sorts one difficulty track's items into this tier's bosses (keyed by boss id) plus a
     catch-all other_drops list, matching the instance half of an item's source_label against
     Tier.name (same case-insensitive idiom as _setup_boss_order above). An item whose instance
-    doesn't match this tier is skipped -- expected for a stale prior-season sim that hasn't been
+    doesn't match this tier is skipped: expected for a stale prior-season sim that hasn't been
     purged yet (see _boss_loot_context), or simply an item from a different tier.
 
-    `healer_items_by_id` (from _healer_bis_drops) is merged in the same way -- matched directly
+    `healer_items_by_id` (from _healer_bis_drops) is merged in the same way: matched directly
     against `Boss.name` (a healer item's bare `source` has no raid-tier prefix to parse the way
     source_label does, see QeUpgradeFinderSim's docstring). A healer item that doesn't match a
     boss in this tier (dungeon/profession/blank source) is dropped entirely rather than added to
-    other_drops -- consistent with DPS crafted-source sims, which _boss_loot_context already
+    other_drops: consistent with DPS crafted-source sims, which _boss_loot_context already
     excludes from this tab the same way.
     """
     boss_by_name = {b.name.lower(): b for b in tier.bosses}
@@ -1164,7 +1164,7 @@ def _bucket_items_for_tier(
     for item in items_by_id.values():
         if not item["raiders"]:
             # Nobody actually needs this one (either nobody's sim puts it near BIS, or everyone
-            # who'd want it is already covered) -- the boss-loot view is now purely "who has a
+            # who'd want it is already covered): the boss-loot view is now purely "who has a
             # real upgrade available," so skip it rather than showing an empty card.
             continue
         parts = _source_label_parts(item["source_label"])
@@ -1192,7 +1192,7 @@ def _bucket_items_for_tier(
 def _difficulty_bucket(items: list[dict]) -> dict | None:
     """Wraps a difficulty track's merged/sorted items into the {items, bis_piece_count} shape
     the boss-loot template renders one badge from, or None if this track has nothing to show for
-    this boss/other_drops bucket -- lets the template skip an empty Heroic/Mythic badge and
+    this boss/other_drops bucket: lets the template skip an empty Heroic/Mythic badge and
     subsection entirely rather than rendering one with a "0" count.
     """
     if not items:
@@ -1207,7 +1207,7 @@ def _bucket_items_by_boss(
     healer_items_by_id: dict[int, dict] | None = None,
 ) -> list[dict]:
     """Groups mythic_items_by_id/heroic_items_by_id (each from _raider_bis_drops, run
-    separately per raid difficulty track -- see _boss_loot_context) into per-tier boss/
+    separately per raid difficulty track: see _boss_loot_context) into per-tier boss/
     other_drops buckets, each holding an independent Mythic and Heroic sub-bucket so an officer
     can see at a glance which bosses are worth killing on which difficulty. Healer items (which
     QE Live never attributes to a specific difficulty) are only ever merged into the Mythic
@@ -1277,7 +1277,7 @@ def _bucket_items_by_dungeon(
     items_by_id: dict[int, dict],
     healer_items_by_id: dict[int, dict] | None = None,
 ) -> list[dict]:
-    """Same idea as _bucket_items_by_boss, but for Mythic+ dungeons -- there's no DB model for a
+    """Same idea as _bucket_items_by_boss, but for Mythic+ dungeons: there's no DB model for a
     dungeon (unlike Tier/Boss), so `dungeon_names` is just whatever distinct
     DroptimizerSim.dungeon values are actually present among ingested M+ sims, and items are
     grouped flat per dungeon rather than further split by boss/trash-mob within it.
@@ -1322,7 +1322,7 @@ def _bucket_items_by_dungeon(
 
 def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
     """Item id -> {item metadata, raiders: [...]} for every healer's QE Live upgrade candidate
-    (already computed per-raider by _healer_bis_context) -- the healer equivalent of
+    (already computed per-raider by _healer_bis_context): the healer equivalent of
     _raider_bis_drops, merged into the same boss/dungeon buckets DPS items use (see
     _bucket_items_by_boss/_bucket_items_by_dungeon) rather than a separate section. Unlike the
     DPS side there's no `equipped_raiders` bucket: QE Live never reports a downgrade (every
@@ -1330,16 +1330,16 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
     upgrade item in a raider's `upgrades` list is by definition something they don't have yet --
     there's no separate "covered by something as good" case to track. `upgrades` also carries a
     synthetic `is_current` entry per equipped item (see _healer_bis_context, mirroring
-    DroptimizerSim's own is_current entries) -- skipped here, since the Boss Loot tab is about
+    DroptimizerSim's own is_current entries): skipped here, since the Boss Loot tab is about
     who's missing an upgrade, not who already has something equipped. Also restricted to
     `is_bis` candidates (within BIS_MATCH_THRESHOLD_PCT of that slot's own best genuine gain, see
-    _healer_bis_context) -- otherwise every one of a slot's real-but-lesser upgrades (e.g. a #4/#5
+    _healer_bis_context): otherwise every one of a slot's real-but-lesser upgrades (e.g. a #4/#5
     pick trailing the top by a fraction of a percent from a much larger one) would clutter the
     tab, same rationale as the DPS side's own _bis_item_ids_for_slot filter.
 
     finger1/finger2 (and trinket1/trinket2) rows share the same underlying candidate pool (see
     HEALER_SLOT_ORDER/_HEALER_QE_SLOT), so the same real item can appear in both rows for one
-    raider -- deduped by (raider, item_id) the same way _raider_bis_drops dedupes DPS's own
+    raider: deduped by (raider, item_id) the same way _raider_bis_drops dedupes DPS's own
     paired-slot candidates, so a raider isn't listed twice under one item just because both of
     their ring/trinket slots independently surfaced it.
     """
@@ -1350,11 +1350,11 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
             for item in row["upgrades"]:
                 if item.get("is_current"):
                     # A "currently equipped" entry (see _healer_bis_context) isn't something
-                    # this raider needs -- the Boss Loot tab is about who's missing an upgrade.
+                    # this raider needs: the Boss Loot tab is about who's missing an upgrade.
                     continue
                 if not item.get("is_bis"):
                     # A real upgrade, but not close enough to this slot's own best candidate to
-                    # count as the actual BIS pick -- see _healer_bis_context's is_bis tagging.
+                    # count as the actual BIS pick: see _healer_bis_context's is_bis tagging.
                     continue
                 key = (hb["raider"].id, item["item_id"])
                 if key in seen_raider_items:
@@ -1380,18 +1380,18 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
                         "perc_diff": item["perc_diff"],
                         "upgrade_pct": item["perc_diff"],
                         # The physical slot this evaluation came from (finger1/finger2,
-                        # trinket1/trinket2 -- see HEALER_SLOT_ORDER), not the generic slot in
-                        # `item["slot"]`/the bucket above -- real candidates keep QE's own generic
+                        # trinket1/trinket2: see HEALER_SLOT_ORDER), not the generic slot in
+                        # `item["slot"]`/the bucket above: real candidates keep QE's own generic
                         # slot (both rings share one candidate pool, see _HEALER_QE_SLOT), so this
                         # is the only place that says which of the raider's own two physical
                         # slots this row was actually evaluated against.
                         "slot": row["slot"],
-                        # From RaiderCurrentGear -- what this raider actually has equipped in
+                        # From RaiderCurrentGear: what this raider actually has equipped in
                         # *this* row's own slot (see _healer_bis_context's row.current), so the
                         # Boss Loot card can show it the same way the DPS side shows an "Equipped"
                         # item next to each candidate. Unlike DPS there's no dps/percent number
-                        # for the equipped item itself -- QE Live's candidate list never includes
-                        # a synthetic "keep as-is" entry the way Droptimizer does -- so this is
+                        # for the equipped item itself: QE Live's candidate list never includes
+                        # a synthetic "keep as-is" entry the way Droptimizer does: so this is
                         # name/ilvl only, no delta.
                         "current": row["current"],
                         "gear_changed_since_sim": row["gear_changed_since_sim"],
@@ -1403,12 +1403,12 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
 async def _boss_loot_context(
     session: AsyncSession, healer_bis: list[dict]
 ) -> dict[str, Any]:
-    """Data for /raid/'s Boss Loot tab -- no season filter, unlike Kills/Surveys/BoEs.
+    """Data for /raid/'s Boss Loot tab: no season filter, unlike Kills/Surveys/BoEs.
 
     DroptimizerSim has no season dimension: a combined-tile raid sim (raid_instance_id=-91)
     self-replaces as officers re-sim into the next season's tile, but M+ dungeon sims and
     individually-tiled raid sims (e.g. a mid-season raid with its own source tile, see
-    DroptimizerSim's docstring) don't -- their `dungeon`/`raid_instance_id` identity means a new
+    DroptimizerSim's docstring) don't: their `dungeon`/`raid_instance_id` identity means a new
     season's sim never overwrites the old one, so stale prior-season rows would otherwise linger
     indefinitely with nothing to filter them out. Officers are expected to use /admin/'s "Purge
     all sims" at the start of a new season instead, so this tab only ever has one season's worth
@@ -1449,7 +1449,7 @@ async def _boss_loot_context(
         raider_sims_by_id.setdefault(sim.raider_id, []).append(sim)
 
     # Heroic-track raid sims, kept in their own per-raider ranking rather than merged with the
-    # Mythic ones above -- a Heroic item should only surface on this tab if it's still a real
+    # Mythic ones above: a Heroic item should only surface on this tab if it's still a real
     # upgrade over a raider's actual current gear (see _bucket_items_by_boss's docstring), not
     # merely because it scores lower than something Mythic-track.
     heroic_sims = (
@@ -1469,7 +1469,7 @@ async def _boss_loot_context(
     for sim in heroic_sims:
         raider_heroic_sims_by_id.setdefault(sim.raider_id, []).append(sim)
 
-    # Mirrors the raid query above but for Mythic+ -- all of a raider's dungeon sims (across
+    # Mirrors the raid query above but for Mythic+: all of a raider's dungeon sims (across
     # every dungeon they've been simmed for) are combined into one per-slot ranking, same as the
     # raid side normally only ever has one raid-mythic sim. Droptimizer's own candidate list
     # already spans every source it knows about regardless of which dungeon was simmed, so this
@@ -1555,7 +1555,7 @@ async def _index_context(
     app_settings = await get_app_settings(session)
 
     # DroptimizerSim is never populated for a healer role (Raidbots automation excludes the 7
-    # healer specs entirely, see bot/raidbots_automation.py:NON_DPS_SPEC_NAMES) -- excluding
+    # healer specs entirely, see bot/raidbots_automation.py:NON_DPS_SPEC_NAMES): excluding
     # healer-role raiders here too means the BIS tab's single chip bar (bis_chips below) shows
     # each raider exactly once, as whichever card shape (DPS or Healer) actually applies to them,
     # rather than a healer also appearing in the DPS list showing a permanently-empty "no sim"
@@ -1565,7 +1565,7 @@ async def _index_context(
     )
     healer_bis_ctx = await _healer_bis_context(session, all_raiders)
 
-    # One combined, alphabetically-ordered chip bar/panel set for the BIS tab -- a raider is
+    # One combined, alphabetically-ordered chip bar/panel set for the BIS tab: a raider is
     # either DPS or healer, never both, so there's no dedup concern merging the two lists this
     # way; the template branches each panel's content on `kind`.
     bis_chips = sorted(
@@ -1681,7 +1681,7 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
             raider.wow_class = char["class"]
             raider.is_active = True
 
-    # wowaudit's tracked characters are the real raid roster -- anyone no longer in that
+    # wowaudit's tracked characters are the real raid roster: anyone no longer in that
     # list has left the roster, same as clicking Deactivate manually.
     deactivated = 0
     for raider in existing:
@@ -1790,7 +1790,7 @@ async def refresh_gear(
 ) -> RedirectResponse:
     """Forces a fresh Blizzard gear/race/level pull for one raider (sync_raider_gear_and_profile,
     the same per-raider work the nightly sync does for everyone) rather than waiting for the next
-    nightly cycle -- for an officer about to run/test a Droptimizer sim who wants this raider's
+    nightly cycle: for an officer about to run/test a Droptimizer sim who wants this raider's
     RaiderCurrentGear/race/level current right now.
     """
     raider = await session.get(Raider, raider_id)
@@ -1918,7 +1918,7 @@ async def close_discord_cell(
     raider_id: int,
     session: AsyncSession = Depends(get_session),
 ) -> JSONResponse:
-    """Re-renders the Discord-link cell back to its closed state -- the picker's Cancel button,
+    """Re-renders the Discord-link cell back to its closed state: the picker's Cancel button,
     which needs *some* server round trip to get the closed-state markup back (rather than
     duplicating that markup client-side in JS), but makes no changes of its own.
     """
@@ -1960,7 +1960,7 @@ async def _upsert_qe_sim(
     slot_items: list[dict],
 ) -> QeUpgradeFinderSim:
     """Upserts `slot_items` (bot/qe_automation.py:scrape_upgrades_by_slot's DOM-scraped, tier
-    -annotated results) into QeUpgradeFinderSim, replacing any existing row for this raider -- QE
+    -annotated results) into QeUpgradeFinderSim, replacing any existing row for this raider: QE
     Live only ever reflects one "current" result per raider, unlike DroptimizerSim's multi-track
     history. Shared between scripts/run_qe_upgrade_finder.py's automated flow and
     _ingest_qe_report's manual-paste flow below, so both paths write the exact same shape --
@@ -2019,7 +2019,7 @@ async def _ingest_qe_report(session: AsyncSession, report_url: str) -> RedirectR
         return RedirectResponse(
             _err(
                 "/raid/#bis",
-                f"{summary['character_name']} isn't a rostered raider -- link or add "
+                f"{summary['character_name']} isn't a rostered raider: link or add "
                 "them in the Roster tab first.",
             ),
             status_code=303,
@@ -2051,7 +2051,7 @@ async def _ingest_qe_report(session: AsyncSession, report_url: str) -> RedirectR
         _ok(
             "/raid/#bis",
             # QE's own `spec` field already combines class + spec (e.g. "Mistweaver Monk"),
-            # unlike Droptimizer's separate wow_class/spec -- no wow_class prefix needed here.
+            # unlike Droptimizer's separate wow_class/spec: no wow_class prefix needed here.
             f"Ingested QE Live report for {matched_raider.character_name}, {summary['spec']}.",
         ),
         status_code=303,
@@ -2085,7 +2085,7 @@ async def _ingest_droptimizer(
         return RedirectResponse(_err("/raid/#bis", str(exc)), status_code=303)
 
     # Attribute automatically from the report's own character name rather than asking the
-    # officer to pick from a dropdown -- every sim must belong to a real rostered raider now
+    # officer to pick from a dropdown: every sim must belong to a real rostered raider now
     # that spec-reference sims are gone.
     matched_raider = await session.scalar(
         select(Raider).where(Raider.character_name.ilike(parsed["character_name"]))
@@ -2094,7 +2094,7 @@ async def _ingest_droptimizer(
         return RedirectResponse(
             _err(
                 "/raid/#bis",
-                f"{parsed['character_name']} isn't a rostered raider -- link or add "
+                f"{parsed['character_name']} isn't a rostered raider: link or add "
                 "them in the Roster tab first.",
             ),
             status_code=303,
@@ -2102,7 +2102,7 @@ async def _ingest_droptimizer(
 
     # Replace any sim that's either the exact same Raidbots report (report_id is globally
     # unique) or the previous active sim for this raider+source+track+dungeon+raid_instance_id
-    # -- so re-pasting a report replaces it, while a raider's raid/M+/crafted sims, multiple loot
+    #: so re-pasting a report replaces it, while a raider's raid/M+/crafted sims, multiple loot
     # tracks within one of those sources (confirmed real: M+ has both "Mythic 10" and "Voidforged
     # (Myth)"; crafted has "Myth Dawncrest" and "Ascendant Voidcore"), each of the 8
     # individually-simmed Mythic+ dungeons (via `dungeon`), and a raid simmed via its own separate
@@ -2168,7 +2168,7 @@ async def ingest_sim(
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     """One paste form accepts either a Raidbots Droptimizer report URL or a QE Live Upgrade
-    Finder report URL, dispatched by which domain the pasted URL belongs to -- an officer doesn't
+    Finder report URL, dispatched by which domain the pasted URL belongs to: an officer doesn't
     need to know which tool a given raider was simmed with. Gated on
     AppSetting.raid_bis_ingest_enabled the same way the form itself is hidden, so a stale tab with
     the form still showing can't bypass the toggle. Doesn't gate _ingest_droptimizer/

@@ -11,7 +11,7 @@ active defensives anyway, so hero-tree-only abilities just fall back to being tr
 available (same as baseline abilities not gated by any talent at all).
 
 Each talent node's tooltip also carries a `spell_tooltip.cooldown` field (confirmed against the
-live API, e.g. `{"en_US": "1 min cooldown"}`) -- static game data, not tied to any character, so
+live API, e.g. `{"en_US": "1 min cooldown"}`): static game data, not tied to any character, so
 unlike the RenegadesExport addon (see addon/RenegadesExport/README.md) this covers every
 class/spec without needing to log into (or even own) a character of that class. The addon
 remains useful as a supplement for base/innate abilities that aren't part of the modern talent
@@ -64,7 +64,7 @@ _ICON_FETCH_CONCURRENCY = 10
 # "45 sec cooldown".
 _COOLDOWN_TEXT = re.compile(r"(\d+(?:\.\d+)?)\s*(sec|min)\s*cooldown", re.IGNORECASE)
 
-# Same threshold as RenegadesExport's MIN_COOLDOWN_SECONDS -- GCD-length "cooldowns" aren't
+# Same threshold as RenegadesExport's MIN_COOLDOWN_SECONDS: GCD-length "cooldowns" aren't
 # useful for TrackedAbility tracking.
 _MIN_COOLDOWN_SECONDS = 10
 

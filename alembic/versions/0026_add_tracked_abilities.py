@@ -110,7 +110,7 @@ def upgrade() -> None:
 
     # Backfill ability_id/icon for the newly-seeded cooldowns from casts already ingested,
     # same "global across every report" lookup reanalyze_all_fights already does for
-    # consumables -- so a cooldown someone has already cast doesn't show blank until the next
+    # consumables: so a cooldown someone has already cast doesn't show blank until the next
     # nightly reanalyze.
     op.execute(
         """

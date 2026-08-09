@@ -11,7 +11,7 @@ last successful result (shared.models.QeGearSnapshot, checked in
 scripts/run_qe_upgrade_finder.py), so a scheduled run on a quiet week mostly no-ops.
 
 Scheduled for 5:30am UTC, 30 minutes after the Droptimizer scheduled run (05:00 UTC) rather than
-at the same instant -- the VPS this runs on is memory-constrained (~3.7GiB RAM, relies on swap),
+at the same instant: the VPS this runs on is memory-constrained (~3.7GiB RAM, relies on swap),
 and two independent headless-Chromium automation runs starting simultaneously would compete for
 that same limited headroom.
 """

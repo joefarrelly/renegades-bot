@@ -144,7 +144,7 @@
 
 <script>
   // Runs inside an IIFE since ajax data-fetch swaps re-execute every <script> in <main> (see
-  // base.html) -- a bare top-level function/const here would throw "redeclaration" on the next
+  // base.html): a bare top-level function/const here would throw "redeclaration" on the next
   // swap.
   (() => {
   function setTierOpen(tierId, open) {
@@ -167,7 +167,7 @@
 
   // Reopen the tier being edited after its modal form saves. The save is an ajax data-fetch
   // (see base.html) that swaps <main> entirely rather than navigating, so location.hash never
-  // changes -- sessionStorage carries the tier id across that swap instead.
+  // changes: sessionStorage carries the tier id across that swap instead.
   const reopenTierId = sessionStorage.getItem('setupReopenTier');
   if (reopenTierId) {
     sessionStorage.removeItem('setupReopenTier');
@@ -188,7 +188,7 @@
   }
 
   // Values come through data-* attributes rather than an inline onclick with interpolated JS
-  // string literals -- a raid name containing a quote character would otherwise break out of
+  // string literals: a raid name containing a quote character would otherwise break out of
   // the handler's string/attribute delimiters (confirmed: tojson's double-quoted output broke
   // out of the onclick="..." attribute immediately, regardless of content).
   document.querySelectorAll('.tier-edit-btn').forEach(btn => {
@@ -238,7 +238,7 @@
   // row), so dragging never fires from clicks on the toggle/Edit/Delete controls inside the row.
   // Events are delegated on the container rather than bound per-row, and the reorder is
   // persisted on 'dragend' (which always fires once a drag starts, unlike 'drop', which the
-  // spec only fires if *both* dragenter and dragover had their default prevented -- binding
+  // spec only fires if *both* dragenter and dragover had their default prevented: binding
   // dragover per-row missed dragenter, so 'drop' silently never fired and nothing was saved).
   const list = document.getElementById('tiers-list');
   if (!list) return;

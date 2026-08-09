@@ -21,7 +21,7 @@
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
   <h2 class="text-lg font-semibold text-white mb-1">Officer Access</h2>
-  <p class="text-sm text-gray-500 mb-4">Officers can log in to the web admin. You always have access regardless of this list. "View as" browses the site as that officer, to verify what they can and can't access -- a banner lets you exit back to your own account.</p>
+  <p class="text-sm text-gray-500 mb-4">Officers can log in to the web admin. You always have access regardless of this list. "View as" browses the site as that officer, to verify what they can and can't access: a banner lets you exit back to your own account.</p>
 
   <div class="mb-4 space-y-2">
     <div class="flex items-center justify-between bg-gray-800 rounded px-3 py-2 border border-yellow-900">
@@ -62,7 +62,7 @@
   <h2 class="text-lg font-semibold text-white mb-1">Nightly Sync</h2>
   <p class="text-sm text-gray-500 mb-4">
     Runs one step of the automatic sync loops on demand, instead of running every step together
-    -- e.g. syncing gear right before a Droptimizer run without also triggering a fight
+   : e.g. syncing gear right before a Droptimizer run without also triggering a fight
     reanalysis. "Sync checks" runs Kills, Mounts, and Vault together (their shared 2-hour loop,
     not the 1am UTC one below) rather than as three separate buttons, since /checks/'s "Last
     synced" indicator only updates once all three have completed successfully together.
@@ -148,7 +148,7 @@
             <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
             {% if subject.gear_ok is not none %}
             <span class="{{ 'text-green-400' if subject.gear_ok else 'text-red-400' }}"
-              title="{{ 'Gear refreshed from the armory before this batch ran' if subject.gear_ok else 'Live gear refresh failed -- used the last nightly-synced gear instead' }}">
+              title="{{ 'Gear refreshed from the armory before this batch ran' if subject.gear_ok else 'Live gear refresh failed: used the last nightly-synced gear instead' }}">
               {{ 'Gear synced' if subject.gear_ok else 'Gear stale' }}
             </span>
             {% endif %}
@@ -238,7 +238,7 @@
   // the Droptimizer card (not base.html) since it only applies when that card is rendered, and
   // base.html's ajax swap handler already re-executes any <script> inside a swapped <main>.
   (function () {
-    // Mirrors base.html's `class_colors` Jinja global -- duplicated here (not injected via
+    // Mirrors base.html's `class_colors` Jinja global: duplicated here (not injected via
     // tojson) since it's a fixed, rarely-changing lookup, same rationale as
     // web/routers/settings.py's own CLASS_COLORS duplicate.
     const CLASS_COLORS = {
@@ -307,7 +307,7 @@
             gearEl.className = subject.gear_ok ? 'text-green-400' : 'text-red-400';
             gearEl.title = subject.gear_ok
               ? 'Gear refreshed from the armory before this batch ran'
-              : 'Live gear refresh failed -- used the last nightly-synced gear instead';
+              : 'Live gear refresh failed: used the last nightly-synced gear instead';
             gearEl.textContent = subject.gear_ok ? 'Gear synced' : 'Gear stale';
             left.appendChild(gearEl);
           }
@@ -380,7 +380,7 @@
           renderDroptimizerStatus(data);
           if (data.status !== 'running') clearInterval(intervalId);
         } catch {
-          // Network blip -- just try again on the next tick.
+          // Network blip: just try again on the next tick.
         }
       }, 5000);
     }
@@ -480,7 +480,7 @@
 
 </div>
 <script>
-  // Polls /admin/qe-run-status every 5s while a run is in progress -- mirrors the Droptimizer
+  // Polls /admin/qe-run-status every 5s while a run is in progress: mirrors the Droptimizer
   // card's own poller above, simpler since QE Live subjects have no per-job breakdown (one
   // "job" per raider, not a job-key matrix).
   (function () {
@@ -571,7 +571,7 @@
           renderQeStatus(data);
           if (data.status !== 'running') clearInterval(intervalId);
         } catch {
-          // Network blip -- just try again on the next tick.
+          // Network blip: just try again on the next tick.
         }
       }, 5000);
     }

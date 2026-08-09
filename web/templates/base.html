@@ -30,7 +30,7 @@
   <style>
     /* Reskin Wowhead's tooltip widget (dark navy/blue by default) to match the app's
        gray-950/yellow-400 theme. Class names come from the widget's own rendered DOM
-       (.wowhead-tooltip, .whtt-*, .q) -- !important is required since the widget sets
+       (.wowhead-tooltip, .whtt-*, .q): !important is required since the widget sets
        some of these inline per render. */
     .wowhead-tooltip {
       background: #111827 !important; /* gray-900 */
@@ -39,7 +39,7 @@
       box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6) !important;
       padding: 0.25rem 0.4rem !important;
       /* A previous "margin-left: -160px" nudge here (tuned only for the boss-consistency
-         timeline's narrow icon links) was global, not scoped to that view -- it also shifted
+         timeline's narrow icon links) was global, not scoped to that view: it also shifted
          every other Wowhead tooltip site-wide, including /raid/'s BIS tab, which is where it
          surfaced as a flicker (the tooltip landing on top of the very link being hovered,
          triggering a mouseenter/mouseleave loop). Removed rather than re-scoped: the widget
@@ -68,7 +68,7 @@
       display: none !important;
     }
     /* Tailwind's own reset (via the CDN build) strips most default browser chrome from form
-       controls, which also erases the browser's default disabled appearance -- so a disabled
+       controls, which also erases the browser's default disabled appearance: so a disabled
        button/select/input looked identical to an enabled one everywhere in the app (confirmed
        real: the roster Discord-link controls disabled via data-lock-group gave no visible
        feedback at all). Applied globally rather than per-button, since this affects every
@@ -157,7 +157,7 @@
             });
           }
         } catch {
-          // Network blip -- just try again on the next tick.
+          // Network blip: just try again on the next tick.
         }
       }, 1500);
     }
@@ -165,7 +165,7 @@
     const formsInFlight = new WeakSet();
 
     // Replaces `target` with the parsed `html`, returning the new element. A plain <div>'s
-    // innerHTML can't correctly parse table-context markup like <td> -- the HTML parser's
+    // innerHTML can't correctly parse table-context markup like <td>: the HTML parser's
     // foster-parenting rules silently drop/misplace it outside a real <table>/<tr> (confirmed
     // real: the roster Discord cell's <td> fragment ended up as a bare child of <tr>, breaking
     // that row's height). <template>.innerHTML uses the "template contents" fragment-parsing
@@ -176,7 +176,7 @@
       temp.innerHTML = html.trim();
       const newEl = temp.content.firstElementChild;
       target.replaceWith(newEl);
-      // <script> tags set via innerHTML don't execute -- replace each with a fresh element so
+      // <script> tags set via innerHTML don't execute: replace each with a fresh element so
       // any per-fragment script reruns (mirrors the <main> swap below).
       newEl.querySelectorAll('script').forEach(oldScript => {
         const newScript = document.createElement('script');
@@ -210,7 +210,7 @@
           });
           if (res.ok) patchFragment(el, (await res.json()).html);
         } catch {
-          // Best-effort cleanup -- if this fails the stale picker just stays open, no worse
+          // Best-effort cleanup: if this fails the stale picker just stays open, no worse
           // than before this existed.
         }
       }
@@ -225,7 +225,7 @@
       if (formsInFlight.has(form)) return;
       formsInFlight.add(form);
 
-      // Captured before disabling controls below -- disabled fields are omitted from FormData.
+      // Captured before disabling controls below: disabled fields are omitted from FormData.
       // A multipart form (file upload) is sent as raw FormData with no explicit Content-Type,
       // so the browser sets the multipart boundary itself; URLSearchParams would flatten any
       // File field to its filename string and drop the file contents.
@@ -233,7 +233,7 @@
       const body = isMultipart ? new FormData(form) : new URLSearchParams(new FormData(form));
 
       // A fragment-target form patches one element in place instead of swapping the whole
-      // <main> -- see the "Fragment swap" pattern in CLAUDE.md. `fragment=1` tells the server
+      // <main>: see the "Fragment swap" pattern in CLAUDE.md. `fragment=1` tells the server
       // to respond with {html} (or {removed: true}) JSON instead of redirecting.
       const fragmentTarget = form.dataset.fragmentTarget;
       if (fragmentTarget) body.set('fragment', '1');
@@ -242,7 +242,7 @@
       controls.forEach(el => { el.disabled = true; });
 
       // Other forms sharing this form's data-lock-group (e.g. every raider row's Discord-link
-      // controls) are disabled too for the duration -- otherwise an officer can click "Link"
+      // controls) are disabled too for the duration: otherwise an officer can click "Link"
       // on a second row while the first is still resolving and lose track of which action
       // belongs to which raider (confirmed real, roster Discord linking).
       const lockGroup = form.dataset.lockGroup;
@@ -282,7 +282,7 @@
             const newEl = patchFragment(target, data.html);
             await closeOtherOpenGroups(newEl);
           }
-          // extra_fragments patches other, unrelated elements from the same response -- e.g.
+          // extra_fragments patches other, unrelated elements from the same response: e.g.
           // linking a roster raider's Discord account patches both the Discord cell (the
           // primary fragmentTarget above) and that row's Unlink button cell, which depends on
           // the same raider.discord_id but lives in a separate <td> the primary target can't
@@ -297,7 +297,7 @@
         }
         if (res.url && res.url !== window.location.href) {
           // Response.url always strips any fragment from the redirect target (per the Fetch
-          // spec), even though the server's Location header may have included one -- so a
+          // spec), even though the server's Location header may have included one: so a
           // hash-tabbed page (e.g. /settings/#logs) needs its current hash reapplied here, or an
           // ajax action always bounces back to the page's default tab regardless of what the
           // server redirects to.
@@ -307,7 +307,7 @@
             newUrl.hash = currentUrl.hash;
           }
           // A flash-style message (see _err()/_ok() in web/routers/*.py) rides along as `msg`
-          // (+ optional `type`) query params on the redirect target -- shown as a toast rather
+          // (+ optional `type`) query params on the redirect target: shown as a toast rather
           // than left sitting in the URL bar (or rendered as a lingering banner in the swapped
           // page).
           const flashMsg = newUrl.searchParams.get('msg');
@@ -325,7 +325,7 @@
         if (newMain) {
           const main = document.querySelector('main');
           main.innerHTML = newMain.innerHTML;
-          // <script> tags inserted via innerHTML don't execute -- replace each with a fresh
+          // <script> tags inserted via innerHTML don't execute: replace each with a fresh
           // element so any page-specific script (tab switchers, search widgets, ...) reruns.
           main.querySelectorAll('script').forEach(oldScript => {
             const newScript = document.createElement('script');
@@ -360,7 +360,7 @@
   let _confirmCallback = null;
 
   // `label`/`destructive` default to the delete confirmation every other caller uses (red
-  // "Delete" button) -- the BoE tracker's Mark Sold/Traded/Deposited confirmations are the only
+  // "Delete" button): the BoE tracker's Mark Sold/Traded/Deposited confirmations are the only
   // non-destructive uses of this shared modal, so they pass a neutral label/style instead.
   function openConfirm(message, onConfirm, label = 'Delete', destructive = true) {
     document.getElementById('confirm-message').textContent = message;
@@ -400,7 +400,7 @@
     success: 'bg-green-900 border-green-700 text-green-200',
   };
 
-  // Global, reusable toast -- used for flash-style messages carried on a redirect (e.g. a
+  // Global, reusable toast: used for flash-style messages carried on a redirect (e.g. a
   // duplicate-flag error from /settings/), and available for any future one-off notification
   // without needing its own bespoke banner markup.
   function showToast(message, type) {

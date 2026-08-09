@@ -10,7 +10,7 @@ RaiderCurrentGear/Raider.race/Raider.level and Raider.sim_spec. RaiderCurrentGea
 kept current by the nightly sync (bot/cogs/sync_kills.py), but before a raider's job batch runs
 this script also does its own live Blizzard armory re-fetch (_refresh_raider_gear) right then, so
 a sim never runs against gear that's gone stale between the last nightly sync and whenever this
-run actually happens -- a failed live refresh just falls back to the last-synced data rather than
+run actually happens: a failed live refresh just falls back to the last-synced data rather than
 aborting the raider's batch. A raider with no sim_spec configured, whose sim_spec is a non-DPS
 spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), whose gear/profile has never synced at all, or
 who has no SimcTalentPreset for their class/spec is skipped (benign except for the gear case)
@@ -19,24 +19,24 @@ before a browser page is ever opened for them (_raider_precheck), checked once p
 identically and there's no reason to pay the per-submission stagger ~20 times over just to
 rediscover the same skip.
 
-Usage (from inside the web container, or standalone -- no FastAPI request needed):
+Usage (from inside the web container, or standalone: no FastAPI request needed):
     python scripts/run_raidbots_sims.py <run_id> [mode] [target]
 
 `run_id` is the id of a DroptimizerSimRun row already created by web/routers/admin.py's
-run_raidbots_sims_now/run_raidbots_sims_test -- this script only updates that row as it
+run_raidbots_sims_now/run_raidbots_sims_test: this script only updates that row as it
 progresses, it doesn't create it (so the admin route can render a "started" state immediately on
 redirect, before the subprocess has even launched a browser).
 
 `mode`/`target` select one of four flows:
-  - (omitted): the normal all-raiders flow -- every job type (bot/raidbots_automation.py:ALL_JOBS
-    -- raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
+  - (omitted): the normal all-raiders flow: every job type (bot/raidbots_automation.py:ALL_JOBS
+   : raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
     variants) for every active, Discord-linked raider (non-DPS specs skipped per-raider, see
     above).
   - `raider <character_name>`: ALL_JOBS against just that one raider, for verifying new job types
     work before wiring them into the real all-raiders flow (see /admin/'s "Test a single raider"
     form).
   - `job <job_key>`: just one job (bot/raidbots_automation.py:ALL_JOBS, matched by
-    DroptimizerJob.key) against every active/Discord-linked raider -- the same raider selection
+    DroptimizerJob.key) against every active/Discord-linked raider: the same raider selection
     as the normal all-raiders flow, but without re-running every other job type for everyone
     (e.g. `job raid-sporefall-mythic` to backfill a newly added job for the whole roster without
     re-simming raid/M+/profession jobs that are already current).
@@ -114,7 +114,7 @@ SUBMIT_STAGGER_MAX_SECONDS = 15
 POLL_INTERVAL_SECONDS = 60
 
 # Playwright's bundled Chromium reports a "HeadlessChrome" user agent by default in some launch
-# modes -- overridden here to a real desktop Chrome UA/viewport so requests don't self-identify
+# modes: overridden here to a real desktop Chrome UA/viewport so requests don't self-identify
 # as automated. Every other browser header (Accept, Accept-Language, sec-ch-ua, ...) is already
 # sent normally, since this drives a real Chromium instance rather than raw HTTP requests.
 BROWSER_USER_AGENT = (
@@ -127,10 +127,10 @@ BROWSER_VIEWPORT = {"width": 1366, "height": 900}
 def _ingest_outcome(location: str) -> tuple[bool, str]:
     """_ingest_droptimizer redirects to a ?msg=...&type=success (or plain ?msg=...) query
     string rather than returning a value directly (it's shared with the officer-paste web
-    route) -- this pulls the success flag and message back out of that redirect target.
+    route): this pulls the success flag and message back out of that redirect target.
 
     _err/_ok (web/routers/raid.py) build this as f"{url}?msg=...", where `url` is itself
-    "/raid/#bis" -- confirmed real that this puts the query string *after* the URL fragment
+    "/raid/#bis": confirmed real that this puts the query string *after* the URL fragment
     ("/raid/#bis?msg=...&type=success"), which urlparse treats as part of the fragment rather
     than the query, leaving urlparse(location).query empty. Splitting on the first "?" directly
     sidesteps that instead of relying on urlparse's query component.
@@ -155,12 +155,12 @@ async def _record_result(
     raider/profile. Kept as a separate field (not baked into a combined display string) so
     /admin/ can group results by raider itself.
 
-    `benign=True` (NoDroptimizerCandidatesError -- Raidbots had no upgrade candidates to offer;
-    NonDpsSpecError -- the raider's sim_spec is a healer spec, not simmed by policy;
-    MissingSimSpecError -- no sim_spec configured at all; or MissingTalentPresetError --
-    no SimcTalentPreset for that class/spec -- none of these are an automation problem) counts
+    `benign=True` (NoDroptimizerCandidatesError: Raidbots had no upgrade candidates to offer;
+    NonDpsSpecError: the raider's sim_spec is a healer spec, not simmed by policy;
+    MissingSimSpecError: no sim_spec configured at all; or MissingTalentPresetError --
+    no SimcTalentPreset for that class/spec: none of these are an automation problem) counts
     toward `run.skipped` instead of `run.failed`, and is flagged in
-    the stored result so /admin/'s Failure details/retry-failed flow can exclude it -- retrying a
+    the stored result so /admin/'s Failure details/retry-failed flow can exclude it: retrying a
     benign skip would just reproduce the same no-op every time.
     """
     log_label = f"{raider_name} ({job_key})" if job_key else raider_name
@@ -186,7 +186,7 @@ async def _record_result(
     if not error:
         log.info("%s: sim ingested.", log_label)
     elif benign:
-        # NoDroptimizerCandidatesError/NonDpsSpecError -- Raidbots genuinely had nothing to sim,
+        # NoDroptimizerCandidatesError/NonDpsSpecError: Raidbots genuinely had nothing to sim,
         # not a real problem, so this doesn't need the same attention as an actual failure.
         log.info("%s: %s", log_label, error)
     else:
@@ -197,7 +197,7 @@ async def _record_gear_refresh(
     run_id: int, raider_name: str, ok: bool, error: str | None
 ) -> None:
     """Records whether _refresh_raider_gear's live Blizzard armory re-fetch succeeded for one
-    raider, so /admin/ can show it alongside that raider's job outcomes -- a failed refresh falls
+    raider, so /admin/ can show it alongside that raider's job outcomes: a failed refresh falls
     back to last-synced gear silently as far as the sim itself is concerned, but officers should
     still be able to see it happened. One entry per raider (not per job), same rationale as
     _raider_precheck being checked once per raider rather than once per job.
@@ -310,7 +310,7 @@ async def _all_consumable_presets(
 ) -> list[DroptimizerConsumablePreset]:
     """Eager-loads flask/food/potion (see bot/raidbots_automation.py:_apply_consumable_preset)
     since the DB session that fetches these closes before the Playwright automation loop below
-    runs -- a lazy-loaded relationship accessed after that point would fail.
+    runs: a lazy-loaded relationship accessed after that point would fail.
     """
     return list(
         await session.scalars(
@@ -328,7 +328,7 @@ async def _crafted_stats_by_class_spec(
 ) -> dict[tuple[str, str], str]:
     """(wow_class, spec) -> preferred_stats, for every configured
     DroptimizerCraftedStatsPreset. Only ever consulted for PROFESSION_SOURCE_LABEL jobs (see
-    bot.raidbots_automation.PREFERRED_STATS_OPTIONS) -- a raider whose (wow_class, sim_spec) has
+    bot.raidbots_automation.PREFERRED_STATS_OPTIONS): a raider whose (wow_class, sim_spec) has
     no preset here just leaves Raidbots on its own default, unlike a missing talent preset.
     """
     presets = list(await session.scalars(select(DroptimizerCraftedStatsPreset)))
@@ -339,7 +339,7 @@ async def _gear_by_raider(
     session: AsyncSession, raider_ids: list[int]
 ) -> dict[int, list[RaiderCurrentGear]]:
     """Loads every RaiderCurrentGear row for `raider_ids` up front, grouped by raider_id, so
-    _raider_simc_text below never needs its own DB access -- same rationale as
+    _raider_simc_text below never needs its own DB access: same rationale as
     _all_consumable_presets (the session closes before the Playwright loop runs).
     """
     rows = list(
@@ -380,17 +380,17 @@ async def _refresh_raider_gear(
 ) -> None:
     """Re-fetches `raider`'s currently-equipped gear and race/level from the Blizzard armory
     right before their job batch is submitted, rather than trusting whatever the last nightly
-    sync captured -- gear can change between the nightly sync and whenever this run happens, and
+    sync captured: gear can change between the nightly sync and whenever this run happens, and
     an automated sim should reflect what's actually equipped right now, not a stale snapshot.
     Runs once per raider (not per job, same rationale as _raider_precheck), before
-    _raider_precheck's gear/talent checks inside _submit_raider_job -- so a raider only reaches
+    _raider_precheck's gear/talent checks inside _submit_raider_job: so a raider only reaches
     the talent-preset check with fresh gear data.
 
     Mutates `raider` in place and updates `gear_by_raider[raider.id]` in place, both of which
     every already-built WorkItem closure for this raider reads lazily at submit time (see
     _raider_work_items/_retry_work_items), so no work item needs to be rebuilt after this runs.
     A failed refresh is logged, recorded via _record_gear_refresh, and swallowed rather than
-    aborting this raider's batch -- falls back to whatever gear was already loaded from the last
+    aborting this raider's batch: falls back to whatever gear was already loaded from the last
     nightly sync.
     """
     try:
@@ -426,7 +426,7 @@ def _raider_simc_text(
     raider: Raider, gear_rows: list[RaiderCurrentGear], talent_string: str | None
 ) -> str:
     """Builds a SimC profile for `raider` entirely from the DB (Raider.race/level +
-    RaiderCurrentGear, both kept current by the nightly sync) -- no live Blizzard call needed at
+    RaiderCurrentGear, both kept current by the nightly sync): no live Blizzard call needed at
     sim-submission time. `gear_rows` are already simc-slug keyed (RaiderCurrentGear.slot), so no
     slot translation is needed here.
     """
@@ -480,7 +480,7 @@ def _gear_signature(gear_rows: list[RaiderCurrentGear]) -> list[dict]:
 
 
 class WorkItem(NamedTuple):
-    """One (raider, job) submission -- `label` is the raider's character_name, `job_key`
+    """One (raider, job) submission: `label` is the raider's character_name, `job_key`
     distinguishes multiple jobs against the same raider. `raider` is kept alongside `submit`
     (not just baked into its closure) so the main loop can run a live gear refresh once per
     raider group before dispatching that raider's jobs (see _refresh_raider_gear).
@@ -505,22 +505,22 @@ def _raider_precheck(
     spec_name = raider.sim_spec
     if spec_name is None:
         raise MissingSimSpecError(
-            f"{raider.character_name} has no Sim Spec set -- configure one in "
+            f"{raider.character_name} has no Sim Spec set: configure one in "
             "/raid/'s Roster tab."
         )
     if f"{spec_name} {raider.wow_class}" in NON_DPS_SPEC_NAMES:
         raise NonDpsSpecError(
-            f"{raider.character_name} is {spec_name} {raider.wow_class} -- personal dps isn't "
+            f"{raider.character_name} is {spec_name} {raider.wow_class}: personal dps isn't "
             "a meaningful BIS signal for this spec, not simmed."
         )
     if raider.race is None or raider.level is None or not gear_rows:
         raise SimFailedError(
-            f"{raider.character_name} has no synced gear/profile data yet -- wait for the "
+            f"{raider.character_name} has no synced gear/profile data yet: wait for the "
             "nightly sync or use Refresh Gear on /raid/'s BIS tab."
         )
     if talent_string is None:
         raise MissingTalentPresetError(
-            f"No SimcTalentPreset configured for {spec_name} {raider.wow_class} -- add one in "
+            f"No SimcTalentPreset configured for {spec_name} {raider.wow_class}: add one in "
             "/settings/'s Loot tab before simming this spec."
         )
 
@@ -565,7 +565,7 @@ async def _submit_raider_job(
     preferred_stats: str | None = None,
 ) -> str:
     """Validates `raider` has everything needed to build a SimC profile, then submits via
-    submit_paste_job -- raises before ever opening a browser page for a raider we don't intend
+    submit_paste_job: raises before ever opening a browser page for a raider we don't intend
     to (or can't) sim, so these show up as a benign skip in the run report exactly like a
     NoDroptimizerCandidatesError would, without wasting a real Playwright page load on them.
 
@@ -631,7 +631,7 @@ async def _retry_work_items(
 ) -> tuple[list[WorkItem], dict[int, list[RaiderCurrentGear]]]:
     """Rebuilds WorkItems for just the failed `(raider, job)` pairs from a previous run
     (DroptimizerSimRun.results, source_run_id). Excludes `benign=True` entries (see
-    DroptimizerSimRun's docstring) -- Raidbots genuinely had no upgrade candidates for that job,
+    DroptimizerSimRun's docstring): Raidbots genuinely had no upgrade candidates for that job,
     which retrying won't change.
 
     Also returns a shared gear_by_raider dict (mirroring _raider_work_items, rather than baking
@@ -707,7 +707,7 @@ async def _retry_work_items(
 
 
 async def _active_linked_raiders(session: AsyncSession) -> list[Raider]:
-    """Every active, Discord-linked raider, regardless of spec -- the neutral base roster query
+    """Every active, Discord-linked raider, regardless of spec: the neutral base roster query
     shared by both this script's DPS flow (via _active_dps_raiders below) and
     scripts/run_qe_upgrade_finder.py's healer flow (which imports this function directly and
     applies its own healer filter), so both always agree on who counts as a real roster member to
@@ -728,7 +728,7 @@ def _is_dps_raider(raider: Raider) -> bool:
     questionablyepic.com/live's own automation (scripts/run_qe_upgrade_finder.py) covers healer
     simming separately, so a healer spec isn't a meaningful Droptimizer candidate. Augmentation
     Evoker is NOT excluded here despite its near-zero personal damage (see
-    bot.raidbots_automation.NON_DPS_SPEC_NAMES's docstring) -- unlike a healer spec it has nowhere
+    bot.raidbots_automation.NON_DPS_SPEC_NAMES's docstring): unlike a healer spec it has nowhere
     else to go (QE Live doesn't cover it either), so it's still simmed via Raidbots rather than
     disappearing from gearing coverage entirely. A raider with no sim_spec set can't be classified
     either way, so is excluded here too.
@@ -873,7 +873,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         gear_refresh_token = await get_token()
     except httpx.HTTPError as exc:
         log.warning(
-            "Could not get a Blizzard token for live gear refresh -- sims will use "
+            "Could not get a Blizzard token for live gear refresh: sims will use "
             "last-synced gear instead: %s",
             exc,
         )
@@ -955,7 +955,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     )
 
                 # Don't start the next raider/profile until every one of this subject's
-                # jobs has finished (or timed out) -- keeps submissions from ever
+                # jobs has finished (or timed out): keeps submissions from ever
                 # overlapping across subjects.
                 while pending:
                     await _set_status(run_id, f"{label}: {len(pending)} pending")

@@ -6,7 +6,7 @@ Usage (from inside the bot container):
     python scripts/backfill_dawn_crystal_debuffs.py
 
 Added after these fights were first ingested, so the raw "Glimmering" debuff events behind the
-Summary tab's Dawn Crystal violations section aren't on disk yet for older pulls -- re-fetches
+Summary tab's Dawn Crystal violations section aren't on disk yet for older pulls: re-fetches
 just this one Debuffs query (filtered to ability.name="Glimmering", so cheap even for reports
 that have nothing to do with Midnight Falls) per report, then recomputes Fight.analysis for every
 fight already stored (dawn_crystal_violations itself is computed live per request, not stored on

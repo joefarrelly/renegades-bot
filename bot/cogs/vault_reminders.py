@@ -1,10 +1,10 @@
 """Gentle Tuesday-morning reminder for raiders who haven't filled all 3 Mythic+ vault slots at
-+10 or above this week -- the vault resets Wednesday 6am London (shared/vault.py), so this gives
++10 or above this week: the vault resets Wednesday 6am London (shared/vault.py), so this gives
 one last day to fix it before the week's chance is gone.
 
 Runs daily at 8am London (matching the rest of the app's time-of-day scheduling, e.g. the raid-
 window poll in bot/cogs/logs.py) rather than a fixed UTC time, so the reminder lands at 8am local
-regardless of GMT/BST -- but only actually sends anything on a Tuesday, checked in the loop body
+regardless of GMT/BST: but only actually sends anything on a Tuesday, checked in the loop body
 since discord.ext.tasks' `time=` triggers daily with no weekday filter of its own.
 
 Two officer-set overrides on Raider (managed in /settings/'s Vault tab, for a raider who's
@@ -48,7 +48,7 @@ def _target_channel(
     channel_by_name: dict[str, discord.TextChannel],
     raider: Raider,
 ) -> tuple[discord.TextChannel | None, str]:
-    """Resolves where a vault reminder for this raider should go -- same fallback as
+    """Resolves where a vault reminder for this raider should go: same fallback as
     bot/cogs/boes.py:_target_channel: DISCORD_BOE_FALLBACK_CHANNEL_ID (with the raider
     @mentioned, since that channel isn't theirs alone) when they have no personal Feedbacks
     channel, true for some officers whose characters were never set up with one.

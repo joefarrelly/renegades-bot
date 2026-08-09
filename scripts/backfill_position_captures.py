@@ -59,7 +59,7 @@ async def backfill() -> None:
                 )
             )
             print(
-                f"Report: {report.report_code} ({report.title}) -- {len(fights)} pull(s)"
+                f"Report: {report.report_code} ({report.title}): {len(fights)} pull(s)"
             )
 
             boss_windows_cache: dict[str, list[BossPositionWindow]] = {}

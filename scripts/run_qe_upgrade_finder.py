@@ -11,20 +11,20 @@ step (QE's "GO!" computes and uploads its result synchronously, captured directl
 submitted-then-polled).
 
 Every submission pastes an already-built SimC profile string into QE Live's Import Gear form,
-built the same way Raidbots automation builds one -- _raider_simc_text/_gear_signature are
+built the same way Raidbots automation builds one: _raider_simc_text/_gear_signature are
 imported straight from scripts/run_raidbots_sims.py rather than duplicated, since the logic is
 identical (RaiderCurrentGear/Raider.race/Raider.level via shared/simc_profile.py); this script
 always calls it with talent_string=None since QE Live doesn't use talents.
 
-Usage (from inside the bot/web container, or standalone -- no FastAPI request needed):
+Usage (from inside the bot/web container, or standalone: no FastAPI request needed):
     python scripts/run_qe_upgrade_finder.py <run_id> [mode] [target]
 
 `run_id` is the id of a QeUpgradeFinderRun row already created by web/routers/admin.py's
-run_qe_upgrade_finder_now/run_qe_upgrade_finder_test -- this script only updates that row as it
+run_qe_upgrade_finder_now/run_qe_upgrade_finder_test: this script only updates that row as it
 progresses, it doesn't create it (same rationale as run_raidbots_sims.py).
 
 `mode`/`target` select one of three flows:
-  - (omitted): the normal all-healers flow -- every active, Discord-linked raider whose
+  - (omitted): the normal all-healers flow: every active, Discord-linked raider whose
     (wow_class, sim_spec) is one of QE Live's 7 supported healer specs (see
     bot.qe_automation.HEALER_SPEC_TILES); every other raider is skipped as a benign
     QeNonHealerSpecError.
@@ -34,7 +34,7 @@ progresses, it doesn't create it (same rationale as run_raidbots_sims.py).
 
 Unlike Raidbots automation (one browser page reused across ~20 jobs for the same raider, relying
 on the form auto-restoring its previous state), each raider here gets a fresh
-`browser.new_context()` off one Chromium browser launched for the whole run -- QE Live's
+`browser.new_context()` off one Chromium browser launched for the whole run: QE Live's
 onboarding modal only needs to run once per *context* cleanly, and there's no per-job overhead to
 amortize away by reusing a page across the whole run the way Raidbots' ~20-job matrix has.
 Submissions across raiders are still staggered with a random delay, same as Raidbots automation,
@@ -105,17 +105,17 @@ def _raider_precheck(raider: Raider, gear_rows: list[RaiderCurrentGear]) -> None
     spec_name = raider.sim_spec
     if spec_name is None:
         raise QeMissingSimSpecError(
-            f"{raider.character_name} has no Sim Spec set -- configure one in "
+            f"{raider.character_name} has no Sim Spec set: configure one in "
             "/raid/'s Roster tab."
         )
     if (raider.wow_class, spec_name) not in HEALER_SPEC_TILES:
         raise QeNonHealerSpecError(
-            f"{raider.character_name} is {spec_name} {raider.wow_class} -- QE Live's Upgrade "
+            f"{raider.character_name} is {spec_name} {raider.wow_class}: QE Live's Upgrade "
             "Finder only supports healer specs, not run."
         )
     if raider.race is None or raider.level is None or not gear_rows:
         raise QeSimFailedError(
-            f"{raider.character_name} has no synced gear/profile data yet -- wait for the "
+            f"{raider.character_name} has no synced gear/profile data yet: wait for the "
             "nightly sync or use Refresh Gear on /raid/'s BIS tab."
         )
 
@@ -124,7 +124,7 @@ def _is_healer_raider(raider: Raider) -> bool:
     """True if `raider.sim_spec` is set and is one of QE Live's 7 supported healer specs (see
     bot.qe_automation.HEALER_SPEC_TILES). Used to pre-filter the default all-healers flow's
     candidate list (see main()) so a DPS/tank raider, or one with no sim_spec set, is never
-    enumerated, run, or shown at all -- previously such a raider was included and then produced a
+    enumerated, run, or shown at all: previously such a raider was included and then produced a
     "skipped" result, which cluttered /admin/'s run summary with one row per non-healer raider on
     the roster for no useful signal (an officer testing a specific non-healer raider via "raider"
     mode still gets a clear QeNonHealerSpecError/QeMissingSimSpecError, since that path
@@ -140,7 +140,7 @@ def _partition_healers(
     raiders: list[Raider], gear_by_raider: dict[int, list[RaiderCurrentGear]]
 ) -> tuple[list[Raider], list[tuple[Raider, str, bool]]]:
     """Splits `raiders` into those that pass _raider_precheck and those that don't (raider,
-    message, benign) -- mirrors Raidbots automation's _partition_simmable_raiders, simpler since
+    message, benign): mirrors Raidbots automation's _partition_simmable_raiders, simpler since
     there's only one "job" per raider here, so a skip is recorded once, not once per job.
     """
     eligible = []
@@ -161,7 +161,7 @@ def _partition_healers(
 async def _gear_snapshot_by_raider(
     session: AsyncSession, raider_ids: list[int]
 ) -> dict[int, list[dict]]:
-    """Loads every QeGearSnapshot for `raider_ids` up front, grouped by raider_id -- same
+    """Loads every QeGearSnapshot for `raider_ids` up front, grouped by raider_id: same
     rationale as Raidbots automation's _gear_snapshots_by_raider (the session closes before the
     Playwright loop runs).
     """
@@ -176,7 +176,7 @@ async def _gear_snapshot_by_raider(
 async def _record_result(
     run_id: int, raider_name: str, ok: bool, error: str | None, benign: bool = False
 ) -> None:
-    """Mirrors Raidbots automation's _record_result, minus the job_key dimension -- one result
+    """Mirrors Raidbots automation's _record_result, minus the job_key dimension: one result
     per raider, not per (raider, job).
     """
     async with AsyncSessionLocal() as session:
@@ -215,7 +215,7 @@ async def _ingest_qe_result(
 ) -> None:
     """Resolves `simmed_at` from `payload` (best-effort, may be `{}`, see
     submit_and_capture_result) and delegates the actual upsert to
-    web/routers/raid.py:_upsert_qe_sim -- shared with that module's own manual-paste flow
+    web/routers/raid.py:_upsert_qe_sim: shared with that module's own manual-paste flow
     (_ingest_qe_report) so both ingestion paths write QeUpgradeFinderSim identically, same
     reuse pattern as scripts/run_raidbots_sims.py importing _ingest_droptimizer.
     """
@@ -231,7 +231,7 @@ async def _ingest_qe_result(
 
 async def _record_gear_snapshot(raider_id: int, gear_signature: list[dict]) -> None:
     """Upserts the gear signature actually submitted for `raider_id` once its result has been
-    confirmed ingested -- mirrors Raidbots automation's _record_gear_snapshot, simpler (no
+    confirmed ingested: mirrors Raidbots automation's _record_gear_snapshot, simpler (no
     job_key). Written only here, not at submission time, same rationale as the Raidbots version.
     """
     async with AsyncSessionLocal() as session:
@@ -252,7 +252,7 @@ async def _record_gear_snapshot(raider_id: int, gear_signature: list[dict]) -> N
 
 
 def _retry_targets(source_run: QeUpgradeFinderRun) -> set[str]:
-    """Character names that failed non-benignly on `source_run` -- see main()'s "retry" mode."""
+    """Character names that failed non-benignly on `source_run`: see main()'s "retry" mode."""
     return {
         entry["raider"]
         for entry in source_run.results
@@ -310,7 +310,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         run.total = len(candidates)
         await session.commit()
 
-    # Recorded up front, synchronously, before the browser even launches -- same rationale as
+    # Recorded up front, synchronously, before the browser even launches: same rationale as
     # Raidbots automation's equivalent block.
     for skipped_raider, message, benign in skipped_raiders:
         await _record_result(
@@ -321,7 +321,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         item_token = await get_token()
     except httpx.HTTPError as exc:
         log.warning(
-            "Could not get a Blizzard token for tier resolution -- results will show no tier "
+            "Could not get a Blizzard token for tier resolution: results will show no tier "
             "badges: %s",
             exc,
         )

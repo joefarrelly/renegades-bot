@@ -47,7 +47,7 @@ router = APIRouter(prefix="/logs", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
 
 # A boss can accumulate 200+ ingested pulls over a tier (see FightRawEvents.damage_ability_names
-# docstring) -- bound how many raid nights the consistency view pulls in one page load.
+# docstring): bound how many raid nights the consistency view pulls in one page load.
 CONSISTENCY_MAX_NIGHTS = 15
 
 # Consumables share one legend section (officers think of them as one "did they pop something"
@@ -70,7 +70,7 @@ CONSISTENCY_GROUP_ORDER = (
     "death",
 )
 
-# Not a real TrackedAbility row (deaths need no officer setup) -- merged into the same
+# Not a real TrackedAbility row (deaths need no officer setup): merged into the same
 # abilities/ability_groups/abilities_flat lists as real tracked abilities in
 # _boss_consistency_context so the existing chip/filter/stats machinery (built around
 # ability.name) plots and tallies deaths with no separate code path.
@@ -92,9 +92,9 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 def _slugify(value: str) -> str:
     """ "Midnight Falls" -> "midnight-falls" for readable /logs/bosses/<slug>/<difficulty> URLs
-    -- Fight has no dedicated slug column (boss_name is captured verbatim from WCL at ingest
-    time), so this is applied on the fly both when building a link and when resolving one back
-    (see _resolve_boss_slug).
+    : Fight has no dedicated slug column (boss_name is captured verbatim from WCL at ingest
+     time), so this is applied on the fly both when building a link and when resolving one back
+     (see _resolve_boss_slug).
     """
     return _SLUG_RE.sub("-", value.lower()).strip("-")
 
@@ -156,7 +156,7 @@ _GRIDLINE_STEP_MS = 30_000
 
 def _consistency_gridlines(max_duration_ms: int) -> list[float]:
     """Unlabeled vertical reference lines every 30s, independent of the (coarser, for long
-    fights) label spacing in _consistency_axis_ticks -- purely so zooming in far still has a
+    fights) label spacing in _consistency_axis_ticks: purely so zooming in far still has a
     fixed reference between icons, since the labels alone are too sparse to help at high zoom."""
     if max_duration_ms <= 0:
         return []
@@ -169,7 +169,7 @@ def _consistency_gridlines(max_duration_ms: int) -> list[float]:
 
 def _consistency_stats(pulls: list[dict], abilities: list[dict]) -> list[dict]:
     """Per (player, ability): pulls attended, uses recorded, median use time, and the 25th-75th
-    percentile ("middle half") window -- a compact numeric complement to the chart above it,
+    percentile ("middle half") window: a compact numeric complement to the chart above it,
     computed from every recorded use (not just first-per-pull) so it describes exactly what the
     chart plots. Attendance (was this raider even in the pull, regardless of whether they used
     the ability) comes from each pull's `attendees` roster, not from the presence of a use --
@@ -261,7 +261,7 @@ async def _assignment_note_context(
 
     ability_by_id = {a["ability_id"]: a for a in abilities if a["ability_id"]}
     # A phase id can recur (e.g. an intermission that loops back to phase 1), so keep the
-    # *first* occurrence -- "phase 1" in an assignment note means the first time that phase is
+    # *first* occurrence: "phase 1" in an assignment note means the first time that phase is
     # entered, not a later repeat of it.
     phase_offset_seconds: dict[int, int] = {}
     for p in boss.example_phases or []:
@@ -306,7 +306,7 @@ async def _boss_consistency_context(
     """Ability-usage timing for every raider across every ingested pull of one boss+difficulty,
     most-recent raid night first. Reads only the lean, precomputed `FightAbilityUsage.usage`
     (kept in sync nightly and on any TrackedAbility edit by bot/wcl_reanalyze.py) plus
-    `FightRawEvents.player_details` for roster/attendance -- never `FightRawEvents.casts` or the
+    `FightRawEvents.player_details` for roster/attendance: never `FightRawEvents.casts` or the
     much larger `Fight.analysis`, since this page needs to page through every pull of a boss at
     once (confirmed against real data: loading raw casts for a 234-pull boss took 3-4s; loading
     Fight.analysis for the same set, dominated by per-death timelines this view doesn't need,
@@ -429,7 +429,7 @@ async def _boss_consistency_context(
         ({"name": name, "class": cls} for name, cls in player_class_by_name.items()),
         key=lambda p: p["name"],
     )
-    # Flat, alphabetical (not grouped by kind) for the "By player" tab -- filtered client-side to
+    # Flat, alphabetical (not grouped by kind) for the "By player" tab: filtered client-side to
     # a given player's own class (plus class-less universal consumables), so there's no need to
     # page through every kind's own section to find abilities relevant to one raider.
     abilities_flat = sorted(abilities, key=lambda a: a["name"].lower())
@@ -445,7 +445,7 @@ async def _boss_consistency_context(
         "roster_players": roster_players,
         **assignment_context,
         "pulls": pulls,
-        # Sent to the client as data, not pre-rendered into ~25k+ DOM nodes -- a heavily-farmed
+        # Sent to the client as data, not pre-rendered into ~25k+ DOM nodes: a heavily-farmed
         # boss (confirmed: Midnight Falls Mythic alone has 254 pulls / 25,805 recorded uses) made
         # every use its own always-present `.ability-use` element (with a nested tooltip subtree)
         # regardless of whether any ability was even ticked, which was enough DOM weight on its
@@ -460,7 +460,7 @@ async def _boss_consistency_context(
 
 def _boss_pull_numbers(fights: list[Fight]) -> dict[int, int]:
     """Map fight.id -> pull number scoped to that boss+difficulty, restarting at 1 for each
-    boss/difficulty pair rather than counting every pull in the report -- pulls of different
+    boss/difficulty pair rather than counting every pull in the report: pulls of different
     bosses interleave chronologically within a report, so Fight.pull_number alone (used for
     routing) doesn't match how officers actually talk about pull count per boss."""
     counts: dict[tuple[str, str], int] = defaultdict(int)
@@ -473,7 +473,7 @@ def _boss_pull_numbers(fights: list[Fight]) -> dict[int, int]:
 
 
 async def _fight_phase_transitions(fight: Fight, report_code: str) -> list[dict] | None:
-    """Live-fetch this pull's own phase transitions from WCL (not stored -- see
+    """Live-fetch this pull's own phase transitions from WCL (not stored: see
     BossPositionWindow docs on why phase timing isn't cached per pull), for showing exactly how
     far into the encounter a wipe reached. Returns None on any WCL error rather than raising, so
     a transient API hiccup just hides this detail instead of breaking the whole pull page."""
@@ -497,7 +497,7 @@ async def _fight_phase_transitions(fight: Fight, report_code: str) -> list[dict]
 async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     """Roster, per-character ability timelines, avoidable-damage hits, and heal-absorb-debuff
     context for the Player tab and the Overview tab's avoidable-damage/potion-usage sections.
-    Computed live per request rather than stored on Fight.analysis -- see
+    Computed live per request rather than stored on Fight.analysis: see
     bot/wcl_analysis.py:character_ability_timeline/avoidable_damage_hits for why.
     """
     raw = fight.raw_events
@@ -562,7 +562,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
 
     # fight.analysis["potion_usage"] is stored (computed at ingest/reanalyze) and doesn't know
-    # about BossFlaggedAbility config, which can change after ingest -- augment live here rather
+    # about BossFlaggedAbility config, which can change after ingest: augment live here rather
     # than baking it into the stored analysis, same reasoning as avoidable_hits above.
     potion_usage = [
         {
@@ -620,7 +620,7 @@ async def logs_index(
     query = select(WarcraftLogsReport).where(WarcraftLogsReport.ignored.is_(False))
     if season is not None:
         # A report belongs to `season` if any of its fights resolve (by boss name) to a Boss in
-        # that season's Tier -- but a report with no fights resolving to *any* known Boss (still
+        # that season's Tier: but a report with no fights resolving to *any* known Boss (still
         # mid-poll with nothing ingested yet, or every fight's boss has since been deleted from
         # Settings) can't be classified at all, and should still show rather than silently
         # disappear from every season's list.
@@ -701,7 +701,7 @@ async def bosses_index(
 ) -> HTMLResponse:
     # Fight has no FK to Boss/Tier (see shared/models.py), so a boss's season is resolved by
     # matching Fight.boss_name against a current Boss row by name (same lower() idiom used for
-    # BossFlaggedAbility/AbilityDisplayName matching elsewhere) -- boss names never repeat across
+    # BossFlaggedAbility/AbilityDisplayName matching elsewhere): boss names never repeat across
     # seasons, so this is unambiguous.
     all_seasons, season = await resolve_season(session, season)
 
@@ -1001,7 +1001,7 @@ async def _capture_position_window(
     player_details: dict | list,
 ) -> FightPositionCapture | None:
     """Fallback for a pull ingested before position capture moved into bot/cogs/logs.py, or a
-    window created after its pull already happened -- capture_position_window is normally run
+    window created after its pull already happened: capture_position_window is normally run
     once per (fight, window) right after ingestion, so this live-fetch path shouldn't be hit for
     new pulls going forward.
 
@@ -1010,7 +1010,7 @@ async def _capture_position_window(
     same .env, so the WCL credentials are already available here.
 
     Takes report_code/player_details as plain values rather than an eager-loaded Fight, since
-    those are the only two fields this needs out of FightRawEvents/WarcraftLogsReport -- both of
+    those are the only two fields this needs out of FightRawEvents/WarcraftLogsReport: both of
     which carry other columns that are multiple MB of JSON per row (damage_taken/healing/casts).
     """
     token = await get_token()
@@ -1039,7 +1039,7 @@ async def fight_positions(
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     # No eager loading here: the live-fetch fallback below only ever needs report_code and
-    # player_details, not the rest of FightRawEvents/WarcraftLogsReport -- see
+    # player_details, not the rest of FightRawEvents/WarcraftLogsReport: see
     # _capture_position_window. Fetched as plain columns on a cache miss rather than relationship
     # loads, so a several-MB damage_taken/healing/casts column is never pulled into Python at all.
     fight = await session.scalar(

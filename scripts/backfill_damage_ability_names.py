@@ -6,7 +6,7 @@ already-ingested fights.
 Usage (from inside the bot container):
     python scripts/backfill_damage_ability_names.py
 
-Derived entirely from already-stored damage_taken/debuffs -- no WCL API calls, safe to run
+Derived entirely from already-stored damage_taken/debuffs: no WCL API calls, safe to run
 anytime. See bot/wcl_analysis.py:distinct_ability_names for why these cached indexes exist.
 """
 
@@ -35,7 +35,7 @@ async def backfill() -> None:
 
     print(f"Backfilling {len(ids)} fight_raw_events row(s)...", flush=True)
     # One batch per session/commit rather than loading every row's full JSON blobs (casts,
-    # damage_taken, buffs, ...) into a single session at once -- committing and closing the
+    # damage_taken, buffs, ...) into a single session at once: committing and closing the
     # session after each batch lets its memory be reclaimed before the next batch is fetched.
     for start in range(0, len(ids), BATCH_SIZE):
         batch_ids = ids[start : start + BATCH_SIZE]

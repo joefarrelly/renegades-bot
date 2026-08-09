@@ -16,7 +16,7 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("boe_items", sa.Column("season", sa.String(length=50), nullable=True))
-    # Same backfill reasoning as 0075_add_season_survey_season -- every row that exists today
+    # Same backfill reasoning as 0075_add_season_survey_season: every row that exists today
     # predates this column and this predates Season 2.
     op.execute(
         """

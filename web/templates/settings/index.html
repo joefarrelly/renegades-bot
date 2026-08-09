@@ -439,7 +439,7 @@
 </div>
 
 <script>
-  // Runs inside an IIFE, not as bare top-level declarations -- every ajax data-fetch swap on
+  // Runs inside an IIFE, not as bare top-level declarations: every ajax data-fetch swap on
   // this page replaces and re-executes every <script> in <main> (see base.html), and top-level
   // `const`/`let` live in a page-wide lexical scope shared across script tags, so a bare
   // top-level `const` here would throw "redeclaration" the next time any form on the page
@@ -457,7 +457,7 @@
   // Inserts a newly bulk-added ability's server-rendered card into the Class Cooldowns grid
   // below, creating that class's heading/grid if this is its first tracked cooldown, so the
   // grid stays current without a full-page reload (see the bulk submit handler below). Looks up
-  // #class-cooldowns-list on every call rather than caching it at script-parse time -- that div
+  // #class-cooldowns-list on every call rather than caching it at script-parse time: that div
   // sits later in the page than this <script> block, so on a real (non-ajax) page load the
   // browser runs this script before that div has been parsed into the DOM yet.
   function insertCooldownCard(wowClass, html) {
@@ -492,16 +492,16 @@
   }
 
   // Class-cooldown cards' Edit/Delete forms (see settings/_tracked_ability_card.html) use the
-  // shared data-fetch + data-fragment-target pattern (see base.html) -- edit patches the card in
+  // shared data-fetch + data-fragment-target pattern (see base.html): edit patches the card in
   // place, delete removes it, both without the full <main> swap that would otherwise reset the
   // "browse casts by class" picker above (class selection, open results). That generic swap
   // always re-inserts a patched card at its *old* DOM position though, which is wrong if an edit
-  // changed the ability's class -- the card needs to move to (or create) that class's own grid
+  // changed the ability's class: the card needs to move to (or create) that class's own grid
   // section. A MutationObserver on the whole list reconciles this after any patch, delete, or
   // bulk-add lands, regardless of which of those mechanisms did the DOM change, so it doesn't
   // need to know anything about base.html's fetch/response internals.
   //
-  // Guarded on `window` -- unlike bulkForm's listener below (attached to a DOM node that gets
+  // Guarded on `window`: unlike bulkForm's listener below (attached to a DOM node that gets
   // discarded on the next main-swap along with its listener), the observed list element persists
   // across the ajax swaps this whole <script> re-runs after (consumables/expansions/mounts CRUD
   // elsewhere on this page), so without a guard this would attach a second, third, ... observer.
@@ -510,7 +510,7 @@
     // Deferred to the next frame: on a real (non-ajax) page load the browser runs this script
     // before #class-cooldowns-list (below it in the document, same ordering issue as
     // insertCooldownCard's own comment above) has been parsed into the DOM yet, so querying it
-    // synchronously here would return null and MutationObserver.observe would throw -- and
+    // synchronously here would return null and MutationObserver.observe would throw: and
     // since the guard above is already set by then, that failure would permanently block this
     // from ever attaching, even once the element exists after a later ajax swap.
     requestAnimationFrame(() => {
@@ -531,13 +531,13 @@
           }
         }
         // A grid that lost its last row (delete, or the move-out above) needs its section
-        // cleaned up too -- re-check every grid this batch of mutations touched.
+        // cleaned up too: re-check every grid this batch of mutations touched.
         touchedGrids.forEach(grid => removeSectionIfEmpty(grid.closest('[data-class-section]')));
       }).observe(cooldownsList, { childList: true, subtree: true });
     });
   }
 
-  // Handled here instead of the shared data-fetch pattern (see base.html) -- that swaps the
+  // Handled here instead of the shared data-fetch pattern (see base.html): that swaps the
   // whole <main>, which would re-render this whole section from scratch and reset the class
   // selection and browse results back to their defaults. Instead, on success just drop the
   // just-added abilities from the results list and clear the bulk form, leaving everything else
@@ -575,7 +575,7 @@
       bulkForm.classList.add('hidden');
       const skipWarning = document.getElementById('bulk-cooldown-skip-warning');
       if (skipped.length > 0) {
-        // Already-tracked abilities the server skipped -- these stay ticked in the results list
+        // Already-tracked abilities the server skipped: these stay ticked in the results list
         // above (not removed by the loop above, since they're absent from `created`) so it's
         // obvious which ones didn't go through.
         skipWarning.textContent = `Already tracked, skipped: ${skipped.join(', ')}`;
@@ -604,7 +604,7 @@
         resultsEl.innerHTML = '<p class="text-sm text-gray-500">No untracked abilities found for this class.</p>';
       } else {
         // The whole row is the <label>, so clicking anywhere on it (icon, name, padding)
-        // toggles the checkbox natively -- except the name itself, which is a real Wowhead
+        // toggles the checkbox natively: except the name itself, which is a real Wowhead
         // link (for the site-wide tooltip widget's hover preview, see base.html) and stops its
         // own click from bubbling up to the label so hovering it doesn't also fight the
         // checkbox toggle.
@@ -621,7 +621,7 @@
         });
 
         const renderSelectedRows = () => {
-          // No cooldown input here -- most abilities already have a real cooldown from the
+          // No cooldown input here: most abilities already have a real cooldown from the
           // Blizzard talent API or an addon export (see lookup_exported_cooldown), auto-filled
           // server-side when cooldown_seconds is left blank. The rare ability that isn't known
           // yet gets its cooldown set afterward via Edit on the card itself.
@@ -1182,10 +1182,10 @@
   </tbody>
 </table>
 {# A <form> can't legally sit between <td>s inside a <tr> (browsers foster-parent it out of the
-   table, breaking the association) -- each row's two checkboxes (settings/_vault_row.html)
+   table, breaking the association): each row's two checkboxes (settings/_vault_row.html)
    instead reference one of these out-of-table forms via the form="" attribute, so both submit
    together as a single request regardless of DOM position. Fragment-scoped (not a full-page
-   swap) so a page refresh mid-save can't cancel the request and silently lose the toggle -- same
+   swap) so a page refresh mid-save can't cancel the request and silently lose the toggle: same
    fix as /raid/'s Sim Spec selector (web/templates/raid/_sim_spec_cell.html). #}
 {% for raider in vault_raiders %}
 <form id="vault-flags-{{ raider.id }}" method="post" action="/settings/roster/{{ raider.id }}/vault-flags" data-fetch
@@ -1194,7 +1194,7 @@
 </div>
 
 <script>
-  // `var`, not `const` -- every ajax data-fetch swap on this page replaces and re-executes
+  // `var`, not `const`: every ajax data-fetch swap on this page replaces and re-executes
   // every <script> in <main> (see base.html), and a top-level `const` lives in a page-wide
   // lexical scope shared across script tags, so it throws "redeclaration" the next time any
   // form on the page submits, silently killing this whole block (including every
@@ -1215,7 +1215,7 @@
   }
 
   // Runs on initial page load and again after every ajax data-fetch swap (see base.html), same
-  // as selectSettingsTab below -- a freshly rendered class select otherwise leaves its spec
+  // as selectSettingsTab below: a freshly rendered class select otherwise leaves its spec
   // select empty until the class is manually changed.
   document.querySelectorAll('.spec-class-select').forEach(updateSpecOptions);
 
@@ -1223,11 +1223,11 @@
     const row = document.getElementById(rowId);
     row.querySelector('.view-mode').classList.toggle('hidden');
     row.querySelector('.edit-mode').classList.toggle('hidden');
-    // Editing needs more horizontal room than a grid cell gives -- span the full row while open.
+    // Editing needs more horizontal room than a grid cell gives: span the full row while open.
     row.classList.toggle('col-span-full');
   }
 
-  // Consumable/talent preset cards show only class/spec -- clicking opens a shared modal with
+  // Consumable/talent preset cards show only class/spec: clicking opens a shared modal with
   // the full details (view-mode), an Edit button revealing the same fields as the Add form
   // (edit-mode), and Delete. One modal per section, repopulated from the clicked card's
   // data-* attributes rather than one modal per row, since there can be a couple dozen presets.
@@ -1386,7 +1386,7 @@
     if (e.target === e.currentTarget) closeCraftedStatsPresetModal();
   });
 
-  // Edit Expansion / Edit Mount modals -- same pattern as settings/tiers.html's Edit Raid
+  // Edit Expansion / Edit Mount modals: same pattern as settings/tiers.html's Edit Raid
   // modal: values come through data-* attributes rather than an inline onclick with
   // interpolated JS string literals, since a name containing a quote character would otherwise
   // break out of the handler's string/attribute delimiters.
@@ -1462,7 +1462,7 @@
   });
 
   // Placed at the end of the page (after every .setup-panel) rather than gated behind
-  // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
+  // DOMContentLoaded: this same script re-runs after an ajax data-fetch swap (see base.html),
   // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
   selectSettingsTab(location.hash.slice(1) || 'raids');
 </script>

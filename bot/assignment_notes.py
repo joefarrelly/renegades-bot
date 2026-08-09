@@ -8,7 +8,7 @@ precedes `tag` (the boss ability that triggered the assignment); a record uses e
 
 The header's `Name` value is sometimes glued directly onto the first record with no `;`
 separator (e.g. `Name:Midnighttime:1;ph:1;...`), so records are located by regex rather than by
-counting `;`-delimited tokens -- splitting right before each `time:<digits>;` occurrence finds
+counting `;`-delimited tokens: splitting right before each `time:<digits>;` occurrence finds
 every record's start regardless of what (if anything) precedes it on the same token.
 """
 

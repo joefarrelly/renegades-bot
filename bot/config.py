@@ -16,7 +16,7 @@ class BotSettings(BaseSettings):
 
     discord_apply_channel_id: int | None = None
     # Fallback channel for BoE notifications when the looting raider has no personal Feedbacks
-    # channel (e.g. an officer whose character was never set up with one) -- see bot/cogs/boes.py.
+    # channel (e.g. an officer whose character was never set up with one): see bot/cogs/boes.py.
     discord_boe_fallback_channel_id: int | None = None
 
     warcraftlogs_client_id: str

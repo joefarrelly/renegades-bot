@@ -1,4 +1,4 @@
-"""Refreshes cached Raider.discord_tag from the bot's own gateway guild member cache -- no
+"""Refreshes cached Raider.discord_tag from the bot's own gateway guild member cache: no
 Discord REST calls needed here, unlike web/discord_client.py, since the bot already keeps a
 full member cache (intents.members = True in bot/main.py).
 """

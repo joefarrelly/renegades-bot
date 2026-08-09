@@ -5,7 +5,7 @@ QE Live trigger routes (web/routers/admin.py) and the scheduled cog
 Kept separate from bot/qe_automation.py (which drives the Playwright browser itself and has no DB
 access) since this module does touch the DB, creating the tracking QeUpgradeFinderRun row that
 scripts/run_qe_upgrade_finder.py then updates as it progresses. Deliberately its own run/guard
-rather than sharing bot/raidbots_run_control.py's -- these are two independent automation
+rather than sharing bot/raidbots_run_control.py's: these are two independent automation
 pipelines against two different third-party sites, so there's no reason a Raidbots run in
 progress should block a QE Live run or vice versa.
 """
@@ -56,7 +56,7 @@ async def reserve_qe_run(session: AsyncSession) -> QeUpgradeFinderRun | None:
     started by an officer clicking a button or by the scheduled cog, so two invocations of
     scripts/run_qe_upgrade_finder.py can never race each other and double-submit the same
     raiders. Otherwise creates the tracking QeUpgradeFinderRun row and returns it. Deliberately
-    doesn't spawn the subprocess itself -- same rationale as reserve_raidbots_run.
+    doesn't spawn the subprocess itself: same rationale as reserve_raidbots_run.
     """
     already_running = await session.scalar(
         select(QeUpgradeFinderRun)

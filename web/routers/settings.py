@@ -61,7 +61,7 @@ from web.deps import get_session, require_officer
 router = APIRouter(prefix="/settings", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
 
-# Mirrors base.html's `class_colors` Jinja global -- duplicated here (not imported from a
+# Mirrors base.html's `class_colors` Jinja global: duplicated here (not imported from a
 # shared source) because that dict only exists as a Jinja template global, and this is the one
 # spot in Python that needs it to render a tracked-ability card fragment outside a full page
 # render (see bulk_create_tracked_abilities below).
@@ -447,12 +447,12 @@ async def _search_boss_ability_names(
 ) -> list[dict]:
     """Search names in this boss's own ingested `column` cache (dozens of entries), rather
     than requiring officers to type/guess the exact WCL spelling or unnesting the raw event
-    list directly (tens of thousands of events per pull -- confirmed 13s+ per keystroke on a
+    list directly (tens of thousands of events per pull: confirmed 13s+ per keystroke on a
     boss with 234 ingested pulls). An empty `q` browses everything. `column` is always one of
     the two literals passed by the routes below, never user input, so it's safe to interpolate.
     `exclude_ids` drops ability ids already added for this boss (in whichever table the caller's
     context cares about) from the results, since matching keys off `ability_id` not `name` (see
-    BossFlaggedAbility) -- filtered in Python rather than SQL since the result set is already
+    BossFlaggedAbility): filtered in Python rather than SQL since the result set is already
     capped at 50 rows.
     """
     result = await session.execute(
@@ -504,7 +504,7 @@ async def _lookup_boss_ability(
 async def _lookup_boss_ability_icon_by_id(
     session: AsyncSession, boss_name: str, column: str, ability_id: int
 ) -> str | None:
-    """Icon for a known ability_id from this boss's own ingested `column` cache -- used when the
+    """Icon for a known ability_id from this boss's own ingested `column` cache: used when the
     id is already known (a search-result click, see flagged_section's JS) rather than resolved
     by name, since two different spells can share a display name (see BossFlaggedAbility).
     """
@@ -554,7 +554,7 @@ async def _create_flagged_ability(
         return RedirectResponse(
             url=_err(
                 f"/settings/bosses/{boss_id}/edit",
-                f'"{name}" not found in this boss\'s ingested logs -- search and select it '
+                f'"{name}" not found in this boss\'s ingested logs: search and select it '
                 "rather than typing the name (matching now keys off the spell id, since WCL "
                 "sometimes gives two different spells the same display name)",
             ),
@@ -750,7 +750,7 @@ async def duplicate_position_window(
 ) -> RedirectResponse:
     """Copies an existing window's map image, calibrated zoom/offset, and bounding_box into a new
     window, for bosses with several windows sharing the same background image and framing (e.g.
-    "Line + Spread 1/2/3") -- saves re-doing both the drag/zoom calibration and the box entry in
+    "Line + Spread 1/2/3"): saves re-doing both the drag/zoom calibration and the box entry in
     /logs/ from scratch each time. Phase config is copied too as a starting point, since
     same-mechanic windows are often close; officers rename/adjust all of it via the normal edit
     form afterward, including Recalibrate if the copied box turns out wrong for the new window.
@@ -802,10 +802,10 @@ async def edit_position_window(
 ) -> RedirectResponse:
     """Saves everything the Position Window modal edits in one submission: basic config (label/
     phases/offsets/map image) plus, whichever of the calibration panel's fields actually rendered
-    (see _position_calibration.html -- zoom/offset need only a map image; bounding_box can be
+    (see _position_calibration.html: zoom/offset need only a map image; bounding_box can be
     typed in manually even with no captured pull yet, e.g. copied from another environment's
     calibration, but the four inputs stay nameless in the DOM until the officer edits one, so an
-    untouched box section doesn't overwrite an uncalibrated window with zeros -- hence these
+    untouched box section doesn't overwrite an uncalibrated window with zeros: hence these
     arrive as strings that may be "" rather than floats, since FastAPI/pydantic rejects "" for a
     float field outright), its zoom/offset (image crop, see BossPositionWindow.crop_box) and
     bounding_box (dot coordinate frame, see bot/wcl_positions.py:derive_bounding_box). One button,
@@ -827,7 +827,7 @@ async def edit_position_window(
         window.offset_y_pct = min(max(offset_y_pct, 0), 100)
     elif image_changed:
         # A different (or removed) image has different dimensions/framing than whatever the old
-        # zoom/offset was tuned for -- reset to the full image rather than silently applying a
+        # zoom/offset was tuned for: reset to the full image rather than silently applying a
         # stale view.
         window.zoom = 1.0
         window.offset_x_pct = 50
@@ -905,7 +905,7 @@ async def delete_boss_map_image(
         return RedirectResponse(
             url=_err(
                 f"/settings/bosses/{image.boss_id}/edit",
-                "Can't delete an image still selected by a position window -- "
+                "Can't delete an image still selected by a position window: "
                 "change those windows to another image (or None) first.",
             ),
             status_code=303,
@@ -998,7 +998,7 @@ async def recalibrate_position_window(
 ) -> RedirectResponse:
     """Clears this window's fixed coordinate bounding box, so the next pull viewed re-derives
     one from its own observed movement and becomes the new fixed reference for every pull after
-    that -- for when the pull that originally set it turns out to have been unrepresentative
+    that: for when the pull that originally set it turns out to have been unrepresentative
     (e.g. players stayed unusually clustered that pull).
     """
     window = await session.get(BossPositionWindow, window_id)
@@ -1025,7 +1025,7 @@ async def delete_position_window(
     window = await session.get(BossPositionWindow, window_id)
     if window:
         boss_id = window.boss_id
-        # Cached captures were fetched using this window's phase/offset config -- deleting them
+        # Cached captures were fetched using this window's phase/offset config: deleting them
         # here (rather than relying only on the FK's ON DELETE CASCADE) means a same-named
         # window re-added later doesn't accidentally serve another config's stale samples.
         await session.execute(
@@ -1340,7 +1340,7 @@ async def delete_droptimizer_consumable_option(
         return RedirectResponse(
             url=_err(
                 "/settings/",
-                f"Can't delete {option.label} -- still used by a consumable preset",
+                f"Can't delete {option.label}: still used by a consumable preset",
             ),
             status_code=303,
         )
@@ -1617,9 +1617,9 @@ async def class_casts(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> JSONResponse:
-    """Every ability known for `wow_class` that isn't already tracked for that class -- either
+    """Every ability known for `wow_class` that isn't already tracked for that class: either
     actually cast in our ingested logs, or known from AbilityCooldownExport (addon/Blizzard
-    talent data) but not logged yet -- so an officer can browse and categorize instead of
+    talent data) but not logged yet: so an officer can browse and categorize instead of
     guessing names (see bot.tracked_abilities.browse_class_abilities).
     """
     existing_names = set(
@@ -1644,7 +1644,7 @@ async def bulk_create_tracked_abilities(
     session: AsyncSession = Depends(get_session),
 ) -> JSONResponse:
     """Adds several class cooldowns at once (one wow_class/kind shared across all of them, but
-    each with its own cooldown), for the "browse casts by class" picker's multi-select -- avoids
+    each with its own cooldown), for the "browse casts by class" picker's multi-select: avoids
     re-submitting the single-add form one ability at a time when categorizing a whole kit.
     `names` and `cooldown_seconds` are rendered as paired form fields in the same DOM order on
     the client, so they line up positionally here; a blank cooldown is left unset, same as a
@@ -1653,7 +1653,7 @@ async def bulk_create_tracked_abilities(
     Returns each created ability's rendered card HTML (from the same
     `_tracked_ability_card.html` macro `settings/index.html` uses for its initial render) rather
     than redirecting, so the browse picker's JS can drop new cards straight into the Class
-    Cooldowns grid without a full-page reload -- that reload would otherwise reset the class
+    Cooldowns grid without a full-page reload: that reload would otherwise reset the class
     dropdown and clear whatever else was still being browsed.
     """
     card_template = templates.get_template("settings/_tracked_ability_card.html")
@@ -1701,14 +1701,14 @@ async def import_cooldowns(
 ) -> RedirectResponse:
     """Stores every spellID/name/cooldown/class/spec entry from an uploaded WoW addon
     SavedVariables file (see bot/tracked_abilities.py:parse_cooldown_export) in
-    AbilityCooldownExport, regardless of whether that ability is tracked yet -- real base
+    AbilityCooldownExport, regardless of whether that ability is tracked yet: real base
     cooldowns are read from the game client this way instead of typed in from memory. Also
     immediately backfills cooldown_seconds and ability_id on any already-tracked ability that
     matches by name (see backfill_tracked_abilities); abilities added later auto-fill from the
     stored export (see lookup_exported_cooldown, bot.wcl_reanalyze.lookup_ability), so the
     export doesn't need re-uploading. The same AbilityCooldownExport table and backfill also
     gets populated automatically for every class/spec by the nightly Blizzard talent-cooldown
-    sync (bot.wcl_talents.sync_talent_nodes) -- this upload is mainly useful now as a supplement
+    sync (bot.wcl_talents.sync_talent_nodes): this upload is mainly useful now as a supplement
     for base/innate abilities that aren't part of the modern talent tree.
     """
     contents = (await file.read()).decode("utf-8", errors="replace")
@@ -1764,7 +1764,7 @@ async def create_tracked_ability(
             status_code=303,
         )
     # Re-applies the new ability to already-ingested pulls (no WCL API calls), not just future
-    # ingests -- otherwise an officer adding one wouldn't see it on any pull logged before today.
+    # ingests: otherwise an officer adding one wouldn't see it on any pull logged before today.
     background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/settings/", status_code=303)
 
@@ -1785,7 +1785,7 @@ async def update_tracked_ability(
 ) -> Response:
     """`fragment=1` (only used by the Class Cooldowns grid's per-card edit form, see
     settings/_tracked_ability_card.html) returns the freshly-rendered card as JSON instead of
-    redirecting, so the browser can patch just that card in place -- a full-page reload would
+    redirecting, so the browser can patch just that card in place: a full-page reload would
     otherwise reset the "browse casts by class" picker above it. The consumables list still uses
     the plain redirect (full-page swap via the shared data-fetch pattern), since it doesn't have
     that picker state to preserve.

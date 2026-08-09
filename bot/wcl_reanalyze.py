@@ -36,13 +36,13 @@ async def lookup_ability(
     session: AsyncSession, name: str
 ) -> tuple[int | None, str | None]:
     """Ability id/icon for `name` from our own ingested Casts events, if it's ever been cast
-    in a logged pull. Global across every report we've ingested, not just one -- so a
+    in a logged pull. Global across every report we've ingested, not just one: so a
     tracked ability added before anyone had used it gets picked up here the first time they do.
 
     Falls back to AbilityCooldownExport (populated by the RenegadesExport addon upload and the
     nightly Blizzard talent-cooldown sync, see bot.wcl_talents.sync_talent_nodes) when it's
-    never been cast in a log yet, so a Wowhead link -- and, if the talent sync found one, an
-    icon -- resolve immediately instead of waiting for one.
+    never been cast in a log yet, so a Wowhead link: and, if the talent sync found one, an
+    icon: resolve immediately instead of waiting for one.
     """
     row = (
         await session.execute(
@@ -92,7 +92,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
     skipped = 0
     updated = 0
     # One batch per session/commit rather than loading every fight's raw_events (deaths,
-    # damage_taken, casts, buffs, ...) into a single session at once -- committing and closing
+    # damage_taken, casts, buffs, ...) into a single session at once: committing and closing
     # the session after each batch lets its memory be reclaimed before the next batch is fetched.
     for start in range(0, len(fight_ids), BATCH_SIZE):
         batch_ids = fight_ids[start : start + BATCH_SIZE]
@@ -157,7 +157,7 @@ async def spawn_reanalyze_subprocess() -> None:
     analyze_fight() is pure CPU-bound Python with no `await` inside its per-fight loop, so
     running it in-process on the web server's event loop blocks every other request (including
     the redirect the same officer's browser follows right after the triggering add/edit/delete)
-    for the whole pass -- worse the more pulls are ingested, and worse still if several edits
+    for the whole pass: worse the more pulls are ingested, and worse still if several edits
     queue up back-to-back passes. A subprocess has its own event loop and GIL, so it can't starve
     the web server no matter how long it runs.
     """
