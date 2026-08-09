@@ -1073,6 +1073,45 @@ class RaiderCurrentGear(Base):
         return f"<RaiderCurrentGear raider={self.raider_id} ({self.slot}) {self.name}>"
 
 
+class RaiderGearSnapshot(Base):
+    """One row per (raider, date), recording that night's equipped item level -- appended nightly
+    by bot/cogs/sync_kills.py:sync_raider_gear_and_profile (piggybacking on the same Blizzard
+    equipment call already made there for RaiderCurrentGear) rather than overwritten like
+    RaiderCurrentGear, so a trend graph of gearing progress week over week (or day over day) can
+    be built without a separate history table per slot. `equipped_item_level` is computed here
+    (not taken from Blizzard's profile-summary `equipped_item_level` field, which is always a
+    whole number matching the in-game character sheet) as a plain average of each equipped item's
+    own `item_level` across the 16 real gear slots (`bot/cogs/sync_kills.py:_SLOT_SLUGS`). A
+    two-handed weapon leaves `off_hand` absent from Blizzard's equipment payload entirely --
+    confirmed against a real character sheet's own average that Blizzard counts the main-hand
+    item level a second time for that empty slot rather than averaging over 15 slots, so
+    `sync_raider_gear_and_profile` mirrors that before dividing. Upserted by date (`raider_id`,
+    `date` unique together), so
+    a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
+    snapshotted just updates that day's row to the latest read rather than creating a duplicate.
+    `season` is stamped at snapshot time from whichever `Tier.season` was newest then, same
+    "default to newest" idiom as `WeeklyVault.season` -- lets `/checks/`'s Gear tab scope its
+    season picker the same way Kills/Vault already do. Feeds the Gear tab's week-over-week
+    average-item-level table and drilldown chart, bucketed into the same Wed-6am-London weeks as
+    the Great Vault (`shared/vault.py:current_week_start`) for one consistent notion of "week"
+    across the app.
+    """
+
+    __tablename__ = "raider_gear_snapshots"
+    __table_args__ = (UniqueConstraint("raider_id", "date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
+    date: Mapped[date] = mapped_column(Date)
+    equipped_item_level: Mapped[float] = mapped_column(Float)
+    season: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<RaiderGearSnapshot raider={self.raider_id} {self.date} ilvl={self.equipped_item_level}>"
+
+
 class DroptimizerJobGearSnapshot(Base):
     """One row per (raider, bot/raidbots_automation.py:DroptimizerJob.key), recording the exact
     gear signature (item_id/bonus_ids/gem_ids/enchant_id per slot, from RaiderCurrentGear) that

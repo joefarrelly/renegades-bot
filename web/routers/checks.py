@@ -1,4 +1,5 @@
 import datetime
+import json
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -8,7 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from shared.app_settings import get_app_settings
-from shared.models import Boss, Mount, MountStatus, Raider, Tier, WeeklyVault
+from shared.models import (
+    Boss,
+    Mount,
+    MountStatus,
+    Raider,
+    RaiderGearSnapshot,
+    Tier,
+    WeeklyVault,
+)
 from shared.vault import (
     MPLUS_SLOT_THRESHOLDS,
     OPTIONS_TARGET,
@@ -388,10 +397,163 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     }
 
 
+# ── Gear ──────────────────────────────────────────────────────────────────────
+
+# z-score bands for a raider-week's average item level vs that week's roster mean -- how far
+# above/below "typical for the roster that week" a cell is, not an absolute ilvl gap, so the
+# table reads the same regardless of how far into a season (and how high absolute ilvls run).
+_GEAR_MILD_Z = 0.5
+_GEAR_STRONG_Z = 1.5
+
+
+async def _resolve_gear_season(
+    session: AsyncSession, requested: str | None
+) -> tuple[list[str], str | None]:
+    """Same "default to newest" idiom as _resolve_vault_season, sourced from
+    RaiderGearSnapshot.season (stamped at sync time) rather than Tier.season directly, since a
+    season with configured tiers but no gear snapshots synced yet shouldn't be selectable here.
+    """
+    all_seasons = list(
+        await session.scalars(
+            select(RaiderGearSnapshot.season)
+            .distinct()
+            .where(RaiderGearSnapshot.season.is_not(None))
+            .order_by(RaiderGearSnapshot.season)
+        )
+    )
+    if not all_seasons:
+        return [], None
+    if requested is None or requested not in all_seasons:
+        requested = all_seasons[-1]
+    return all_seasons, requested
+
+
+def _gear_week_start(snapshot_date: datetime.date) -> datetime.date:
+    """Buckets a plain UTC calendar date (RaiderGearSnapshot.date) into its Great Vault week
+    (Wed 6am London, shared/vault.py:current_week_start) -- noon UTC avoids any DST/day-boundary
+    surprise when converting to London time for a date with no time-of-day of its own.
+    """
+    return current_week_start(
+        datetime.datetime.combine(
+            snapshot_date, datetime.time(12, 0), tzinfo=datetime.timezone.utc
+        )
+    )
+
+
+def _gear_z_tint(z: float) -> str:
+    if z >= _GEAR_STRONG_Z:
+        return "above-strong"
+    if z >= _GEAR_MILD_Z:
+        return "above-mild"
+    if z <= -_GEAR_STRONG_Z:
+        return "below-strong"
+    if z <= -_GEAR_MILD_Z:
+        return "below-mild"
+    return "neutral"
+
+
+async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
+    all_seasons, selected_season = await _resolve_gear_season(session, gear_season)
+    empty = {
+        "gear_all_seasons": all_seasons,
+        "gear_selected_season": selected_season,
+        "gear_weeks": [],
+        "gear_rows": [],
+        "gear_chart_json": "{}",
+    }
+    if selected_season is None:
+        return empty
+
+    raiders = list(await _active_linked_raiders(session))
+    if not raiders:
+        return empty
+
+    snapshots = list(
+        await session.scalars(
+            select(RaiderGearSnapshot).where(
+                RaiderGearSnapshot.season == selected_season,
+                RaiderGearSnapshot.raider_id.in_([r.id for r in raiders]),
+            )
+        )
+    )
+    if not snapshots:
+        return empty
+
+    # raider_id -> week -> [ilvl, ilvl, ...] (usually one reading, more if refreshed mid-week)
+    buckets: dict[int, dict[datetime.date, list[int]]] = {}
+    for snap in snapshots:
+        week = _gear_week_start(snap.date)
+        buckets.setdefault(snap.raider_id, {}).setdefault(week, []).append(
+            snap.equipped_item_level
+        )
+
+    # raider_id -> week -> average ilvl that week
+    weekly_avg = {
+        raider_id: {week: sum(vals) / len(vals) for week, vals in per_week.items()}
+        for raider_id, per_week in buckets.items()
+    }
+    weeks = sorted({week for per_raider in weekly_avg.values() for week in per_raider})
+
+    # week -> (mean, stdev) across raiders with a reading that week -- the z-score baseline
+    week_stats: dict[datetime.date, tuple[float, float]] = {}
+    for week in weeks:
+        values = [
+            weekly_avg[r.id][week] for r in raiders if week in weekly_avg.get(r.id, {})
+        ]
+        mean = sum(values) / len(values)
+        variance = sum((v - mean) ** 2 for v in values) / len(values)
+        week_stats[week] = (mean, variance**0.5)
+
+    rows = []
+    for raider in raiders:
+        raider_weekly = weekly_avg.get(raider.id)
+        if not raider_weekly:
+            continue
+        cells = []
+        for week in weeks:
+            if week not in raider_weekly:
+                cells.append(None)
+                continue
+            avg = raider_weekly[week]
+            mean, stdev = week_stats[week]
+            z = (avg - mean) / stdev if stdev else 0.0
+            cells.append({"ilvl": f"{avg:.2f}", "tint": _gear_z_tint(z)})
+        rows.append({"raider": raider, "cells": cells})
+
+    # Alphabetical by name -- an ilvl-descending sort only reads sensibly once several weeks of
+    # history exist to separate raiders; with only a week or two of data most rows tie, so the
+    # order looks arbitrary rather than meaningful.
+    rows.sort(key=lambda row: row["raider"].character_name.lower())
+
+    # Same order as `rows` (alphabetical) -- so the chart's default-highlighted raider (see
+    # initGearChart in checks/index.html) matches the table's top row.
+    chart_data = {
+        "weeks": [w.isoformat() for w in weeks],
+        "raiders": [
+            {
+                "id": row["raider"].id,
+                "name": row["raider"].character_name,
+                "wow_class": row["raider"].wow_class,
+                "values": [weekly_avg.get(row["raider"].id, {}).get(w) for w in weeks],
+            }
+            for row in rows
+        ],
+    }
+
+    return {
+        "gear_all_seasons": all_seasons,
+        "gear_selected_season": selected_season,
+        "gear_weeks": weeks,
+        "gear_rows": rows,
+        "gear_chart_json": json.dumps(chart_data),
+    }
+
+
 @router.get("/", response_class=HTMLResponse)
 async def checks_index(
     request: Request,
     season: str | None = None,
+    gear_season: str | None = None,
     show_raid: bool = False,
     show_world: bool = False,
     session: AsyncSession = Depends(get_session),
@@ -404,10 +566,16 @@ async def checks_index(
         "vault_show_raid": show_raid,
         "vault_show_world": show_world,
         "checks_synced_at": app_settings.checks_synced_at,
+        # json.dumps, not the `tojson` Jinja filter -- `tojson` is meant for embedding inside a
+        # <script> tag and leaves its double quotes unescaped, which breaks out of an HTML
+        # attribute the moment the JSON contains one (every key/value does). Plain json.dumps
+        # goes through normal Jinja autoescaping instead, same as gear_chart_json below.
+        "class_colors_json": json.dumps(CLASS_COLORS),
     }
     context.update(await _kills_context(session, season))
     context.update(await _mounts_context(session))
     context.update(await _vault_context(session))
+    context.update(await _gear_context(session, gear_season))
     return templates.TemplateResponse("checks/index.html", context)
 
 

@@ -89,9 +89,13 @@ async def fetch_character_mount_ids(
 async def fetch_character_profile_summary(
     client: httpx.AsyncClient, token: str, realm: str, name: str
 ) -> dict | None:
-    """Returns {"name", "level", "race_name", "class_name", "spec_name"} for the /admin/
-    SimC-export tool, or None if the character isn't found. `spec_name` is None if Blizzard
-    hasn't computed an active spec for this character yet.
+    """Returns {"name", "level", "race_name", "class_name", "spec_name", "equipped_item_level"}
+    for the /admin/ SimC-export tool and the nightly gear-snapshot history
+    (shared/models.py:RaiderGearSnapshot), or None if the character isn't found. `spec_name` is
+    None if Blizzard hasn't computed an active spec for this character yet. `equipped_item_level`
+    is Blizzard's own computed figure (matching the in-game character sheet), not a naive average
+    recomputed from RaiderCurrentGear -- avoids reimplementing Blizzard's own item-level weighting
+    rules (e.g. two-handed weapons).
     """
     url = _PROFILE_URL.format(
         region=settings.bnet_region, realm=realm, name=name.lower()
@@ -107,6 +111,7 @@ async def fetch_character_profile_summary(
         "race_name": data["race"]["name"],
         "class_name": data["character_class"]["name"],
         "spec_name": data.get("active_spec", {}).get("name"),
+        "equipped_item_level": data.get("equipped_item_level"),
     }
 
 
