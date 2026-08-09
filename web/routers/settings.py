@@ -262,7 +262,6 @@ async def create_season(
     name: str = Form(...),
     preseason_start_date: date = Form(...),
     season_start_date: date = Form(...),
-    end_date: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
@@ -271,7 +270,6 @@ async def create_season(
             name=name,
             preseason_start_date=preseason_start_date,
             season_start_date=season_start_date,
-            end_date=date.fromisoformat(end_date) if end_date else None,
         )
     )
     try:
@@ -282,6 +280,24 @@ async def create_season(
             url=_err("/settings/", f"{name} already exists for that expansion"),
             status_code=303,
         )
+
+    # end_date is otherwise unused (Season.current_season() never consults it) and always
+    # meant to equal whichever season supersedes it, so close out the season this one replaces
+    # automatically rather than relying on an officer to remember to set it by hand.
+    previous_open = await session.scalar(
+        select(Season)
+        .where(
+            Season.expansion_id == expansion_id,
+            Season.end_date.is_(None),
+            Season.name != name,
+        )
+        .order_by(Season.id.desc())
+        .limit(1)
+    )
+    if previous_open:
+        previous_open.end_date = preseason_start_date
+        await session.commit()
+
     return RedirectResponse(url="/settings/", status_code=303)
 
 
