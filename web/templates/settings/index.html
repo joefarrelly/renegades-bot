@@ -40,7 +40,7 @@
       <span>
         <span class="font-semibold text-white">{{ expansion.name }}</span>
         <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
-        <span class="text-gray-600 text-xs ml-2">{{ expansion_seasons | length }} season{{ 's' if expansion_seasons | length != 1 else '' }}</span>
+        <span class="text-gray-400 text-xs ml-2">{{ expansion_seasons | length }} season{{ 's' if expansion_seasons | length != 1 else '' }}</span>
       </span>
     </button>
     <div class="flex items-center gap-3 shrink-0">
@@ -106,7 +106,18 @@
           </svg>
           <span>
             <span class="font-semibold text-white text-sm">{{ season.name }}</span>
-            <span class="text-gray-600 text-xs ml-2">{{ season_tiers | length }} raid{{ 's' if season_tiers | length != 1 else '' }}</span>
+            <span class="text-gray-400 text-xs ml-2">{{ season_tiers | length }} raid{{ 's' if season_tiers | length != 1 else '' }}</span>
+            {% if season.preseason_start_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Preseason {{ season.preseason_start_date.strftime('%d %b %Y') }}</span>
+            {% endif %}
+            {% if season.season_start_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Season {{ season.season_start_date.strftime('%d %b %Y') }}</span>
+            {% endif %}
+            {% if season.end_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Ended {{ season.end_date.strftime('%d %b %Y') }}</span>
+            {% elif season.preseason_start_date or season.season_start_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Live</span>
+            {% endif %}
           </span>
         </button>
         <div class="flex items-center gap-3 shrink-0">
@@ -179,7 +190,7 @@
                 </svg>
                 <span>
                   <span class="font-semibold text-white text-sm">{{ tier.name }}</span>
-                  <span class="text-gray-600 text-xs ml-2">{{ tier.bosses | length }} boss{{ 'es' if tier.bosses | length != 1 else '' }}</span>
+                  <span class="text-gray-400 text-xs ml-2">{{ tier.bosses | length }} boss{{ 'es' if tier.bosses | length != 1 else '' }}</span>
                 </span>
               </button>
             </div>
