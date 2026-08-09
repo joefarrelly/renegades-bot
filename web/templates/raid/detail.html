@@ -115,7 +115,7 @@
 
 <script>
   // Runs inside an IIFE since ajax data-fetch swaps re-execute every <script> in <main> (see
-  // base.html) -- a bare top-level function here would throw "redeclaration" on the next swap.
+  // base.html): a bare top-level function here would throw "redeclaration" on the next swap.
   (() => {
   window.moveBoss = async function (bossName, direction) {
     const order = Array.from(document.querySelectorAll('.boss-roster')).map(el => el.dataset.bossName);
@@ -128,7 +128,7 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ names: order }),
     });
-    // The swap list above depends on boss order too -- simplest to just re-render server-side
+    // The swap list above depends on boss order too: simplest to just re-render server-side
     // rather than reshuffling both sections client-side.
     location.reload();
   };

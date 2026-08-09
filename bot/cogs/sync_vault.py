@@ -35,13 +35,13 @@ log = logging.getLogger(__name__)
 
 # Every 2 hours on the clock (00:00, 02:00, ... 22:00 UTC) rather than a plain
 # `tasks.loop(hours=2)` interval, which runs 2 hours after whenever the bot process last started
-# -- a fixed schedule matches the nightly sync loop's `time=` convention (bot/cogs/sync_kills.py)
+#: a fixed schedule matches the nightly sync loop's `time=` convention (bot/cogs/sync_kills.py)
 # and gives predictable sync times regardless of restarts.
 SYNC_TIMES = [
     datetime.time(hour=h, tzinfo=datetime.timezone.utc) for h in range(0, 24, 2)
 ]
 
-# Prey Hunt targets, the 3 real repeatable difficulty tiers only -- excludes one-off story quests
+# Prey Hunt targets, the 3 real repeatable difficulty tiers only: excludes one-off story quests
 # also filed under Blizzard's "Prey" quest category (id 656). Sourced from the community
 # SavedInstances addon's Modules/Progress.lua (`mn-prey-normal`/`-hard`/`-nightmare`), not
 # Blizzard's own API, since several of these ids 404 against Blizzard's quest-data endpoint
@@ -143,7 +143,7 @@ _PREY_QUEST_IDS = {
     91269: "Prey: Dengzag, the Darkened Blaze (Nightmare)",
 }
 
-# The weekly "pick one of several, all pay the same reward" Meta Quest choice -- confirmed real
+# The weekly "pick one of several, all pay the same reward" Meta Quest choice: confirmed real
 # that completing any single one flips every other flavor variant to completed too (Blizzard
 # treats the whole group as one shared criterion), so unlike _PREY_QUEST_IDS this is a single
 # "did they do it this week" check, never a count. Sourced from SavedInstances' `mn-meta-quest`.
@@ -165,10 +165,10 @@ _META_QUEST_IDS = {
     95843: "Midnight: Ritual Sites",
 }
 
-# Legends of the Haranir's 7 one-time intro quests (no `is_weekly` flag -- confirmed via
+# Legends of the Haranir's 7 one-time intro quests (no `is_weekly` flag: confirmed via
 # /data/wow/quest/{id}, a leveling-range questline, not the weekly activity itself) and their
 # separately-tracked, same-titled "The Story of X" weekly-repeatable successors (`is_weekly:
-# true`). Sourced from Joe's live in-game testing, not SavedInstances -- the addon's own
+# true`). Sourced from Joe's live in-game testing, not SavedInstances: the addon's own
 # `mn-legends-of-the-haranir` only lists the one-time set (93910/93891's Meta Quest entry is a
 # third, unrelated thing: the reward-pick wrapper, same as _META_QUEST_IDS elsewhere).
 _HARANIR_ONE_TIME_IDS = {
@@ -190,18 +190,18 @@ _HARANIR_REPEATABLE_IDS = {
     92725: "The Story of Sky's Hope",
 }
 
-# "Abundance Weekly" -- unlike Haranir/Stormarion/Saltheril, a single already-repeatable quest
+# "Abundance Weekly": unlike Haranir/Stormarion/Saltheril, a single already-repeatable quest
 # with no one-time/successor split, so it's checked the same simple way as _PREY_QUEST_IDS/
 # _META_QUEST_IDS (fresh quests/completed membership, no baseline needed).
 _ABUNDANCE_QUEST_IDS = {89507: "Abundant Offerings"}
 
-# "Fortify the Runestones" -- a pick-one-of-4-factions weekly Eversong Woods event (Blizzard's
+# "Fortify the Runestones": a pick-one-of-4-factions weekly Eversong Woods event (Blizzard's
 # own quest data confirms all 4 are real and `is_weekly`), sourced from SavedInstances'
 # `mn-fortify-the-runestones` (`type = "any"`). Unlike the Meta Quest group, confirmed live that
-# completing one does *not* flip the others -- e.g. a raider who's done "Farstriders" this week
+# completing one does *not* flip the others: e.g. a raider who's done "Farstriders" this week
 # genuinely doesn't show "Magisters"/"Blood Knights"/"Shades of the Row" as done too. Not
 # confirmed which (if any) of wowaudit's named columns (Stormarion Assault/Saltheril's Soiree/
-# Legends of the Haranir/Abundance Weekly) this actually corresponds to -- named distinctly by
+# Legends of the Haranir/Abundance Weekly) this actually corresponds to: named distinctly by
 # the addon ("Fortify the Runestones", not any of those 4) but tracked here regardless since it's
 # a real, working, individually-differentiated weekly World-vault signal either way.
 _FORTIFY_RUNESTONES_IDS = {
@@ -212,11 +212,11 @@ _FORTIFY_RUNESTONES_IDS = {
 }
 
 # Confirmed real, confirmed-completable quest ids that all currently 404 against Blizzard's own
-# quest-data endpoint (/data/wow/quest/{id}) -- and per that endpoint's own bug reports, any
+# quest-data endpoint (/data/wow/quest/{id}): and per that endpoint's own bug reports, any
 # quest that 404s there is silently dropped from quests/completed too, so these will always
 # resolve empty right now regardless of real completion. Wired up anyway (same `_quest_clears`
 # membership check as every other tracked activity) so tracking starts working automatically the
-# moment Blizzard fixes this, with no code changes needed then -- no active harm in checking a
+# moment Blizzard fixes this, with no code changes needed then: no active harm in checking a
 # quest id set that just happens to currently return nothing.
 _SPECIAL_ASSIGNMENT_IDS = {
     91390: "Special Assignment: What Remains of a Temple Broken",
@@ -232,7 +232,7 @@ _STORMARION_ASSAULT_IDS = {90962: "Stormarion Assault"}
 
 
 async def _current_season(session: AsyncSession) -> tuple[str | None, set[str]]:
-    """Newest `Tier.season` and its lowercase boss names -- same "default to newest" idiom as
+    """Newest `Tier.season` and its lowercase boss names: same "default to newest" idiom as
     web/season.py:resolve_season, reimplemented here rather than imported since that helper is
     web-request-shaped (takes a `requested` override) and this call site has no such override.
     """
@@ -282,10 +282,10 @@ def _world_clears_this_week(
     delve_stats: list[dict], baseline: list[dict]
 ) -> list[dict]:
     """This week's per-delve clears: current lifetime `quantity` minus `baseline`'s for the same
-    delve name, clamped at 0 (Blizzard's own counters only ever increase, but defensive against a
-    stat being renamed/removed between syncs). A delve absent from `baseline` (first ever clear
-    since the baseline was captured) is treated as a 0 starting point, crediting the full amount
-    -- see WeeklyVault's docstring for why this delta needs a captured baseline at all.
+     delve name, clamped at 0 (Blizzard's own counters only ever increase, but defensive against a
+     stat being renamed/removed between syncs). A delve absent from `baseline` (first ever clear
+     since the baseline was captured) is treated as a 0 starting point, crediting the full amount
+    : see WeeklyVault's docstring for why this delta needs a captured baseline at all.
     """
     baseline_by_name = {d["name"]: d["quantity"] for d in baseline}
     clears = []
@@ -298,7 +298,7 @@ def _world_clears_this_week(
 
 def _quest_clears(completed_ids: set[int], known_quests: dict[int, str]) -> list[dict]:
     """Every known quest id present in `completed_ids`, as {"quest_id", "name"}. No baseline/delta
-    needed (unlike _world_clears_this_week) -- this assumes quests/completed itself drops a
+    needed (unlike _world_clears_this_week): this assumes quests/completed itself drops a
     weekly-repeatable quest back out at the next reset, an unconfirmed working theory (see
     WeeklyVault's docstring).
     """
@@ -312,7 +312,7 @@ def _quest_clears(completed_ids: set[int], known_quests: dict[int, str]) -> list
 def _haranir_clears_this_week(
     completed_ids: set[int], one_time_baseline: list[int]
 ) -> list[dict]:
-    """Legends of the Haranir's 7 one-time intro quests are non-repeatable -- once completed, a
+    """Legends of the Haranir's 7 one-time intro quests are non-repeatable: once completed, a
     quest id never leaves quests/completed again, so a raw membership check against them would
     show every week as "done" forever after the first ever completion. Only credits a one-time
     quest that's newly present since `one_time_baseline` (that week's first-sync snapshot, see
@@ -431,7 +431,7 @@ async def run_checks_sync() -> None:
     /checks/'s "Last synced" indicator. A Blizzard token failure is checked up front (the same
     preflight the old /checks/ "Sync from Blizzard" button used) rather than inferred from a
     (0, 0) return, since sync_kills()/sync_mounts()/sync_vault() each swallow a token failure
-    per-raider and return (0, 0) either way -- indistinguishable from "nothing to sync" otherwise.
+    per-raider and return (0, 0) either way: indistinguishable from "nothing to sync" otherwise.
     """
     try:
         await get_token()

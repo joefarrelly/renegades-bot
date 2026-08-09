@@ -67,7 +67,7 @@ class Boes(commands.Cog):
 
         Falls back to DISCORD_BOE_FALLBACK_CHANNEL_ID (with the raider @mentioned in the
         message, since that channel isn't theirs alone) when they have no personal Feedbacks
-        channel -- true for some officers, whose characters were never set up with one.
+        channel: true for some officers, whose characters were never set up with one.
         """
         channel = channel_by_name.get(_ascii_lower(raider.character_name))
         if channel is not None:
@@ -241,7 +241,7 @@ class Boes(commands.Cog):
                     boe.guild_cut_deposited
                     and not boe.guild_cut_deposited_notification_sent
                 ):
-                    # Always the fallback channel, not the raider's own -- this is officer
+                    # Always the fallback channel, not the raider's own: this is officer
                     # bookkeeping about the guild's cut, not something the raider needs tagged in.
                     if fallback_channel is not None:
                         try:

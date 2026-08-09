@@ -52,7 +52,7 @@ def require_super_admin(request: Request) -> dict:
 
 
 def require_real_super_admin(request: Request) -> dict:
-    """Like require_super_admin, but bypasses any active impersonation -- used only to start or
+    """Like require_super_admin, but bypasses any active impersonation: used only to start or
     stop simulating another officer's view, so a super admin can always exit the simulation even
     though the effective user during it has is_super_admin=False.
     """

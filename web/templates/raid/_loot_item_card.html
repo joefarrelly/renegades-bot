@@ -1,37 +1,37 @@
 {# Expects `item` in scope. Each entry in `item.raiders` carries its own `entry.kind`, "dps" (see
    web/routers/raid.py:_raider_slot_bis_entries) or "healer" (see _healer_bis_drops), rather than
-   one kind per card -- a real item can be BIS for both a DPS raider's own sim and a healer's QE
+   one kind per card: a real item can be BIS for both a DPS raider's own sim and a healer's QE
    Live result at once (e.g. a shared trinket), and `_merge_duplicate_items` merges those into one
    card by item_id so an officer isn't shown the same item twice. `item.raiders` is sorted by
    `entry.upgrade_pct` descending (see `_item_max_upgrade_pct`, which also drives the card
-   ordering within a boss/dungeon section) -- the raider each item would help most shows first.
+   ordering within a boss/dungeon section): the raider each item would help most shows first.
 
    DPS entries: {raider, slot, kind, current, is_exact_match, alternatives, upgrade_pct}.
    `item.raiders` only lists raiders whose current gear doesn't already cover this item's dps (a
    raider who already has this item, or something else equal-or-better, e.g. from Mythic+, is
-   left out entirely -- this view is about who has a real upgrade available). `entry.current`
+   left out entirely: this view is about who has a real upgrade available). `entry.current`
    (when present) is the raider's actual equipped item for this slot, with delta/delta_pct always
-   filled in (looked up from the raider's full, untruncated candidate ranking -- see
-   _top_bis(n=None) -- since the equipped item itself is always present there, even when it
-   doesn't rank near the top) -- unless `entry.current.gear_changed_since_sim` is true, in which
+   filled in (looked up from the raider's full, untruncated candidate ranking: see
+   _top_bis(n=None): since the equipped item itself is always present there, even when it
+   doesn't rank near the top): unless `entry.current.gear_changed_since_sim` is true, in which
    case delta/delta_pct are None (the item equipped today has no entry in a sim run against
    different gear) and a "changed since sim" badge renders instead. `entry.upgrade_pct` is this
    specific item's dps gain over that equipped item (distinct from delta/delta_pct on
    `entry.alternatives`, which are relative to the slot's #1 pick, not to what the raider has on)
-   -- None if there's no current-gear dps to compare against. `entry.alternatives` runs from the
+  : None if there's no current-gear dps to compare against. `entry.alternatives` runs from the
    top of the slot's own ranking down through (and one past) wherever the equipped item sits --
-   see _raider_slot_bis_entries:_alternatives_through_equipped -- so it's already one of
+   see _raider_slot_bis_entries:_alternatives_through_equipped: so it's already one of
    `entry.alternatives` in the normal case, and the Equipped badge renders inline on that row
    instead of as a separate one.
 
    Healer entries: {raider, slot, kind, perc_diff, upgrade_pct, current, gear_changed_since_sim}
-   -- simpler than DPS, since QE Live never reports a downgrade (every non-upgrade candidate
+  : simpler than DPS, since QE Live never reports a downgrade (every non-upgrade candidate
    floors to perc_diff=0, see QeUpgradeFinderSim's docstring), so every raider listed is by
    definition missing a genuine upgrade; `upgrade_pct` is just `perc_diff` under the shared name
    the two kinds sort by. `current` (from RaiderCurrentGear, see _healer_bis_drops) is name/ilvl
-   only -- no dps/percent delta, since QE Live's candidate list has no synthetic "keep as-is"
+   only: no dps/percent delta, since QE Live's candidate list has no synthetic "keep as-is"
    entry the way Droptimizer does. `gear_changed_since_sim` (from _healer_bis_context's own
-   QeGearSnapshot comparison, unlike DPS's own item-id-lookup version -- see _healer_bis_drops)
+   QeGearSnapshot comparison, unlike DPS's own item-id-lookup version: see _healer_bis_drops)
    sits directly on the entry rather than nested under `current`, since there's no per-slot
    dps/delta pair for it to replace here. `entry.slot`/`entry.current` are always the one physical
    slot this row came from (finger1/finger2, trinket1/trinket2 shown separately, same as DPS --
@@ -40,7 +40,7 @@
    whichever slot's row was processed first).
 
    Items with nobody in `raiders` are dropped entirely before reaching this template, so every
-   card here always has at least one raider to show -- no "missing" badge needed either way. #}
+   card here always has at least one raider to show: no "missing" badge needed either way. #}
 <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
   <div class="flex items-center justify-between gap-2 mb-2">
     <a href="https://www.wowhead.com/item={{ item.item_id }}" class="inline-flex items-center gap-1.5">

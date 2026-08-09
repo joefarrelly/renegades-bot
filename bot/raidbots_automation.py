@@ -1,11 +1,11 @@
 """Drives Raidbots' Droptimizer web UI with a headless browser (Playwright) to start a Droptimizer
-run, since Raidbots has no API to submit one (see bot/raidbots_client.py) -- only officers
+run, since Raidbots has no API to submit one (see bot/raidbots_client.py): only officers
 clicking "Run Droptimizer" on raidbots.com can start a real one.
 
 Purely paste-driven: every submission pastes an already-built SimC profile string for a real
 roster raider into Raidbots' "SimC Addon" input tab (submit_paste_job) rather than looking a
 character up by name/realm through Raidbots' own armory
-integration -- the armory flow this module used to also support (submit_job) was removed once
+integration: the armory flow this module used to also support (submit_job) was removed once
 scripts/run_raidbots_sims.py started generating raider profiles itself (shared/simc_profile.py,
 sourced from RaiderCurrentGear/Raider.race/Raider.level, all synced nightly), since that lets us
 pick which spec gets simmed via Raider.sim_spec instead of trusting whatever Raidbots' armory
@@ -18,7 +18,7 @@ unreliable or against Raidbots' terms of service, with nothing elsewhere dependi
 
 Raidbots' Droptimizer form is a React app with no server-rendered `<option>`/`<select>`
 elements for "Upgrade up to" (it's a react-select combobox) and no `<label for>` association
-(labels wrap their input directly instead) -- selectors below were derived by loading the live
+(labels wrap their input directly instead): selectors below were derived by loading the live
 form and inspecting its rendered DOM/network responses (real `<input name="...">` attributes,
 not CSS classes, since Raidbots' own class names are hashed/unstable across their deploys), not
 guessed from the visible UI alone. Still worth a spot check against a single raider/profile
@@ -26,18 +26,18 @@ guessed from the visible UI alone. Still worth a spot check against a single rai
 
 Confirmed live: Fight Style ("Patchwerk"), Number of Bosses ("1 Boss"), and Fight Length
 ("5 minutes") already match what we want as Raidbots' own defaults, so this module never touches
-them -- `_verify_sim_defaults` just sanity-checks that summary text still reads that way, so a
+them: `_verify_sim_defaults` just sanity-checks that summary text still reads that way, so a
 future Raidbots default change fails loudly instead of silently simming under the wrong settings.
 Likewise "Include Catalyst Items" defaults on and "Include Off-Spec Items" defaults off already;
 only "Upgrade up to" and "Upgrade All Equipped Gear to the Same Level" need to be set.
 
 Confirmed real (by submitting two runs ~7s apart and watching both report pages progress
 independently at once, each "running at 1x power (32 dedicated CPU cores)") that Raidbots does
-NOT restrict a non-premium account to one run at a time -- submitting a second run while a first
+NOT restrict a non-premium account to one run at a time: submitting a second run while a first
 is still processing is accepted and runs genuinely in parallel, not queued behind it. So
 scripts/run_raidbots_sims.py submits runs in capped batches (MAX_CONCURRENT_SUBMISSIONS) with a
 short stagger between each submission, rather than fully waiting out one raider's run before
-starting the next -- the cap exists as a courtesy limit on a free community tool, not because
+starting the next: the cap exists as a courtesy limit on a free community tool, not because
 Raidbots enforces one. web/routers/admin.py still refuses to start a second *button-triggered
 run* while one is in progress, purely to stop two invocations of this script from racing each
 other and double-submitting the same raiders.
@@ -58,18 +58,18 @@ from shared.models import DroptimizerConsumablePreset
 log = logging.getLogger(__name__)
 
 # Raidbots' source tile label for the current season's raid instances (see the "Choose a
-# source" tile grid on the Droptimizer form) -- update when a new raid tier releases and gets
+# source" tile grid on the Droptimizer form): update when a new raid tier releases and gets
 # its own tile.
 RAID_SOURCE_LABEL = "Season 1 Raids"
 # Confirmed real: Sporefall (Season 1's newest raid) hasn't been folded into the "Season 1 Raids"
-# umbrella tile -- it's its own separate source tile, so it needs its own job to be simmed at all
+# umbrella tile: it's its own separate source tile, so it needs its own job to be simmed at all
 # (see SPOREFALL_JOB below). Update/remove this once Raidbots merges it into RAID_SOURCE_LABEL.
 SPOREFALL_SOURCE_LABEL = "Sporefall"
 PROFESSION_SOURCE_LABEL = "Epic Profession Items"
 MPLUS_SOURCE_LABEL = "Mythic+ Dungeons"
 
 # The 12 option labels of the "Preferred Stats" react-select combobox shown only on the Epic
-# Profession Items panel (crafted gear's selectable 2-of-3 secondary stats) -- confirmed live by
+# Profession Items panel (crafted gear's selectable 2-of-3 secondary stats): confirmed live by
 # opening the combobox with a headless browser and reading its rendered option list; not
 # officer-managed like DroptimizerConsumableOption since this set is small and fixed by
 # Raidbots' own UI, not game data that changes over time. Defaults to "Crit/Haste" with no
@@ -90,7 +90,7 @@ PREFERRED_STATS_OPTIONS = [
 ]
 
 # The 8 current-season Mythic+ dungeon tile labels (see the "Dungeons" tile grid shown once
-# "Mythic+ Dungeons" is selected as the source) -- Raidbots' own "All Dungeons" combined option
+# "Mythic+ Dungeons" is selected as the source): Raidbots' own "All Dungeons" combined option
 # requires Raidbots Premium (confirmed real: labeled "Requires Raidbots Premium" on the tile
 # itself), so each dungeon has to be simmed individually instead of in one combined run. Update
 # this list when the Mythic+ rotation changes.
@@ -106,7 +106,7 @@ MPLUS_DUNGEONS = [
 ]
 
 # Sanity-checked (not set) against Raidbots' own "Simulation Options" summary text, which
-# already defaults to exactly this -- see the module docstring.
+# already defaults to exactly this: see the module docstring.
 EXPECTED_SIM_SUMMARY = "Patchwerk, 1 Boss, 5 minutes"
 
 # Droptimizer run + queue time on Raidbots can run several minutes; this is a ceiling, not an
@@ -124,7 +124,7 @@ QUEUE_CONFIRM_TIMEOUT_MS = 90 * 1000
 
 # Confirmed real: Raidbots shows this instead of queuing a run when a source/dungeon selection
 # has too few eligible items to build a sim (observed on a dungeon whose "Items to Sim" list had
-# only a single already-equipped-or-better weapon for a given class/spec) -- an instant, genuine
+# only a single already-equipped-or-better weapon for a given class/spec): an instant, genuine
 # failure, not a timing issue, so it's raced against the normal queue-confirm redirect below
 # rather than left to time out.
 RAIDBOTS_WEIRD_ERROR_TEXT = (
@@ -134,14 +134,14 @@ RAIDBOTS_WEIRD_ERROR_TEXT = (
 # A spec Raidbots genuinely supports that we still don't want DPS-simmed by policy: a
 # single-target Patchwerk sim isn't a meaningful BIS check for a healer's actual role (see
 # scripts/run_raidbots_sims.py's pre-emptive skip, checked against Raider.sim_spec + wow_class
-# *before* a profile is even built -- no live page to scrape now that spec is known upfront). The
+# *before* a profile is even built: no live page to scrape now that spec is known upfront). The
 # exact 7 healer specs in the game, unlike the raid roster, essentially never change, so a static
 # name list is safe here.
 #
 # Augmentation Evoker deals almost no personal damage by design (its kit buffs other raid
 # members' damage instead), so a solo Patchwerk sim's "personal dps" is a near-meaningless number
 # for it too (confirmed real: an ingested Augmentation sim showed baseline dps ~14x lower than
-# every swap candidate) -- it was excluded here for that reason at one point, but deliberately put
+# every swap candidate): it was excluded here for that reason at one point, but deliberately put
 # back: unlike a healer spec, Augmentation has nowhere else to go (questionablyepic.com/live only
 # covers the 7 healer specs, not Augmentation), so excluding it from both automations just made it
 # disappear from gearing coverage entirely rather than moving it somewhere more meaningful. Still
@@ -182,10 +182,10 @@ class SimcProfileRejectedError(SimFailedError):
 
 class NonDpsSpecError(SimFailedError):
     """Raised by the caller (scripts/run_raidbots_sims.py) when a raider's Raider.sim_spec
-    matches NON_DPS_SPEC_NAMES -- Raidbots can sim these specs fine, we just don't want a
+    matches NON_DPS_SPEC_NAMES: Raidbots can sim these specs fine, we just don't want a
     single-target DPS sim run against a healer's actual role, since personal damage isn't a
     meaningful BIS signal there. Checked before a profile is even built, so a non-DPS raider's job
-    never opens a browser page at all -- unlike the old armory-lookup flow, which had to load the
+    never opens a browser page at all: unlike the old armory-lookup flow, which had to load the
     character first to discover its live spec, this is a pure local check now that spec is known
     upfront. A subclass of SimFailedError for the same reason as NoDroptimizerCandidatesError
     above."""
@@ -193,19 +193,19 @@ class NonDpsSpecError(SimFailedError):
 
 class MissingSimSpecError(SimFailedError):
     """Raised by the caller (scripts/run_raidbots_sims.py) when a raider has no Raider.sim_spec
-    set -- a SimC profile can't be built without knowing which spec to sim as (see
+    set: a SimC profile can't be built without knowing which spec to sim as (see
     shared/simc_profile.py), and there's no armory lookup to fall back on anymore. A subclass of
     SimFailedError, treated as a benign skip (not a real failure) the same way
-    NoDroptimizerCandidatesError/NonDpsSpecError are -- the fix is an officer setting Sim Spec in
+    NoDroptimizerCandidatesError/NonDpsSpecError are: the fix is an officer setting Sim Spec in
     /raid/'s Roster tab, not retrying."""
 
 
 class MissingTalentPresetError(SimFailedError):
     """Raised by the caller (scripts/run_raidbots_sims.py) when no SimcTalentPreset exists for a
-    raider's (wow_class, sim_spec) -- deliberately not a soft fallback, since a fully automated
+    raider's (wow_class, sim_spec): deliberately not a soft fallback, since a fully automated
     run would otherwise queue a real Droptimizer sim with no talents selected at all, silently
     wrong rather than failing. A subclass of SimFailedError, treated as a benign skip the same
-    way MissingSimSpecError is -- the fix is an officer adding a talent preset for that class/spec
+    way MissingSimSpecError is: the fix is an officer adding a talent preset for that class/spec
     in /settings/'s Loot tab, not retrying."""
 
 
@@ -222,7 +222,7 @@ class GearUnchangedError(SimFailedError):
 BLANK_DROPTIMIZER_URL = "https://www.raidbots.com/simbot/droptimizer"
 
 # Shown (in place of the source-selection tiles) when Raidbots actually simulates a pasted SimC
-# profile and finds something wrong with it -- confirmed real on a SimulationCraft default
+# profile and finds something wrong with it: confirmed real on a SimulationCraft default
 # profile referencing a talent-gated buff no longer valid for its build this season. Distinct
 # from RAIDBOTS_WEIRD_ERROR_TEXT (no upgrade candidates for an otherwise-valid character).
 SIMC_REJECTED_TEXT = "SimulationCraft rejected this input"
@@ -234,13 +234,13 @@ class DroptimizerJob:
     only for our own logging/results, not anything Raidbots itself understands.
 
     `level_label` is None for the default "drop upgrade track" flow (raid Mythic, or a plain
-    Mythic+ dungeon level) -- selecting a Voidforged or Great Vault tile instead fixes the item
+    Mythic+ dungeon level): selecting a Voidforged or Great Vault tile instead fixes the item
     level outright and removes the "Upgrade up to" dropdown from the DOM entirely (confirmed
     real), so those jobs set `level_label` to that tile's own text instead.
 
     `difficulty_label` is only needed for a raid source that shows its own "Raid Difficulty" tile
     grid (confirmed real for Sporefall: Raid Finder/Normal/Heroic/Mythic, each paired with a
-    "Sporefused: <tier>" gear-track caption) -- unlike "Season 1 Raids", which reaches the
+    "Sporefused: <tier>" gear-track caption): unlike "Season 1 Raids", which reaches the
     "Upgrade up to" dropdown with no difficulty tile click at all, presumably because Raidbots
     already knows those raids' difficulty from the character's own raid progress. A newly added
     raid apparently needs it picked explicitly.
@@ -296,10 +296,10 @@ ALL_JOBS = [
 
 async def _set_checkbox_by_name(page: Page, name: str, checked: bool) -> None:
     """Raidbots renders checkboxes as a visually-hidden (opacity: 0) native `<input>` next to a
-    styled `<div>` standing in for it -- Playwright's normal actionability check treats the
+    styled `<div>` standing in for it: Playwright's normal actionability check treats the
     invisible real input as unclickable, so `force=True` is needed to check/uncheck it directly.
 
-    A no-op if the checkbox isn't present at all -- Epic Profession Items has neither the
+    A no-op if the checkbox isn't present at all: Epic Profession Items has neither the
     off-spec nor catalyst checkbox (its "Items to Sim" panel is a completely different shape,
     just item-level tiles plus a preferred-stats dropdown), so callers that apply the same
     checkbox pass across every job type don't need to special-case that source themselves.
@@ -314,13 +314,13 @@ async def _set_checkbox_by_name(page: Page, name: str, checked: bool) -> None:
 
 
 async def _select_highest_upgrade_track(page: Page) -> None:
-    """ "Upgrade up to" is a react-select combobox, not a native <select> -- its options only
+    """ "Upgrade up to" is a react-select combobox, not a native <select>: its options only
     exist in the DOM once opened, and its instance id (`react-select-<N>-input`) shifts depending
     on how many other react-select widgets (region/realm pickers, etc.) rendered before it on the
     page, so `<N>` is read off the live combobox rather than hardcoded.
 
     Raidbots lists this dropdown's real upgrade tracks highest-to-lowest, with "Base level, no
-    upgrades" always first -- so the option right after that (index 1) is always the highest
+    upgrades" always first: so the option right after that (index 1) is always the highest
     track currently offered, without needing to know its exact label (which shifts every season).
     """
     label = page.get_by_text("Upgrade up to", exact=False)
@@ -332,10 +332,10 @@ async def _select_highest_upgrade_track(page: Page) -> None:
     highest_option = page.locator(f'[id^="{option_prefix}-option-"]').nth(1)
 
     # force=True, NOT the JS-dispatched click _click_tile uses elsewhere: confirmed real that a
-    # JS-dispatched .click() never opens this react-select combobox at all -- it needs a genuine
+    # JS-dispatched .click() never opens this react-select combobox at all: it needs a genuine
     # mouse event, not just a DOM click. force=True dispatches that mouse event at the element's
     # literal on-screen coordinates without Playwright's usual "is anything covering this point"
-    # check -- which is exactly the failure mode _click_tile's docstring documents for Raidbots'
+    # check: which is exactly the failure mode _click_tile's docstring documents for Raidbots'
     # sticky "Run Droptimizer" bar: if it happens to overlap the combobox at the current scroll
     # position, the click silently lands on the bar instead, and the dropdown never opens.
     #
@@ -343,7 +343,7 @@ async def _select_highest_upgrade_track(page: Page) -> None:
     # worse (100% failure on a live run, vs. this plain retry's much lower baseline flake rate) --
     # left unexplained (no live access to confirm why; leading theory is Raidbots setting CSS
     # `scroll-behavior: smooth`, which scrollIntoView() doesn't wait out, so the click fires
-    # mid-animation at a stale coordinate) -- reverted rather than layering another unverified fix
+    # mid-animation at a stale coordinate): reverted rather than layering another unverified fix
     # on top. Just retries the plain click instead: confirmed real that the click occasionally
     # doesn't register at all, leaving no options in the DOM and the wait below timing out. Each
     # attempt gets half the original timeout so a genuine miss still fails within roughly the
@@ -366,10 +366,10 @@ async def _select_preferred_stats(page: Page, preferred_stats: str) -> None:
     panel (crafted gear's selectable secondary stats) to one of PREFERRED_STATS_OPTIONS.
 
     Its own `role=combobox` `<input>` is an invisible a11y "dummy input" positioned off-screen by
-    react-select -- clicking it directly raises Playwright's "outside of viewport" error, unlike
+    react-select: clicking it directly raises Playwright's "outside of viewport" error, unlike
     the input `_select_highest_upgrade_track` clicks for "Upgrade up to" (that one is on-screen).
     The visible control div next to the "Preferred Stats:" label is what needs the real click
-    instead -- confirmed live the same way as everywhere else in this module: a JS-dispatched
+    instead: confirmed live the same way as everywhere else in this module: a JS-dispatched
     click never opens the menu, only a genuine mouse event does.
     """
     control = page.locator(
@@ -390,20 +390,20 @@ async def _select_preferred_stats(page: Page, preferred_stats: str) -> None:
 
 
 async def _verify_sim_defaults(page: Page) -> None:
-    """Applies to every job type (raid, profession, dungeon) -- Fight Style/Number of
+    """Applies to every job type (raid, profession, dungeon): Fight Style/Number of
     Bosses/Fight Length are a page-wide setting independent of which source is selected.
     """
     summary = page.get_by_text(EXPECTED_SIM_SUMMARY, exact=False)
     if await summary.count() == 0:
         raise SimFailedError(
             "Raidbots' default Simulation Options no longer read "
-            f"'{EXPECTED_SIM_SUMMARY}' -- bot/raidbots_automation.py needs updating."
+            f"'{EXPECTED_SIM_SUMMARY}': bot/raidbots_automation.py needs updating."
         )
 
 
 async def _configure_default_upgrade_options(page: Page) -> None:
     """The default "drop upgrade track" flow (raid Mythic, or a plain Mythic+ dungeon level,
-    i.e. DroptimizerJob.level_label is None) -- upgrades every equipped item to the highest
+    i.e. DroptimizerJob.level_label is None): upgrades every equipped item to the highest
     track and includes catalyst conversions, per the user-specified defaults.
     """
     await _select_highest_upgrade_track(page)
@@ -416,7 +416,7 @@ async def _configure_default_upgrade_options(page: Page) -> None:
 
 async def _configure_fixed_level_options(page: Page) -> None:
     """Voidforged/Great Vault tiles (and Epic Profession Items' item-level tiles) fix the item
-    level outright, so there's no "Upgrade up to" dropdown to set -- only the off-spec/catalyst
+    level outright, so there's no "Upgrade up to" dropdown to set: only the off-spec/catalyst
     checkboxes remain (a no-op via _set_checkbox_by_name for Epic Profession Items, which has
     neither).
     """
@@ -431,7 +431,7 @@ async def is_report_ready(report_id: str) -> bool:
     bot/raidbots_client.py:fetch_droptimizer_report reads) is actually populated yet.
 
     Raidbots redirects the browser to /simbot/report/<id> as soon as a run is queued, so it can
-    show live progress on that page -- confirmed real that data.json is still a 404 at that exact
+    show live progress on that page: confirmed real that data.json is still a 404 at that exact
     moment, well before the actual sim computation (several minutes, longer with High Precision)
     finishes writing it. Checking this endpoint directly is simpler and more robust than trying
     to detect completion from Raidbots' own in-page progress UI, which isn't something this
@@ -445,7 +445,7 @@ async def is_report_ready(report_id: str) -> bool:
             resp = await client.get(url, timeout=10)
         except httpx.HTTPError:
             return False
-    # A real report's data.json is tens/hundreds of KB -- a short response here is Raidbots'
+    # A real report's data.json is tens/hundreds of KB: a short response here is Raidbots'
     # placeholder/error body, not real report data.
     return resp.status_code == 200 and len(resp.content) > 1000
 
@@ -457,11 +457,11 @@ async def _click_tile(locator: Locator) -> None:
     Confirmed real (by inspecting `document.elementFromPoint()` at the tile's own bounding-box
     center) that Raidbots' sticky bottom bar (`.submit-sticky-bar`, holding "Run Droptimizer" and
     "High Precision") can end up overlapping a tile once it's scrolled near the bottom of the
-    viewport -- observed specifically on the "Mythic+ Dungeons" tile (the first tile of the
+    viewport: observed specifically on the "Mythic+ Dungeons" tile (the first tile of the
     second source-tile row) after configuring a Profession-source job right before it. A
     coordinate click there (even with `force=True`, which skips Playwright's own interception
     check but still dispatches at that literal point) silently lands on the sticky bar instead of
-    the tile: no exception, no network request, no state change -- and since every later job in
+    the tile: no exception, no network request, no state change: and since every later job in
     the same run reuses this same page and reloads to the same obstructed layout, one such click
     landing on the bar wedges every job after it, not just this one. Dispatching the click via
     the DOM API directly sidesteps hit-testing/coordinates entirely, so an overlapping element
@@ -477,21 +477,21 @@ async def _select_source_and_configure(
     """Clicks the source (and dungeon/level) tile(s) for `job` and sets its upgrade options.
     Called by submit_paste_job once a pasted profile (real raider or spec-reference) has loaded.
 
-    `preferred_stats`, if given, is only applied for a PROFESSION_SOURCE_LABEL job -- that's the
+    `preferred_stats`, if given, is only applied for a PROFESSION_SOURCE_LABEL job: that's the
     only source whose "Items to Sim" panel has a "Preferred Stats" dropdown at all (see
     _select_preferred_stats). Ignored for every other job type, same as consumable_preset being
     a no-op when unset.
 
-    `.first` on the level tile specifically -- a bare item-level number like "295" is short
+    `.first` on the level tile specifically: a bare item-level number like "295" is short
     enough that it also appears throughout the "Items to Sim" candidate list once a source has
     ever been configured on this page/context before (each candidate item's own item-level badge
     reads the same "295"/"285"/etc.), confirmed real to throw a strict-mode "resolved to N
     elements" error rather than a timeout. The real level tile always renders above that
     candidate list in DOM order, so `.first` reliably picks it over any leftover candidate badge.
 
-    `exact=True` on the source tile specifically -- confirmed real that when a prior job on the
+    `exact=True` on the source tile specifically: confirmed real that when a prior job on the
     same page/context found a spec had no loot from a given source, Raidbots leaves a
-    "This spec has no loot from Mythic+ Dungeons -- <dungeon>" message on screen, which survives
+    "This spec has no loot from Mythic+ Dungeons: <dungeon>" message on screen, which survives
     into the next job's page (same restore-from-storage behavior noted on submit_paste_job
     below). A substring match (exact=False) against MPLUS_SOURCE_LABEL then resolves to both the
     real "Mythic+ Dungeons" tile and that leftover message (which contains the same phrase), a
@@ -518,7 +518,7 @@ async def _select_source_and_configure(
         elif job.difficulty_label:
             # Confirmed real for Sporefall: picking a Raid Difficulty tile (unlike the older
             # "Season 1 Raids" flow, which needs no difficulty click at all) lands directly on
-            # the fully-configured "Items to Sim" list with no "Upgrade up to" dropdown -- that
+            # the fully-configured "Items to Sim" list with no "Upgrade up to" dropdown: that
             # raid's Mythic drops apparently have no separate upgrade track to set.
             await _configure_fixed_level_options(page)
         else:
@@ -527,7 +527,7 @@ async def _select_source_and_configure(
             )
             await _configure_default_upgrade_options(page)
     except PlaywrightError as exc:
-        # Catches PlaywrightTimeoutError (a subclass) too -- a bare "295"/"285" level-tile match
+        # Catches PlaywrightTimeoutError (a subclass) too: a bare "295"/"285" level-tile match
         # can also raise a strict-mode "resolved to N elements" Error rather than timing out (see
         # the `.first` note above), which deserves the same "could not set sim options" wrapping
         # rather than falling through to the caller's generic "Unexpected error" handling.
@@ -550,7 +550,7 @@ async def _click_run_and_wait_for_queue(
         raise SimFailedError(f"Could not click 'Run Droptimizer': {exc}") from exc
 
     # This only confirms the run was queued (Raidbots redirects here immediately, to show live
-    # progress) -- it does NOT mean the sim has finished. See is_report_ready. Raced against
+    # progress): it does NOT mean the sim has finished. See is_report_ready. Raced against
     # every known error banner rather than waiting out the full timeout for a run that already
     # failed instantly.
     url_wait = asyncio.ensure_future(
@@ -589,7 +589,7 @@ async def _apply_consumable_preset(
     page: Page, preset: DroptimizerConsumablePreset
 ) -> None:
     """Types this preset's flask/food/potion overrides into Raidbots' "Custom APL and SimC
-    Options" box as plain SimC options (e.g. `flask=flask_of_...`) -- the same syntax Raidbots
+    Options" box as plain SimC options (e.g. `flask=flask_of_...`): the same syntax Raidbots
     itself writes there when a value is picked from the Food/Flask/Potion dropdowns (confirmed
     real by inspecting the box's contents after picking a dropdown value), so typing the option
     lines directly is equivalent to using those dropdowns without needing to drive whatever
@@ -597,12 +597,12 @@ async def _apply_consumable_preset(
     same kind of force-click/retry workarounds documented above).
 
     Uses the same CodeMirror-interaction pattern as submit_paste_job's SimC Addon paste
-    (`.cm-content`, `force=True` click, `Control+A` then `insert_text`), but -- unlike that
-    function -- cannot assume `.cm-content` is unqualified-safe: confirmed real that once a SimC
+    (`.cm-content`, `force=True` click, `Control+A` then `insert_text`), but: unlike that
+    function: cannot assume `.cm-content` is unqualified-safe: confirmed real that once a SimC
     Addon paste has already been submitted earlier in the same page/session, the "Custom APL and
     SimC Options" accordion starts collapsed, and its own CodeMirror editor isn't even mounted
     until expanded, so an unqualified `.cm-content` would silently
-    re-target the *other* editor (the SimC Addon input itself) instead -- no error, just a
+    re-target the *other* editor (the SimC Addon input itself) instead: no error, just a
     no-op that leaves "SimC Defaults" in place. `editor` is scoped to whichever `.cm-content`
     comes after the section's own header in document order (`xpath=following::...`), so it
     still finds the right one even when more than one editor is present on the page.
@@ -639,7 +639,7 @@ async def submit_paste_job(
 ) -> str:
     """Configures and submits one Droptimizer run from a pasted SimC profile (`raw_text`) per
     `job`'s (source, dungeon, level) combination, returning its report id as soon as the run is
-    queued -- does NOT wait for the sim to actually finish computing (see is_report_ready).
+    queued: does NOT wait for the sim to actually finish computing (see is_report_ready).
     `raw_text` is built by scripts/run_raidbots_sims.py from RaiderCurrentGear/Raider.race/
     Raider.level via shared/simc_profile.py, needing no live Blizzard call at this point. `label`
     is used only in error messages.
@@ -647,7 +647,7 @@ async def submit_paste_job(
     There's no "Loading character" step to wait out (no Blizzard lookup happens): the
     source-selection tiles _select_source_and_configure clicks next simply render a few seconds
     after the profile text is pasted, and Playwright's normal actionability waits on that first
-    tile click are enough to cover it -- confirmed real no separate "reveal" click of
+    tile click are enough to cover it: confirmed real no separate "reveal" click of
     "Run Droptimizer" is needed (or wanted; see below) first.
 
     Raidbots' SimC input box is a CodeMirror editor, not a plain `<textarea>`, filled via
@@ -663,7 +663,7 @@ async def submit_paste_job(
     Confirmed real that Raidbots auto-restores the previously-submitted profile (and its
     already-chosen source/difficulty/upgrade-level) from browser storage on a fresh visit to
     BLANK_DROPTIMIZER_URL, rather than showing a genuinely blank form, whenever a page/context is
-    reused across more than one submission (as scripts/run_raidbots_sims.py does) -- so `force`
+    reused across more than one submission (as scripts/run_raidbots_sims.py does): so `force`
     is needed on the editor click (the restored page's item-icon grid and hover tooltips
     otherwise intercept the click point until Playwright's actionability check times out), and
     the editor's existing content must be selected before inserting `raw_text`, or the new text
@@ -677,7 +677,7 @@ async def submit_paste_job(
     configuration under the newly-pasted text instead of this one's.
 
     `consumable_preset`/`preferred_stats`, if given, are already resolved by the caller against
-    (wow_class, spec) -- unlike the old armory flow, there's no live page to scrape a spec chip
+    (wow_class, spec): unlike the old armory flow, there's no live page to scrape a spec chip
     off, since the caller already knows exactly which spec `raw_text` was built for.
     `consumable_preset` is applied last, after the source/dungeon/level tile clicks above, since
     those trigger a page re-render that would otherwise wipe out anything already typed into the
@@ -724,7 +724,7 @@ async def run_droptimizer_sim(
     """Submits one Droptimizer run per `job` and blocks until it's actually finished, returning
     the report id. Convenience wrapper around submit_paste_job + is_report_ready for one-off/
     manual testing (e.g. spot-checking a job after a Raidbots UI change, per the module
-    docstring) -- scripts/run_raidbots_sims.py uses the two separately instead, so it can submit
+    docstring): scripts/run_raidbots_sims.py uses the two separately instead, so it can submit
     many raiders/profiles without blocking on each one in turn.
     """
     report_id = await submit_paste_job(

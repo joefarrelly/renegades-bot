@@ -11,7 +11,7 @@ async def resolve_season(
     (plain string sort, e.g. "Season 2" > "Season 1") when `requested` is unset or no longer
     exists. Shared by every season-aware page (Kills, Boss Loot, Logs Bosses, Surveys, BoEs) so
     "default to the newest season" logic lives in one place instead of being reimplemented per
-    router. Returns `(all_seasons, season)` -- `season` is `None` only when no `Tier` rows exist
+    router. Returns `(all_seasons, season)`: `season` is `None` only when no `Tier` rows exist
     at all yet, in which case callers should skip filtering rather than filter to nothing.
     """
     all_seasons = list(

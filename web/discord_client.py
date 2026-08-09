@@ -27,7 +27,7 @@ def _headers() -> dict[str, str]:
 
 async def _get(client: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
     """A plain `client.get` that retries once on a 429, honoring Discord's `Retry-After`
-    header -- defense in depth on top of _all_guild_members's own fix for the rate-limit issue
+    header: defense in depth on top of _all_guild_members's own fix for the rate-limit issue
     this used to hit routinely (see that function's docstring). One retry is enough since
     Discord's bot-token rate limits reset on a short (~1s) window, not something that needs
     exponential backoff.
@@ -83,7 +83,7 @@ def _user_tag(user: dict[str, Any]) -> str:
 async def _all_guild_members(client: httpx.AsyncClient) -> dict[str, dict[str, Any]]:
     """Return {discord_id: member} for every member of the guild, paginated via GET
     /guilds/{id}/members (1000 per page, so 1 call for any guild this size) rather than one GET
-    /users/{id} (or /members/{id}) call per member looked up -- that per-member endpoint shares
+    /users/{id} (or /members/{id}) call per member looked up: that per-member endpoint shares
     a tight rate-limit bucket that a channel with several member overwrites (let alone several
     Feedbacks channels in one "Link via feedback channel" click) can trip in a single burst
     (confirmed real). This listing endpoint is a separate, much higher-limit bucket, and every
@@ -112,7 +112,7 @@ async def _all_guild_members(client: httpx.AsyncClient) -> dict[str, dict[str, A
 
 
 async def fetch_all_guild_member_tags(client: httpx.AsyncClient) -> dict[str, str]:
-    """Return {discord_id: tag} for every member of the guild -- used by the web process's
+    """Return {discord_id: tag} for every member of the guild: used by the web process's
     on-demand "Run nightly sync now" to refresh Raider.discord_tag without the gateway member
     cache bot/discord_tags.py's version relies on.
     """
@@ -125,7 +125,7 @@ def _channel_member_candidates(
 ) -> list[dict[str, Any]]:
     """Return the non-bot, non-officer Discord members with explicit view access to a single
     Feedbacks channel, resolved entirely from the pre-fetched `members_by_id` (see
-    _all_guild_members) -- no further API calls.
+    _all_guild_members): no further API calls.
     """
     member_ids = [
         overwrite["id"]

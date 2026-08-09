@@ -1,4 +1,4 @@
-"""DB-backed access to shared.models.TrackedAbility -- the officer-managed registry of every
+"""DB-backed access to shared.models.TrackedAbility: the officer-managed registry of every
 class defensive/external/raid cooldown and universal healthstone/healing/combat potion tracked
 in Warcraft Logs pull analysis (replaces what used to be the hardcoded CLASS_COOLDOWNS dict).
 
@@ -17,7 +17,7 @@ from bot.wcl_analysis import spaced_class_name
 from shared.models import AbilityCooldownExport, FightRawEvents, TrackedAbility
 
 # Matches a `[1234] = {name = "Ability Name", cooldown = 180, class = "Druid", spec = "Feral"},`
-# entry from a WoW addon SavedVariables file -- see parse_cooldown_export() for the exact table
+# entry from a WoW addon SavedVariables file: see parse_cooldown_export() for the exact table
 # shape this expects.
 _COOLDOWN_EXPORT_ENTRY = re.compile(
     r'\[(\d+)\]\s*=\s*\{name\s*=\s*"([^"]*)",\s*cooldown\s*=\s*(\d+),'
@@ -38,7 +38,7 @@ class ExportedAbility:
 # TrackedAbility kinds shown on the per-boss consistency view (web/routers/logs.py) --
 # interrupt/dispel are excluded since they're situational/fight-dependent rather than
 # "press on cooldown" abilities. "death" is never a real TrackedAbility.kind (no officer ever
-# sets it via /settings/ -- deaths need no setup at all, see
+# sets it via /settings/: deaths need no setup at all, see
 # web/routers/logs.py:_boss_consistency_context's synthetic Death ability), but is listed here
 # too so the shared ordering/grouping logic in that module can sort it alongside real kinds
 # without a second lookup table.
@@ -117,7 +117,7 @@ def parse_cooldown_export(text: str) -> dict[int, ExportedAbility]:
             [48792] = {name = "Icebound Fortitude", cooldown = 180, class = "Death Knight", spec = "Blood"},
             [55233] = {name = "Vampiric Blood", cooldown = 90, class = "Death Knight", spec = "Blood"},
         }
-    Extracted with a regex rather than a real Lua parser -- SavedVariables files are Lua source
+    Extracted with a regex rather than a real Lua parser: SavedVariables files are Lua source
     in general, but this only ever needs to read a flat table our own addon wrote, so a small,
     dependency-free pattern match is enough and can't execute arbitrary code from an uploaded
     file.
@@ -157,7 +157,7 @@ async def store_cooldown_export(
             row.cooldown_seconds = ability.cooldown_seconds
             row.class_name = ability.class_name
             row.spec_name = ability.spec_name
-            # Only overwrites icon when this upload actually has one -- the addon never does
+            # Only overwrites icon when this upload actually has one: the addon never does
             # (see ExportedAbility.icon), so re-uploading an addon export shouldn't erase an
             # icon the Blizzard talent sync already found for this spellID.
             if ability.icon is not None:
@@ -176,11 +176,11 @@ async def store_cooldown_export(
 
 
 async def lookup_exported_cooldown(session: AsyncSession, name: str) -> int | None:
-    """The most recently uploaded addon export's cooldown for `name`, if any -- used to
+    """The most recently uploaded addon export's cooldown for `name`, if any: used to
     auto-fill cooldown_seconds when a new TrackedAbility is added without one typed in.
 
     If multiple specs export an ability sharing this name (e.g. Feral's and Guardian's both
-    named "Berserk"), an arbitrary one of them is returned -- TrackedAbility has no spec
+    named "Berserk"), an arbitrary one of them is returned: TrackedAbility has no spec
     dimension to disambiguate further, so this is only ever a convenience auto-fill; an officer
     can always type the correct value in by hand.
     """
@@ -192,7 +192,7 @@ async def lookup_exported_cooldown(session: AsyncSession, name: str) -> int | No
 
 
 async def lookup_exported_ability_id(session: AsyncSession, name: str) -> int | None:
-    """The most recently uploaded addon export's spellID for `name`, if any -- used as a
+    """The most recently uploaded addon export's spellID for `name`, if any: used as a
     fallback ability_id (see bot.wcl_reanalyze.lookup_ability) so a TrackedAbility's Wowhead
     link resolves immediately instead of waiting for a cast event in an ingested log. The
     same-name-different-spec caveat on lookup_exported_cooldown applies here too.
@@ -205,7 +205,7 @@ async def lookup_exported_ability_id(session: AsyncSession, name: str) -> int | 
 
 
 async def lookup_exported_icon(session: AsyncSession, name: str) -> str | None:
-    """The icon stored for `name` in AbilityCooldownExport, if any -- only ever populated by
+    """The icon stored for `name` in AbilityCooldownExport, if any: only ever populated by
     the Blizzard talent sync (bot.wcl_talents._fetch_spell_icons), since the addon can't read
     WCL's icon-name string client-side. Used as a fallback (see bot.wcl_reanalyze.lookup_ability)
     so a TrackedAbility gets an icon before anyone's cast it in an ingested log.
@@ -219,7 +219,7 @@ async def backfill_tracked_abilities(session: AsyncSession) -> list[str]:
     """Applies newly available AbilityCooldownExport data onto already-tracked TrackedAbility
     rows, matching by name. Shared by the /settings/ addon-export upload
     (web/routers/settings.py:import_cooldowns) and the nightly Blizzard talent-cooldown sync
-    (bot.wcl_talents.sync_talent_nodes) -- both populate AbilityCooldownExport from different
+    (bot.wcl_talents.sync_talent_nodes): both populate AbilityCooldownExport from different
     sources (client addon export vs. Blizzard's Talent Tree API) and both want the same
     already-tracked rows updated afterwards. cooldown_seconds is overwritten whenever a newly
     known value differs (real cooldowns are game data, not something derivable from our logs);
@@ -254,12 +254,12 @@ async def browse_class_abilities(
     session: AsyncSession, wow_class: str, exclude_names: set[str]
 ) -> list[dict[str, Any]]:
     """Distinct abilities available for `wow_class`, for the /settings/ Logs tab's "browse casts by
-    class" picker -- so officers can spot and categorize a class's cooldowns without knowing
+    class" picker: so officers can spot and categorize a class's cooldowns without knowing
     WCL's exact ability spelling up front.
 
     Merges two sources: abilities actually cast by this class in our ingested logs
     (source="log"), and abilities known for this class from AbilityCooldownExport (source=
-    "export" -- populated from either the RenegadesExport addon or Blizzard's Talent Tree API,
+    "export": populated from either the RenegadesExport addon or Blizzard's Talent Tree API,
     see bot.wcl_talents.sync_talent_nodes) that haven't been cast in a log yet. This surfaces
     talent-tree cooldowns for classes/specs officers don't actively raid on, which would
     otherwise never show up here until someone actually used them in a pull. Log-sourced results

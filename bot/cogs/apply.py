@@ -69,7 +69,7 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
             return
 
         async with AsyncSessionLocal() as session:
-            # Same "newest season" idiom as checks.py:_kills_context -- stamped automatically so
+            # Same "newest season" idiom as checks.py:_kills_context: stamped automatically so
             # /post_season_survey doesn't need a season argument officers would have to remember
             # to pass at the start of each new season.
             all_seasons = list(

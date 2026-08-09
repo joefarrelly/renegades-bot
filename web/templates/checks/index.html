@@ -240,7 +240,7 @@
   </p>
 
   {% if not gear_all_seasons %}
-  <p class="text-gray-500">No gear snapshots synced yet -- these are captured nightly starting now, so a first season's worth of history will build up over the coming weeks.</p>
+  <p class="text-gray-500">No gear snapshots synced yet: these are captured nightly starting now, so a first season's worth of history will build up over the coming weeks.</p>
   {% else %}
   {{ season_selector.render_season_selector(gear_all_seasons, gear_selected_season, "/checks/", "gear_season") }}
 
@@ -390,7 +390,7 @@
         svg.appendChild(label);
       }
 
-      // X labels -- thin out if there are many weeks so they don't collide.
+      // X labels: thin out if there are many weeks so they don't collide.
       const labelEvery = Math.ceil(weeks.length / 10);
       weeks.forEach((w, i) => {
         if (i % labelEvery !== 0 && i !== weeks.length - 1) return;
@@ -519,7 +519,7 @@
     });
 
     // Crosshair + one shared tooltip listing every currently-highlighted raider's value at the
-    // nearest week -- the pointer only has to be roughly over the chart, not on a specific line.
+    // nearest week: the pointer only has to be roughly over the chart, not on a specific line.
     const tooltip = document.getElementById('gear-tooltip');
     svg.addEventListener('pointermove', (e) => {
       const rect = svg.getBoundingClientRect();
@@ -539,7 +539,7 @@
         tooltip.classList.add('hidden');
         return;
       }
-      // Built via textContent, not innerHTML -- raider names are untrusted data as far as the
+      // Built via textContent, not innerHTML: raider names are untrusted data as far as the
       // DOM is concerned, same rule as any other user-sourced label (see the dataviz skill).
       tooltip.textContent = '';
       const dateRow = document.createElement('div');
@@ -597,7 +597,7 @@
     if (minutes < 1) {
       relative = 'just now';
     } else if (minutes >= 24 * 60) {
-      // Syncs run every 2 hours, so this should never actually happen -- a stale sync loop is
+      // Syncs run every 2 hours, so this should never actually happen: a stale sync loop is
       // more informative shown this way than as a specific but wrong hour count.
       relative = 'over 24 hours ago';
     } else if (minutes < 60) {
@@ -634,13 +634,13 @@
   });
 
   // Placed at the end of the page (after every .checks-panel) rather than gated behind
-  // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
+  // DOMContentLoaded: this same script re-runs after an ajax data-fetch swap (see base.html),
   // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
   selectChecksTab(location.hash.slice(1) || 'vault');
 
-  // Client-owned UI, no server round trip -- the row data (data-meets-requirement) is already
+  // Client-owned UI, no server round trip: the row data (data-meets-requirement) is already
   // rendered, this just toggles visibility. Defaults to the filtered view (checkbox unchecked)
-  // -- checking "All raiders" is what reveals raiders who already meet the requirement.
+  //: checking "All raiders" is what reveals raiders who already meet the requirement.
   function applyVaultFilter() {
     const showAll = document.getElementById('vault-filter-toggle')?.checked;
     document.querySelectorAll('#panel-vault tbody tr').forEach((tr) => {
@@ -651,7 +651,7 @@
   applyVaultFilter();
 
   // The Raid/World toggle form fragment-swaps #vault-table-wrapper with freshly-rendered rows
-  // (see /checks/vault/toggle) -- patchFragment (base.html) replaces that element wholesale via
+  // (see /checks/vault/toggle): patchFragment (base.html) replaces that element wholesale via
   // replaceWith, so the filter's `hidden` classes (set above, client-only) need reapplying to
   // the new rows. Observing #panel-vault (never itself replaced) rather than the wrapper node
   // directly, since replaceWith detaches the old wrapper and any observer attached to it.

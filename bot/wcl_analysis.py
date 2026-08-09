@@ -13,7 +13,7 @@ from typing import Any
 
 DEATH_WINDOW_MS = 10_000
 # How close a resource sample (from damage/healing events) has to be to a consumable cast to
-# be trusted as "the HP they used it at" -- consumable casts don't carry their own resource
+# be trusted as "the HP they used it at": consumable casts don't carry their own resource
 # snapshot, so this is always an approximation from the nearest sampled event.
 HP_SAMPLE_MAX_GAP_MS = 5_000
 
@@ -37,7 +37,7 @@ def actors_from_player_details(player_details: dict | list) -> list[dict[str, An
     derive it from the per-fight roster already embedded in stored player_details.
 
     WCL returns an empty list (not the usual {tanks, healers, dps} dict) for zero-duration
-    filler fights with no roster -- treat that as an empty actor list.
+    filler fights with no roster: treat that as an empty actor list.
     """
     if isinstance(player_details, list):
         return []
@@ -154,7 +154,7 @@ def build_hp_samples_by_actor(
 ) -> dict[int, tuple[list[int], list[int]]]:
     """targetID -> (sorted timestamps, parallel hp_pct values), from any event carrying a
     resource snapshot. Used to approximate a player's HP at a moment (e.g. a healthstone cast)
-    that doesn't carry its own resource sample -- WCL only samples roughly once/sec/actor.
+    that doesn't carry its own resource sample: WCL only samples roughly once/sec/actor.
     """
     raw: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for events in event_lists:
@@ -201,7 +201,7 @@ def build_debuff_intervals_by_id(
     debuffs: list[dict[str, Any]],
 ) -> dict[tuple[int, int], list[tuple[int, int | None]]]:
     """Same as build_debuff_intervals, but keyed by (target_id, ability_id) instead of
-    (target_id, ability_name) -- used for BossFlaggedAbility kind="heal_absorb" matching, since
+    (target_id, ability_name): used for BossFlaggedAbility kind="heal_absorb" matching, since
     WCL can give two mechanically distinct debuffs the same display name (see BossFlaggedAbility's
     docstring for the avoidable_damage case this mirrors). Kept separate from
     build_debuff_intervals rather than changing its keying, since that function's other caller
@@ -233,10 +233,10 @@ def active_debuffs_at(
     flagged: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Every officer-flagged debuff (`flagged`, BossFlaggedAbility rows of kind "heal_absorb",
-    each a {ability_id, name, icon} dict) active on `target_id` at `ts` -- shown next to a
+    each a {ability_id, name, icon} dict) active on `target_id` at `ts`: shown next to a
     healthstone/healing-potion use so officers can see it was popped while, say, a heal-absorb
     shield was still up. Matched by ability_id (icon already resolved and stored on the row at
-    flag time), not name -- see BossFlaggedAbility's docstring for why.
+    flag time), not name: see BossFlaggedAbility's docstring for why.
     """
     if not flagged:
         return []
@@ -293,10 +293,10 @@ def _cooldown_status(
     Blizzard exposes as a talent node for any spec) and `known_names` (this player's own
     selected talent names). A cooldown absent from `gated_names` entirely is a baseline ability
     with nothing to gate, so it's never skipped on that basis. Healthstone/healing potions
-    aren't class- or talent-gated -- everyone can carry one.
+    aren't class- or talent-gated: everyone can carry one.
 
     Healthstone/healing potions share Blizzard's "Potion" category cooldown, which in practice
-    means at most one use per pull rather than a real elapsed-time cooldown -- so they're
+    means at most one use per pull rather than a real elapsed-time cooldown: so they're
     single-use: available only if never cast this fight, regardless of how long ago.
     """
     tracked = [
@@ -333,7 +333,7 @@ def _cooldown_status(
                 last_cast_ts = cast["timestamp"]
         # A consumable's own icon (captured once when it was added in /settings/) is preferred
         # over the per-fight lookup, since that lookup only sees abilities actually cast in
-        # this specific pull -- a consumable nobody used this pull would otherwise show blank.
+        # this specific pull: a consumable nobody used this pull would otherwise show blank.
         icon_info = ability_icon_lookup.get(item["name"], {})
         ability_id = item["ability_id"] or icon_info.get("ability_id")
         icon = item["icon"] or icon_info.get("icon")
@@ -346,7 +346,7 @@ def _cooldown_status(
             available = False
             used_at_hp_pct = _nearest_hp_pct(hp_samples, last_cast_ts)
         elif item["cooldown_seconds"] is None:
-            # No cooldown value set yet (e.g. bulk-added and not filled in via Edit) -- we
+            # No cooldown value set yet (e.g. bulk-added and not filled in via Edit): we
             # genuinely can't tell whether it's off cooldown, so don't guess; renders the same
             # as "still on cooldown" rather than risking a false "available" flag.
             seconds_since_use = round((death_ts - last_cast_ts) / 1000, 1)
@@ -380,17 +380,17 @@ def analyze_fight(
     tracked_abilities: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """talent_gated_names/player_talents are optional so this stays usable without a synced
-    talent_nodes table; when omitted, no cooldown is treated as talent-gated (today's behavior).
-    healing is optional/empty for fights ingested before it started being fetched.
-    tracked_abilities is every officer-configured TrackedAbility row (bot/tracked_abilities.py)
-    -- class defensive/external/raid cooldowns (wow_class set) plus universal healthstone/
-    healing/combat potions (wow_class None), each already carrying whatever ability_id/icon
-    has self-healed onto it from being cast in any previously-ingested pull.
+     talent_nodes table; when omitted, no cooldown is treated as talent-gated (today's behavior).
+     healing is optional/empty for fights ingested before it started being fetched.
+     tracked_abilities is every officer-configured TrackedAbility row (bot/tracked_abilities.py)
+    : class defensive/external/raid cooldowns (wow_class set) plus universal healthstone/
+     healing/combat potions (wow_class None), each already carrying whatever ability_id/icon
+     has self-healed onto it from being cast in any previously-ingested pull.
 
-    Boss-applied Debuffs aren't taken here -- BossFlaggedAbility (kind="heal_absorb") config can
-    change after ingest, so which debuffs matter is resolved live per request in
-    web/routers/logs.py, not baked into this stored analysis (same reasoning as avoidable
-    damage -- see bot/wcl_analysis.py:avoidable_damage_hits).
+     Boss-applied Debuffs aren't taken here: BossFlaggedAbility (kind="heal_absorb") config can
+     change after ingest, so which debuffs matter is resolved live per request in
+     web/routers/logs.py, not baked into this stored analysis (same reasoning as avoidable
+     damage: see bot/wcl_analysis.py:avoidable_damage_hits).
     """
     talent_gated_names = talent_gated_names or set()
     player_talents = player_talents or {}
@@ -405,7 +405,7 @@ def analyze_fight(
         a["name"] for a in tracked_abilities if a["kind"] in ("defensive", "external")
     }
     # WCL synthesizes a "fake" Casts event for every tick of a channeled ability (e.g.
-    # Tranquility, Divine Hymn), alongside the one genuine cast -- drop those so channels show
+    # Tranquility, Divine Hymn), alongside the one genuine cast: drop those so channels show
     # as a single cast rather than one entry per tick.
     casts = [c for c in casts if not c.get("fake")]
     actor_lookup = build_actor_lookup(actors)
@@ -444,7 +444,7 @@ def analyze_fight(
             damage_taken, target_id, window_start, death_ts
         )
         # WCL's Healing dataType returns both real "heal" events and "absorbed" events (a
-        # damage shield being consumed, e.g. Will of the Necropolis) -- kept separate since a
+        # damage shield being consumed, e.g. Will of the Necropolis): kept separate since a
         # shield absorbing a hit isn't "healed up" (and has no hitPoints snapshot to show a
         # resulting HP% for). Pure-overheal heal ticks (amount 0) are dropped, not a useful
         # "were they healed up" signal.
@@ -645,7 +645,7 @@ def character_ability_timeline(
     """Every tracked ability (any kind) this actor cast during the whole fight, chronological.
 
     Computed live per request rather than stored on Fight.analysis, since it only depends on
-    data already in FightRawEvents.casts plus the current TrackedAbility config -- no need to
+    data already in FightRawEvents.casts plus the current TrackedAbility config: no need to
     reanalyze past pulls when a class cooldown/interrupt/dispel is added or edited.
     """
     debuff_intervals = debuff_intervals or {}
@@ -692,7 +692,7 @@ def death_usage_entries(
 ) -> list[dict[str, Any]]:
     """Every death in the fight as a pseudo-usage entry (name="Death", kind="death") in the same
     shape fight_ability_usage() produces, so the boss consistency view can plot/filter deaths
-    alongside real ability uses with no separate UI path. icon/ability_id are left unset -- the
+    alongside real ability uses with no separate UI path. icon/ability_id are left unset: the
     consistency view renders a fixed skull glyph for kind="death" rather than a per-death icon,
     since what killed a player varies pull to pull and a changing icon would be harder to spot
     at a glance than one consistent death marker.
@@ -727,7 +727,7 @@ def fight_ability_usage(
     """Every tracked ability cast by every actor in the fight (not just one, unlike
     character_ability_timeline), restricted to `allowed_kinds`, plus a "Death" pseudo-entry per
     death (see death_usage_entries) when `deaths` is passed. Stored on FightAbilityUsage.usage --
-    see shared/models.py -- as the lean, page-ready source for the per-boss consistency view,
+    see shared/models.py: as the lean, page-ready source for the per-boss consistency view,
     which needs to page through every pull of a boss at once and can't afford to load full
     FightRawEvents.casts per request.
     """
@@ -749,7 +749,7 @@ def fight_ability_usage(
         if info is None:
             continue
         # "external" (a defensive cast on someone else) and "battle_res" are the tracked kinds
-        # where who it was cast *on* matters as much as who cast it -- every other kind is
+        # where who it was cast *on* matters as much as who cast it: every other kind is
         # self-cast or an undirected raid-wide cooldown, so target isn't captured for those to
         # keep entries lean.
         target = None
@@ -784,7 +784,7 @@ def avoidable_damage_hits(
     avoidable_ids: set[int],
 ) -> list[dict[str, Any]]:
     """Every hit on an officer-flagged avoidable ability, whole fight, any target. Matched by
-    ability_id, not name -- see BossFlaggedAbility's docstring for why.
+    ability_id, not name: see BossFlaggedAbility's docstring for why.
     """
     if not avoidable_ids:
         return []
@@ -820,7 +820,7 @@ def avoidable_damage_hits(
 
 
 # Midnight Falls-specific: getting hit by any of these while holding a Dawn Crystal (marked by
-# the self-applied "Glimmering" debuff) spawns a soak orb on the floor -- a mistake regardless of
+# the self-applied "Glimmering" debuff) spawns a soak orb on the floor: a mistake regardless of
 # BossFlaggedAbility config, so this is hardcoded rather than officer-configurable.
 DAWN_CRYSTAL_DANGEROUS_ABILITIES = {
     "Heaven's Glaives",
@@ -829,7 +829,7 @@ DAWN_CRYSTAL_DANGEROUS_ABILITIES = {
     "Criticality",
 }
 # Heaven's Glaives (and possibly the others) sweeps across a target several times as it moves,
-# logging one damage event per tick a few hundred ms apart -- confirmed against real pulls
+# logging one damage event per tick a few hundred ms apart: confirmed against real pulls
 # (gaps under ~300ms within a burst, next burst always 2s+ later). Consecutive same-player/
 # same-ability hits closer together than this are one mistake, not several.
 DAWN_CRYSTAL_CLUSTER_WINDOW_MS = 2000
@@ -843,11 +843,11 @@ def dawn_crystal_violations(
     """Every hit on a DAWN_CRYSTAL_DANGEROUS_ABILITIES ability while the target was holding a
     Dawn Crystal. Empty for every boss but Midnight Falls, since dawn_crystal_debuffs is only
     ever populated there. Shown on the Summary tab as "<player> hit by <ability> while holding
-    crystal" -- damage amount/hp% aren't relevant to that framing, so unlike
+    crystal": damage amount/hp% aren't relevant to that framing, so unlike
     avoidable_damage_hits() this doesn't carry them.
 
     Consecutive same-player/same-ability hits within DAWN_CRYSTAL_CLUSTER_WINDOW_MS are merged
-    into one entry (first hit's timestamp) -- otherwise a single multi-tick Glaives sweep would
+    into one entry (first hit's timestamp): otherwise a single multi-tick Glaives sweep would
     count as several violations. Deliberately not applied to avoidable_damage_hits() itself: that
     function is shared by every boss's BossFlaggedAbility config, and not every avoidable ability
     elsewhere is a multi-tick sweep like this one.
@@ -907,7 +907,7 @@ def distinct_ability_names(events: list[dict[str, Any]]) -> list[dict[str, Any]]
     """Distinct {name, ability_id, icon} seen in an event list, stored on
     FightRawEvents.damage_ability_names/debuff_ability_names at ingest time.
 
-    A single pull's damage_taken/debuffs can be tens of thousands of events -- searching/
+    A single pull's damage_taken/debuffs can be tens of thousands of events: searching/
     browsing BossFlaggedAbility candidates by unnesting that directly for every officer
     keystroke is prohibitively slow (confirmed: 13s+ for a boss with 234 ingested pulls). This
     is the small (dozens of entries) cached index search uses instead.

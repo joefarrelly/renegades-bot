@@ -48,7 +48,7 @@ _ITEM_URL = (
     "?namespace=static-{region}&locale=en_US"
 )
 
-# Blizzard's slot enum for the 5 armor slots the class tier set can drop in -- see
+# Blizzard's slot enum for the 5 armor slots the class tier set can drop in: see
 # fetch_character_equipment_full's docstring.
 _TIER_ARMOR_SLOTS = {"HEAD", "SHOULDER", "CHEST", "HANDS", "LEGS"}
 
@@ -94,7 +94,7 @@ async def fetch_character_profile_summary(
     (shared/models.py:RaiderGearSnapshot), or None if the character isn't found. `spec_name` is
     None if Blizzard hasn't computed an active spec for this character yet. `equipped_item_level`
     is Blizzard's own computed figure (matching the in-game character sheet), not a naive average
-    recomputed from RaiderCurrentGear -- avoids reimplementing Blizzard's own item-level weighting
+    recomputed from RaiderCurrentGear: avoids reimplementing Blizzard's own item-level weighting
     rules (e.g. two-handed weapons).
     """
     url = _PROFILE_URL.format(
@@ -123,11 +123,11 @@ async def fetch_character_equipment_full(
     "tier": <bool>, "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
     "enchant_id": <int | None>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
     item_level/tier) and SimC profile generation (bonus_ids/gem_ids/enchant_id, needed for an
-    accurate sim -- see shared/simc_profile.py), so both read off one Blizzard call instead of
+    accurate sim: see shared/simc_profile.py), so both read off one Blizzard call instead of
     two. `name` comes straight off the equipment response (confirmed
     present on every entry, no second per-item lookup needed); `item_level` is under
     `level.value` when present. `tier` is whether the entry has a `set` key at all, restricted to
-    the 5 armor slots the class tier set can actually drop in -- confirmed real that Blizzard
+    the 5 armor slots the class tier set can actually drop in: confirmed real that Blizzard
     also puts a `set` key on some non-tier items (e.g. a paired-ring bonus), so `"set" in entry`
     alone isn't enough, same issue and same fix as DroptimizerSim.results[].tier (see
     bot/raidbots_client.py).
@@ -173,7 +173,7 @@ async def fetch_character_raid_encounters(
 ) -> list[dict]:
     """Returns every raid boss encounter this character has ever engaged, across every
     expansion/instance/difficulty mode, as {"boss_name", "difficulty_type", "last_kill_timestamp"}
-    (ms epoch, `None` if never killed at that difficulty). Raw and unfiltered -- the caller is
+    (ms epoch, `None` if never killed at that difficulty). Raw and unfiltered: the caller is
     responsible for restricting this to the current season's bosses and a specific week's window
     (see shared/vault.py:current_week_start), since a raid boss can only earn loot/vault credit
     once per week thanks to the shared weekly lockout across difficulties, so `last_kill_timestamp`
@@ -212,9 +212,9 @@ async def fetch_character_mplus_current_period(
 ) -> list[dict]:
     """Returns this character's best Mythic+ run per dungeon for whichever weekly period is
     currently live, as {"dungeon_name", "keystone_level"}. `[]` if the character has no runs this
-    period. There is no way to retrieve this for a past period -- Blizzard only exposes the
+    period. There is no way to retrieve this for a past period: Blizzard only exposes the
     *current* period here, and the season-scoped endpoint only has the season's single best run
-    per dungeon, not per-week history -- so a caller wanting weekly history must snapshot this
+    per dungeon, not per-week history: so a caller wanting weekly history must snapshot this
     before the period rolls over at reset.
     """
     url = _MPLUS_PROFILE_URL.format(
@@ -244,14 +244,14 @@ async def fetch_character_delve_clears(
 ) -> list[dict]:
     """Returns this character's lifetime per-delve clear counts for the current expansion's
     Delves statistics category, as {"name", "quantity"}. Confirmed via achievements/statistics
-    (a distinct endpoint from the plain achievements one) -- each individual delve has its own
+    (a distinct endpoint from the plain achievements one): each individual delve has its own
     lifetime clear count and last_updated_timestamp under a "Delves" statistics category,
     subdivided by expansion (e.g. "The War Within", "Midnight"); only the newest (last-listed)
     subcategory is used, since older-expansion delves aren't current-season vault-eligible
     content. The category also includes a "<expansion> delve completed the most" meta-stat (a
     duplicate of whichever real delve has the highest count, carrying a `description` field the
-    real per-delve entries don't have) -- excluded so it doesn't double-count that delve's clears.
-    This is a lifetime running total, not scoped to any period -- the caller is responsible for
+    real per-delve entries don't have): excluded so it doesn't double-count that delve's clears.
+    This is a lifetime running total, not scoped to any period: the caller is responsible for
     delta-tracking a per-week baseline the same forward-only way Mythic+ vault progress is (see
     bot/cogs/sync_vault.py), since Blizzard doesn't reset these stats weekly.
     """
@@ -283,12 +283,12 @@ async def fetch_character_completed_quest_ids(
     client: httpx.AsyncClient, token: str, realm: str, name: str
 ) -> set[int]:
     """Returns every quest id in this character's lifetime quests/completed list. Used to check
-    weekly-repeatable quest completion (Meta Quests, Prey Hunts -- see bot/cogs/sync_vault.py)
+    weekly-repeatable quest completion (Meta Quests, Prey Hunts: see bot/cogs/sync_vault.py)
     against a fixed set of known quest ids for that content, on the working assumption that a
     weekly-repeatable quest drops back out of this list at the next reset (unconfirmed as of
     2026-08, see WeeklyVault's docstring). Confirmed real caveats: entries carry no completion
     timestamp at all (just {id, name}), and Blizzard's own bug reports say this endpoint silently
-    omits any quest that 404s against the separate quest-data endpoint -- a confirmed permanent
+    omits any quest that 404s against the separate quest-data endpoint: a confirmed permanent
     gap for some other weekly activities (Special Assignments) that this function's callers
     don't attempt to track for exactly that reason.
     """
@@ -321,7 +321,7 @@ def _item_tier_from_response(data: dict) -> bool:
 
 
 async def fetch_item_tier(client: httpx.AsyncClient, token: str, item_id: int) -> bool:
-    """Whether `item_id` is a class tier-set piece, via Blizzard's static Item API -- unlike
+    """Whether `item_id` is a class tier-set piece, via Blizzard's static Item API: unlike
     fetch_character_equipment_full above, this works for an item a character doesn't currently
     have equipped (e.g. a QE Live upgrade candidate). Only `tier` is resolved (a single call, no
     /media call for an icon) since every current caller already has name/icon from elsewhere (QE
