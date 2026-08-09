@@ -8,7 +8,57 @@ Within a raid window the poll interval itself adapts to avoid burning WCL API po
 ticks that are unlikely to find anything new: slow (PRE_LIVE_POLL_INTERVAL) until a live
 report is detected, fast (LIVE_POLL_INTERVAL) while one's live and no pull has just landed,
 and slow again for a quiet period (POST_PULL_QUIET_INTERVAL) right after a pull is ingested,
-since another pull finishing within a minute of the last is very unlikely.
+since another pull finishing within a minute of the last is very unlikely. A report only counts
+as "live" if its `endTime` was updated recently (LIVE_REPORT_STALE_AFTER), so an already-finished
+report still sitting in the poll's one-day lookback window doesn't keep it at the tight interval
+all night.
+
+The poll is short-circuited entirely by the WCL_INGESTION_ENABLED env var (default true): set it
+false on whichever instance (usually local, while prod is live) shouldn't be hitting the WCL API,
+so a local dev bot and the prod bot never double up polling/ingesting the same guild's reports.
+The nightly `sync_boss_example_phases` call in bot/cogs/sync_kills.py is deliberately NOT gated by
+that flag, since it's one cheap query per boss rather than a live poll, and prod is normally the
+instance with this flag off.
+
+Ingestion is incremental: a live-logged report grows fight-by-fight through the night, so every
+poll re-checks the fight list and only fetches/stores newly-finished pulls, never re-ingesting a
+whole report. Trash/filler segments (`encounterID == 0`) are filtered out: only real boss pulls
+are stored. `difficulty` is stored as a name (DIFFICULTY_NAMES below: LFR/Normal/Heroic/Mythic),
+not WCL's raw numeric code.
+
+A report's `title`/`zone_name`/`owner_name` are re-checked on every poll, not just captured once
+at first sight: a report that's still live when first polled has no zone yet, so WCL only
+classifies it once logging is further along. The same re-check also catches the "boss reset" case,
+where a pull briefly looked like a real attempt (non-zero `encounterID`) at poll time and then got
+reclassified as filler once the report finalized. Previously-stored fights WCL now considers
+filler are deleted (with their FightRawEvents) and `pull_number` is renumbered to stay contiguous
+-- /logs/'s Prev/Next pull buttons rely on that contiguity.
+
+_poll must never let an unhandled exception escape its coroutine: discord.ext.tasks permanently
+stops a loop on one, silently ending ingestion for the rest of the raid night. This is a real
+production incident, not a hypothetical -- a WCL masterData quirk on a brand-new live report
+crashed the loop with no recovery until the bot was manually restarted -- so it catches all
+exceptions, not just httpx.HTTPError.
+
+Raw WCL events are stored in FightRawEvents separately from the computed Fight.analysis, so
+analysis logic (bot/wcl_analysis.py, bot/tracked_abilities.py) can be changed and reapplied to
+already-ingested fights with no WCL API calls; see Fight.analysis and
+bot/wcl_reanalyze.py:reanalyze_all_fights(). Both that and
+scripts/backfill_damage_ability_names.py process rows in batches of BATCH_SIZE, each batch in its
+own session committed before the next is fetched, rather than loading the entire table into one
+session: confirmed via local benchmarking that holding every row's raw JSON blobs in memory at
+once on a full history scales into the multi-GB range and was getting OOM-killed on the VPS.
+
+Defensive cooldown talent-gating uses TalentNode (Blizzard Game Data API talent-tree node id ->
+ability name, refreshed weekly via bot/wcl_talents.py:sync_talent_nodes(), folded into the daily
+1am sync loop in bot/cogs/sync_kills.py) cross-referenced against each player's
+`combatantInfo.talentTree` node ids from fetch_player_details(): a cooldown gated behind a talent
+node is only flagged "available but unused" if the player actually has that talent. That same
+sync_talent_nodes() call also populates AbilityCooldownExport from each talent node's
+`spell_tooltip.cooldown` field -- static Blizzard game data covering every class/spec's
+talent-tree cooldowns without needing to log into (or own) a character of that class, unlike the
+RenegadesExport addon, which remains useful only as a supplement for base/innate abilities that
+aren't part of the modern talent tree at all.
 """
 
 import logging

@@ -1,3 +1,135 @@
+"""/checks/ -- officer-facing progress trackers, tabbed client-side (same hash-tab pattern as
+/raid/): Kills, Mounts, Vault, and Gear.
+
+No manual sync button on the page: `sync_kills()`, `sync_mounts()` and `sync_vault()` all run
+together every 2 hours on the clock (`bot/cogs/sync_vault.py:run_checks_sync()`, called from
+`SyncVault.sync_loop` -- kills/mounts used to be nightly-only and were folded into Vault's
+existing 2-hour `SYNC_TIMES` schedule rather than keeping two cadences). An officer who wants one
+to run immediately uses /admin/'s per-step "Sync ..." buttons instead. A "Last synced ..."
+indicator sits next to the page title (`AppSetting.checks_synced_at`,
+`shared/app_settings.py:touch_checks_synced_at()`), stamped only once all three steps have
+actually run rather than just returned their usual `(0, 0)` "nothing to sync" result -- via a
+preflight `get_token()` check, since the sync functions themselves swallow a token failure
+per-raider and return `(0, 0)` either way, indistinguishable from "nothing to sync". Rendered
+client-side as a relative time ("2 hours ago") with the exact UTC timestamp in the `title`
+tooltip.
+
+Kills tab
+---------
+Mythic boss kill tracker by season. Both the `killed`/`not_killed` lists are built only from
+active, Discord-linked raiders, so a raider dropped from the roster (deactivated by a /raid/
+wowaudit sync) stops appearing automatically: their `RaiderKill` history isn't deleted, just no
+longer displayed.
+
+Mounts tab
+----------
+Standalone mount tracker; want/pass per raider, `has_mount` set by the Blizzard sync only.
+`Mount.raider_statuses` is filtered to active raiders only before display (`mount.active_statuses`
+below) for the same reason as Kills: a deactivated raider's `MountStatus` rows are kept, not
+deleted, but stop showing in the want/don't-care/have lists.
+
+Vault tab
+---------
+See `WeeklyVault`'s docstring for the sync/model details. The tab shows the 3 most recent weeks
+side by side (no season filter needed, since it's always the most recent weeks regardless of
+season boundary), table-fixed with a `<colgroup>` so every Raid/M+ slot cell is the same width
+regardless of content length, in a container sized `w-fit max-w-full` rather than stretching the
+page's full width.
+
+Only M+ shows partial progress toward an unfilled slot (e.g. "6/8" in yellow, `_slot_cell`): Raid
+stays a plain "-" until a slot actually unlocks, since which bosses get killed is dictated by the
+roster/officers rather than a raider's own choice, so there's nothing meaningful to show short of
+the slot unlocking. A World row (`_world_activity_count`/`_world_slot_cells`) sums
+`WeeklyVault.world_clears`/`prey_clears`/`weekly_quest_clears` (Delves + Prey Hunts + Weekly
+Quests; Zone Events/Assignments have no usable signal) against thresholds `(2, 4, 8)` -- same
+shape as M+'s, but an unconfirmed working assumption rather than a documented Blizzard number: as
+of 2026-08-07 this whole row rests on the unverified theory that `quests/completed` drops a
+weekly-repeatable quest back out at reset, so treat it cautiously until that's confirmed live. An
+"Options" row (`_options_cell`) sums how many slots are unlocked in total across Raid, M+ and
+World per week, capped at displaying "3+"/green rather than the exact count once met: any 3
+unlocked anywhere guarantees the max catch-up currency from a bad vault roll regardless of
+category, so distinguishing 3 from 9 isn't useful.
+
+Raid and World each default to hidden behind their own "Show Raid"/"Show World" toggle, since M+
+is the only metric with a weekly requirement. The table is factored into a macro
+(`web/templates/checks/_vault_table.html:render_vault_table`, parameterized on the two toggle
+bools) so it renders both as part of the full page and as a standalone fragment; the checkboxes
+live in one `data-fetch data-fragment-target="#vault-table-wrapper"` form (`POST
+/checks/vault/toggle`) that both submit on `onchange`, always sending both current states together
+regardless of which one changed.
+
+Building the toggle as a server re-render (the app's standard fragment-swap pattern) rather than a
+client-side CSS show/hide was a deliberate pivot after confirming two real rendering bugs:
+`visibility: collapse` on `<col>` doesn't reliably reclaim the column's width in Chrome (it hides
+the content but leaves a blank cell-sized gap), and toggling `display: none` on one `<tr>` of a
+`rowspan`-spanned pair (the raider-name cell) doesn't reliably shrink that span to the remaining
+visible row either -- both leaving the table visibly broken. The name cell's `rowspan` is computed
+as `2 + (1 if Raid shown) + (1 if World shown)`, and since the fragment is genuinely freshly
+rendered server-side on every toggle (never CSS-hidden), there's no dynamic-hide edge case left to
+trip on.
+
+The "All raiders" filter (`data-meets-requirement` + a `hidden` class, client-only, no server
+round trip) defaults *off*: despite its name, unchecked is the filtered state (only raiders
+missing this week's M+ requirement) and checked reveals everyone. It needs its own reapplication
+after a Raid/World toggle swap, since `patchFragment` (base.html) replaces `#vault-table-wrapper`
+wholesale via `replaceWith` rather than mutating it in place: a `MutationObserver` on the
+never-replaced ancestor `#panel-vault` re-runs the filter whenever the wrapper's children change,
+catching every swap regardless of which form triggered it.
+
+`/checks/vault/history` is a separate page (linked from the Vault tab, kept distinct since it has
+its own season filter and every-synced-week horizontal scroll, where the Vault tab is deliberately
+just a fixed 3-week glance) for browsing every synced week at once, newest-first, with the raider
+name and Raid/M+ row labels sticky on the left (same click-drag-to-pan interaction as /logs/'s
+boss consistency timeline). Unlike the Vault tab it has no Raid/World toggle at all and always
+shows every row, since "full history" is meant to be exactly that
+(`web/templates/checks/_vault_history_table.html:render_vault_history_table`). Each week's header
+shows "Week N" alongside the date (`_vault_history_context`'s `history_week_numbers`): N counts up
+from 1 at whichever week is earliest in the currently-selected season's synced `WeeklyVault` data,
+with no manual "where did this season start" step needed, and resets automatically at a season
+boundary since `weeks` is already scoped to `selected_season`. That table's click-and-drag
+horizontal panning script lives inside its own `<script>` regardless, matching the Vault tab's
+pattern even though nothing currently forces a fragment-swap re-render of it.
+
+Gear tab
+--------
+Season-scoped via its own `?gear_season=` param (separate from Kills' `?season=`, resolved from
+`RaiderGearSnapshot.season` the same "default to newest" way as `_resolve_vault_season`, see
+`_resolve_gear_season`): a week-by-raider table of average equipped item level, bucketed into the
+same Wed-6am-London weeks as the Great Vault (`shared/vault.py:current_week_start`, via
+`_gear_week_start`, noon-UTC-anchored to dodge any DST/day-boundary edge converting a bare date to
+London time).
+
+A "Drilldown" section sits above the table (`_gear_context`, macro
+`web/templates/checks/_gear_table.html:render_gear_table`): a hand-rolled SVG line chart
+(`#gear-chart`, no charting library, same no-dependency convention as the position-playback and
+boss-consistency SVG views) always plots every raider's line, colored by class (`class_colors`,
+matching the chip bar/table name colors) rather than a fixed per-slot palette. With ~20-24 raiders
+sharing only 13 class colors, a same-class collision is broken by stroke pattern instead of a
+further color split (1st raider of a class alphabetically is solid, 2nd dashed, 3rd dotted,
+assigned once client-side and independent of selection). Clicking a chip in `#gear-chip-bar` (or
+"Select all"/"Clear") "emphasizes" raiders -- full opacity, thicker stroke, end-label, tooltip
+inclusion -- versus a dimmed-but-still-class-colored line for everyone else; nothing is emphasized
+by default, so the chart opens showing every raider equally. The shared pointermove-driven
+crosshair + tooltip lists only emphasized raiders' values at the nearest week (built via
+`textContent`/`createElement`, never `innerHTML`, since raider names are user-sourced data as far
+as the DOM is concerned), clamped against the chart's own container bounds so it can't render
+off-screen near an edge.
+
+Chart data (`gear_chart_json`, one `{weeks, raiders: [{id, name, wow_class, values}]}` blob) and
+the class-color map (`class_colors_json`) are both embedded via `data-*` attributes using plain
+`json.dumps()` in Python, not Jinja's `tojson` filter: `tojson` leaves its double quotes unescaped
+for `<script>`-tag use, which breaks out of a quoted HTML attribute the moment the JSON contains
+one.
+
+Below the chart, the table (one row per raider, alphabetical, since an ilvl-descending sort only
+reads sensibly once several weeks separate raiders) shades each cell on a fixed blue/red diverging
+scale (`.gear-cell-*` classes in `checks/index.html`) by a z-score against *that week's* roster
+mean/stdev (`_gear_z_tint`) rather than an absolute ilvl gap, so the coloring means the same thing
+regardless of how far into a season absolute ilvls have climbed. Each cell's ilvl is formatted to
+2 decimal places, since `equipped_item_level` is itself an average of potentially several daily
+readings within the week.
+"""
+
 import datetime
 import json
 

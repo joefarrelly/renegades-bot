@@ -1,3 +1,12 @@
+"""/surveys/ -- end-of-tier survey responses (open to any officer), season-filtered.
+
+Responses themselves are submitted from Discord via `/post_season_survey`'s persistent embed (see
+bot/cogs/apply.py); this page is read/edit only. Two tabs: Responses (a table with expandable
+rows) and Planning (role breakdown, flexers, class/armor/token stats, and a "Not yet responded"
+chip list of active, Discord-linked raiders whose `discord_id` isn't among the submitted
+surveys). Per-row actions are Edit (class/role/off-specs only) and Delete.
+"""
+
 from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException, Request

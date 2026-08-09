@@ -1,3 +1,165 @@
+"""/settings/ -- officer configuration, tabbed client-side: Raid Setup, Mounts, Logs, Loot and
+Vault. All of it is open to any officer (`require_officer`), not super-admin only.
+
+Raid Setup tab
+--------------
+A single page with three nested collapsible levels -- Expansion -> Season -> Raid -- ending in the
+boss list. Expansion, Season and Raid are each added manually via their own "Add ..." form;
+Blizzard-journal-driven import was removed entirely (redundant with manual entry, which also lets
+officers add a raid ahead of Blizzard's own API being updated for it).
+
+An expansion's `slug` and a raid's `slug` are typed manually (a raid's is live-slugified
+client-side from its Name into a readonly field, see the JS in
+`web/templates/settings/index.html`); a season's `slug` is auto-generated the same way, unique per
+expansion rather than globally (see `Season.slug`). `Expansion.blizzard_expansion_id` is a
+nullable, currently-unused column kept only so a future re-import could look an expansion back up
+by Blizzard's own journal id.
+
+Each level uses the same inline view/edit-mode toggle pattern (`toggleEdit(nodeId)`, shared with
+`RequiredBuffGroup` etc.) rather than a modal, and each collapsible level's open/closed state
+persists across page loads via `localStorage` (`settings-open-<nodeId>`, `setNodeOpenState` in
+index.html) rather than a URL fragment -- deliberate, since `data-fetch` ajax redirects always
+strip URL fragments per the Fetch spec, and reaching a nested item already requires its ancestors
+to be recorded open.
+
+A `Season` requires `preseason_start_date`/`season_start_date`, with no `end_date` field on Add:
+`create_season` auto-sets whichever prior season in that expansion is still open (`end_date IS
+NULL`) to this one's `preseason_start_date`, behind an `openConfirm` prompt naming that season.
+`end_date` remains directly editable on an existing season for manual correction. The
+"Live"/"Ended" label next to each season is not a bare `end_date IS NULL` check (that field gets
+set to the *next* season's future preseason start the moment it's created, well before that date
+arrives): it compares each season's id against `shared/season_resolution.py:current_season()`'s
+real result instead, so the season that's actually live keeps showing "Live" right up until that
+boundary passes. A `Season` must exist before any raid can be added under it, since a raid's Add
+form is a `season_id` dropdown of that expansion's seasons, not free text. Deleting an expansion
+cascades to its raids/bosses. Each season's raid list has its own drag-to-reorder group
+(`.tiers-list`, scoped per season, posting to `POST /settings/tiers/reorder`).
+
+There is no separate `/settings/expansions/{id}` page or `tiers.html` template: the boss edit page
+(breadcrumbed `Raid Setup > {expansion} > {raid} > {boss}`, linking back via
+`/settings/#tier-{id}`) is the only page linked away from Raid Setup.
+
+Boss edit page
+--------------
+Two `BossFlaggedAbility` CRUD sections -- Avoidable Abilities (search-as-you-type against that
+boss's own ingested `DamageTaken` events) and Heal Absorb Debuffs (same pattern, against
+`Debuffs`) -- plus an Ability Display Names section (same search, reusing the Avoidable Abilities
+search endpoint since a death-causing ability is by definition a damage-taken one; picking a
+search result fills a hidden ability_id field, then an officer types the display name and
+submits). All three searches exclude ability ids already added for that boss (matched by id, not
+name, same reasoning as `BossFlaggedAbility`) so re-searching doesn't keep surfacing an
+already-flagged/already-named ability; the display-name search passes `for_display_names=1` on the
+shared endpoint so it excludes against `ability_display_names` instead of `boss_flagged_abilities`
+(see `search_avoidable_abilities`).
+
+A Map Images section uploads raw/uncropped `BossMapImage`s (no pre-cropping needed; delete is
+blocked while any position window still uses the image).
+
+A Position Windows section has an "Add" form at the top creating a `BossPositionWindow` (label,
+start/end phase picked from a dropdown populated server-side from `Boss.example_phases`, offsets
+in seconds, a thumbnail picker for one of the boss's uploaded map images or none). Each existing
+window is a row (thumbnail or "No image", label, phase range, "Calibrated"/"Not calibrated")
+expanding its own edit panel inline on click: an accordion, not a modal, since a modal's own
+scroll container fought with the calibration image's scroll-to-zoom handler (scrolling the modal
+past the image accidentally zoomed the map). Only one panel is open at a time.
+
+Each panel is one `<form>` with a single Save button covering the same basic fields as Add, plus
+-- once a map image is selected -- a calibration section
+(`GET /settings/position-windows/{id}/calibration-sample`, lazily fetched the first time that
+panel is expanded) rendered inside the same form: a drag-to-pan/scroll-to-zoom SVG replay against
+the most recently ingested pull that reached that window, with zoom/offset/bounding-box each also
+exposed as a paired slider + exact-value number input (kept in sync, sliders auto-widening if a
+typed value falls outside their range so pasting an exact value copied from another environment's
+calibration always works, making the number input authoritative). All of it posts together with
+the basic fields in one request to `POST /settings/position-windows/{id}/edit`.
+
+Zoom/offset need only a map image. The bounding-box fields are always shown once a map image is
+selected, even with no captured pull yet (e.g. to type in values copied from another environment
+ahead of the first pull), but stay nameless in the DOM -- so the browser omits them from the
+submitted form -- until an officer actually edits one, so leaving them untouched and saving other
+fields never overwrites an uncalibrated window with a degenerate all-zero box. Bounding-box values
+are rounded to whole numbers in the UI (WCL's raw coordinate units run into the thousands, where
+sub-1 precision is noise) without affecting the precision used to redraw a real capture's dots.
+
+The preview map (capped at `max-w-sm` so it doesn't stretch full page width) sits to the left with
+its Play/scrub controls underneath, and the framing/bounding-box sliders to its right; dots are
+labeled with the player's name (and the boss's), styled to match the real playback view in /logs/
+(class-colored text offset beside the dot) minus that view's hover-to-highlight, which isn't
+useful on a static preview. "Save" persists; "Reset" restores the panel's fields to their
+last-saved values without closing it, and "Cancel" does the same then closes -- both needed
+because the calibration fields are populated by JS after a lazy fetch rather than a rendered HTML
+`value` attribute, so a plain `form.reset()` alone would blank them instead of restoring them. A
+"Reset box (auto-derive from next pull)" action sits below the form once a window has a bounding
+box, clearing it so the next viewed pull re-derives one from scratch: distinct from the manual
+sliders, which are for when the correct numbers are already known. Duplicate/Delete stay as
+row-level actions.
+
+Mounts tab
+----------
+Plain CRUD for standalone mounts (see `Mount.order` for how ordering is edited here).
+
+Logs tab
+--------
+CRUD for `TrackedAbility` (both universal consumables and per-class cooldowns, including
+`interrupt`/`dispel`). A search box queries ability names already seen in our own ingested logs
+rather than requiring exact WCL spelling, and a "browse casts by class" picker lists everything a
+given class has actually cast in our logs that isn't tracked yet, for classifying without knowing
+WCL's exact ability names up front: tick several results, set a per-ability cooldown next to each,
+and bulk-add them under one shared class/kind via `POST /settings/tracked-abilities/bulk` instead
+of submitting the single-add form once per ability (a blank cooldown is left unset, same as
+clearing the field on a manual add).
+
+"Import cooldowns from addon export" uploads a WoW addon SavedVariables file
+(`bot/tracked_abilities.py:parse_cooldown_export`, format documented in `addon/README.md`), stores
+every name/cooldown pair in `AbilityCooldownExport` regardless of whether that ability is tracked
+yet, and immediately sets `cooldown_seconds` on any already-tracked ability whose name matches,
+since real cooldowns are game data rather than something derivable from our logs. Abilities added
+later (single or bulk) auto-fill `cooldown_seconds` from the stored export if left blank, so
+officers don't need to add the ability before importing.
+
+Adding/editing/deleting/bulk-adding a `TrackedAbility`, or importing cooldowns, auto-triggers a
+reanalyze in the background (`bot/wcl_reanalyze.py:spawn_reanalyze_subprocess`, spawning
+`scripts/reanalyze_fights.py` as a separate OS process rather than calling
+`reanalyze_all_fights()` in-process, since that loop is pure CPU-bound Python with no `await`
+inside it and would otherwise block the web server's event loop for the whole pass) so the change
+applies to already-ingested pulls immediately. The tab also has a smaller Required Buff Groups
+CRUD section (label + comma-separated spell IDs), same inline-edit card pattern.
+
+Loot tab
+--------
+CRUD for the Droptimizer presets. A Consumable Options section (kind/label/slug) is added first,
+since the preset sections below can only pick from options that already exist; the Add form's
+SimC slug field auto-fills lowercase-with-underscores from whatever's typed in Label, stopping the
+moment the slug field itself is edited by hand. Below it sit Droptimizer Consumables by Spec,
+SimC Talents by Spec (`SimcTalentPreset`) and Crafted Stats by Spec
+(`DroptimizerCraftedStatsPreset`, whose dropdown options come from
+`bot.raidbots_automation.PREFERRED_STATS_OPTIONS`, validated server-side against that same list on
+both add and edit).
+
+All three preset sections render as a dense grid of small class+spec buttons (just the name, up to
+10 per row) rather than full detail cards, since a roster's worth of presets doesn't fit readably
+otherwise: clicking one opens a shared modal (one per section, repopulated per-card via `data-*`
+attributes, same pattern as the Edit Expansion/Edit Mount modals) showing the flask/food/potion
+summary, the full talent string (click-to-copy, toasts via `showToast`), or the preferred-stats
+summary, with Edit/Delete inside, colored to match the card's class via `data-color`. Every spec
+field (in the Add forms and the edit modals) is a `<select>` populated client-side from
+`shared/class_data.py:CLASS_SPECS` (embedded once as JSON, `updateSpecOptions()` in index.html)
+filtered to whichever class is currently selected in that same form, rather than free text.
+
+Vault tab
+---------
+Lists every active, Discord-linked raider with two toggle switches per row
+(`Raider.vault_mplus_done`/`vault_fully_done`) for `bot/cogs/vault_reminders.py`'s Tuesday
+reminder. Both toggles submit together as one fragment-scoped request
+(`web/templates/settings/_vault_row.html`, `POST /settings/roster/{id}/vault-flags`) via the
+`form=""` attribute rather than two separate `<form>`s nested in the row: a `<form>` can't legally
+sit between `<td>`s in a `<tr>` (browsers foster-parent it out of the table), and an earlier
+two-form version that mirrored each other's state via a hidden field was confirmed to race and
+silently drop an edit when both toggles were clicked in quick succession. Fragment-scoped rather
+than a full-page swap for the same reason /raid/'s Sim Spec selector is: a page refresh mid-save
+can't cancel the request and lose the toggle.
+"""
+
 import json
 from base64 import b64encode
 from collections import defaultdict

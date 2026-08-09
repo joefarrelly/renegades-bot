@@ -110,7 +110,20 @@ class Season(Base):
 
 
 class Tier(Base):
-    """A raid instance within an expansion, e.g. 'The Voidspire'."""
+    """A raid instance within an expansion, e.g. 'The Voidspire'.
+
+    Multiple tiers can share one `Season`: the kills page groups by season and defaults to the
+    newest (`web/season.py:resolve_season` centralizes that "default to newest" logic for every
+    season-aware page -- Kills, Boss Loot, /logs/, /surveys/, /boes/ -- paired with the shared
+    selector macro in `web/templates/_season_selector.html`). `Fight` deliberately has no season
+    column of its own: /logs/ resolves one live by matching `Fight.boss_name` to a current `Boss`
+    row and following `Boss.tier_id` here.
+
+    `order` controls display order within a season on the kills page. Set automatically (next
+    value for the expansion) when a tier is created, then changed only by drag-to-reorder in
+    /settings/ (`POST /settings/tiers/reorder`), whose drag group is scoped per season so a
+    raid's order is only ever compared against other raids in the same season.
+    """
 
     __tablename__ = "tiers"
 
@@ -132,6 +145,14 @@ class Tier(Base):
 
 
 class Boss(Base):
+    """One encounter within a Tier.
+
+    `order` follows the same pattern as `Tier.order` but scoped per raid: set automatically
+    (next value for the raid) on Add, then changed only by drag-to-reorder within that raid's
+    boss list in /settings/ (`POST /settings/bosses/reorder`). `WowAuditRaid.boss_order` can
+    override it for one specific raid night.
+    """
+
     __tablename__ = "bosses"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -265,6 +286,21 @@ class BossAssignmentNote(Base):
     bot/assignment_notes.py:parse_assignment_note), computed once on save rather than on every
     page view. `spell_id` is a real WoW spell ID and matched directly against
     TrackedAbility.ability_id: no fuzzy name matching needed.
+
+    Format detail: the note is a flat `key:value` stream separated by `;` (header
+    `EncounterID:...;Difficulty:...;Name:...` followed by repeated records like
+    `time:16;ph:1;tag:Grimaniel;spellid:359816;`). The header's `Name` value is sometimes glued
+    directly onto the first `time:` record with no separator (`Name:Midnighttime:1;...`), so
+    parse_assignment_note locates records by regex (splitting right before each `time:<digits>;`
+    occurrence) rather than by counting `;`-delimited tokens.
+
+    `time`/`phase` are converted to an absolute pull timestamp at display time via
+    `Boss.example_phases`, using the *first* occurrence of a given phase id (a phase can recur,
+    e.g. an intermission loop): see web/routers/logs.py:_assignment_note_context. Freeform `text`
+    entries (e.g. `tag:everyone;text:Personals`) are parsed and stored but not displayed yet.
+
+    Officer-edited directly on /logs/bosses/<boss>/<difficulty> rather than in /settings/;
+    (boss_id, difficulty) is unique together, so pasting again replaces the existing note.
     """
 
     __tablename__ = "boss_assignment_notes"
@@ -309,7 +345,12 @@ class BossPositionWindow(Base):
     # windows can share one image while each keeps its own zoom/offset framing below. Plain FK
     # (default RESTRICT) so deleting an in-use BossMapImage is rejected at the DB level too --
     # web/routers/settings.py checks for this first to give a clean error instead of a raw
-    # IntegrityError.
+    # IntegrityError. Changing which image a window points at resets zoom/offset back to
+    # defaults, since the old framing was tuned for a different image. /settings/'s "Duplicate"
+    # action (POST /settings/position-windows/{id}/duplicate) copies map image, zoom, offset and
+    # bounding_box (plus phase config as a starting point) into a new window, for bosses with
+    # several windows sharing one background/framing (e.g. "Line + Spread 1/2/3") -- those
+    # windows typically share a coordinate frame too; officers Recalibrate the copy if not.
     map_image_id: Mapped[int | None] = mapped_column(
         ForeignKey("boss_map_images.id"), nullable=True
     )
@@ -334,6 +375,12 @@ class BossPositionWindow(Base):
     # a fixed officer-uploaded map image sitting behind the dots. Cleared (and cached
     # FightPositionCapture rows deleted) via the "Recalibrate" action if the first pull that set
     # it turns out to have been unrepresentative (e.g. players stayed unusually clustered).
+    # Derived by bot/wcl_positions.py:derive_bounding_box, which trims to the 2nd/98th percentile
+    # of observed x/y before padding rather than using true min/max. Officers can also edit the
+    # four numbers directly in /settings/'s calibration panel (useful for correcting a skewed box
+    # without waiting on Recalibrate, or for matching a calibration already dialed in on another
+    # instance); saving deletes this window's cached FightPositionCapture rows the same way
+    # Recalibrate does, since their `samples` were normalized against the old box.
     bounding_box: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     boss: Mapped["Boss"] = relationship(back_populates="position_windows")
@@ -399,12 +446,22 @@ class FightPositionCapture(Base):
 
 
 class Mount(Base):
-    """A standalone mount tracked for distribution. Not tied to a specific boss."""
+    """A standalone mount tracked for distribution. Not tied to a specific boss.
+
+    `order` is officer-set display order, edited via a plain number field on Add/Edit rather
+    than drag-to-reorder (unlike `Tier.order`/`Boss.order`): a small, rarely-reordered list
+    didn't need it. Defaults to the current mount count on Add, i.e. append to the end, so the
+    newest mount gets the highest number. /settings/'s Mounts list sorts ascending (tying the
+    display to how the field is edited); /checks/'s Mounts tab sorts descending, so a newly
+    added mount lands at the top without every existing mount needing renumbering to push it
+    there.
+    """
 
     __tablename__ = "mounts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
+    # kills_needed = ceil(wanting / drops_per_kill), see below.
     drops_per_kill: Mapped[int] = mapped_column(Integer, default=3)
     blizzard_mount_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     order: Mapped[int] = mapped_column(Integer, default=0)
@@ -425,6 +482,31 @@ class Mount(Base):
 
 
 class Raider(Base):
+    """One character on the guild's tracked roster.
+
+    `character_name` is the upsert key for /raid/'s "Sync from wowaudit" (Roster tab), matched
+    against wowaudit's `/v1/characters` `name` field. Nothing on this row confers permissions:
+    real officer access comes from Discord role membership (`bot/checks.py`,
+    `web/deps.py:require_officer`).
+
+    `discord_id` is nullable until linked from that same Roster tab, either via "Link via
+    feedback channel" (auto-detects the single non-bot, non-officer member with access to the
+    raider's channel under the `Feedbacks` category, `web/discord_client.py:
+    find_feedback_channel_candidates`) or, when that can't resolve to exactly one candidate, an
+    inline picker of every unclaimed Feedbacks-channel member across the whole category
+    (`find_unclaimed_feedback_members`). All tracking (kills, mounts) filters to linked raiders
+    only (`discord_id IS NOT NULL`), so an unlinked raider simply doesn't appear in those views.
+
+    `role` is one of `tank | healer | ranged | melee`, defaulted from the character's class on
+    first sync (`shared/class_data.py:CLASS_DEFAULT_ROLE`) and never overwritten by subsequent
+    syncs: officers set it per-raider in the web UI. See `sim_spec` below for why it isn't used
+    to pick talent presets or exclude healers from Droptimizer runs.
+
+    `is_active` is owned by the wowaudit roster sync, not set by hand: a raider no longer present
+    in wowaudit's tracked roster is deactivated (and `discord_id` cleared) rather than deleted,
+    so their kill/mount history survives while dropping out of every display.
+    """
+
     __tablename__ = "raiders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -706,6 +788,16 @@ class Fight(Base):
     # the raid-parlance convention of "we got it to 6%"). Preferred over bossPercentage for
     # multi-stage/healing-boss encounters, where boss HP alone can be misleading mid-fight.
     fight_percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Computed JSON (deaths with damage/heal/absorb/buff timeline, raid cooldown usage, potion
+    # usage, per-death cooldown/consumable status) derived from FightRawEvents via
+    # bot/wcl_analysis.py:analyze_fight(). Recomputable at any time with no WCL API calls, since
+    # the raw events are already stored: bot/wcl_reanalyze.py:reanalyze_all_fights() (CLI wrapper
+    # scripts/reanalyze_fights.py, --current-season-only flag). Runs automatically nightly over
+    # the full history as part of the 1am UTC loop in bot/cogs/sync_kills.py, and whenever a
+    # TrackedAbility/RequiredBuffGroup is added/edited/deleted in /settings/ -- that auto-trigger
+    # passes current_season_only=True (the live season's pulls, plus any fight whose boss doesn't
+    # resolve to a configured Boss yet), since a past season's pulls are done and rarely
+    # revisited; run the CLI script with no flag for a full pass if an old season needs one.
     analysis: Mapped[dict] = mapped_column(JSON)
     # Cached result of /logs/'s Buffs tab (which RequiredBuffGroup rows this pull's roster is
     # missing), computed from FightRawEvents.buff_tables at ingestion time alongside `analysis`
@@ -842,7 +934,11 @@ class TrackedAbility(Base):
     """Every ability tracked in Warcraft Logs pull analysis: per-class defensive/external/raid
     cooldowns as well as universal healthstone/healing/combat potions. Officer-managed via
     /settings/ (Logs tab) since both cooldown line-ups and potion names change every tier/expansion
-    and shouldn't require a code deploy.
+    and shouldn't require a code deploy. Replaces what used to be a hardcoded `CLASS_COOLDOWNS`
+    dict plus a separate `LogsConsumable` table.
+
+    `interrupt`/`dispel` are matched the same way as every other kind (against Casts events by
+    name), with no separate WCL Interrupts/Dispels dataType fetch.
 
     `wow_class` is null for universal entries (healthstone/healing_potion/combat_potion), which
     anyone can use regardless of class. `cooldown_seconds` is null for single-use consumables
@@ -946,8 +1042,21 @@ class WowAuditRaid(Base):
     (per-character status/role/comment; per-boss enabled flag plus a `selections` list of which
     characters are picked for that specific boss) rather than modeled relationally: this data
     is display-only for now and wowaudit remains the source of truth, so there's nothing to join
-    against locally yet. See `web/routers/raid.py:_selection_grid` for how the per-boss
-    lineup table is built from `encounters[].selections`.
+    against locally yet. `encounters[].selections` (a per-boss list of
+    `{character_id, selected, class, role}`) is wowaudit's real per-boss lineup data -- the same
+    data its own `selections_image` field is rendered from, which we don't store. See
+    `web/routers/raid.py:_selection_grid`/`_encounter_rosters` for how the per-boss lineup table
+    is built from it.
+
+    Each signup carries two role fields that can disagree: `signup.character.role` is the
+    character's default/roster-configured role in wowaudit, while the top-level `signup.role` is
+    their role for that specific raid (e.g. flexing an offspec). The latter is what's shown.
+
+    Sync upserts by `wowaudit_id` rather than delete-all-then-insert, so a `boss_order` override
+    survives a re-sync; only the next `UPCOMING_RAID_DAYS` raid days are pulled, matching the
+    guild's Wed/Thu schedule. Unrelated to the Roster tab's own "Sync from wowaudit" button,
+    which pulls `GET /v1/characters` and upserts `Raider` rows directly, storing nothing here
+    (see `web/wowaudit_client.py:fetch_characters`).
     """
 
     __tablename__ = "wowaudit_raids"
@@ -1134,7 +1243,10 @@ class DroptimizerSimRun(Base):
 
     `skipped` counts jobs where Raidbots genuinely had nothing to sim (a source/dungeon selection
     with no upgrade candidates: the raider already has the best possible item in every relevant
-    slot from that source, `bot/raidbots_automation.py:NoDroptimizerCandidatesError`): a
+    slot from that source, `bot/raidbots_automation.py:NoDroptimizerCandidatesError`), or where
+    the raider's own data isn't ready to sim (`NonDpsSpecError`/`MissingSimSpecError`/
+    `MissingTalentPresetError`), or where their gear hasn't changed since this job last simmed
+    successfully (`GearUnchangedError`, see DroptimizerJobGearSnapshot): a
     separate bucket from `failed` since it's an expected outcome, not something wrong with the
     automation. The matching `results` entry has `ok=False` (nothing was ingested) but
     `benign=True`, so `/admin/`'s "Failure details"/retry-failed flow can tell the two apart:
@@ -1543,27 +1655,32 @@ class QeGearSnapshot(Base):
 
 class WeeklyVault(Base):
     """One row per (raider, week), tracking Great Vault progress for the Raid, Mythic+, and (via
-     world_baseline/world_clears, prey_clears, weekly_quest_clears below) a partial proxy for the
-     World row. Of the 5 in-game activities that count toward World (Delves, Prey Hunts, Zone
-     Events, Weekly Quests, Assignments), 3 have a usable API signal: Delves (a real lifetime
-     clear-count stat), Prey Hunts (a fixed set of known repeatable quest ids checked against
-     quests/completed), and Weekly Quests (same, against the Meta Quest id group). Zone Events and
-     Assignments have no usable signal at all: see bot/cogs/sync_vault.py's `_META_QUEST_IDS`/
-     `_PREY_QUEST_IDS` docstrings and Joe's memory notes on this investigation for the full
-     per-activity findings (including two confirmed dead ends: quests/completed is separately
-     known-buggy, silently omitting any quest that 404s against Blizzard's own quest-data endpoint,
-     which rules out Assignments specifically; and regular quests/quests-completed only exposes a
-     single undifferentiated lifetime "quests completed" counter with no per-activity breakdown,
-     which rules out Zone Events). A raider who fills their World row entirely via those two
-     won't show progress here. Upserted by bot/cogs/sync_vault.py's scheduled sync rather than
-     appended, so the same week's row just gets overwritten as the week progresses.
+     the *_clears columns below) a partial proxy for the World row. Of the 5 in-game activities
+     that count toward World (Delves, Prey Hunts, Zone Events, Weekly Quests, Assignments), most
+     now have real per-activity tracking: Delves via a lifetime clear-count stat delta-tracked
+     forward-only (world_baseline/world_clears); Prey Hunts, the "Meta Quest" pick-one-of-several
+     reward choice, Legends of the Haranir, Abundance Weekly and Fortify the Runestones via fixed
+     sets of known quest ids checked against quests/completed (see bot/cogs/sync_vault.py's
+     `_PREY_QUEST_IDS`/`_META_QUEST_IDS`/`_HARANIR_*`/`_ABUNDANCE_QUEST_IDS`/
+     `_FORTIFY_RUNESTONES_IDS`, sourced from the community SavedInstances addon and Joe's own
+     live in-game testing rather than Blizzard's API, since several real quest ids 404 against
+     Blizzard's own quest-data endpoint). Special Assignments and Stormarion Assault are wired up
+     the same way but confirmed untrackable right now (see special_assignment_clears/
+     stormarion_clears below); Zone Events remains a confirmed dead end, since regular
+     quests/quests-completed only exposes a single undifferentiated lifetime counter with no
+     per-activity breakdown. Joe's memory notes on this investigation have the full history.
+     Upserted by bot/cogs/sync_vault.py's scheduled sync rather than appended, so the same week's
+     row just gets overwritten as the week progresses.
 
      Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
      are derived from raw activity data. The Raid row is fully reconstructable for any past week
      from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
      credit once per week thanks to the shared weekly lockout across difficulties, so filtering
      that timestamp into a week's window reproduces that week's kills exactly): stored here
-     anyway, alongside M+, so the UI reads from one table. The M+ row is forward-only: Blizzard's
+     anyway, alongside M+, so the UI reads from one table. Confirmed real that Blizzard's
+     `encounters/raids` response lists some raid instances twice (identical encounter/timestamp
+     data under two different journal instance ids), so `_raid_kills_this_week` dedupes by boss
+     name rather than assuming one entry per boss. The M+ row is forward-only: Blizzard's
      `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
      currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
      per-week history: once a period rolls over at reset, that week's detail is unrecoverable
@@ -1709,7 +1826,13 @@ class RequiredBuffGroup(Base):
     world-buff/flask/food group, whose ability id is the same everywhere), while a set `boss_id`
     scopes it to only that boss's pulls (e.g. a Vantus Rune, which WoW gives a distinct spell id
     per raid tier/boss rather than one shared id, so checking it against an unrelated boss's pull
-    would always report it as wrongly missing).
+    would always report it as wrongly missing). `bot/wcl_buffs.py:missing_buffs_for_fight`
+    filters rows to `boss_id is None` or the pull's own boss (resolved from `Fight.boss_name` the
+    same case-insensitive way `_fight_view_context` does) before checking them.
+
+    Adding/editing/deleting a group triggers the same background reanalyze as a TrackedAbility
+    change (`POST /settings/buff-groups*`), which recomputes `Fight.buff_check` for already-
+    ingested pulls at no WCL cost, since `FightRawEvents.buff_tables` is stored unfiltered.
     """
 
     __tablename__ = "required_buff_groups"

@@ -1,3 +1,21 @@
+"""/boes/ -- officer-facing BoE item tracker (open to any officer).
+
+Drops are logged from Discord via `/boe_looted` (bot/cogs/boes.py), not created here. This page
+drives the sale/payout lifecycle afterwards: Mark Sold (enters the gold amount), then two
+independent payout legs once sold -- Mark Traded to Player (`BoeItem.gold_traded`, the raider's
+20% cut handed to them in-game) and Mark Deposited to Bank (`BoeItem.guild_cut_deposited`, the
+guild's 80% cut banked) -- plus Delete. All three "Mark ..." actions confirm via `openConfirm`
+first, since none of them has an undo route short of deleting the whole entry.
+
+Notification for all three legs is posted by `bot/cogs/boes.py`'s `notify_loop` (1 min poll), not
+from here, so a mark lands in Discord within a minute. The first two go to the raider's own
+Feedbacks channel; the deposit notification always goes to `DISCORD_BOE_FALLBACK_CHANNEL_ID` with
+no @mention, since it's officer bookkeeping about the guild's cut rather than something owed to
+the raider. When a raider has no Feedbacks channel (true for some officers), all raider-facing BoE
+notifications fall back to that same channel with the raider `@mentioned` instead
+(`bot/cogs/boes.py:_target_channel`).
+"""
+
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Form, Request
