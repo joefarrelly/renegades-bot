@@ -1,8 +1,10 @@
-"""Recompute Fight.analysis for every already-ingested fight from stored FightRawEvents.
+"""Recompute Fight.analysis (and Fight.buff_check) for every already-ingested fight from stored
+FightRawEvents.
 
 Shared by scripts/reanalyze_fights.py (manual CLI run) and the setup web UI (auto-triggered
-whenever a TrackedAbility is added/edited/deleted, so officers see the change applied to
-past pulls immediately rather than only to future ingests). No Warcraft Logs API calls.
+whenever a TrackedAbility or RequiredBuffGroup is added/edited/deleted, so officers see the
+change applied to past pulls immediately rather than only to future ingests). No Warcraft Logs
+API calls.
 """
 
 import asyncio
@@ -23,9 +25,16 @@ from bot.wcl_analysis import (
     analyze_fight,
     fight_ability_usage,
 )
+from bot.wcl_buffs import missing_buffs_for_fight
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
-from shared.models import Fight, FightAbilityUsage, TrackedAbility
+from shared.models import (
+    Boss,
+    Fight,
+    FightAbilityUsage,
+    RequiredBuffGroup,
+    TrackedAbility,
+)
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +96,14 @@ async def reanalyze_all_fights() -> tuple[int, int]:
             }
             for r in tracked_rows
         ]
+        boss_id_by_name = {
+            name.lower(): boss_id
+            for boss_id, name in await session.execute(select(Boss.id, Boss.name))
+        }
+        buff_groups = [
+            {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
+            for g in await session.scalars(select(RequiredBuffGroup))
+        ]
         await session.commit()
 
     skipped = 0
@@ -141,6 +158,22 @@ async def reanalyze_all_fights() -> tuple[int, int]:
                     )
                 else:
                     fight.ability_usage.usage = usage
+
+                # Only recomputed for pulls that already have buff_tables captured (ingested
+                # after that started, or already lazy-fetched once via a Buffs tab view): older
+                # pulls with none yet are left alone here, same "skip, don't fetch" policy as
+                # everything else in this function -- see web/routers/logs.py's fallback capture
+                # for how those eventually get backfilled, on demand rather than in bulk here.
+                if fight.raw_events.buff_tables:
+                    boss_id = boss_id_by_name.get(fight.boss_name.lower())
+                    fight.buff_check = {
+                        "groups": missing_buffs_for_fight(
+                            boss_id,
+                            fight.raw_events.buff_tables,
+                            fight.raw_events.player_details,
+                            buff_groups,
+                        )
+                    }
 
                 updated += 1
 

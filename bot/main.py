@@ -12,7 +12,6 @@ log = logging.getLogger(__name__)
 COGS = [
     "bot.cogs.apply",
     "bot.cogs.boes",
-    "bot.cogs.buff_check",
     "bot.cogs.logs",
     "bot.cogs.mounts",
     "bot.cogs.sync_discord_tags",

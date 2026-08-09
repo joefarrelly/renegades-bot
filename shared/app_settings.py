@@ -7,9 +7,10 @@ feature flags off it.
 
 import datetime
 
+from sqlalchemy import or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.models import AppSetting
+from shared.models import AppSetting, Raider
 
 APP_SETTINGS_ID = 1
 
@@ -33,3 +34,31 @@ async def touch_checks_synced_at(session: AsyncSession) -> None:
     """
     settings = await get_app_settings(session)
     settings.checks_synced_at = datetime.datetime.now(tz=datetime.timezone.utc)
+
+
+async def reset_vault_toggles_if_new_season(
+    session: AsyncSession, season_id: int | None
+) -> int:
+    """Resets every raider's Raider.vault_mplus_done/vault_fully_done to False the first time
+    this is called for a season different from the one they were last reset for
+    (AppSetting.vault_toggles_reset_season_id). Called from bot/cogs/sync_vault.py:sync_vault()
+    with each run's resolved current season id, so the reset happens automatically on the first
+    vault sync of a new season rather than needing an officer to remember to clear these by hand.
+
+    Returns the number of raiders actually reset (0 if season_id is None, or already matches what
+    was last reset for). Doesn't commit: the caller commits alongside the rest of that sync pass.
+    """
+    if season_id is None:
+        return 0
+    settings = await get_app_settings(session)
+    if settings.vault_toggles_reset_season_id == season_id:
+        return 0
+    result = await session.execute(
+        update(Raider)
+        .where(
+            or_(Raider.vault_mplus_done.is_(True), Raider.vault_fully_done.is_(True))
+        )
+        .values(vault_mplus_done=False, vault_fully_done=False)
+    )
+    settings.vault_toggles_reset_season_id = season_id
+    return result.rowcount

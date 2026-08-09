@@ -15,6 +15,7 @@ from shared.models import (
     MountStatus,
     Raider,
     RaiderGearSnapshot,
+    Season,
     Tier,
     WeeklyVault,
 )
@@ -76,7 +77,7 @@ async def _kills_context(session: AsyncSession, season: str | None) -> dict:
     tiers = list(
         await session.scalars(
             select(Tier)
-            .where(Tier.season == season)
+            .where(Tier.season.has(Season.name == season))
             .options(
                 selectinload(Tier.bosses).selectinload(Boss.raider_kills),
                 selectinload(Tier.expansion),
@@ -299,16 +300,16 @@ async def _resolve_vault_season(
     session: AsyncSession, requested: str | None
 ) -> tuple[list[str], str | None]:
     """Same "default to newest" idiom as web/season.py:resolve_season, sourced from
-    `WeeklyVault.season` (stamped at sync time) rather than `Tier.season` directly, since a
+    `WeeklyVault.season_id` (stamped at sync time) rather than `Tier.season_id` directly, since a
     season with configured tiers but no vault data synced yet shouldn't show as a selectable,
     empty option here.
     """
     all_seasons = list(
         await session.scalars(
-            select(WeeklyVault.season)
+            select(Season.name)
+            .join(WeeklyVault, WeeklyVault.season_id == Season.id)
             .distinct()
-            .where(WeeklyVault.season.is_not(None))
-            .order_by(WeeklyVault.season)
+            .order_by(Season.name)
         )
     )
     if not all_seasons:
@@ -326,7 +327,9 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     # most relevant data nearest to what's already anchored on screen.
     weeks_query = select(WeeklyVault.week_start).distinct()
     if selected_season is not None:
-        weeks_query = weeks_query.where(WeeklyVault.season == selected_season)
+        weeks_query = weeks_query.where(
+            WeeklyVault.season.has(Season.name == selected_season)
+        )
     weeks = list(
         await session.scalars(weeks_query.order_by(WeeklyVault.week_start.desc()))
     )
@@ -334,7 +337,9 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     raiders = list(await _active_linked_raiders(session))
     vaults_query = select(WeeklyVault)
     if selected_season is not None:
-        vaults_query = vaults_query.where(WeeklyVault.season == selected_season)
+        vaults_query = vaults_query.where(
+            WeeklyVault.season.has(Season.name == selected_season)
+        )
     vaults_by_raider_week = {
         (v.raider_id, v.week_start): v for v in await session.scalars(vaults_query)
     }
@@ -380,10 +385,35 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     # Week 1 is whichever week is earliest in this season's synced data: no manual "pick where
     # the season started" step needed, since a season's first WeeklyVault row is, by definition,
     # its first tracked week. Resets automatically at a season boundary since `weeks` is already
-    # scoped to `selected_season`.
+    # scoped to `selected_season`. Shifted down by `preseason_weeks` (see Season above) when the
+    # season's own Season row has both dates set, so a patch-launch week that predates the real
+    # season start displays as Week 0 (or lower) rather than Week 1.
+    preseason_weeks = 0
+    if selected_season is not None:
+        # `Season.name` is only unique per expansion (a season number recurs each expansion), and
+        # `selected_season` here is just a bare name string with no expansion context to
+        # disambiguate (the URL-facing season selector stays name-based for readability, even
+        # though WeeklyVault.season_id itself is an unambiguous FK): picks the most recently
+        # created match, same "prefer newest" idiom used elsewhere, on the rare chance of a
+        # genuine name collision across expansions.
+        season_row = await session.scalar(
+            select(Season)
+            .where(Season.name == selected_season)
+            .order_by(Season.id.desc())
+            .limit(1)
+        )
+        if (
+            season_row
+            and season_row.preseason_start_date
+            and season_row.season_start_date
+        ):
+            preseason_weeks = (
+                season_row.season_start_date - season_row.preseason_start_date
+            ).days // 7
+
     season_start = min(weeks) if weeks else None
     week_numbers = (
-        {week: (week - season_start).days // 7 + 1 for week in weeks}
+        {week: (week - season_start).days // 7 + 1 - preseason_weeks for week in weeks}
         if season_start
         else {}
     )
@@ -410,15 +440,16 @@ async def _resolve_gear_season(
     session: AsyncSession, requested: str | None
 ) -> tuple[list[str], str | None]:
     """Same "default to newest" idiom as _resolve_vault_season, sourced from
-    RaiderGearSnapshot.season (stamped at sync time) rather than Tier.season directly, since a
-    season with configured tiers but no gear snapshots synced yet shouldn't be selectable here.
+    RaiderGearSnapshot.season_id (stamped at sync time) rather than Tier.season_id directly,
+    since a season with configured tiers but no gear snapshots synced yet shouldn't be
+    selectable here.
     """
     all_seasons = list(
         await session.scalars(
-            select(RaiderGearSnapshot.season)
+            select(Season.name)
+            .join(RaiderGearSnapshot, RaiderGearSnapshot.season_id == Season.id)
             .distinct()
-            .where(RaiderGearSnapshot.season.is_not(None))
-            .order_by(RaiderGearSnapshot.season)
+            .order_by(Season.name)
         )
     )
     if not all_seasons:
@@ -471,7 +502,7 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
     snapshots = list(
         await session.scalars(
             select(RaiderGearSnapshot).where(
-                RaiderGearSnapshot.season == selected_season,
+                RaiderGearSnapshot.season.has(Season.name == selected_season),
                 RaiderGearSnapshot.raider_id.in_([r.id for r in raiders]),
             )
         )

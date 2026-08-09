@@ -113,6 +113,8 @@
   <div class="space-y-2">
     {{ toggle_row("Logs: Import report form", "Shows/hides /logs/'s manual \"Import report\" form. Raid-night auto-ingestion is unaffected either way.", "logs_import_enabled", logs_import_enabled) }}
     {{ toggle_row("Raid: Add a Droptimizer sim form", "Shows/hides the manual paste form on /raid/'s BIS tab. Automated Droptimizer runs are unaffected either way.", "raid_bis_ingest_enabled", raid_bis_ingest_enabled) }}
+    {{ toggle_row("Settings: Import from Blizzard", "Shows/hides the \"Import from Blizzard\" button on /settings/'s Raids tab. Manual raid/boss creation is unaffected either way.", "raids_import_enabled", raids_import_enabled) }}
+    {{ toggle_row("Survey: Accept responses", "Off rejects a click on the posted season survey's \"Fill in survey\" button with an ephemeral message, instead of opening the form.", "survey_responses_enabled", survey_responses_enabled) }}
   </div>
 </div>
 
