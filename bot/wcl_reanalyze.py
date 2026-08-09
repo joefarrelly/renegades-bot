@@ -11,7 +11,7 @@ import asyncio
 import logging
 import sys
 
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -30,11 +30,14 @@ from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import (
     Boss,
+    CastAbilityName,
     Fight,
     FightAbilityUsage,
     RequiredBuffGroup,
+    Tier,
     TrackedAbility,
 )
+from shared.season_resolution import current_season
 
 log = logging.getLogger(__name__)
 
@@ -48,24 +51,17 @@ async def lookup_ability(
     in a logged pull. Global across every report we've ingested, not just one: so a
     tracked ability added before anyone had used it gets picked up here the first time they do.
 
+    Reads `CastAbilityName`, a small global name -> (ability_id, icon) index kept up to date at
+    ingest time, rather than live-scanning `FightRawEvents.casts` with `jsonb_array_elements`
+    (confirmed ~2-3s for a name that's never been cast, since Postgres has to scan the whole
+    table before concluding no match -- see `CastAbilityName`'s own docstring).
+
     Falls back to AbilityCooldownExport (populated by the RenegadesExport addon upload and the
     nightly Blizzard talent-cooldown sync, see bot.wcl_talents.sync_talent_nodes) when it's
     never been cast in a log yet, so a Wowhead link: and, if the talent sync found one, an
     icon: resolve immediately instead of waiting for one.
     """
-    row = (
-        await session.execute(
-            text(
-                """
-                SELECT (elem->>'abilityGameID')::int AS ability_id, elem->>'ability_icon' AS icon
-                FROM fight_raw_events, jsonb_array_elements(casts::jsonb) AS elem
-                WHERE elem->>'ability_name' = :name
-                LIMIT 1
-                """
-            ),
-            {"name": name},
-        )
-    ).first()
+    row = await session.get(CastAbilityName, name)
     if row:
         return row.ability_id, row.icon
     return await lookup_exported_ability_id(session, name), await lookup_exported_icon(
@@ -73,13 +69,46 @@ async def lookup_ability(
     )
 
 
-async def reanalyze_all_fights() -> tuple[int, int]:
-    """Returns (updated, skipped) fight counts."""
+async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, int]:
+    """Returns (updated, skipped) fight counts.
+
+    `current_season_only=True` scopes `fight_ids` to whichever season is "current" (see
+    `shared/season_resolution.py:current_season`) instead of the whole ingested history --
+    used for the setup web UI's auto-triggered reanalyze (TrackedAbility/RequiredBuffGroup
+    add/edit/delete), since a past season's pulls are effectively done and rarely revisited, and
+    reprocessing the whole history on every officer edit only gets slower as more raid nights are
+    ingested. `Fight` has no FK to `Boss`/`Tier` (see `shared/models.py`), so scoping joins
+    through a boss-name match the same way `web/routers/logs.py:logs_index`/`bosses_index`
+    already do; a fight whose boss doesn't resolve to any known `Boss` row (still mid-poll, or
+    its boss was since deleted from Settings) is always included rather than silently dropped,
+    same reasoning as those routes. The nightly full sync (`bot/cogs/sync_kills.py`) and
+    `/admin/`'s manual "Sync ... reanalyze" button both keep the default (whole history), so
+    every pull still gets a full pass periodically and after a real code change.
+    """
     talent_node_names = await load_talent_node_names()
     talent_gated_names = set(talent_node_names.values())
 
     async with AsyncSessionLocal() as session:
-        fight_ids = list(await session.scalars(select(Fight.id)))
+        fight_query = select(Fight.id)
+        if current_season_only:
+            season = await current_season(session)
+            if season is not None:
+                matching_fights = (
+                    select(Fight.id)
+                    .join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
+                    .join(Tier, Boss.tier_id == Tier.id)
+                    .where(Tier.season_id == season.id)
+                )
+                known_fights = select(Fight.id).join(
+                    Boss, func.lower(Boss.name) == func.lower(Fight.boss_name)
+                )
+                fight_query = fight_query.where(
+                    or_(
+                        Fight.id.in_(matching_fights),
+                        Fight.id.not_in(known_fights),
+                    )
+                )
+        fight_ids = list(await session.scalars(fight_query))
 
         tracked_rows = list(await session.scalars(select(TrackedAbility)))
         for row in tracked_rows:
@@ -182,7 +211,7 @@ async def reanalyze_all_fights() -> tuple[int, int]:
     return updated, skipped
 
 
-async def spawn_reanalyze_subprocess() -> None:
+async def spawn_reanalyze_subprocess(current_season_only: bool = False) -> None:
     """Runs scripts/reanalyze_fights.py (which just calls reanalyze_all_fights()) in a separate
     OS process, for use as a FastAPI background task instead of calling reanalyze_all_fights()
     directly in-process.
@@ -193,10 +222,16 @@ async def spawn_reanalyze_subprocess() -> None:
     for the whole pass: worse the more pulls are ingested, and worse still if several edits
     queue up back-to-back passes. A subprocess has its own event loop and GIL, so it can't starve
     the web server no matter how long it runs.
+
+    `current_season_only` is passed through as a `--current-season-only` CLI flag -- see
+    `reanalyze_all_fights`'s own docstring for what it scopes.
     """
+    args = ["scripts/reanalyze_fights.py"]
+    if current_season_only:
+        args.append("--current-season-only")
     process = await asyncio.create_subprocess_exec(
         sys.executable,
-        "scripts/reanalyze_fights.py",
+        *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

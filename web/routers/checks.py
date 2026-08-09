@@ -64,8 +64,10 @@ router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
 
 
-async def _kills_context(session: AsyncSession, season: str | None) -> dict:
-    all_seasons, season = await resolve_season(session, season)
+async def _kills_context(
+    session: AsyncSession, expansion: str | None, season: str | None
+) -> dict:
+    all_seasons, season = await resolve_season(session, expansion, season)
     if season is None:
         return {
             "tiers": [],
@@ -77,7 +79,7 @@ async def _kills_context(session: AsyncSession, season: str | None) -> dict:
     tiers = list(
         await session.scalars(
             select(Tier)
-            .where(Tier.season.has(Season.name == season))
+            .where(Tier.season_id == season.id)
             .options(
                 selectinload(Tier.bosses).selectinload(Boss.raider_kills),
                 selectinload(Tier.expansion),
@@ -297,8 +299,10 @@ async def _vault_context(session: AsyncSession) -> dict:
 
 
 async def _resolve_vault_season(
-    session: AsyncSession, requested: str | None
-) -> tuple[list[str], str | None]:
+    session: AsyncSession,
+    requested_expansion_slug: str | None,
+    requested_season_slug: str | None,
+) -> tuple[list[Season], Season | None]:
     """Same "default to newest" idiom as web/season.py:resolve_season, sourced from
     `WeeklyVault.season_id` (stamped at sync time) rather than `Tier.season_id` directly, since a
     season with configured tiers but no vault data synced yet shouldn't show as a selectable,
@@ -306,30 +310,44 @@ async def _resolve_vault_season(
     """
     all_seasons = list(
         await session.scalars(
-            select(Season.name)
+            select(Season)
             .join(WeeklyVault, WeeklyVault.season_id == Season.id)
             .distinct()
             .order_by(Season.name)
+            .options(selectinload(Season.expansion))
         )
     )
     if not all_seasons:
         return [], None
-    if requested is None or requested not in all_seasons:
-        requested = all_seasons[-1]
-    return all_seasons, requested
+    season = None
+    if requested_expansion_slug is not None and requested_season_slug is not None:
+        season = next(
+            (
+                s
+                for s in all_seasons
+                if s.expansion.slug == requested_expansion_slug
+                and s.slug == requested_season_slug
+            ),
+            None,
+        )
+    if season is None:
+        season = all_seasons[-1]
+    return all_seasons, season
 
 
-async def _vault_history_context(session: AsyncSession, season: str | None) -> dict:
-    all_seasons, selected_season = await _resolve_vault_season(session, season)
+async def _vault_history_context(
+    session: AsyncSession, expansion: str | None, season: str | None
+) -> dict:
+    all_seasons, selected_season = await _resolve_vault_season(
+        session, expansion, season
+    )
 
     # Newest first: an officer opening this page cares about recent weeks, and the sticky
     # raider/metric columns sit at the scroll container's left edge, so newest-first keeps the
     # most relevant data nearest to what's already anchored on screen.
     weeks_query = select(WeeklyVault.week_start).distinct()
     if selected_season is not None:
-        weeks_query = weeks_query.where(
-            WeeklyVault.season.has(Season.name == selected_season)
-        )
+        weeks_query = weeks_query.where(WeeklyVault.season_id == selected_season.id)
     weeks = list(
         await session.scalars(weeks_query.order_by(WeeklyVault.week_start.desc()))
     )
@@ -337,9 +355,7 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     raiders = list(await _active_linked_raiders(session))
     vaults_query = select(WeeklyVault)
     if selected_season is not None:
-        vaults_query = vaults_query.where(
-            WeeklyVault.season.has(Season.name == selected_season)
-        )
+        vaults_query = vaults_query.where(WeeklyVault.season_id == selected_season.id)
     vaults_by_raider_week = {
         (v.raider_id, v.week_start): v for v in await session.scalars(vaults_query)
     }
@@ -389,27 +405,14 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
     # season's own Season row has both dates set, so a patch-launch week that predates the real
     # season start displays as Week 0 (or lower) rather than Week 1.
     preseason_weeks = 0
-    if selected_season is not None:
-        # `Season.name` is only unique per expansion (a season number recurs each expansion), and
-        # `selected_season` here is just a bare name string with no expansion context to
-        # disambiguate (the URL-facing season selector stays name-based for readability, even
-        # though WeeklyVault.season_id itself is an unambiguous FK): picks the most recently
-        # created match, same "prefer newest" idiom used elsewhere, on the rare chance of a
-        # genuine name collision across expansions.
-        season_row = await session.scalar(
-            select(Season)
-            .where(Season.name == selected_season)
-            .order_by(Season.id.desc())
-            .limit(1)
-        )
-        if (
-            season_row
-            and season_row.preseason_start_date
-            and season_row.season_start_date
-        ):
-            preseason_weeks = (
-                season_row.season_start_date - season_row.preseason_start_date
-            ).days // 7
+    if (
+        selected_season is not None
+        and selected_season.preseason_start_date
+        and selected_season.season_start_date
+    ):
+        preseason_weeks = (
+            selected_season.season_start_date - selected_season.preseason_start_date
+        ).days // 7
 
     season_start = min(weeks) if weeks else None
     week_numbers = (
@@ -437,8 +440,10 @@ _GEAR_STRONG_Z = 1.5
 
 
 async def _resolve_gear_season(
-    session: AsyncSession, requested: str | None
-) -> tuple[list[str], str | None]:
+    session: AsyncSession,
+    requested_expansion_slug: str | None,
+    requested_season_slug: str | None,
+) -> tuple[list[Season], Season | None]:
     """Same "default to newest" idiom as _resolve_vault_season, sourced from
     RaiderGearSnapshot.season_id (stamped at sync time) rather than Tier.season_id directly,
     since a season with configured tiers but no gear snapshots synced yet shouldn't be
@@ -446,17 +451,29 @@ async def _resolve_gear_season(
     """
     all_seasons = list(
         await session.scalars(
-            select(Season.name)
+            select(Season)
             .join(RaiderGearSnapshot, RaiderGearSnapshot.season_id == Season.id)
             .distinct()
             .order_by(Season.name)
+            .options(selectinload(Season.expansion))
         )
     )
     if not all_seasons:
         return [], None
-    if requested is None or requested not in all_seasons:
-        requested = all_seasons[-1]
-    return all_seasons, requested
+    season = None
+    if requested_expansion_slug is not None and requested_season_slug is not None:
+        season = next(
+            (
+                s
+                for s in all_seasons
+                if s.expansion.slug == requested_expansion_slug
+                and s.slug == requested_season_slug
+            ),
+            None,
+        )
+    if season is None:
+        season = all_seasons[-1]
+    return all_seasons, season
 
 
 def _gear_week_start(snapshot_date: datetime.date) -> datetime.date:
@@ -483,8 +500,12 @@ def _gear_z_tint(z: float) -> str:
     return "neutral"
 
 
-async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
-    all_seasons, selected_season = await _resolve_gear_season(session, gear_season)
+async def _gear_context(
+    session: AsyncSession, gear_expansion: str | None, gear_season: str | None
+) -> dict:
+    all_seasons, selected_season = await _resolve_gear_season(
+        session, gear_expansion, gear_season
+    )
     empty = {
         "gear_all_seasons": all_seasons,
         "gear_selected_season": selected_season,
@@ -502,7 +523,7 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
     snapshots = list(
         await session.scalars(
             select(RaiderGearSnapshot).where(
-                RaiderGearSnapshot.season.has(Season.name == selected_season),
+                RaiderGearSnapshot.season_id == selected_season.id,
                 RaiderGearSnapshot.raider_id.in_([r.id for r in raiders]),
             )
         )
@@ -582,7 +603,9 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
 @router.get("/", response_class=HTMLResponse)
 async def checks_index(
     request: Request,
+    expansion: str | None = None,
     season: str | None = None,
+    gear_expansion: str | None = None,
     gear_season: str | None = None,
     show_raid: bool = False,
     show_world: bool = False,
@@ -602,10 +625,10 @@ async def checks_index(
         # goes through normal Jinja autoescaping instead, same as gear_chart_json below.
         "class_colors_json": json.dumps(CLASS_COLORS),
     }
-    context.update(await _kills_context(session, season))
+    context.update(await _kills_context(session, expansion, season))
     context.update(await _mounts_context(session))
     context.update(await _vault_context(session))
-    context.update(await _gear_context(session, gear_season))
+    context.update(await _gear_context(session, gear_expansion, gear_season))
     return templates.TemplateResponse("checks/index.html", context)
 
 
@@ -638,12 +661,13 @@ async def vault_toggle(
 @router.get("/vault/history", response_class=HTMLResponse)
 async def vault_history(
     request: Request,
+    expansion: str | None = None,
     season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
     context = {"request": request, "user": user}
-    context.update(await _vault_history_context(session, season))
+    context.update(await _vault_history_context(session, expansion, season))
     return templates.TemplateResponse("checks/vault_history.html", context)
 
 

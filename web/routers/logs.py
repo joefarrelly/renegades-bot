@@ -39,7 +39,6 @@ from shared.models import (
     FightPositionCapture,
     FightRawEvents,
     RequiredBuffGroup,
-    Season,
     Tier,
     WarcraftLogsReport,
 )
@@ -666,11 +665,12 @@ async def _capture_buff_tables(fight: Fight) -> list[dict]:
 @router.get("/", response_class=HTMLResponse)
 async def logs_index(
     request: Request,
+    expansion: str | None = None,
     season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    all_seasons, season = await resolve_season(session, season)
+    all_seasons, season = await resolve_season(session, expansion, season)
 
     query = select(WarcraftLogsReport).where(WarcraftLogsReport.ignored.is_(False))
     if season is not None:
@@ -683,7 +683,7 @@ async def logs_index(
             select(Fight.report_id)
             .join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
             .join(Tier, Boss.tier_id == Tier.id)
-            .where(Tier.season.has(Season.name == season))
+            .where(Tier.season_id == season.id)
         )
         known_reports = select(Fight.report_id).join(
             Boss, func.lower(Boss.name) == func.lower(Fight.boss_name)
@@ -750,6 +750,7 @@ async def import_report(
 @router.get("/bosses", response_class=HTMLResponse)
 async def bosses_index(
     request: Request,
+    expansion: str | None = None,
     season: str | None = None,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
@@ -758,7 +759,7 @@ async def bosses_index(
     # matching Fight.boss_name against a current Boss row by name (same lower() idiom used for
     # BossFlaggedAbility/AbilityDisplayName matching elsewhere): boss names never repeat across
     # seasons, so this is unambiguous.
-    all_seasons, season = await resolve_season(session, season)
+    all_seasons, season = await resolve_season(session, expansion, season)
 
     query = (
         select(
@@ -774,7 +775,7 @@ async def bosses_index(
         query = (
             query.join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
             .join(Tier, Boss.tier_id == Tier.id)
-            .where(Tier.season.has(Season.name == season))
+            .where(Tier.season_id == season.id)
         )
     query = query.group_by(Fight.boss_name, Fight.difficulty).order_by(
         func.max(WarcraftLogsReport.start_time).desc()

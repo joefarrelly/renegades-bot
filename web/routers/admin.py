@@ -104,7 +104,6 @@ async def admin_index(
             "qe_test_raiders": qe_test_raiders,
             "logs_import_enabled": app_settings.logs_import_enabled,
             "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
-            "raids_import_enabled": app_settings.raids_import_enabled,
             "survey_responses_enabled": app_settings.survey_responses_enabled,
         },
     )
@@ -116,7 +115,6 @@ async def admin_index(
 TOGGLEABLE_FLAGS = {
     "logs_import_enabled",
     "raid_bis_ingest_enabled",
-    "raids_import_enabled",
     "survey_responses_enabled",
 }
 

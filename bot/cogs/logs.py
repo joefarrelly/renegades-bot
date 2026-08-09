@@ -19,7 +19,9 @@ from zoneinfo import ZoneInfo
 import httpx
 from discord.ext import commands, tasks
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from bot.config import settings
@@ -39,6 +41,7 @@ from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import (
     Boss,
+    CastAbilityName,
     Fight,
     FightRawEvents,
     RequiredBuffGroup,
@@ -70,6 +73,24 @@ LIVE_REPORT_STALE_AFTER = timedelta(minutes=20)
 PRE_LIVE_POLL_INTERVAL = timedelta(seconds=60)
 LIVE_POLL_INTERVAL = timedelta(seconds=5)
 POST_PULL_QUIET_INTERVAL = timedelta(seconds=60)
+
+
+async def _upsert_cast_ability_names(session: AsyncSession, casts: list[dict]) -> None:
+    """Keeps `CastAbilityName` (see its own docstring) up to date incrementally as each fight is
+    ingested, rather than needing a periodic rescan of the whole history: a name's ability_id/
+    icon never changes once first seen, so a later fight re-casting the same ability is a no-op.
+    """
+    names = distinct_ability_names(casts)
+    if not names:
+        return
+    stmt = insert(CastAbilityName).values(
+        [
+            {"name": n["name"], "ability_id": n["ability_id"], "icon": n["icon"]}
+            for n in names
+        ]
+    )
+    stmt = stmt.on_conflict_do_nothing(index_elements=["name"])
+    await session.execute(stmt)
 
 
 def _is_raid_polling_time(now: datetime) -> bool:
@@ -513,6 +534,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     buff_tables=buff_tables,
                 )
             )
+            await _upsert_cast_ability_names(session, casts)
 
             # Captured now rather than lazily on first /logs/ view, so opening a pull's
             # Positions tab never makes a live WCL call: same "compute after the pull, not on
