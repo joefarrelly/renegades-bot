@@ -144,7 +144,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
 
     # A brand-new live report can have masterData not yet populated (null rather than an
     # empty list) on the poll that first discovers it, same underlying cause as title/zone
-    # not being classified yet -- treat as empty and pick it up fully on the next poll.
+    # not being classified yet: treat as empty and pick it up fully on the next poll.
     actors = report["masterData"]["actors"] or []
     ability_lookup = {
         a["gameID"]: {"name": a["name"], "icon": a.get("icon")}
@@ -172,7 +172,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             except IntegrityError:
                 # A concurrent call (e.g. a rushed double-submit of the manual import form in
                 # web/routers/logs.py, or an overlapping raid-night poll) already won the race
-                # to insert this report -- bail out and let that call finish the ingestion
+                # to insert this report: bail out and let that call finish the ingestion
                 # rather than duplicating its work or crashing with a raw 500.
                 await session.rollback()
                 return False
@@ -282,7 +282,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 )
             )
             # hostilityType="Friendlies" scopes to debuffs applied to players (rather than
-            # players' own debuffs on the boss) -- confirmed ~10k events/report against the
+            # players' own debuffs on the boss): confirmed ~10k events/report against the
             # live API, small enough to fetch unfiltered by ability name (unlike Buffs, there's
             # no fixed small vocabulary to filter by here). Further filtered below to
             # NPC-sourced entries only, dropping self-inflicted player debuffs (e.g. talent
@@ -296,7 +296,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 report["endTime"],
                 hostility_type="Friendlies",
             )
-            # Midnight Falls' Dawn Crystal holder marker -- empty for every other boss, cheap
+            # Midnight Falls' Dawn Crystal holder marker: empty for every other boss, cheap
             # (filtered by ability name) to always fetch rather than gating by boss name.
             # Self-sourced (the holder applies it to themself), so unlike debuffs_raw below this
             # is NOT restricted to NPC-sourced entries. See FightRawEvents.dawn_crystal_debuffs
@@ -322,7 +322,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         talent_node_names = await load_talent_node_names()
         talent_gated_names = set(talent_node_names.values())
         actor_name_by_id = {a["id"]: a["name"] for a in actors}
-        # WCL actor type "Pet" covers player-owned pets/totems/summons -- only "NPC" is an
+        # WCL actor type "Pet" covers player-owned pets/totems/summons: only "NPC" is an
         # actual boss/add, confirmed against the live API (a naive `!= "Player"` filter
         # incorrectly let pet-attributed self-debuffs like Bloodlust's Temporal Displacement
         # through as if they were boss mechanics).
@@ -491,7 +491,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             )
 
             # Captured now rather than lazily on first /logs/ view, so opening a pull's
-            # Positions tab never makes a live WCL call -- same "compute after the pull, not on
+            # Positions tab never makes a live WCL call: same "compute after the pull, not on
             # navigation" pattern as everything else on Fight/FightRawEvents. phaseTransitions
             # comes from the bulk fetch_report_fights call already made above, so a boss with
             # multiple windows doesn't refetch it once per window.
@@ -543,7 +543,7 @@ async def poll_new_reports() -> tuple[bool, bool]:
     _ingest_report_data already skips reports/fights it has already seen.
 
     Returns (report_is_live, new_fights_ingested), so Logs._poll can adapt its interval.
-    A report only counts as "live" if its endTime was updated recently -- otherwise an
+    A report only counts as "live" if its endTime was updated recently: otherwise an
     already-finished report still sitting in the one-day lookback window would keep the
     poller at the tight in-raid interval all night even after logging has stopped.
     """
@@ -573,7 +573,7 @@ class Logs(commands.Cog):
         self.bot = bot
         # Actual polling cadence is self-throttled via these two fields rather than the
         # loop's own tick (kept at a fixed 10s below, which costs nothing since most ticks
-        # just check the clock and return) -- see _poll.
+        # just check the clock and return): see _poll.
         self._next_poll_at: datetime | None = None
         self._report_live = False
         self._poll.start()
@@ -598,7 +598,7 @@ class Logs(commands.Cog):
             report_live, new_fights = await poll_new_reports()
         except Exception:
             # An unhandled exception here stops discord.ext.tasks' loop permanently, silently
-            # ending ingestion for the rest of the raid night -- confirmed against a live
+            # ending ingestion for the rest of the raid night: confirmed against a live
             # incident (a WCL masterData quirk crashed the loop mid-raid). Log and keep polling
             # rather than let one bad report take down the whole night.
             log.exception("Warcraft Logs poll failed")

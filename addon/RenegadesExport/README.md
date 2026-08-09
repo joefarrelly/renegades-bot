@@ -16,7 +16,7 @@ packaged for CurseForge/Wago. Copy the `RenegadesExport` folder itself into
 3. Upload `WTF/Account/<account>/SavedVariables/RenegadesExport.lua` in `/settings/` under
    Logs > Import cooldowns from addon export.
 
-Only the currently active class/spec's spellbook is visible to the addon -- there's no way to
+Only the currently active class/spec's spellbook is visible to the addon: there's no way to
 read another class's or spec's abilities from the client. To cover every class/spec, run `/re`
 on each character (switching spec and re-running where a class's kit differs meaningfully by
 spec), `/reload` after each. The SavedVariables file is account-wide (`WTF/Account/<account>/`,
@@ -37,7 +37,7 @@ RenegadesExportDB = {
 
 Keyed by spellID rather than name, since two abilities across different specs of the same class
 can share a display name (e.g. Feral's and Guardian's both-named "Berserk" are different spells
-with different spellIDs) -- keying by name would silently discard whichever spec's entry wasn't
+with different spellIDs): keying by name would silently discard whichever spec's entry wasn't
 uploaded most recently. `class`/`spec` are recorded per entry for context on which build
 produced it.
 
@@ -46,8 +46,8 @@ whether the ability is tracked yet), backfills `cooldown_seconds`/`ability_id` o
 already-tracked `TrackedAbility` that matches by name, and auto-fills both for any ability added
 later whose name matches a stored export. `ability_id` lets a newly-added `TrackedAbility`'s
 Wowhead link resolve immediately, instead of waiting for someone to actually cast it in an
-ingested log -- the icon still has to wait for a cast event, since the addon can't read WCL's
+ingested log: the icon still has to wait for a cast event, since the addon can't read WCL's
 icon-name string client-side. `TrackedAbility` itself has no spec dimension (unique on
 `name`/`wow_class` only), so if two specs export a same-named ability, whichever one the lookup
-happens to pick wins for auto-fill purposes -- an officer can always type the correct value in
+happens to pick wins for auto-fill purposes: an officer can always type the correct value in
 by hand.

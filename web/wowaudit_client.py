@@ -1,7 +1,7 @@
 """wowaudit Public API client: https://wowaudit.com/api
 
 Auth is a single team-scoped API key, sent as a raw Authorization header value (no "Bearer"
-prefix -- confirmed against the curl example wowaudit's own docs page generates for a key).
+prefix: confirmed against the curl example wowaudit's own docs page generates for a key).
 """
 
 import re
@@ -21,7 +21,7 @@ def _headers() -> dict[str, str]:
 def slugify_realm(realm: str) -> str:
     """Converts wowaudit's display-name realm (e.g. "Kor'gall", "Aggra (Português)") into
     Blizzard's URL-slug format, confirmed against the live API: lowercase, apostrophes and
-    parentheses stripped, whitespace collapsed to hyphens -- everything else (including
+    parentheses stripped, whitespace collapsed to hyphens: everything else (including
     diacritics, which Blizzard's own slugs keep rather than transliterate) left as-is.
     """
     slug = realm.lower().replace("'", "").replace("(", "").replace(")", "")

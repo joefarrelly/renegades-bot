@@ -28,7 +28,7 @@ from shared.models import (
 )
 
 # Blizzard's equipment-slot enum -> the lowercase slug Raidbots uses in a Droptimizer report's
-# profileset results (see bot/raidbots_client.py) -- shared vocabulary so RaiderSeenItem rows
+# profileset results (see bot/raidbots_client.py): shared vocabulary so RaiderSeenItem rows
 # line up against DroptimizerSim.results[].slot with no further translation at read time.
 _SLOT_SLUGS = {
     "HEAD": "head",
@@ -148,10 +148,10 @@ async def sync_raider_gear_and_profile(
 ) -> int:
     """Syncs one raider's currently-equipped gear into RaiderCurrentGear (a live per-slot
     snapshot feeding /raid/'s BIS tab, now also carrying bonus_ids/gem_ids/enchant_id so a SimC
-    profile can be built straight from the DB -- see shared/simc_profile.py) and their
+    profile can be built straight from the DB: see shared/simc_profile.py) and their
     race/level onto Raider itself, both from Blizzard calls already being made for other reasons
     (fetch_character_equipment_full was already fetched for BIS-tab item_id/name/item_level/tier).
-    Doesn't commit -- the caller decides whether this is one raider (a single "Refresh Gear"
+    Doesn't commit: the caller decides whether this is one raider (a single "Refresh Gear"
     click, /raid/'s roster route) or a whole nightly batch (sync_gear below).
 
     Returns items_touched. Caller is responsible for committing `session`.
@@ -227,8 +227,8 @@ async def sync_raider_gear_and_profile(
 
 async def sync_gear() -> tuple[int, int]:
     """Syncs every active raider's currently-equipped gear (and race/level) via
-    sync_raider_gear_and_profile -- a live per-slot snapshot, overwritten each night. Not
-    filtered to discord_id IS NOT NULL like sync_kills/sync_mounts -- gear-checking doesn't need
+    sync_raider_gear_and_profile: a live per-slot snapshot, overwritten each night. Not
+    filtered to discord_id IS NOT NULL like sync_kills/sync_mounts: gear-checking doesn't need
     Discord for anything. Returns (raiders_checked, items_touched).
     """
     try:
@@ -258,10 +258,10 @@ async def sync_gear() -> tuple[int, int]:
 async def run_nightly_sync(include_talents: bool = False) -> None:
     """Runs every step of the nightly sync in sequence: talent nodes (only weekly from the
     scheduled loop, but always when include_talents=True), cached boss phase data, gear, and
-    fight reanalysis. Kills/mounts are not part of this loop -- they run on the same 2-hour
+    fight reanalysis. Kills/mounts are not part of this loop: they run on the same 2-hour
     schedule as Vault instead (bot/cogs/sync_vault.py:run_checks_sync()). Safe to call outside
     the scheduled loop (see the "Run nightly sync now" admin trigger in web/routers/admin.py)
-    since it only awaits I/O-bound steps directly -- reanalyze_all_fights() is CPU-bound with no
+    since it only awaits I/O-bound steps directly: reanalyze_all_fights() is CPU-bound with no
     `await` in its per-fight loop, so this is only called directly from the bot process, never
     from a web request handler (see bot.wcl_reanalyze.spawn_reanalyze_subprocess for the
     web-safe equivalent).
@@ -276,7 +276,7 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
     checked, touched = await sync_gear()
     log.info("Gear sync: %d raiders checked, %d items touched", checked, touched)
 
-    # DB-only, no WCL/Blizzard API calls -- picks up any TrackedAbility icons self-healed
+    # DB-only, no WCL/Blizzard API calls: picks up any TrackedAbility icons self-healed
     # since the last run and backfills them onto already-ingested pulls.
     updated, skipped = await reanalyze_all_fights()
     log.info("Fight reanalysis: %d updated, %d skipped", updated, skipped)

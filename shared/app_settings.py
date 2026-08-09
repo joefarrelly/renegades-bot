@@ -25,9 +25,9 @@ async def get_app_settings(session: AsyncSession) -> AppSetting:
 
 async def touch_checks_synced_at(session: AsyncSession) -> None:
     """Stamps checks_synced_at with the current time, for /checks/'s "Last synced" indicator.
-    Doesn't commit -- see bot/cogs/sync_vault.py:run_checks_sync(), the only caller, which commits
+    Doesn't commit: see bot/cogs/sync_vault.py:run_checks_sync(), the only caller, which commits
     once all of it has run. Deliberately not called from inside sync_kills()/sync_mounts()/
-    sync_vault() themselves, or from /admin/'s individual per-step "Sync ..." buttons -- the
+    sync_vault() themselves, or from /admin/'s individual per-step "Sync ..." buttons: the
     indicator is meant to reflect a full, successful kills+mounts+vault sync, not any one step on
     its own.
     """

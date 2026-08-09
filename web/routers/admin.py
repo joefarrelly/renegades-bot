@@ -60,7 +60,7 @@ async def admin_index(
         )
     )
     # Filtered to real Droptimizer candidates (mirrors scripts/run_raidbots_sims.py:
-    # _is_dps_raider) so a healer never even appears as a pickable option here -- picking one via
+    # _is_dps_raider) so a healer never even appears as a pickable option here: picking one via
     # this dropdown used to succeed (submitting a spec Raidbots can technically sim but that we
     # don't want DPS-simmed by policy) and only failed with a NonDpsSpecError after the fact.
     droptimizer_test_raiders = [
@@ -171,7 +171,7 @@ async def start_impersonation(
 ) -> RedirectResponse:
     """Simulates browsing the site as another officer, so the super admin can verify what a
     non-super-admin officer can and can't access (e.g. the /logs/ and Setup Logs tab gating).
-    Not a plain data-fetch form -- a full redirect to / is needed so the header/nav re-renders
+    Not a plain data-fetch form: a full redirect to / is needed so the header/nav re-renders
     under the new effective identity.
     """
     email = email.strip().lower()
@@ -198,7 +198,7 @@ async def sync_checks_now(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     """Runs Kills, Mounts, and Vault together on demand instead of waiting for their shared
-    2-hour loop (bot/cogs/sync_vault.py:run_checks_sync()) -- kept as one combined button, not
+    2-hour loop (bot/cogs/sync_vault.py:run_checks_sync()): kept as one combined button, not
     three separate ones, since /checks/'s "Last synced" indicator (AppSetting.checks_synced_at)
     only reflects a full, successful run of all three together; a button that ran just one of
     them wouldn't update it and would be misleading.
@@ -214,7 +214,7 @@ async def sync_checks_now(
 async def sync_gear_now(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    """Refreshes RaiderCurrentGear (and race/level) for every active raider -- the same step the
+    """Refreshes RaiderCurrentGear (and race/level) for every active raider: the same step the
     scheduled 1am UTC loop runs (bot.cogs.sync_kills.run_nightly_sync), on demand rather than
     waiting for the next cycle, e.g. right before running Droptimizer sims for the roster.
     """
@@ -263,7 +263,7 @@ async def sync_discord_tags_now(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     """Refreshes Raider.discord_tag, normally the separate 1:10am UTC loop in
-    bot/cogs/sync_discord_tags.py -- run here via REST (fetch_all_guild_member_tags) instead
+    bot/cogs/sync_discord_tags.py: run here via REST (fetch_all_guild_member_tags) instead
     of that loop's gateway member cache, since the web process has no gateway connection.
     """
     async with httpx.AsyncClient(timeout=15) as client:
@@ -310,7 +310,7 @@ async def purge_all_sims(
 ) -> RedirectResponse:
     """Deletes every ingested DroptimizerSim, for a clean start at the beginning of a new season.
 
-    DroptimizerSim has no season column -- a combined-tile raid sim (raid_instance_id=-91)
+    DroptimizerSim has no season column: a combined-tile raid sim (raid_instance_id=-91)
     naturally gets replaced as officers re-sim into the next season's tile, but M+ dungeon sims
     (dungeon rotation changes every season) and individually-tiled raid sims don't have anything
     that overwrites them, so they'd otherwise linger as stale prior-season data forever. Wiping
@@ -331,7 +331,7 @@ async def purge_all_qe_sims(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     """Deletes every ingested QeUpgradeFinderSim, same season-transition rationale as
-    purge_all_sims -- QeUpgradeFinderSim has no season column either.
+    purge_all_sims: QeUpgradeFinderSim has no season column either.
     """
     result = await session.execute(delete(QeUpgradeFinderSim))
     await session.commit()
@@ -344,7 +344,7 @@ def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     across `results` then `pending`, with counts of ingested/failed/skipped/still-pending jobs,
     the per-job detail behind those counts (`jobs`, for the admin page's per-raider collapsible
     section), and whether the pre-batch live gear refresh succeeded (`gear_ok`: True/False/None,
-    None meaning this raider never reached that step at all -- see
+    None meaning this raider never reached that step at all: see
     scripts/run_raidbots_sims.py:_refresh_raider_gear). Lets the admin page show at a glance
     which subjects are fully done (and how many sims were actually ingested) vs still running,
     since `results`/`pending`/`gear_refresh` alone are just flat per-job/per-raider lists with no
@@ -352,7 +352,7 @@ def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
     `/raidbots-sim-status` poll target so both use the same grouping.
 
     A `benign=True` result (see DroptimizerSimRun's docstring) counts toward `skipped`, not
-    `failed` -- Raidbots genuinely had nothing to sim for that job, not an automation problem.
+    `failed`: Raidbots genuinely had nothing to sim for that job, not an automation problem.
     """
     order: list[str] = []
     counts: dict[str, dict[str, int]] = {}
@@ -382,7 +382,7 @@ def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
             {"job": item["job"], "status": "pending", "error": None}
         )
 
-    # Last entry per raider wins -- only relevant for a retried raider, where a later gear
+    # Last entry per raider wins: only relevant for a retried raider, where a later gear
     # refresh attempt supersedes an earlier one from a prior run.
     gear_ok_by_raider = {entry["raider"]: entry["ok"] for entry in run.gear_refresh}
 
@@ -445,7 +445,7 @@ async def run_raidbots_sims_now(
     raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
     variants) for every active, Discord-linked, non-healer raider via headless-browser automation
     (bot/raidbots_automation.py, scripts/run_raidbots_sims.py), submitted in capped batches rather
-    than one at a time -- see that script's module docstring for why (Raidbots runs multiple
+    than one at a time: see that script's module docstring for why (Raidbots runs multiple
     non-premium submissions in parallel, so there's no need to wait out each job's
     several-minutes-long sim before starting the next). Gated by
     settings.droptimizer_automation_enabled as a quick kill switch.
@@ -507,7 +507,7 @@ async def raidbots_sim_status(
 ) -> dict:
     """Cheap poll target (same pattern as web/routers/logs.py:latest_pull_id) for the /admin/
     page's Raidbots Droptimizer card, which otherwise only reflected the run state as of the
-    last full page load -- a run can take many minutes, so without this an officer had to keep
+    last full page load: a run can take many minutes, so without this an officer had to keep
     manually reloading to see progress.
     """
     run = await session.scalar(
@@ -535,7 +535,7 @@ async def raidbots_sim_status(
 
 
 def _qe_run_subjects(run: QeUpgradeFinderRun) -> list[dict]:
-    """One row per raider the run has touched so far -- mirrors _sim_run_subjects, simpler since
+    """One row per raider the run has touched so far: mirrors _sim_run_subjects, simpler since
     there's only one "job" per raider here (not a job-key matrix), so each raider contributes at
     most one entry to `run.results` rather than one per job.
     """
@@ -559,7 +559,7 @@ async def _start_qe_run(
     mode: str | None,
     target: str | None,
 ) -> RedirectResponse:
-    """Shared body for the QE Live trigger routes below -- mirrors _start_raidbots_run, its own
+    """Shared body for the QE Live trigger routes below: mirrors _start_raidbots_run, its own
     independent reserve_qe_run/spawn_qe_sim_subprocess guard (see bot/qe_run_control.py) so a
     Raidbots run in progress never blocks a QE Live run or vice versa.
     """

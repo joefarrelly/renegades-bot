@@ -107,13 +107,13 @@ async def fetch_reports_page(
 async def fetch_report_fights(
     client: httpx.AsyncClient, token: str, code: str
 ) -> dict[str, Any] | None:
-    """Return the report's metadata, fights, and actors (all types -- Player/NPC/Pet -- since
+    """Return the report's metadata, fights, and actors (all types: Player/NPC/Pet: since
     callers need NPC actor ids to distinguish boss-sourced Debuffs from player pet/totem ones,
     not just the player roster).
 
     Each fight carries its own phaseTransitions here so ingestion (bot/cogs/logs.py) can feed
     them straight into capture_position_window without a separate fetch_fight_phase_data call
-    per fight -- fetch_fight_phase_data remains for callers (the /logs/ on-demand fallback,
+    per fight: fetch_fight_phase_data remains for callers (the /logs/ on-demand fallback,
     bot/wcl_phases.py's nightly example-phases sync) that don't already have this bulk fetch
     in hand.
     """
@@ -202,7 +202,7 @@ async def fetch_fight_boss_actors(
     alongside players in the position-playback view.
 
     Matched via subType == "Boss" on this fight's own enemyNPCs, not by name against
-    Fight.boss_name -- confirmed against a live report that a fight's encounter/boss-slot name
+    Fight.boss_name: confirmed against a live report that a fight's encounter/boss-slot name
     (e.g. "Midnight Falls") doesn't necessarily match the actual in-combat unit name(s) (e.g.
     "Termination Matrix"/"L'ura"), and some encounters have multiple boss-tagged units at once.
     A single-fight, single-purpose query, same rationale as fetch_fight_phase_data.
@@ -255,13 +255,13 @@ async def fetch_report_table(
     """Return the report's `table` JSON (e.g. per-target buff uptime) for one or more fights.
 
     Unlike `events`, a `table` aura entry's `bands` (`[{startTime, endTime}]`) reflect actual
-    uptime within the queried window even if the buff was applied before it started -- confirmed
+    uptime within the queried window even if the buff was applied before it started: confirmed
     against the live API, an aura already active when the window opens still produces a band
     clipped to the window start, with no "applybuff" event required inside the range. This makes
     it the right tool for "was X active during this pull" as opposed to `events`, which only
     answers "did an apply/remove event happen during this pull".
 
-    Per-target breakdown requires passing target_id and querying once per target -- confirmed
+    Per-target breakdown requires passing target_id and querying once per target: confirmed
     against the live API that omitting it collapses bands across every actor holding the buff
     into one combined timeline, with no per-actor field to split it back out.
     """

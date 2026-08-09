@@ -30,7 +30,7 @@ from shared.vault import (
 from web.deps import get_session, require_officer
 from web.season import resolve_season
 
-# Mirrors base.html's `class_colors` Jinja global -- duplicated here (not imported from a shared
+# Mirrors base.html's `class_colors` Jinja global: duplicated here (not imported from a shared
 # source) because that dict only exists as a Jinja template global, and this is the one spot in
 # Python that needs it to render the vault table fragment outside a full page render (see
 # vault_toggle/vault_history_toggle below), same reasoning as web/routers/settings.py:CLASS_COLORS.
@@ -56,7 +56,7 @@ CLASS_COLORS = {
 _RAID_SLOT_THRESHOLDS = RAID_SLOT_THRESHOLDS
 _MPLUS_SLOT_THRESHOLDS = MPLUS_SLOT_THRESHOLDS
 _DIFFICULTY_RANK = {"LFR": 0, "NORMAL": 1, "HEROIC": 2, "MYTHIC": 3}
-# Raid slots aren't checked against a requirement -- which bosses get killed is dictated by the
+# Raid slots aren't checked against a requirement: which bosses get killed is dictated by the
 # roster/officers, not a raider's own choice, so there's nothing to hold an individual to there.
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
@@ -125,7 +125,7 @@ async def _mounts_context(session: AsyncSession) -> dict:
     )
     # A raider deactivated (e.g. dropped from wowaudit's tracked roster) keeps their historical
     # MountStatus rows rather than having them deleted, but the tracker should stop showing them
-    # as still wanting/having a mount -- same reasoning as kills' boss_data, which only ever
+    # as still wanting/having a mount: same reasoning as kills' boss_data, which only ever
     # builds its killed/not_killed lists from the active raiders list.
     for mount in mounts:
         mount.active_statuses = [s for s in mount.raider_statuses if s.raider.is_active]
@@ -156,7 +156,7 @@ def _slot_cell(count: int, threshold: int, filled_text: str) -> dict:
 
 
 def _raid_slot_cells(raid_kills: list[dict]) -> list[dict]:
-    # No partial-progress fraction here (unlike M+ below) -- which bosses get killed is dictated
+    # No partial-progress fraction here (unlike M+ below): which bosses get killed is dictated
     # by the roster/officers, not a raider's own choice, so there's nothing meaningful to show
     # short of the slot actually unlocking.
     ranked = sorted(
@@ -193,7 +193,7 @@ _world_activity_count = world_activity_count
 
 def _world_slot_cells(count: int) -> list[dict]:
     # No item-quality gradient to show once filled (unlike Raid's difficulty/M+'s keystone
-    # level) -- every World activity source counts equally, so a filled slot just shows its own
+    # level): every World activity source counts equally, so a filled slot just shows its own
     # threshold (e.g. "2", "4") rather than the raw total, which would otherwise show the same
     # number 2-3 times over (a raider with 5 activities reads "5 5 5/8" instead of "2 4 5/8").
     return [
@@ -321,7 +321,7 @@ async def _resolve_vault_season(
 async def _vault_history_context(session: AsyncSession, season: str | None) -> dict:
     all_seasons, selected_season = await _resolve_vault_season(session, season)
 
-    # Newest first -- an officer opening this page cares about recent weeks, and the sticky
+    # Newest first: an officer opening this page cares about recent weeks, and the sticky
     # raider/metric columns sit at the scroll container's left edge, so newest-first keeps the
     # most relevant data nearest to what's already anchored on screen.
     weeks_query = select(WeeklyVault.week_start).distinct()
@@ -377,7 +377,7 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
             }
         )
 
-    # Week 1 is whichever week is earliest in this season's synced data -- no manual "pick where
+    # Week 1 is whichever week is earliest in this season's synced data: no manual "pick where
     # the season started" step needed, since a season's first WeeklyVault row is, by definition,
     # its first tracked week. Resets automatically at a season boundary since `weeks` is already
     # scoped to `selected_season`.
@@ -399,7 +399,7 @@ async def _vault_history_context(session: AsyncSession, season: str | None) -> d
 
 # ── Gear ──────────────────────────────────────────────────────────────────────
 
-# z-score bands for a raider-week's average item level vs that week's roster mean -- how far
+# z-score bands for a raider-week's average item level vs that week's roster mean: how far
 # above/below "typical for the roster that week" a cell is, not an absolute ilvl gap, so the
 # table reads the same regardless of how far into a season (and how high absolute ilvls run).
 _GEAR_MILD_Z = 0.5
@@ -430,7 +430,7 @@ async def _resolve_gear_season(
 
 def _gear_week_start(snapshot_date: datetime.date) -> datetime.date:
     """Buckets a plain UTC calendar date (RaiderGearSnapshot.date) into its Great Vault week
-    (Wed 6am London, shared/vault.py:current_week_start) -- noon UTC avoids any DST/day-boundary
+    (Wed 6am London, shared/vault.py:current_week_start): noon UTC avoids any DST/day-boundary
     surprise when converting to London time for a date with no time-of-day of its own.
     """
     return current_week_start(
@@ -494,7 +494,7 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
     }
     weeks = sorted({week for per_raider in weekly_avg.values() for week in per_raider})
 
-    # week -> (mean, stdev) across raiders with a reading that week -- the z-score baseline
+    # week -> (mean, stdev) across raiders with a reading that week: the z-score baseline
     week_stats: dict[datetime.date, tuple[float, float]] = {}
     for week in weeks:
         values = [
@@ -585,7 +585,7 @@ async def vault_toggle(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> JSONResponse:
-    """Re-renders the Vault tab's table fragment for a new Raid/World toggle state -- see
+    """Re-renders the Vault tab's table fragment for a new Raid/World toggle state: see
     web/templates/checks/_vault_table.html's `render_vault_table` macro. Backs the "Show Raid"/
     "Show World" form on `/checks/`'s Vault tab (data-fragment-target="#vault-table-wrapper");
     both checkboxes submit together in one request regardless of which one changed, so this

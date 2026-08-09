@@ -18,7 +18,7 @@ def upgrade() -> None:
     op.add_column(
         "weekly_vaults", sa.Column("season", sa.String(length=20), nullable=True)
     )
-    # Backfill already-synced rows -- every one of them was written before this column existed,
+    # Backfill already-synced rows: every one of them was written before this column existed,
     # so they're all from whatever season was newest at the time, which is still the newest
     # season now (no season has rolled over since this feature shipped).
     op.execute(

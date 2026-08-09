@@ -1,5 +1,5 @@
 """Builds a SimC profile string (gear plus, when available, a talents= line) to paste into
-Raidbots' "SimC Addon" input tab -- used by scripts/run_raidbots_sims.py, driven entirely from
+Raidbots' "SimC Addon" input tab: used by scripts/run_raidbots_sims.py, driven entirely from
 the local DB (see RaiderCurrentGear/Raider.race/Raider.level).
 
 `items` passed to build_simc_text must already be in the canonical shape
@@ -12,7 +12,7 @@ from datetime import datetime
 
 # Version strings the in-game SimC addon stamps into its export header. Raidbots' "SimC Addon"
 # tab appears to gate its verified/unverified badge on recognizing this header shape, separately
-# from the checksum itself -- these are just the addon/client version, not character data, so
+# from the checksum itself: these are just the addon/client version, not character data, so
 # hardcoding them is safe, but they'll need bumping if a future WoW patch changes the TOC/build.
 _SIMC_ADDON_VERSION = "12.1.0-01"
 _WOW_VERSION_COMMENT = "12.0.7.68887, TOC 120007"

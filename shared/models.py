@@ -114,7 +114,7 @@ class BossMapImage(Base):
     boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id", ondelete="CASCADE"))
     image: Mapped[bytes] = mapped_column(LargeBinary)
     content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    # Native pixel dimensions, read via Pillow on upload -- needed by BossPositionWindow.crop_box
+    # Native pixel dimensions, read via Pillow on upload: needed by BossPositionWindow.crop_box
     # to keep the cropped region a true square in real pixels regardless of the source image's
     # own aspect ratio.
     width: Mapped[int] = mapped_column(Integer)
@@ -140,19 +140,19 @@ class BossFlaggedAbility(Base):
     Both kinds match by `ability_id`, not `name`: WCL sometimes gives two mechanically distinct
     spells the same display name (e.g. Midnight Falls' "Dark Constellation" covers both a single
     circle-impact hit and a separately-ticking connecting line, as two different spell ids sharing
-    one name) -- matching by name would silently conflate them under whichever one got flagged
+    one name): matching by name would silently conflate them under whichever one got flagged
     first, and `UniqueConstraint` would reject flagging the second as a "duplicate" even though
     it's a different spell. `name` is kept only as display text (Wowhead link text, search-result
     label); it plays no role in matching. `ability_id`/`icon` are resolved from the boss's own
     ingested damage/debuff cache at creation time via `_lookup_boss_ability`, never typed in.
 
     kind:
-      - "avoidable_damage": raiders should never be hit by this -- matched against our own
+      - "avoidable_damage": raiders should never be hit by this: matched against our own
         ingested `DamageTaken` events (see `FightRawEvents.damage_ability_names`), via
         `bot/wcl_analysis.py:avoidable_damage_hits()`.
-      - "heal_absorb": a boss-applied debuff that blocks incoming healing -- matched against our
+      - "heal_absorb": a boss-applied debuff that blocks incoming healing: matched against our
         own ingested `Debuffs` events (see `FightRawEvents.debuff_ability_names`), via
-        `bot/wcl_analysis.py:build_debuff_intervals_by_id()`/`active_debuffs_at()` -- a separate,
+        `bot/wcl_analysis.py:build_debuff_intervals_by_id()`/`active_debuffs_at()`: a separate,
         id-keyed sibling of the name-keyed `build_debuff_intervals()` used elsewhere (defensive-
         buff/TrackedAbility tracking, which is deliberately name-matched, and dawn_crystal_
         violations()'s hardcoded "Glimmering" lookup), so switching this kind to id-based matching
@@ -189,7 +189,7 @@ class BossAssignmentNote(Base):
     `[{time, phase, boss_spell_id, player, spell_id, text}, ...]` (see
     bot/assignment_notes.py:parse_assignment_note), computed once on save rather than on every
     page view. `spell_id` is a real WoW spell ID and matched directly against
-    TrackedAbility.ability_id -- no fuzzy name matching needed.
+    TrackedAbility.ability_id: no fuzzy name matching needed.
     """
 
     __tablename__ = "boss_assignment_notes"
@@ -241,7 +241,7 @@ class BossPositionWindow(Base):
     # What portion of map_image to display, expressed as zoom (1.0 = the crop's edge touches the
     # image's shorter native dimension) and the crop box's center as a percentage of the image's
     # own width/height. Deliberately NOT independent width/height percentages (the previous
-    # design) -- that let the cropped region be a non-square rectangle, which then got stretched
+    # design): that let the cropped region be a non-square rectangle, which then got stretched
     # (preserveAspectRatio="none") to fill the always-square playback SVG, distorting the image.
     # Computing crop width/height from zoom + the image's real aspect ratio guarantees the
     # cropped region is always a true square in pixels, so stretching it into the square viewBox
@@ -267,7 +267,7 @@ class BossPositionWindow(Base):
     def crop_box(self) -> dict[str, float]:
         """Derives {x_pct, y_pct, width_pct, height_pct} (percentages of map_image's own
         width/height) from zoom/offset_x_pct/offset_y_pct, always sizing the crop to a true
-        square in real pixels regardless of the source image's aspect ratio -- see the field
+        square in real pixels regardless of the source image's aspect ratio: see the field
         comments above for why. Only meaningful once map_image is set.
         """
         crop_size_px = min(self.map_image.width, self.map_image.height) / self.zoom
@@ -295,7 +295,7 @@ class FightPositionCapture(Base):
     existed, or a window added after its pull already happened.
 
     `bounding_box` is `{minX, minY, maxX, maxY}` (WCL's raw coordinate units, same as each
-    sample's x/y) derived from this window's own samples, not WCL's whole-fight extent -- a short
+    sample's x/y) derived from this window's own samples, not WCL's whole-fight extent: a short
     window only covers part of the room the rest of the fight visits, so normalizing against the
     full-fight bounding box left the action looking off-center. Always square (see
     bot/wcl_positions.py:merge_position_samples) to match the playback view's square SVG
@@ -360,7 +360,7 @@ class Raider(Base):
     )
     # Cached Discord tag (e.g. "name" or legacy "name#1234") for display, set when linked and
     # refreshed nightly (bot/discord_tags.py:sync_discord_tags) rather than looked up live on
-    # every page view -- tags rarely change and a live per-raider lookup either means N
+    # every page view: tags rarely change and a live per-raider lookup either means N
     # concurrent GET /users/{id} calls (confirmed tripping Discord's rate limit past ~10
     # linked raiders) or an extra bulk API call on every page load for something that's
     # already cheaply available from the bot's own gateway member cache.
@@ -368,10 +368,10 @@ class Raider(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role: Mapped[str] = mapped_column(String(10), default="melee")
     # Set once per raider in /raid/'s Roster tab (shared/class_data.py:CLASS_SPECS), separate
-    # from `role` (too coarse to pick a talent preset or a spec-reference sim -- "healer" alone
+    # from `role` (too coarse to pick a talent preset or a spec-reference sim: "healer" alone
     # doesn't distinguish Restoration from Preservation) and from Blizzard's armory active_spec
     # (whatever this character was last logged out as, which may not be the spec they actually
-    # raid as -- e.g. flexing back to their off-role's leveling spec between raids). Used by
+    # raid as: e.g. flexing back to their off-role's leveling spec between raids). Used by
     # scripts/run_raidbots_sims.py to pick a SimcTalentPreset and know which spec to sim a real
     # raider as, without relying on Raidbots' own armory lookup.
     sim_spec: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -381,12 +381,12 @@ class Raider(Base):
     # their own. Nullable until the first nightly sync runs for a newly added raider.
     race: Mapped[str | None] = mapped_column(String(30), nullable=True)
     level: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Officer-set, managed in /settings/'s Vault tab -- season-long manual overrides for
+    # Officer-set, managed in /settings/'s Vault tab: season-long manual overrides for
     # bot/cogs/vault_reminders.py's Tuesday-morning M+ vault reminder, for a raider who's decided
     # they're done chasing that reward this season (e.g. already has their full BIS list). Persist
     # until an officer unsets them; no automatic per-week/per-season reset.
     # `vault_mplus_done`: the reminder switches from "3 M+ slots at +10+" to "fewer than 3 total
-    # vault options across Raid/M+/World this week" (shared/vault.py:vault_option_count) -- they
+    # vault options across Raid/M+/World this week" (shared/vault.py:vault_option_count): they
     # can still be nudged if their vault is genuinely empty, just not held to the M+-specific bar.
     vault_mplus_done: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
@@ -493,12 +493,12 @@ class SeasonSurvey(Base):
     alts: Mapped[str | None] = mapped_column(String(500), nullable=True)
     feedback: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # A plain string, matching Tier.season's own type, not a FK -- SeasonSurvey has no need for
+    # A plain string, matching Tier.season's own type, not a FK: SeasonSurvey has no need for
     # a specific Tier/Boss the way Fight does, and this only ever needs to be grouped/filtered the
     # same way Kills/Boss Loot already group by season. Nullable because rows submitted before
     # this column existed have no way to know which season they belonged to at insert time (see
     # the 0075 migration's backfill). Stamped automatically at submission time (bot/cogs/apply.py)
-    # from whichever Tier.season is currently newest -- /post_season_survey takes no arguments.
+    # from whichever Tier.season is currently newest: /post_season_survey takes no arguments.
     season: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     def __repr__(self) -> str:
@@ -516,7 +516,7 @@ class BoeItem(Base):
     slot: Mapped[str] = mapped_column(String(20))
     difficulty: Mapped[str] = mapped_column(String(10))
     looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # Same plain-string-not-FK season dimension as SeasonSurvey.season -- see that field's
+    # Same plain-string-not-FK season dimension as SeasonSurvey.season: see that field's
     # comment. Stamped automatically at /boe_looted time (bot/cogs/boes.py) from whichever
     # Tier.season is currently newest.
     season: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -531,7 +531,7 @@ class BoeItem(Base):
     )
     gold_traded_notification_sent: Mapped[bool] = mapped_column(Boolean, default=False)
     # Separate from gold_traded above: gold_traded tracks the raider's 20% cut being handed to
-    # them in-game, this tracks the guild's 80% cut being deposited into the guild bank -- two
+    # them in-game, this tracks the guild's 80% cut being deposited into the guild bank: two
     # independent payout legs of the same sale. Its notification (bot/cogs/boes.py's notify_loop)
     # always posts to the fallback channel rather than the raider's own, and never @mentions them,
     # since it's officer bookkeeping about the guild's cut rather than something owed to them.
@@ -633,12 +633,12 @@ class FightRawEvents(Base):
     casts: Mapped[list] = mapped_column(JSON)
     buffs: Mapped[list] = mapped_column(JSON)
     # Only fetched for fights with deaths, scoped to the dying players' names and death
-    # windows -- unfiltered per-report healing volume is 1M+ events (confirmed against the
+    # windows: unfiltered per-report healing volume is 1M+ events (confirmed against the
     # live API), same problem Buffs already has, but healing has no small fixed vocabulary
     # to filter by like ability names do.
     healing: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     player_details: Mapped[dict] = mapped_column(JSON)
-    # Distinct {name, ability_id, icon} derived from damage_taken/debuffs at ingest time -- a
+    # Distinct {name, ability_id, icon} derived from damage_taken/debuffs at ingest time: a
     # small cached index so BossFlaggedAbility search doesn't have to unnest every raw event
     # (see bot/wcl_analysis.py:distinct_ability_names).
     damage_ability_names: Mapped[list] = mapped_column(
@@ -648,16 +648,16 @@ class FightRawEvents(Base):
         JSON, default=list, server_default="[]"
     )
     # Boss-applied (NPC-sourced) debuffs on players, fight-wide (WCL Debuffs dataType,
-    # hostilityType=Friendlies) -- used to check whether an officer-flagged heal-absorb debuff
+    # hostilityType=Friendlies): used to check whether an officer-flagged heal-absorb debuff
     # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
     # healing potion.
     debuffs: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     # Midnight Falls-specific: the self-applied "Glimmering" debuff marking who is currently
     # holding a Dawn Crystal (WCL Debuffs dataType, hostilityType=Friendlies, filtered to
-    # ability.name="Glimmering") -- empty for every other boss. Self-sourced (source == target),
+    # ability.name="Glimmering"): empty for every other boss. Self-sourced (source == target),
     # so unlike `debuffs` above this is fetched without the NPC-source-only filter. Getting hit
     # by Heaven's Glaives/Dark Quasar/Starsplinter/Criticality while holding the crystal spawns a
-    # soak orb on the floor -- a mistake regardless of BossFlaggedAbility config, so this is
+    # soak orb on the floor: a mistake regardless of BossFlaggedAbility config, so this is
     # matched by hardcoded ability names in bot/wcl_analysis.py:dawn_crystal_violations() rather
     # than an officer-configurable list.
     dawn_crystal_debuffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -667,12 +667,12 @@ class FightRawEvents(Base):
 
 class FightAbilityUsage(Base):
     """Lean, precomputed ability-usage timing for one fight, across every actor (not just
-    raiders who died) -- feeds the per-boss consistency view (`/logs/bosses/...`), which needs
+    raiders who died): feeds the per-boss consistency view (`/logs/bosses/...`), which needs
     to page through every pull of a boss at once. Kept separate from `Fight.analysis` (which is
     dominated by verbose per-death hit-by-hit timelines this view doesn't need, confirmed to
     average ~400KB/fight) so that view stays cheap regardless of how many pulls a boss has.
 
-    Populated as a side effect of `bot/wcl_reanalyze.py:reanalyze_all_fights()` -- the same
+    Populated as a side effect of `bot/wcl_reanalyze.py:reanalyze_all_fights()`: the same
     nightly (1am UTC) and TrackedAbility-CRUD-triggered pass that already recomputes
     `Fight.analysis` from `FightRawEvents.casts`, so no separate job or trigger is needed.
     """
@@ -683,7 +683,7 @@ class FightAbilityUsage(Base):
     fight_id: Mapped[int] = mapped_column(ForeignKey("fights.id"), unique=True)
     # [{player, class, name, kind, ability_id, icon, timestamp_ms, target, target_class}, ...] --
     # target/target_class are only populated for kind="external"/"battle_res" (who the cast
-    # landed on); kind="death" entries are a synthetic pseudo-ability, not a real cast -- see
+    # landed on); kind="death" entries are a synthetic pseudo-ability, not a real cast: see
     # bot/wcl_analysis.py:fight_ability_usage/death_usage_entries.
     usage: Mapped[list] = mapped_column(JSON)
 
@@ -698,13 +698,13 @@ class TrackedAbility(Base):
 
     `wow_class` is null for universal entries (healthstone/healing_potion/combat_potion), which
     anyone can use regardless of class. `cooldown_seconds` is null for single-use consumables
-    (healthstone/healing potion share Blizzard's "Potion" category cooldown -- effectively one
-    use per pull -- so they're tracked as single-use rather than a real elapsed-time cooldown).
+    (healthstone/healing potion share Blizzard's "Potion" category cooldown: effectively one
+    use per pull: so they're tracked as single-use rather than a real elapsed-time cooldown).
 
     Matched by ability name against WCL cast events rather than spell ID, since ability names
     are stable across talent/scaling changes and WCL already resolves them for us. `ability_id`/
     `icon` are captured once from our own ingested Casts events the first time anyone actually
-    casts it (global across every report, not just one pull) -- self-heals on the next
+    casts it (global across every report, not just one pull): self-heals on the next
     reanalyze once cast, since a per-fight lookup alone would miss any pull nobody used it in.
 
     kind:
@@ -739,12 +739,12 @@ class AbilityCooldownExport(Base):
     (see addon/RenegadesExport/README.md), regardless of whether it's currently a
     TrackedAbility.
 
-    Keyed by `ability_id` (the WoW spellID) rather than name -- two abilities across different
+    Keyed by `ability_id` (the WoW spellID) rather than name: two abilities across different
     specs of the same class can share a display name (e.g. Feral's and Guardian's both-named
     "Berserk" are different spells with different spellIDs), and keying by name alone would
     silently discard whichever spec's entry wasn't uploaded most recently, since spellID is
     always unique but name isn't. `class_name`/`spec_name` are captured for context only (which
-    class/spec produced this row) -- TrackedAbility itself has no spec dimension, so this
+    class/spec produced this row): TrackedAbility itself has no spec dimension, so this
     doesn't disambiguate same-name-same-class-different-spec entries when backfilling a
     TrackedAbility's cooldown_seconds/ability_id by name (see lookup_exported_cooldown,
     lookup_exported_ability_id).
@@ -755,7 +755,7 @@ class AbilityCooldownExport(Base):
     the cooldown in from memory. `ability_id` also lets a new TrackedAbility's Wowhead link
     resolve immediately, instead of waiting for someone to actually cast it in an ingested log
     (see bot.wcl_reanalyze.lookup_ability). `icon` is only ever populated by the Blizzard talent
-    sync (bot.wcl_talents._fetch_spell_icons, via Blizzard's per-spell media endpoint) -- the
+    sync (bot.wcl_talents._fetch_spell_icons, via Blizzard's per-spell media endpoint): the
     addon can't read WCL's icon-name string client-side, so addon-sourced rows leave it unset
     (see store_cooldown_export, which preserves an existing icon rather than clobbering it with
     None when the addon re-uploads a row the talent sync already found one for).
@@ -796,7 +796,7 @@ class WowAuditRaid(Base):
 
     `signups`/`encounters` are stored as the raw JSON wowaudit returns for `GET /v1/raids/{id}`
     (per-character status/role/comment; per-boss enabled flag plus a `selections` list of which
-    characters are picked for that specific boss) rather than modeled relationally -- this data
+    characters are picked for that specific boss) rather than modeled relationally: this data
     is display-only for now and wowaudit remains the source of truth, so there's nothing to join
     against locally yet. See `web/routers/raid.py:_selection_grid` for how the per-boss
     lineup table is built from `encounters[].selections`.
@@ -814,7 +814,7 @@ class WowAuditRaid(Base):
     signups: Mapped[list] = mapped_column(JSON)
     encounters: Mapped[list] = mapped_column(JSON)
     # Officer-set override of boss display order for this specific raid night, set via the
-    # reorder arrows in /raid/{id} -- falls back to Boss.order from /settings/ when unset,
+    # reorder arrows in /raid/{id}: falls back to Boss.order from /settings/ when unset,
     # since a raid night's actual pull order can differ from the tier's usual order (e.g.
     # skipping a boss on farm, or doing a progression attempt first). Stored as lowercase
     # encounter names (matching wowaudit's encounter names case-insensitively), not boss ids,
@@ -878,7 +878,7 @@ class DroptimizerSim(Base):
     real report: `difficulty` starts with `"profession"` rather than `"raid-"`/`"dungeon-"`, and
     its `instanceLibrary` "encounters" are actual profession names like Blacksmithing/Tailoring).
 
-    `track` distinguishes multiple loot tracks *within* the same source -- confirmed real:
+    `track` distinguishes multiple loot tracks *within* the same source: confirmed real:
     raid's `difficulty` is `"raid-mythic"` or `"raid-voidforged-myth"`; Mythic+'s is
     `"dungeon-mythic10"`, `"dungeon-mythic-weekly10"`, or `"dungeon-voidforged-myth"`; crafted's
     is `"professionMidnightEpic-285"` vs `"-295"` (different named catalyst tiers). Stored
@@ -891,37 +891,37 @@ class DroptimizerSim(Base):
     without `track`, ingesting a second track of the same source would silently replace the
     first instead of both contributing to the same merged best-in-slot list.
 
-    `dungeon` is only ever set for `source="mythicplus"` -- Raidbots' Mythic+ `difficulty`
+    `dungeon` is only ever set for `source="mythicplus"`: Raidbots' Mythic+ `difficulty`
     string alone (`dungeon-mythic-weekly10`/`dungeon-voidforged-myth`) doesn't distinguish which
     dungeon was simmed, since we sim each of the 8 current-season dungeons individually rather
     than in one combined report (their "All Dungeons" option requires Raidbots Premium, which we
     don't have). Confirmed real: `rawFormData.droptimizer.encounter` holds a Blizzard journal
     encounter id resolving to a real dungeon name via the report's own `instanceLibrary` (the
     same library `results`' source labels already resolve against), and is `-1` for a raid/
-    crafted sim or a hypothetical combined "All Dungeons" M+ report -- so `dungeon` is `None` in
+    crafted sim or a hypothetical combined "All Dungeons" M+ report: so `dungeon` is `None` in
     both of those cases and a real dungeon name only for one of our individual per-dungeon sims.
     Included in the replace-on-ingest identity match so 8 dungeons' worth of sims per track
     coexist instead of clobbering down to one row per track.
 
-    `raid_instance_id` is the `source="raid"` equivalent of `dungeon` -- only meaningful for raid
+    `raid_instance_id` is the `source="raid"` equivalent of `dungeon`: only meaningful for raid
     sims. Confirmed real: a raid newly released mid-season doesn't automatically fold into
     Raidbots' combined "Season N Raids" source tile, so it needs its own separate top-level
     source tile and its own DroptimizerJob (see bot/raidbots_automation.py:SPOREFALL_MYTHIC_JOB),
     but `track` alone (`difficulty="raid-mythic"`) is identical between that tile and the combined
-    one -- without a further distinguishing field, ingesting one would silently replace the other
+    one: without a further distinguishing field, ingesting one would silently replace the other
     instead of both contributing to the same merged best-in-slot list. `rawFormData.droptimizer
     .instance` supplies that: `-91` (a sentinel, confirmed real) for the combined "Season N Raids"
     tile, or a real positive Blizzard instance id for a raid simmed via its own separate tile.
     `None` for non-raid sources. Included in the replace-on-ingest identity match, same as
     `dungeon`.
 
-    Deliberately has no tier/raid-instance FK -- a single Droptimizer report already spans every
+    Deliberately has no tier/raid-instance FK: a single Droptimizer report already spans every
     raid instance released so far in the current season at once (confirmed: a real raid report's
     own `instanceLibrary` listed multiple separate raid instances together), so there's no single
     `Tier` row one sim could correctly be scoped to.
 
     `results` is fully resolved at ingest time (name/icon/item_level/source_label), not a raw
-    copy of Raidbots' payload -- every Droptimizer report embeds its own item and source data
+    copy of Raidbots' payload: every Droptimizer report embeds its own item and source data
     (`simbot.meta.itemLibrary`/`instanceLibrary`) that resolves an item id straight to a real
     boss/dungeon name (e.g. "The Voidspire / Lightblinded Vanguard"), confirmed working even for
     Raidbots' combined "all dungeons at once" Mythic+ mode, which the profileset result's own
@@ -929,7 +929,7 @@ class DroptimizerSim(Base):
     and M+ formats). See bot/raidbots_client.py:parse_droptimizer_report.
 
     `results` also includes one synthetic `is_current=True` entry per equipped slot (from
-    `sim.players[0].gear`, not the profileset candidates -- Raidbots never tests "keep this slot
+    `sim.players[0].gear`, not the profileset candidates: Raidbots never tests "keep this slot
     as-is" as a swap candidate, confirmed real by cross-referencing a raider's actual equipped
     item ids against their own report's results and finding zero matches), at `dps=baseline_dps`,
     mirroring Raidbots' own report page showing a "Current Gear" row inline in every slot's ranked
@@ -937,7 +937,7 @@ class DroptimizerSim(Base):
     even when it genuinely is best (e.g. a tier piece whose 4-set bonus outweighs every non-tier
     alternative by several percent, confirmed real). When an identity has more than one active sim
     (raid + M+ + crafted), only the most-recently-simmed sim's `is_current` entries are used when
-    merging (see web/routers/raid.py:_rank_candidates) -- each sim's `is_current` dps is anchored
+    merging (see web/routers/raid.py:_rank_candidates): each sim's `is_current` dps is anchored
     to that sim's own baseline_dps, which drifts by a few hundred dps between independent report
     runs even for identical gear, so blending them would let a stale sim's entry outrank a genuine
     upgrade purely from that drift.
@@ -970,7 +970,7 @@ class DroptimizerSim(Base):
 
 class DroptimizerSimRun(Base):
     """One row per invocation of the /admin/ "Run Raidbots sims" button (bot/raidbots_automation.py,
-    scripts/run_raidbots_sims.py) -- updated in place as the run progresses (not one row per
+    scripts/run_raidbots_sims.py): updated in place as the run progresses (not one row per
     raider) so /admin/ can show live-ish status by reading the single most recent row.
     Experimental and self-contained by design: see the "Explicit strip-out list" in this
     feature's plan for every other file this touches.
@@ -980,13 +980,13 @@ class DroptimizerSimRun(Base):
     raider finishes, so a partial run's per-raider outcome is visible even before the run as a
     whole completes. `pending` is a JSON list of raider names currently submitted to Raidbots and
     awaiting a finished report (see scripts/run_raidbots_sims.py's batched-submit-then-poll
-    design) -- without it, `completed`/`failed` alone stay at 0 for a long stretch right after a
+    design): without it, `completed`/`failed` alone stay at 0 for a long stretch right after a
     batch is submitted, even though most of the batch is already running on Raidbots, which read
     as the run being stuck rather than progressing.
 
     `skipped` counts jobs where Raidbots genuinely had nothing to sim (a source/dungeon selection
-    with no upgrade candidates -- the raider already has the best possible item in every relevant
-    slot from that source, `bot/raidbots_automation.py:NoDroptimizerCandidatesError`) -- a
+    with no upgrade candidates: the raider already has the best possible item in every relevant
+    slot from that source, `bot/raidbots_automation.py:NoDroptimizerCandidatesError`): a
     separate bucket from `failed` since it's an expected outcome, not something wrong with the
     automation. The matching `results` entry has `ok=False` (nothing was ingested) but
     `benign=True`, so `/admin/`'s "Failure details"/retry-failed flow can tell the two apart:
@@ -1023,7 +1023,7 @@ class DroptimizerSimRun(Base):
 
 class RaiderCurrentGear(Base):
     """One row per (raider, slot), overwritten every night by the Blizzard armory gear sync
-    (see bot/cogs/sync_kills.py:sync_gear, sync_raider_gear_and_profile) -- a live snapshot of
+    (see bot/cogs/sync_kills.py:sync_gear, sync_raider_gear_and_profile): a live snapshot of
     what's actually equipped right now, not a history. `name` is captured directly from
     Blizzard's equipment API response
     (confirmed present on every equipped-item entry, no second per-item lookup needed); no icon
@@ -1039,7 +1039,7 @@ class RaiderCurrentGear(Base):
     Droptimizer only ever tests one slot swap at a time, so its per-slot dps numbers can't tell us
     whether a *set* of picks would keep the class's 4-set bonus; see the "Own sim"/"Spec
     reference" tier-piece counts on the BIS tab for that caveat). It does not affect the
-    match/missing check itself -- that's a pure dps-threshold comparison (see
+    match/missing check itself: that's a pure dps-threshold comparison (see
     web/routers/raid.py:BIS_MATCH_THRESHOLD_PCT) against both this raider's own sim and the spec
     reference sim, which correctly resolves a tier slot on its own since a tier piece's 4-set-bonus
     value now shows up directly as that slot's `is_current` candidate outscoring every non-tier
@@ -1048,7 +1048,7 @@ class RaiderCurrentGear(Base):
     `bonus_ids`/`gem_ids`/`enchant_id` add nothing to the BIS tab itself (which only ever needed
     item_id/name/item_level/tier), but let a SimC profile be generated straight from this table
     (shared/simc_profile.py:build_simc_text, via scripts/run_raidbots_sims.py) with no live
-    Blizzard call at sim time -- a real SimC profile line needs the specific bonus-id variant and
+    Blizzard call at sim time: a real SimC profile line needs the specific bonus-id variant and
     any socketed gems/enchant to sim accurately, not just which base item is equipped.
     """
 
@@ -1074,7 +1074,7 @@ class RaiderCurrentGear(Base):
 
 
 class RaiderGearSnapshot(Base):
-    """One row per (raider, date), recording that night's equipped item level -- appended nightly
+    """One row per (raider, date), recording that night's equipped item level: appended nightly
     by bot/cogs/sync_kills.py:sync_raider_gear_and_profile (piggybacking on the same Blizzard
     equipment call already made there for RaiderCurrentGear) rather than overwritten like
     RaiderCurrentGear, so a trend graph of gearing progress week over week (or day over day) can
@@ -1090,7 +1090,7 @@ class RaiderGearSnapshot(Base):
     a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
     snapshotted just updates that day's row to the latest read rather than creating a duplicate.
     `season` is stamped at snapshot time from whichever `Tier.season` was newest then, same
-    "default to newest" idiom as `WeeklyVault.season` -- lets `/checks/`'s Gear tab scope its
+    "default to newest" idiom as `WeeklyVault.season`: lets `/checks/`'s Gear tab scope its
     season picker the same way Kills/Vault already do. Feeds the Gear tab's week-over-week
     average-item-level table and drilldown chart, bucketed into the same Wed-6am-London weeks as
     the Great Vault (`shared/vault.py:current_week_start`) for one consistent notion of "week"
@@ -1151,7 +1151,7 @@ class DroptimizerJobGearSnapshot(Base):
 
 class DroptimizerConsumableOption(Base):
     """One selectable flask/food/potion value, officer-added via /settings/'s Loot tab before
-    it can be picked on a DroptimizerConsumablePreset -- `slug` is the exact SimC option value
+    it can be picked on a DroptimizerConsumablePreset: `slug` is the exact SimC option value
     (e.g. "flask_of_tempered_swiftness_3"), sourced by picking the value from Raidbots' own
     Food/Flask/Potion dropdown once and copying the slug it writes into the Custom APL box;
     `label` is the friendly display name shown in the preset dropdown/list. A flat pool shared
@@ -1174,17 +1174,17 @@ class DroptimizerConsumableOption(Base):
 class DroptimizerConsumablePreset(Base):
     """Officer-configured flask/food/potion override for one (wow_class, spec), applied by
     bot/raidbots_automation.py's automated Droptimizer runs via Raidbots' "Custom APL and SimC
-    Options" box instead of leaving Raidbots on its own "SimC Default" -- confirmed real that
+    Options" box instead of leaving Raidbots on its own "SimC Default": confirmed real that
     default reads from the class's SimC APL module rather than the character's own gear, and is
     often the wrong flask for a given spec. `spec` is free text (e.g. "Frost"), matched at
     runtime against Raidbots' own spec-chip label combined with class (f"{spec} {wow_class}",
-    e.g. "Frost Death Knight") -- same free-string convention as DroptimizerSim.spec, since no
+    e.g. "Frost Death Knight"): same free-string convention as DroptimizerSim.spec, since no
     canonical spec enum exists anywhere in this codebase. One preset per (wow_class, spec); no
     support yet for multiple presets per spec (e.g. different talent builds).
 
     `flask`/`food`/`potion` are FKs into DroptimizerConsumableOption (picked from a dropdown in
     /settings/ rather than typed freehand, so a preset can only ever reference a value an officer
-    has already vetted) -- deliberately no `ondelete`, so deleting an in-use option is rejected
+    has already vetted): deliberately no `ondelete`, so deleting an in-use option is rejected
     at the DB level (same convention as BossMapImage, which a BossPositionWindow can't delete out
     from under); web/routers/settings.py also checks this at the app layer first for a clean
     error message.
@@ -1246,10 +1246,10 @@ class DroptimizerCraftedStatsPreset(Base):
     """Officer-configured override for one (wow_class, spec) of Raidbots' crafted-gear
     "Preferred Stats" dropdown (shown only on the Epic Profession Items source, i.e.
     bot.raidbots_automation.PROFESSION_JOBS), applied by bot/raidbots_automation.py's automated
-    Droptimizer runs -- confirmed real that dropdown defaults to "Crit/Haste" regardless of spec,
+    Droptimizer runs: confirmed real that dropdown defaults to "Crit/Haste" regardless of spec,
     which isn't necessarily the right secondary-stat pair for every spec. `preferred_stats` is
     one of the exact react-select option labels Raidbots itself shows (see
-    bot.raidbots_automation.PREFERRED_STATS_OPTIONS, e.g. "Crit/Mastery") -- picked from a
+    bot.raidbots_automation.PREFERRED_STATS_OPTIONS, e.g. "Crit/Mastery"): picked from a
     dropdown in /settings/'s Loot tab rather than typed freehand. `spec` is free text, same
     convention as DroptimizerConsumablePreset.spec. One preset per (wow_class, spec); a raider
     with no preset just leaves Raidbots on its own default rather than being skipped, since this
@@ -1270,47 +1270,47 @@ class DroptimizerCraftedStatsPreset(Base):
 
 class QeUpgradeFinderSim(Base):
     """One ingested questionablyepic.com/live ("QE Live") Upgrade Finder result, tied to a
-    specific raider (raider_id, unique) -- the healer equivalent of DroptimizerSim, populated by
-    bot/qe_automation.py + scripts/run_qe_upgrade_finder.py rather than an officer paste.
+     specific raider (raider_id, unique): the healer equivalent of DroptimizerSim, populated by
+     bot/qe_automation.py + scripts/run_qe_upgrade_finder.py rather than an officer paste.
 
-    Unlike DroptimizerSim, this is a single overwritten row per raider rather than one row per
-    (source, track, dungeon): QE Live only ever reflects one "current" spec/gear state for a
-    character at a time (there's no separate track/instance dimension to distinguish), so a new
-    ingest simply replaces the previous one. `spec` is a healer spec free-text string (e.g.
-    "Mistweaver Monk"), same convention as DroptimizerSim.spec -- see
-    bot.qe_automation.HEALER_SPEC_TILES for the fixed set of 7 healer specs this is ever
-    populated with.
+     Unlike DroptimizerSim, this is a single overwritten row per raider rather than one row per
+     (source, track, dungeon): QE Live only ever reflects one "current" spec/gear state for a
+     character at a time (there's no separate track/instance dimension to distinguish), so a new
+     ingest simply replaces the previous one. `spec` is a healer spec free-text string (e.g.
+     "Mistweaver Monk"), same convention as DroptimizerSim.spec: see
+     bot.qe_automation.HEALER_SPEC_TILES for the fixed set of 7 healer specs this is ever
+     populated with.
 
-    `uf_settings` is QE's own `ufSettings` block verbatim (raid difficulties, dungeon/crafted
-    item level, crafted secondary stats) -- kept for context on what a given result was computed
-    against, not currently surfaced anywhere. Sourced best-effort from the `addUpgradeReport.php`
-    POST body QE's own UI fires on "Go!" (captured via a Playwright request listener); `results`
-    below does not depend on this payload arriving.
+     `uf_settings` is QE's own `ufSettings` block verbatim (raid difficulties, dungeon/crafted
+     item level, crafted secondary stats): kept for context on what a given result was computed
+     against, not currently surfaced anywhere. Sourced best-effort from the `addUpgradeReport.php`
+     POST body QE's own UI fires on "Go!" (captured via a Playwright request listener); `results`
+     below does not depend on this payload arriving.
 
-    `results` is `[{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]`,
-    scraped directly from QE Live's own rendered "Upgrades By Slot" tab
-    (bot/qe_automation.py:scrape_upgrades_by_slot) rather than the addUpgradeReport.php POST body
-    -- confirmed live that tab's DOM has everything needed except `tier` with zero further
-    Blizzard API calls (a real Wowhead item link, a real Blizzard icon path, plain-text item
-    level/percent-upgrade), unlike the POST body (item id only, no slot, no boss/dungeon
-    attribution). `slot` is one of this repo's own slot slugs (bot/qe_automation.py:_QE_SLOT_SLUGS
-    maps QE's 14 UI slot labels to them) -- `finger`/`trinket` are QE's own single generic
-    buckets, not the finger1/finger2/trinket1/trinket2 pairing DroptimizerSim uses, since QE
-    doesn't distinguish which physical slot a ring/trinket sits in (web/routers/raid.py's
-    `_HEALER_QE_SLOT` re-splits them into separate finger1/finger2 cards at display time, sharing
-    this same underlying candidate list). `source` is QE's own "Source: <boss/dungeon/profession
-    name>" text per candidate (blank for some crafted/catalyst items) -- a bare name with no
-    raid-tier prefix, unlike DroptimizerSim's `source_label`, so matching it to a `Tier`/`Boss`
-    means looking up by boss name directly rather than parsing an "Instance / Boss" string.
-    `perc_diff` is the `%` value shown in QE's own UI and the metric this feature actually
-    surfaces; QE Live's Upgrade Finder only ever reports genuine upgrades, so a non-upgrade
-    candidate is always exactly `0.0`, never negative -- confirmed live scraping the full (not
-    just genuine-upgrade) candidate list per slot, not just the "N Upgrades" subset, so a slot
-    with a real upgrade still shows every candidate around it for context. `tier` (unlike every
-    other field, not available from QE's own DOM at all) is resolved separately via
-    bot/blizzard.py:fetch_item_tier, restricted to the 5 armor slots the class tier set can
-    actually drop in (scripts/run_qe_upgrade_finder.py:_TIER_ELIGIBLE_SLOTS) to avoid a wasted API
-    call per candidate for slots that can never be tier.
+     `results` is `[{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]`,
+     scraped directly from QE Live's own rendered "Upgrades By Slot" tab
+     (bot/qe_automation.py:scrape_upgrades_by_slot) rather than the addUpgradeReport.php POST body
+    : confirmed live that tab's DOM has everything needed except `tier` with zero further
+     Blizzard API calls (a real Wowhead item link, a real Blizzard icon path, plain-text item
+     level/percent-upgrade), unlike the POST body (item id only, no slot, no boss/dungeon
+     attribution). `slot` is one of this repo's own slot slugs (bot/qe_automation.py:_QE_SLOT_SLUGS
+     maps QE's 14 UI slot labels to them): `finger`/`trinket` are QE's own single generic
+     buckets, not the finger1/finger2/trinket1/trinket2 pairing DroptimizerSim uses, since QE
+     doesn't distinguish which physical slot a ring/trinket sits in (web/routers/raid.py's
+     `_HEALER_QE_SLOT` re-splits them into separate finger1/finger2 cards at display time, sharing
+     this same underlying candidate list). `source` is QE's own "Source: <boss/dungeon/profession
+     name>" text per candidate (blank for some crafted/catalyst items): a bare name with no
+     raid-tier prefix, unlike DroptimizerSim's `source_label`, so matching it to a `Tier`/`Boss`
+     means looking up by boss name directly rather than parsing an "Instance / Boss" string.
+     `perc_diff` is the `%` value shown in QE's own UI and the metric this feature actually
+     surfaces; QE Live's Upgrade Finder only ever reports genuine upgrades, so a non-upgrade
+     candidate is always exactly `0.0`, never negative: confirmed live scraping the full (not
+     just genuine-upgrade) candidate list per slot, not just the "N Upgrades" subset, so a slot
+     with a real upgrade still shows every candidate around it for context. `tier` (unlike every
+     other field, not available from QE's own DOM at all) is resolved separately via
+     bot/blizzard.py:fetch_item_tier, restricted to the 5 armor slots the class tier set can
+     actually drop in (scripts/run_qe_upgrade_finder.py:_TIER_ELIGIBLE_SLOTS) to avoid a wasted API
+     call per candidate for slots that can never be tier.
     """
 
     __tablename__ = "qe_upgrade_finder_sims"
@@ -1336,7 +1336,7 @@ class QeUpgradeFinderSim(Base):
 
 class QeUpgradeFinderRun(Base):
     """One row per invocation of the healer Upgrade Finder automation (bot/qe_automation.py,
-    scripts/run_qe_upgrade_finder.py) -- mirrors DroptimizerSimRun field-for-field, updated in
+    scripts/run_qe_upgrade_finder.py): mirrors DroptimizerSimRun field-for-field, updated in
     place as the run progresses rather than one row per raider.
 
     Unlike DroptimizerSimRun, `pending` is normally empty/unused: QE's "GO!" result is captured
@@ -1368,7 +1368,7 @@ class QeUpgradeFinderRun(Base):
 
 class QeGearSnapshot(Base):
     """One row per raider (unique), recording the exact gear signature last successfully
-    submitted to QE Live -- the QE equivalent of DroptimizerJobGearSnapshot, simpler since QE has
+    submitted to QE Live: the QE equivalent of DroptimizerJobGearSnapshot, simpler since QE has
     only one "job" per raider (not a job-key matrix like Raidbots' ~20 jobs): a raider whose
     current gear still matches this signature is skipped (QeGearUnchangedError, benign) before a
     browser page is ever opened. Written only after a successful ingest, same rationale as
@@ -1393,71 +1393,71 @@ class QeGearSnapshot(Base):
 
 class WeeklyVault(Base):
     """One row per (raider, week), tracking Great Vault progress for the Raid, Mythic+, and (via
-    world_baseline/world_clears, prey_clears, weekly_quest_clears below) a partial proxy for the
-    World row. Of the 5 in-game activities that count toward World (Delves, Prey Hunts, Zone
-    Events, Weekly Quests, Assignments), 3 have a usable API signal: Delves (a real lifetime
-    clear-count stat), Prey Hunts (a fixed set of known repeatable quest ids checked against
-    quests/completed), and Weekly Quests (same, against the Meta Quest id group). Zone Events and
-    Assignments have no usable signal at all -- see bot/cogs/sync_vault.py's `_META_QUEST_IDS`/
-    `_PREY_QUEST_IDS` docstrings and Joe's memory notes on this investigation for the full
-    per-activity findings (including two confirmed dead ends: quests/completed is separately
-    known-buggy, silently omitting any quest that 404s against Blizzard's own quest-data endpoint,
-    which rules out Assignments specifically; and regular quests/quests-completed only exposes a
-    single undifferentiated lifetime "quests completed" counter with no per-activity breakdown,
-    which rules out Zone Events). A raider who fills their World row entirely via those two
-    won't show progress here. Upserted by bot/cogs/sync_vault.py's scheduled sync rather than
-    appended, so the same week's row just gets overwritten as the week progresses.
+     world_baseline/world_clears, prey_clears, weekly_quest_clears below) a partial proxy for the
+     World row. Of the 5 in-game activities that count toward World (Delves, Prey Hunts, Zone
+     Events, Weekly Quests, Assignments), 3 have a usable API signal: Delves (a real lifetime
+     clear-count stat), Prey Hunts (a fixed set of known repeatable quest ids checked against
+     quests/completed), and Weekly Quests (same, against the Meta Quest id group). Zone Events and
+     Assignments have no usable signal at all: see bot/cogs/sync_vault.py's `_META_QUEST_IDS`/
+     `_PREY_QUEST_IDS` docstrings and Joe's memory notes on this investigation for the full
+     per-activity findings (including two confirmed dead ends: quests/completed is separately
+     known-buggy, silently omitting any quest that 404s against Blizzard's own quest-data endpoint,
+     which rules out Assignments specifically; and regular quests/quests-completed only exposes a
+     single undifferentiated lifetime "quests completed" counter with no per-activity breakdown,
+     which rules out Zone Events). A raider who fills their World row entirely via those two
+     won't show progress here. Upserted by bot/cogs/sync_vault.py's scheduled sync rather than
+     appended, so the same week's row just gets overwritten as the week progresses.
 
-    Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
-    are derived from raw activity data. The Raid row is fully reconstructable for any past week
-    from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
-    credit once per week thanks to the shared weekly lockout across difficulties, so filtering
-    that timestamp into a week's window reproduces that week's kills exactly) -- stored here
-    anyway, alongside M+, so the UI reads from one table. The M+ row is forward-only: Blizzard's
-    `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
-    currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
-    per-week history -- once a period rolls over at reset, that week's detail is unrecoverable
-    unless it was captured before then, which is why this needs a periodic sync rather than being
-    computed live like the Raid row could be.
+     Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
+     are derived from raw activity data. The Raid row is fully reconstructable for any past week
+     from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
+     credit once per week thanks to the shared weekly lockout across difficulties, so filtering
+     that timestamp into a week's window reproduces that week's kills exactly): stored here
+     anyway, alongside M+, so the UI reads from one table. The M+ row is forward-only: Blizzard's
+     `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
+     currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
+     per-week history: once a period rolls over at reset, that week's detail is unrecoverable
+     unless it was captured before then, which is why this needs a periodic sync rather than being
+     computed live like the Raid row could be.
 
-    `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
-    difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
-    mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
-    tuned later without needing to re-sync from Blizzard.
+     `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
+     difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
+     mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
+     tuned later without needing to re-sync from Blizzard.
 
-    Delves have no per-week API scoping at all (unlike M+'s `current_period`) -- Blizzard's
-    achievements/statistics endpoint only ever returns a lifetime running total per delve, so
-    `world_clears` has to be computed the same way an addon would track it locally: `sync_vault()`
-    captures `world_baseline` (that delve's lifetime quantity) once, on the first sync after this
-    week's reset creates a new row, then every sync afterwards (including that first one)
-    recomputes `world_clears` as current lifetime quantity minus `world_baseline`'s, per delve.
-    This means, like the M+ row, a week's Delve detail is unrecoverable if the baseline capture
-    was missed (bot down across a reset) -- there's no way to ask Blizzard "how many of these were
-    cleared since last Wednesday." Not yet surfaced on `/checks/`'s Vault tab as its own slot row
-    -- the real per-slot activity-count thresholds for World aren't confirmed, so showing this
-    without them risked a wrong "not enough" or "enough" read; `world_clears` is captured now so
-    the data exists once thresholds are confirmed, without needing a backfill.
+     Delves have no per-week API scoping at all (unlike M+'s `current_period`): Blizzard's
+     achievements/statistics endpoint only ever returns a lifetime running total per delve, so
+     `world_clears` has to be computed the same way an addon would track it locally: `sync_vault()`
+     captures `world_baseline` (that delve's lifetime quantity) once, on the first sync after this
+     week's reset creates a new row, then every sync afterwards (including that first one)
+     recomputes `world_clears` as current lifetime quantity minus `world_baseline`'s, per delve.
+     This means, like the M+ row, a week's Delve detail is unrecoverable if the baseline capture
+     was missed (bot down across a reset): there's no way to ask Blizzard "how many of these were
+     cleared since last Wednesday." Not yet surfaced on `/checks/`'s Vault tab as its own slot row
+    : the real per-slot activity-count thresholds for World aren't confirmed, so showing this
+     without them risked a wrong "not enough" or "enough" read; `world_clears` is captured now so
+     the data exists once thresholds are confirmed, without needing a backfill.
 
-    `prey_clears`/`weekly_quest_clears` take a different, simpler approach than Delves: no
-    baseline/delta, just a fresh `quests/completed` check every sync intersected against a fixed
-    set of known quest ids for that content (`bot/cogs/sync_vault.py:_PREY_QUEST_IDS`/
-    `_META_QUEST_IDS`, sourced from the community SavedInstances addon's own tracking config
-    rather than Blizzard's API, since several of the quest ids involved 404 against Blizzard's
-    quest-data endpoint despite being real -- see the same addon's `Modules/Progress.lua` for the
-    canonical list if these ever need refreshing for a new season). This assumes a weekly-
-    repeatable quest actually drops back out of `quests/completed` at the next reset -- unconfirmed
-    as of the day this shipped (2026-08-07), built on Joe's live-tested working theory rather than
-    documented Blizzard behavior. If that assumption turns out wrong (the quest stays permanently
-    flagged instead), both columns will read as permanently "done" every week from the point of
-    first completion onward, and should be reconsidered rather than trusted at that point.
+     `prey_clears`/`weekly_quest_clears` take a different, simpler approach than Delves: no
+     baseline/delta, just a fresh `quests/completed` check every sync intersected against a fixed
+     set of known quest ids for that content (`bot/cogs/sync_vault.py:_PREY_QUEST_IDS`/
+     `_META_QUEST_IDS`, sourced from the community SavedInstances addon's own tracking config
+     rather than Blizzard's API, since several of the quest ids involved 404 against Blizzard's
+     quest-data endpoint despite being real: see the same addon's `Modules/Progress.lua` for the
+     canonical list if these ever need refreshing for a new season). This assumes a weekly-
+     repeatable quest actually drops back out of `quests/completed` at the next reset: unconfirmed
+     as of the day this shipped (2026-08-07), built on Joe's live-tested working theory rather than
+     documented Blizzard behavior. If that assumption turns out wrong (the quest stays permanently
+     flagged instead), both columns will read as permanently "done" every week from the point of
+     first completion onward, and should be reconsidered rather than trusted at that point.
 
-    `season` is stamped at sync time from whichever `Tier.season` was newest then (same "default
-    to newest" idiom as web/season.py:resolve_season), a plain string rather than a FK -- same
-    convention as SeasonSurvey.season/BoeItem.season. Needed so /checks/'s Vault History page can
-    scope its season selector the same way Kills/Surveys/BoEs already do, and so a raid-boss/M+
-    dungeon pool that changes at a season boundary is attributed to the season it was actually
-    earned in rather than whatever season happens to be newest when the page is later viewed.
-    `None` only if no `Tier` rows existed yet at sync time.
+     `season` is stamped at sync time from whichever `Tier.season` was newest then (same "default
+     to newest" idiom as web/season.py:resolve_season), a plain string rather than a FK: same
+     convention as SeasonSurvey.season/BoeItem.season. Needed so /checks/'s Vault History page can
+     scope its season selector the same way Kills/Surveys/BoEs already do, and so a raid-boss/M+
+     dungeon pool that changes at a season boundary is attributed to the season it was actually
+     earned in rather than whatever season happens to be newest when the page is later viewed.
+     `None` only if no `Tier` rows existed yet at sync time.
     """
 
     __tablename__ = "weekly_vaults"
@@ -1467,74 +1467,74 @@ class WeeklyVault(Base):
     raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
     week_start: Mapped[date] = mapped_column(Date)
     season: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    # [{"boss": "...", "difficulty": "Heroic"}, ...] -- current season's bosses only, one entry
+    # [{"boss": "...", "difficulty": "Heroic"}, ...]: current season's bosses only, one entry
     # per boss actually killed that week (lockout means at most one difficulty per boss).
     raid_kills: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"dungeon": "...", "keystone_level": 10}, ...] -- that week's current_period.best_runs.
+    # [{"dungeon": "...", "keystone_level": 10}, ...]: that week's current_period.best_runs.
     mplus_runs: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"name": "...", "quantity": 22.0}, ...] -- lifetime per-delve clear counts (Delves-only
+    # [{"name": "...", "quantity": 22.0}, ...]: lifetime per-delve clear counts (Delves-only
     # proxy for World, see fetch_character_delve_clears), captured at the first sync after this
     # week's reset and never overwritten again that week. world_clears below is this same
     # per-delve list recomputed every sync as quantity minus this baseline, so world_baseline
-    # only exists to make that delta possible -- not shown in the UI itself.
+    # only exists to make that delta possible: not shown in the UI itself.
     world_baseline: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"delve": "...", "count": 3}, ...] -- this week's per-delve clears (current lifetime
+    # [{"delve": "...", "count": 3}, ...]: this week's per-delve clears (current lifetime
     # quantity minus world_baseline's), one entry per delve actually cleared this week.
     world_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 91120, "name": "Prey: Neydra the Starving (Normal)"}, ...] -- every distinct
+    # [{"quest_id": 91120, "name": "Prey: Neydra the Starving (Normal)"}, ...]: every distinct
     # Prey Hunt target completed this week (multiple different targets can count in the same
     # week, unlike weekly_quest_clears below), matched against quests/completed by a fixed set of
     # known repeatable quest ids (bot/cogs/sync_vault.py:_PREY_QUEST_IDS). No baseline/delta
-    # needed here, unlike Delves -- this assumes quests/completed itself drops a weekly-repeatable
+    # needed here, unlike Delves: this assumes quests/completed itself drops a weekly-repeatable
     # quest back out at the next reset (unconfirmed, see fetch_character_completed_quest_ids).
     prey_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 93889, "name": "Midnight: Saltheril's Soiree"}, ...] -- confirmed real that
+    # [{"quest_id": 93889, "name": "Midnight: Saltheril's Soiree"}, ...]: confirmed real that
     # completing any single Meta Quest flips every other flavor variant to completed too (they
     # share one underlying criterion in Blizzard's data), so this can list more than one entry
-    # once satisfied -- only whether it's non-empty is meaningful, not how many. Matched the same
+    # once satisfied: only whether it's non-empty is meaningful, not how many. Matched the same
     # way as prey_clears (bot/cogs/sync_vault.py:_META_QUEST_IDS), same unconfirmed weekly-reset
     # assumption.
     weekly_quest_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [88993, 88995, ...] -- which of Legends of the Haranir's 7 one-time intro quests
+    # [88993, 88995, ...]: which of Legends of the Haranir's 7 one-time intro quests
     # (bot/cogs/sync_vault.py:_HARANIR_ONE_TIME_IDS) were already completed as of the first sync
-    # after this week's reset. Needed because those 7 are non-repeatable -- once done, a quest id
+    # after this week's reset. Needed because those 7 are non-repeatable: once done, a quest id
     # never leaves quests/completed again, so a raw membership check would show every week as
     # "done" forever after the first completion. haranir_clears below only credits a one-time
     # quest that's newly present since this baseline, mirroring world_baseline's role for Delves
     # but as a plain id list rather than a quantity snapshot (not shown in the UI itself).
     haranir_baseline: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 92719, "name": "The Story of the Cauldron of Echoes"}, ...] -- this week's
+    # [{"quest_id": 92719, "name": "The Story of the Cauldron of Echoes"}, ...]: this week's
     # Legends of the Haranir activity: either a newly-completed one-time quest (see
     # haranir_baseline) or any of the 7 weekly-repeatable "Story of X" successors
     # (_HARANIR_REPEATABLE_IDS) currently completed. Only whether this is non-empty is
-    # meaningful, not how many entries -- same "presence, not count" caveat as
+    # meaningful, not how many entries: same "presence, not count" caveat as
     # weekly_quest_clears, and the repeatable half rests on the same unconfirmed weekly-reset
     # assumption as prey_clears/weekly_quest_clears.
     haranir_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 89507, "name": "Abundant Offerings"}] -- "Abundance Weekly", a single already-
+    # [{"quest_id": 89507, "name": "Abundant Offerings"}]: "Abundance Weekly", a single already-
     # repeatable quest with no one-time/successor split, checked the plain way like prey_clears/
     # weekly_quest_clears (no baseline needed).
     abundance_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 90575, "name": "Fortify the Runestones: Farstriders"}] -- "Fortify the
+    # [{"quest_id": 90575, "name": "Fortify the Runestones: Farstriders"}]: "Fortify the
     # Runestones", a pick-one-of-4-factions weekly Eversong Woods event. Confirmed live that
     # completing one doesn't flip the other 3 (unlike weekly_quest_clears' Meta Quest group), so
     # this is checked the plain way with no baseline needed, same as abundance_clears. Not
     # confirmed which (if any) of wowaudit's named World columns this corresponds to.
     fortify_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 92139, "name": "Special Assignment: Shade and Claw"}, ...] -- Special
+    # [{"quest_id": 92139, "name": "Special Assignment: Shade and Claw"}, ...]: Special
     # Assignments, each of the 8 counting as its own activity (like prey_clears). Confirmed real
     # that all 8 quest ids 404 against Blizzard's own quest-data endpoint, and their own bug
-    # reports say a 404ing quest is silently dropped from quests/completed too -- so this always
+    # reports say a 404ing quest is silently dropped from quests/completed too: so this always
     # resolves empty right now. Wired up anyway so tracking starts working automatically the
     # moment Blizzard fixes that bug, with no code changes needed then.
     special_assignment_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"quest_id": 90962, "name": "Stormarion Assault"}] -- same permanent-gap situation and
+    # [{"quest_id": 90962, "name": "Stormarion Assault"}]: same permanent-gap situation and
     # same "wired up for when Blizzard fixes it" reasoning as special_assignment_clears, but a
     # single activity (0 or 1, like abundance_clears/fortify_clears) rather than a per-item count.
     stormarion_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Set once bot/cogs/vault_reminders.py has sent this raider their Tuesday-8am-London gentle
-    # nudge for this week (missing the 3-M+-slots-at-+10 requirement) -- naturally scoped per week
+    # nudge for this week (missing the 3-M+-slots-at-+10 requirement): naturally scoped per week
     # since it lives on this same (raider, week_start) row, so a fresh week's row starts False
     # with no explicit reset needed.
     mplus_reminder_sent: Mapped[bool] = mapped_column(
@@ -1549,7 +1549,7 @@ class RequiredBuffGroup(Base):
     """An officer-configured requirement checked by /check_buffs: every player in the most
     recently ingested pull must have at least one buff from `ability_ids` at some point during
     the pull. Replaces the hardcoded REQUIRED_BUFF_GROUPS list in bot/cogs/buff_check.py so
-    officers can manage it from /settings/ -- read fresh from the database on every command
+    officers can manage it from /settings/: read fresh from the database on every command
     invocation, so editing it never requires a bot restart (only a command's name/parameters/
     decorators require one, not the data it reads at runtime).
     """

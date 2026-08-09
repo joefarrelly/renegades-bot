@@ -41,7 +41,7 @@ _BOUNDING_BOX_TRIM_PCT = 0.02
 def _trimmed_range(values: list[float]) -> tuple[float, float]:
     """Returns the 2nd/98th percentile of values rather than true min/max, so one outlier sample
     (a player kiting off, dying and walking back, briefly disconnecting) doesn't stretch the
-    whole bounding box -- the box is reused as a fixed reference for every future pull of this
+    whole bounding box: the box is reused as a fixed reference for every future pull of this
     window (see BossPositionWindow.bounding_box), so a single bad sample in the calibrating pull
     would otherwise misframe every pull after it.
     """
@@ -55,7 +55,7 @@ def derive_bounding_box(xs: list[float], ys: list[float]) -> dict[str, float]:
     """Computes a padded, forced-square bounding box from a set of raw x/y coordinates.
 
     Forced square (the shorter axis is padded out to match the longer one, centered) since the
-    playback view's SVG container is always square (`aspect-square`) -- a non-square box would
+    playback view's SVG container is always square (`aspect-square`): a non-square box would
     make the dot grid's aspect ratio mismatch the container, silently distorting an
     officer-uploaded map image behind it.
     """
@@ -90,16 +90,16 @@ def merge_position_samples(
 
     boss_damage_events are DamageDone events targeting the fight's actual boss unit(s) (see
     bot.wcl_client.fetch_fight_boss_actors), letting the playback view plot the boss's own
-    position too -- actor_lookup should map those actors' ids to `{"name": ..., "class": "Boss"}`
+    position too: actor_lookup should map those actors' ids to `{"name": ..., "class": "Boss"}`
     so the frontend can render them as a distinct marker rather than a class-colored player dot.
 
     x/y are WCL's raw in-game world coordinates. fixed_bounding_box, if given, is used to
-    normalize them into 0-100 percentages as-is -- callers should pass the window's own
+    normalize them into 0-100 percentages as-is: callers should pass the window's own
     previously-calibrated box (see BossPositionWindow.bounding_box) once one exists, rather than
     deriving a fresh one per pull: an auto-fit-to-observed-movement box changes the effective
     zoom/framing pull to pull (whichever pull happened to have players range further apart looks
     more zoomed out), which fights against a fixed officer-uploaded map image sitting behind the
-    dots -- the whole point of a static background is a single, stable coordinate frame. If no
+    dots: the whole point of a static background is a single, stable coordinate frame. If no
     fixed_bounding_box is given (an as-yet-uncalibrated window), one is derived from this call's
     own samples via derive_bounding_box, for the caller to persist as that window's fixed box
     going forward. Confirmed against a live WCL replay that raw x maps directly onto screen-x,
@@ -175,7 +175,7 @@ async def capture_position_window(
     Returns None if the pull never reached the configured phase (wipe before that point, or an
     encounter with no phases).
 
-    phase_transitions only depends on the fight, not the window -- ingestion already has it for
+    phase_transitions only depends on the fight, not the window: ingestion already has it for
     free from fetch_report_fights' bulk per-report query and passes it straight through here, so
     a boss with multiple windows doesn't refetch the same phase data once per window. Only
     fetched here (via fetch_fight_phase_data) when the caller doesn't already have it, i.e. the

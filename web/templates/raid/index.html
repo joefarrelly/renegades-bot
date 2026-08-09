@@ -256,7 +256,7 @@
     <h3 class="font-semibold text-white mb-3">Add a sim</h3>
     <p class="text-xs text-gray-500 mb-3">
       Run a Droptimizer on Raidbots (raid or M+) or an Upgrade Finder on questionablyepic.com/live
-      (healers), then paste the resulting report URL here -- both are accepted from the same
+      (healers), then paste the resulting report URL here: both are accepted from the same
       field. Sims are attributed automatically by matching the report's character name against
       the roster. Adding a newer sim of the same type for the same raider replaces the previous
       one.
@@ -496,7 +496,7 @@
 
 <div id="panel-loot" class="raid-panel hidden">
   <p class="text-sm text-gray-500 mb-6">
-    Raid and Mythic+ drops that are a real upgrade for at least one raider's own sim -- DPS: within
+    Raid and Mythic+ drops that are a real upgrade for at least one raider's own sim: DPS: within
     {{ '%.2f' | format(bis_match_threshold_pct) }}% dps of the top pick, and not already covered by
     something equal-or-better a raider already has (Droptimizer). Healers: whatever
     questionablyepic.com/live's Upgrade Finder itself reports as a genuine upgrade (experimental).
@@ -658,7 +658,7 @@
   });
 
   // Placed at the end of the page (after every .raid-panel) rather than gated behind
-  // DOMContentLoaded -- this same script re-runs after an ajax data-fetch swap (see base.html),
+  // DOMContentLoaded: this same script re-runs after an ajax data-fetch swap (see base.html),
   // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
   selectRaidTab(location.hash.slice(1) || 'upcoming');
 </script>

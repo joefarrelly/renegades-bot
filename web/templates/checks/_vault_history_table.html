@@ -75,7 +75,7 @@
 
   <script>
     // Same click-and-drag horizontal panning as /logs/'s boss consistency timeline
-    // (web/templates/logs/boss_consistency.html) -- mousemove/mouseup bound on window so a fast
+    // (web/templates/logs/boss_consistency.html): mousemove/mouseup bound on window so a fast
     // drag that outruns the cursor past the container's edge doesn't leave the drag stuck active.
     (function () {
       const scroll = document.getElementById('vault-history-scroll');

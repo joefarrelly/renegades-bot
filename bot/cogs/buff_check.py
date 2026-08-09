@@ -103,8 +103,8 @@ class BuffCheck(commands.Cog):
             # reflect real uptime within the window even if it was applied before the pull
             # started, unlike `events`, which only returns an applybuff if one happened to fire
             # inside this exact window. Per-player breakdown requires one call per roster member
-            # (targetID) -- omitting it collapses every buffed player into one combined timeline.
-            # No filterExpression here -- confirmed against the live API that combining
+            # (targetID): omitting it collapses every buffed player into one combined timeline.
+            # No filterExpression here: confirmed against the live API that combining
             # filterExpression with targetID on this query silently returns zero auras even when
             # the aura is genuinely present, so the ability-id filter is applied client-side
             # below instead.

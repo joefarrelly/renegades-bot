@@ -75,7 +75,7 @@
   </div>
   <div id="displayname-search-results" class="mb-4 flex flex-wrap gap-2 hidden"></div>
   <p class="text-xs text-gray-500 mb-3">
-    Search only finds abilities that dealt damage -- a no-damage kill (e.g. a debuff that just
+    Search only finds abilities that dealt damage: a no-damage kill (e.g. a debuff that just
     kills outright) won't show up. Type its spell ID directly below instead.
   </p>
 
@@ -151,7 +151,7 @@
   <h2 class="text-lg font-semibold text-gray-200 mb-2">Map Images</h2>
   <p class="text-sm text-gray-500 mb-4">
     Background images available to this boss's position windows below. Upload once here, then
-    select which image (if any) each window should use -- multiple windows can share the same
+    select which image (if any) each window should use: multiple windows can share the same
     image while keeping their own zoom/offset.
   </p>
   {% if boss.map_images %}
@@ -256,7 +256,7 @@
       </form>
     </div>
     <div id="window-edit-{{ window.id }}" class="hidden bg-gray-800 border border-gray-700 rounded px-3 py-3">
-      <!-- Single form -- basic config plus, once a map image (and for the coordinate box, a
+      <!-- Single form: basic config plus, once a map image (and for the coordinate box, a
            captured pull) exist, the calibration panel's zoom/offset/bounding-box inputs, which
            render inside this same <form> via _position_calibration.html and post together in one
            request to /settings/position-windows/{id}/edit. -->
@@ -399,7 +399,7 @@
           resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities found in this boss\'s ingested logs.</p>';
         } else {
           // data-ability-id (not shown, just carried through to the create form on click) is
-          // what makes two same-named results distinguishable server-side -- see the note above
+          // what makes two same-named results distinguishable server-side: see the note above
           // the create form. Hovering either result's Wowhead link still shows its real spell id.
           resultsEl.innerHTML = results.map(r =>
             `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener"
@@ -432,7 +432,7 @@
 
     // A manually-typed name (as opposed to a search-result click, which sets .value via JS and
     // doesn't fire 'input') can't be trusted to match the ability_id from a previous selection,
-    // so clear it -- the server falls back to its own (ambiguous, by-name) lookup in that case.
+    // so clear it: the server falls back to its own (ambiguous, by-name) lookup in that case.
     document.getElementById(idPrefix + '-name').addEventListener('input', () => {
       document.getElementById(idPrefix + '-ability-id').value = '';
     });
@@ -496,12 +496,12 @@
 
   initDisplayNameSearch();
 
-  // Clicking a window's row expands its edit panel inline (rather than a modal -- a modal's own
+  // Clicking a window's row expands its edit panel inline (rather than a modal: a modal's own
   // scroll container fought with the calibration image's scroll-to-zoom handler, making the
   // modal accidentally zoom the map when an officer tried to scroll past it). Only one window's
   // panel is open at a time: opening another collapses whichever was open, same as an accordion,
   // so there's never more than one unsaved edit in flight.
-  // var, not const/let -- this script re-executes on every data-fetch swap (see base.html), and
+  // var, not const/let: this script re-executes on every data-fetch swap (see base.html), and
   // redeclaring a top-level let/const throws a SyntaxError that silently kills the whole script,
   // breaking every search button on the page until a real reload. var redeclaration is legal and
   // resets these fresh each time anyway, which is what a freshly-rendered DOM needs.
@@ -535,7 +535,7 @@
   // (label/phase/offset/map image) have a real HTML `value` attribute, so native form.reset()
   // handles those; the calibration fields (zoom/offset/bounding box) are populated by JS after a
   // lazy fetch and have no such attribute, so form.reset() would blank them instead of restoring
-  // them -- initPositionCalibration exposes _resetCalibration on its container to put those back
+  // them: initPositionCalibration exposes _resetCalibration on its container to put those back
   // to the values it started with.
   function resetWindowForm(windowId) {
     const editEl = document.getElementById('window-edit-' + windowId);
@@ -589,12 +589,12 @@
     // Samples arrive already normalized to 0-100% against startingBox (see
     // bot/wcl_positions.py:merge_position_samples). Inverted back to raw WCL units here so the
     // manual bounding-box inputs below can re-normalize and redraw live as they're edited,
-    // without a server round-trip -- the inverse of that normalization is an exact affine
+    // without a server round-trip: the inverse of that normalization is an exact affine
     // transform since startingBox is the box that produced these percentages in the first place.
-    // Both are null when this window has no captured pull yet -- only the map framing (zoom/
+    // Both are null when this window has no captured pull yet: only the map framing (zoom/
     // offset) below is meaningful in that case. Displayed/edited bounding-box values are rounded
-    // to whole numbers -- WCL's raw coordinate units run into the thousands, where sub-1
-    // precision is noise -- while this sample inversion keeps using the unrounded startingBox so
+    // to whole numbers: WCL's raw coordinate units run into the thousands, where sub-1
+    // precision is noise: while this sample inversion keeps using the unrounded startingBox so
     // dot positions stay exact.
     function roundBox(b) {
       return { minX: Math.round(b.minX), maxX: Math.round(b.maxX), minY: Math.round(b.minY), maxY: Math.round(b.maxY) };
@@ -747,7 +747,7 @@
       render();
     }
 
-    // Mirrors BossPositionWindow.crop_box() -- always a true square of the image's real pixels,
+    // Mirrors BossPositionWindow.crop_box(): always a true square of the image's real pixels,
     // so stretching it into the square viewBox is a uniform scale, never a distortion.
     function cropBox(zoom, offsetXPct, offsetYPct) {
       const cropSizePx = Math.min(imageWidth, imageHeight) / zoom;
@@ -862,7 +862,7 @@
     // The four number inputs have no `name` attribute in the rendered HTML (see
     // _position_calibration.html) so that, when no box has been calibrated yet, leaving them
     // untouched and saving the rest of the form (e.g. just a label edit) doesn't submit a
-    // degenerate all-zero box. The name is restored -- activating the fields for submission --
+    // degenerate all-zero box. The name is restored: activating the fields for submission --
     // the moment any of the four is edited, since a bounding box only makes sense as a complete
     // set of four; a pre-existing box is activated immediately since resubmitting it unchanged
     // is safe.
@@ -921,7 +921,7 @@
       });
     }
 
-    // Restores view/box to the values this panel started with -- used by the Reset button and
+    // Restores view/box to the values this panel started with: used by the Reset button and
     // by Cancel (see resetWindowForm above). form.reset() alone can't do this since these
     // fields' values were set by JS, not a rendered HTML `value` attribute.
     container._resetCalibration = function () {

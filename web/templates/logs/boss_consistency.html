@@ -41,7 +41,7 @@
     </div>
     <div class="group-body hidden px-3 pb-2.5">
       {% if not group.abilities %}
-      <p class="text-xs text-gray-600">None configured yet -- add one in /settings/.</p>
+      <p class="text-xs text-gray-600">None configured yet: add one in /settings/.</p>
       {% else %}
       <div class="flex flex-wrap gap-1.5">
         {% for ability in group.abilities %}
@@ -66,7 +66,7 @@
 {% endmacro %}
 
 {# Shown until the init script below finishes computing every group's "x of y selected" count
-   and binding chip listeners -- without this, the page briefly renders the legend with blank
+   and binding chip listeners: without this, the page briefly renders the legend with blank
    counts (the group-indicator spans start empty in markup) before the script fills them in,
    which reads as a layout flash/jump rather than a clean load. #}
 <div id="consistency-loading" class="flex items-center justify-center gap-2 text-gray-400 text-sm py-16">
@@ -77,12 +77,12 @@
   <span id="consistency-loading-text">Loading...</span>
 </div>
 
-{# style="display:none" is a belt-and-braces fallback alongside the "hidden" class -- if
+{# style="display:none" is a belt-and-braces fallback alongside the "hidden" class: if
    Tailwind's CDN script (loaded in base.html's <head>) is slow or blocked for a given visitor,
    the "hidden" utility class never gets its CSS and this would otherwise render fully visible
    and interactive before the init script below has finished. Real display:none doesn't depend
    on Tailwind at all. The nested fieldset[disabled] gives the same guarantee for every button/
-   input inside -- native HTML disabling, not CSS-dependent -- so nothing here is clickable until
+   input inside: native HTML disabling, not CSS-dependent: so nothing here is clickable until
    the init script explicitly re-enables it. #}
 <div id="consistency-app" class="hidden" style="display:none">
 <fieldset id="consistency-fieldset" disabled style="border:0;margin:0;padding:0;min-width:0;">
@@ -181,18 +181,18 @@
   {% if assignment_unmatched_count %}
   <p class="text-xs text-gray-600 px-3 py-1.5 border-b border-gray-800">
     {{ assignment_unmatched_count }} assigned entr{{ 'y is' if assignment_unmatched_count == 1 else 'ies are' }} not shown yet
-    -- the ability isn't tracked in /settings/, or this boss has no cached phase timing to place it on the axis.
+   : the ability isn't tracked in /settings/, or this boss has no cached phase timing to place it on the axis.
   </p>
   {% endif %}
 
   {% if assignment_icons %}
   {# A separate box (mirroring axis-sticky's width/scrollLeft-sync approach below) so it sticks
-     to the page viewport properly -- nesting it inside timeline-scroll (overflow-x-auto) was
+     to the page viewport properly: nesting it inside timeline-scroll (overflow-x-auto) was
      tried and silently broke stickiness, since a CSS overflow quirk (an ancestor with overflow-x
      non-visible forces its overflow-y to a used value of "auto") makes timeline-scroll itself
      the sticky containing block instead of the page. Tooltips pop out to the side (left/right of
      the icon, flipped near the right edge) rather than above/below, so this box only needs to be
-     as tall as the icon row itself -- overflow-hidden (both axes -- deliberately not just
+     as tall as the icon row itself: overflow-hidden (both axes: deliberately not just
      overflow-x, which would trigger that same visible/auto quirk here) never actually clips real
      content since nothing needs vertical room to pop into anymore. Placed above the axis (not
      below) so pushing the axis down by this box's height is a one-line offset rather than needing
@@ -260,7 +260,7 @@
           <span class="w-1.5 h-1.5 rounded-full shrink-0 {{ 'bg-green-500' if pull.kill else 'bg-red-500' }}"></span>
           P{{ pull.pull_number }}
         </span>
-        {# Per-use markers are no longer pre-rendered here (see pulls_uses_json below) -- a
+        {# Per-use markers are no longer pre-rendered here (see pulls_uses_json below): a
            heavily-farmed boss's full use history rendered as always-present DOM nodes was enough
            weight on its own to crash the tab on the first click, regardless of what got ticked.
            data-pull-idx lines this container up with its entry in pulls_uses_json so the init
@@ -315,9 +315,9 @@
 
 {# Kept inside {% block content %} (rather than {% block scripts %}, which base.html renders
    outside <main>) so this page's own data-fetch forms (assignment note save/delete) re-run it
-   after an ajax swap -- base.html only replays <script> tags found inside the swapped <main>. #}
+   after an ajax swap: base.html only replays <script> tags found inside the swapped <main>. #}
 <script>
-  // Runs inside an IIFE, not as bare top-level declarations -- every ajax data-fetch swap on
+  // Runs inside an IIFE, not as bare top-level declarations: every ajax data-fetch swap on
   // this page replaces and re-executes every <script> in <main> (see base.html), and top-level
   // `const`/`let` live in a page-wide lexical scope shared across script tags, so a bare
   // top-level `const` here would throw "redeclaration" the next time any form on the page
@@ -326,7 +326,7 @@
   // Everything below runs synchronously on page load. If anything throws partway through (an
   // unexpected null, a malformed data attribute, ...) the catch below keeps consistency-app
   // hidden/disabled and swaps the spinner text to an error rather than either getting stuck on
-  // an infinite spinner or -- worse -- revealing a half-initialized page where some buttons have
+  // an infinite spinner or: worse: revealing a half-initialized page where some buttons have
   // listeners and others don't.
   try {
   // state.tab: which top-level tab is active ('all' overlays every raider, 'player' isolates
@@ -346,7 +346,7 @@
   }
 
   // Player-tab chips aren't nested inside an .ability-group (flat list, filtered by class rather
-  // than grouped by kind) -- counted against only the chips currently visible for the selected
+  // than grouped by kind): counted against only the chips currently visible for the selected
   // player's class, not the whole roster's worth of abilities.
   function updatePlayerIndicator() {
     const indicator = document.getElementById('player-ability-indicator');
@@ -363,8 +363,8 @@
     );
   }
 
-  // The "Plan" row (assignment-note icons) is always small -- one icon per parsed assignment
-  // entry, not per recorded use -- so it's fine to keep pre-rendered and just toggled via the
+  // The "Plan" row (assignment-note icons) is always small: one icon per parsed assignment
+  // entry, not per recorded use: so it's fine to keep pre-rendered and just toggled via the
   // same hidden-class approach the big timeline used to use.
   function refreshAssignmentPlanVisibility() {
     const planArea = document.getElementById('assignment-plan-content');
@@ -382,7 +382,7 @@
     }
   }
 
-  // Raw per-pull use data (see pulls_uses_json in web/routers/logs.py) -- kept as plain JS data,
+  // Raw per-pull use data (see pulls_uses_json in web/routers/logs.py): kept as plain JS data,
   // not DOM, until an ability is actually ticked. pullsUses[i] lines up with the pull row whose
   // data-pull-idx is i.
   const usesDataEl = document.getElementById('consistency-uses-data');
@@ -505,7 +505,7 @@
       updateGroupIndicator(chip);
     }
     if (skipRebuild) return;
-    // A chip only affects the plotted timeline when its scope matches the active tab -- a chip
+    // A chip only affects the plotted timeline when its scope matches the active tab: a chip
     // in the other tab's (hidden) legend still updates its own indicator above, but rebuilding
     // the timeline for it is deferred to rebuildTimelineForTab() on the next tab switch.
     if (chip.dataset.scope !== state.tab) return;
@@ -527,7 +527,7 @@
       if (btn.dataset.kind) selector += `[data-kind="${CSS.escape(btn.dataset.kind)}"]`;
       document.querySelectorAll(selector).forEach(chip => {
         // Player-tab chips outside the selected player's class are hidden rather than removed
-        // -- "All" shouldn't silently tick abilities that can't ever apply to this player.
+        //: "All" shouldn't silently tick abilities that can't ever apply to this player.
         if (chip.classList.contains('hidden')) return;
         setChipActive(chip, active, true);
       });
@@ -551,7 +551,7 @@
 
   // Reveal now, before any layout measurement below (syncStickyWidths/syncStickyOffsets read
   // getBoundingClientRect(), which returns all-zero for elements still inside a display:none
-  // ancestor) -- every chip listener and indicator count above is already in place, so nothing
+  // ancestor): every chip listener and indicator count above is already in place, so nothing
   // further needs to run before the real content is safe to show. Both the "hidden" class and
   // the inline display:none style are cleared, since consistency-app's initial hidden state uses
   // both (see the comment above that div). Clearing fieldset's disabled re-enables every button/
@@ -592,7 +592,7 @@
   const playerAbilityGroups = document.getElementById('player-ability-groups');
 
   // Player-scope chips are class-less (universal consumables) or tagged with one WOW_CLASSES
-  // value -- only those relevant to the selected player's own class are ever shown, since a
+  // value: only those relevant to the selected player's own class are ever shown, since a
   // raider can't use another class's cooldowns. The list is short once filtered down to one
   // class, so every visible chip starts ticked (an empty timeline on first click would just be
   // a dead end); chips hidden by the switch are reset to inactive so a previous player's
@@ -625,12 +625,12 @@
         // deferred out to let the loading text above paint first.
         //
         // applyPlayerClassFilter ticks/unticks ~30-40 chips and recomputes every affected dot's
-        // visibility in one batched pass (see setChipActive's skipVisibility) -- still real work
+        // visibility in one batched pass (see setChipActive's skipVisibility): still real work
         // across a full boss's pulls, so the "Loading..." text above is set first, then the
         // actual filtering is deferred two animation frames out. The double rAF (rather than a
         // single one, or setTimeout) is the standard way to guarantee the browser has actually
         // painted the loading text before the synchronous filtering work blocks the main thread
-        // -- a single rAF can still get batched into the same frame as this click handler.
+        //: a single rAF can still get batched into the same frame as this click handler.
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             applyPlayerClassFilter(chip.dataset.playerClass);
@@ -656,7 +656,7 @@
   // Pin axis-content's (and assignment-plan-content's) width to timeline-content's actual
   // rendered pixel width, rather than mirroring the same %, since timeline-scroll grows a
   // scrollbar once zoomed content overflows while these sticky rows (overflow: hidden, no
-  // scrollbar) don't -- matching % of two containers with different pixel widths drifted the
+  // scrollbar) don't: matching % of two containers with different pixel widths drifted the
   // time labels/assignment icons out of sync with the icons below as zoom increased.
   function syncStickyWidths() {
     if (!timelineContent) return;
@@ -684,7 +684,7 @@
   syncStickyWidths();
   window.addEventListener('resize', syncStickyWidths);
 
-  // Wheel-to-zoom over the timeline, as an alternative to the slider -- scroll up zooms in,
+  // Wheel-to-zoom over the timeline, as an alternative to the slider: scroll up zooms in,
   // scroll down zooms out. preventDefault (needs { passive: false }, since a wheel listener is
   // passive by default) so the wheel drives zoom instead of the page's own vertical scroll while
   // the cursor is over the chart.
@@ -701,9 +701,9 @@
       if (assignmentPlanSticky) assignmentPlanSticky.scrollLeft = timelineScroll.scrollLeft;
     });
 
-    // Left-click-drag to pan -- horizontally within the timeline itself (most useful once the
+    // Left-click-drag to pan: horizontally within the timeline itself (most useful once the
     // zoom slider/wheel has widened it past the viewport), and vertically on the page (the
-    // timeline container has no vertical overflow of its own -- a long boss with many pulls
+    // timeline container has no vertical overflow of its own: a long boss with many pulls
     // just makes the page itself taller, so vertical drag pans window scroll instead).
     // mousemove/mouseup are bound on window (not timelineScroll) so a fast drag that outruns
     // the cursor past the container's edge doesn't leave the drag stuck active once the mouse
@@ -757,7 +757,7 @@
   }
 
   // assignment-plan-sticky (top:0, when present) and axis-sticky both pin to the top of the
-  // card, stacked -- offset the axis by the plan row's actual rendered height (rather than a
+  // card, stacked: offset the axis by the plan row's actual rendered height (rather than a
   // fixed guess) so the two don't overlap, same reasoning as syncStickyWidths' pixel-based
   // approach above.
   function syncStickyOffsets() {

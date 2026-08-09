@@ -8,7 +8,7 @@ Usage (from inside the bot container):
 Ability icons and player hitPoints/maxHitPoints (added to the DamageTaken query in
 bot/cogs/logs.py via `includeResources`), and boss-applied Debuffs (added after these fights
 were first ingested), are only captured at ingest time and can't be derived from raw events
-already on disk -- all require re-fetching each report's events from WCL. This re-runs the same
+already on disk: all require re-fetching each report's events from WCL. This re-runs the same
 per-report Deaths/DamageTaken/Casts/Buffs/Debuffs queries _ingest_report_data uses, grouped
 locally by fight, and overwrites FightRawEvents + recomputes Fight.analysis for every fight
 already stored. Archived reports (past WCL's retention window) are skipped, same as the live
@@ -160,7 +160,7 @@ async def _backfill_report(
     casts_by_fight = _group_by_fight(_annotate_ability_names(casts, ability_lookup))
     buffs_by_fight = _group_by_fight(_annotate_ability_names(buffs, ability_lookup))
     actor_name_by_id = {a["id"]: a["name"] for a in actors}
-    # WCL actor type "Pet" covers player-owned pets/totems/summons -- only "NPC" is an actual
+    # WCL actor type "Pet" covers player-owned pets/totems/summons: only "NPC" is an actual
     # boss/add, see the matching comment in bot/cogs/logs.py.
     npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
     debuffs_by_fight = _group_by_fight(
@@ -190,7 +190,7 @@ async def _backfill_report(
                 debuffs_by_fight.get(fight.wcl_fight_id, []), fight_start
             )
 
-            # Per-fight, scoped to just the dying players' names and death windows -- see the
+            # Per-fight, scoped to just the dying players' names and death windows: see the
             # same comment in bot/cogs/logs.py for why this can't be batched with the queries
             # above (unfiltered/report-wide Healing volume is unmanageable).
             fight_healing = []
