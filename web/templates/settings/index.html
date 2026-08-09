@@ -73,7 +73,7 @@
     <div class="bg-gray-950 border border-gray-800 rounded-lg p-4 mb-4">
       <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-1">Add Season</h3>
       <p class="text-xs text-gray-500 mb-3">Drives which season is "current" for this expansion (page defaults, and automatic gear-snapshot/vault/survey stamping) -- see Preseason start. Season start is also used to number preseason weeks as Week 0, -1, etc. on Vault History. Adding a new season automatically sets the previous open season's End date to this one's Preseason start -- edit a season directly if that needs correcting.</p>
-      <form method="post" action="/settings/seasons" class="flex flex-wrap gap-3 items-end" data-fetch
+      <form method="post" action="/settings/seasons" class="flex flex-wrap gap-3 items-end" data-fetch autocomplete="off"
         data-open-season-name="{{ open_season.name if open_season else '' }}">
         <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
         <div>
@@ -113,10 +113,10 @@
             {% if season.season_start_date %}
             <span class="text-gray-400 text-xs ml-2">&middot; Season {{ season.season_start_date.strftime('%d %b %Y') }}</span>
             {% endif %}
-            {% if season.end_date %}
-            <span class="text-gray-400 text-xs ml-2">&middot; Ended {{ season.end_date.strftime('%d %b %Y') }}</span>
-            {% elif season.preseason_start_date or season.season_start_date %}
+            {% if season.id == live_season_id %}
             <span class="text-gray-400 text-xs ml-2">&middot; Live</span>
+            {% elif season.end_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Ended {{ season.end_date.strftime('%d %b %Y') }}</span>
             {% endif %}
           </span>
         </button>
@@ -158,7 +158,7 @@
       </form>
 
       <div id="season-{{ season.id }}-body" class="node-body hidden border-t border-gray-800 px-4 py-3">
-        <form method="post" action="/settings/tiers" class="flex flex-wrap gap-3 items-end mb-4">
+        <form method="post" action="/settings/tiers" class="flex flex-wrap gap-3 items-end mb-4" data-fetch autocomplete="off">
           <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
           <input type="hidden" name="season_id" value="{{ season.id }}">
           <div>
@@ -197,7 +197,7 @@
             <div class="flex items-center gap-3 shrink-0">
               <button type="button" class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
                 onclick="toggleEdit('tier-{{ tier.id }}')">Edit</button>
-              <form method="post" action="/settings/tiers/{{ tier.id }}/delete">
+              <form method="post" action="/settings/tiers/{{ tier.id }}/delete" data-fetch>
                 <button type="button" onclick="openConfirm('Delete {{ tier.name }}?', () => this.closest('form').requestSubmit())"
                   class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
               </form>
@@ -235,7 +235,7 @@
               <div class="flex items-center gap-3">
                 <a href="/settings/bosses/{{ boss.id }}/edit"
                   class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
-                <form method="post" action="/settings/bosses/{{ boss.id }}/delete">
+                <form method="post" action="/settings/bosses/{{ boss.id }}/delete" data-fetch>
                   <button type="button" onclick="openConfirm('Delete {{ boss.name }}?', () => this.closest('form').requestSubmit())"
                     class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
                 </form>
@@ -245,7 +245,7 @@
             <p class="text-gray-500 text-sm mb-2">No bosses yet.</p>
             {% endfor %}
 
-            <form method="post" action="/settings/bosses" class="flex flex-wrap gap-3 items-end mt-2">
+            <form method="post" action="/settings/bosses" class="flex flex-wrap gap-3 items-end mt-2" data-fetch autocomplete="off">
               <input type="hidden" name="tier_id" value="{{ tier.id }}">
               <div>
                 <label class="block text-xs text-gray-400 mb-1">Name</label>
