@@ -9,7 +9,7 @@
 
 {% if not boes %}
 <p class="text-gray-500">
-  {% if current_season %}No BoEs logged yet for {{ current_season }}.{% else %}No BoEs logged yet.{% endif %}
+  {% if current_season %}No BoEs logged yet for {{ current_season.name }}.{% else %}No BoEs logged yet.{% endif %}
   Use <code>/boe_looted</code> in Discord to record a drop.
 </p>
 {% else %}

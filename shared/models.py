@@ -28,6 +28,9 @@ class Expansion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
     slug: Mapped[str] = mapped_column(String(50), unique=True)
+    # Blizzard's own journal-expansion id, kept only as a lookup reference in case
+    # Blizzard-driven import is ever wanted again -- nothing in the app currently reads this.
+    blizzard_expansion_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     tiers: Mapped[list["Tier"]] = relationship(back_populates="expansion")
 
@@ -49,6 +52,20 @@ class Season(Base):
     expansion's), so `name` alone can collide across expansions. `id` stays a plain auto-
     increment primary key regardless (not composite) -- every FK/lookup elsewhere just needs one
     column to reference.
+
+    `slug` is likewise unique per `expansion_id` rather than globally (mirrors `Tier.slug`'s own
+    generation, though that one is unique globally since a raid name doesn't recur season to
+    season the way "Season 1" does) -- auto-generated client-side from `name` the same
+    live-slugify way `Tier.slug` already is (`web/templates/settings/index.html`), and read-only
+    in the Add/Edit Season forms. Every season-aware page (Kills, Boss Loot, Logs Bosses, Surveys,
+    BoEs, and `/checks/`'s Vault History and Gear tabs) resolves its season via a paired
+    `?expansion=<slug>&season=<slug>` query param (`web/season.py:resolve_season`, plus
+    `web/routers/checks.py`'s own `_resolve_vault_season`/`_resolve_gear_season`) rather than a
+    bare `?season=<name>`, so a season name colliding across expansions can no longer resolve to
+    the wrong row -- every filter downstream compares `season_id` directly rather than
+    string-matching `Season.name`. There is still no expansion *selector* UI (only one expansion
+    exists today): the season-selector buttons only ever show season names, but each one's link
+    already carries both slugs.
 
     `preseason_start_date`: when stamping/resolution switches TO this season -- typically a new
     patch's release, ahead of the season "officially" starting a week or more later. Compared in
@@ -73,11 +90,15 @@ class Season(Base):
     """
 
     __tablename__ = "seasons"
-    __table_args__ = (UniqueConstraint("expansion_id", "name"),)
+    __table_args__ = (
+        UniqueConstraint("expansion_id", "name"),
+        UniqueConstraint("expansion_id", "slug"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     expansion_id: Mapped[int] = mapped_column(ForeignKey("expansions.id"))
     name: Mapped[str] = mapped_column(String(50))  # e.g. "Season 1"
+    slug: Mapped[str] = mapped_column(String(100))  # e.g. "season-1"
     preseason_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     season_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -519,10 +540,6 @@ class AppSetting(Base):
     which the automated Droptimizer runs (`scripts/run_raidbots_sims.py`) call directly and must
     keep working regardless of this flag.
 
-    `raids_import_enabled` controls whether /settings/'s Raids tab shows the "Import from
-    Blizzard →" button (open to any officer). Manual raid/boss creation via /settings/ itself is
-    unaffected either way -- this only gates pulling from the Blizzard journal API.
-
     `survey_responses_enabled` controls whether the persistent "Fill in survey" button posted by
     `/post_season_survey` (see bot/cogs/apply.py:SurveyView.survey_button) accepts new responses:
     off rejects the click with an ephemeral message before opening the class/role picker, rather
@@ -551,7 +568,6 @@ class AppSetting(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     logs_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    raids_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     survey_responses_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     checks_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     vault_toggles_reset_season_id: Mapped[int | None] = mapped_column(
@@ -771,6 +787,30 @@ class FightRawEvents(Base):
     buff_tables: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
+
+
+class CastAbilityName(Base):
+    """Global index (one row per distinct ability name ever seen in an ingested Casts event
+    across every report) letting `bot/wcl_reanalyze.py:lookup_ability` resolve a newly added
+    TrackedAbility's `ability_id`/`icon` via a single indexed lookup instead of live-scanning
+    `FightRawEvents.casts` with `jsonb_array_elements` -- confirmed ~2-3s for a name that's never
+    been cast, since Postgres has to scan the whole table before concluding no match (the same
+    problem `damage_ability_names`/`debuff_ability_names` solve for `BossFlaggedAbility` search,
+    but this one needs to search globally rather than per-boss, so a per-fight JSON cache alone
+    wouldn't be enough).
+
+    Upserted incrementally as each fight is ingested (`bot/cogs/logs.py`, `ON CONFLICT (name) DO
+    NOTHING` -- the first-seen ability_id/icon for a name never changes), and backfilled once
+    from existing history in the migration that added this table. Keyed by name, not
+    `ability_id`, since `lookup_ability` itself is always a name lookup (TrackedAbility is
+    matched by name, not spellID -- see `bot/tracked_abilities.py`).
+    """
+
+    __tablename__ = "cast_ability_names"
+
+    name: Mapped[str] = mapped_column(String(255), primary_key=True)
+    ability_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    icon: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class FightAbilityUsage(Base):

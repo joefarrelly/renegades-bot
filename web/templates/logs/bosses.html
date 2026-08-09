@@ -14,7 +14,7 @@
 
 {% if not bosses %}
 <p class="text-gray-400">
-  {% if current_season %}No pulls ingested yet for {{ current_season }}.{% else %}No pulls ingested yet.{% endif %}
+  {% if current_season %}No pulls ingested yet for {{ current_season.name }}.{% else %}No pulls ingested yet.{% endif %}
 </p>
 {% else %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
