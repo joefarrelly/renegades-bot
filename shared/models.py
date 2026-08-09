@@ -1076,13 +1076,17 @@ class RaiderCurrentGear(Base):
 class RaiderGearSnapshot(Base):
     """One row per (raider, date), recording that night's equipped item level -- appended nightly
     by bot/cogs/sync_kills.py:sync_raider_gear_and_profile (piggybacking on the same Blizzard
-    profile-summary call already made there for race/level) rather than overwritten like
+    equipment call already made there for RaiderCurrentGear) rather than overwritten like
     RaiderCurrentGear, so a trend graph of gearing progress week over week (or day over day) can
-    be built without a separate history table per slot. `equipped_item_level` is Blizzard's own
-    computed figure (the profile-summary endpoint's `equipped_item_level` field, matching the
-    in-game character sheet exactly) rather than a naive average recomputed from
-    RaiderCurrentGear rows, since Blizzard's own weighting (e.g. two-handed weapons, off-hand
-    rules) isn't worth reimplementing. Upserted by date (`raider_id`, `date` unique together), so
+    be built without a separate history table per slot. `equipped_item_level` is computed here
+    (not taken from Blizzard's profile-summary `equipped_item_level` field, which is always a
+    whole number matching the in-game character sheet) as a plain average of each equipped item's
+    own `item_level` across the 16 real gear slots (`bot/cogs/sync_kills.py:_SLOT_SLUGS`). A
+    two-handed weapon leaves `off_hand` absent from Blizzard's equipment payload entirely --
+    confirmed against a real character sheet's own average that Blizzard counts the main-hand
+    item level a second time for that empty slot rather than averaging over 15 slots, so
+    `sync_raider_gear_and_profile` mirrors that before dividing. Upserted by date (`raider_id`,
+    `date` unique together), so
     a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
     snapshotted just updates that day's row to the latest read rather than creating a duplicate.
     `season` is stamped at snapshot time from whichever `Tier.season` was newest then, same
@@ -1099,7 +1103,7 @@ class RaiderGearSnapshot(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
     date: Mapped[date] = mapped_column(Date)
-    equipped_item_level: Mapped[int] = mapped_column(Integer)
+    equipped_item_level: Mapped[float] = mapped_column(Float)
     season: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     raider: Mapped["Raider"] = relationship()

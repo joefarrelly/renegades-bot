@@ -517,27 +517,23 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
             avg = raider_weekly[week]
             mean, stdev = week_stats[week]
             z = (avg - mean) / stdev if stdev else 0.0
-            cells.append({"ilvl": round(avg, 1), "tint": _gear_z_tint(z)})
+            cells.append({"ilvl": f"{avg:.2f}", "tint": _gear_z_tint(z)})
         rows.append({"raider": raider, "cells": cells})
 
-    # Highest current ilvl first -- not an alphabetical roster list officers already see on
-    # every other tab.
-    rows.sort(
-        key=lambda row: next(
-            (c["ilvl"] for c in reversed(row["cells"]) if c is not None), 0
-        ),
-        reverse=True,
-    )
+    # Alphabetical by name -- an ilvl-descending sort only reads sensibly once several weeks of
+    # history exist to separate raiders; with only a week or two of data most rows tie, so the
+    # order looks arbitrary rather than meaningful.
+    rows.sort(key=lambda row: row["raider"].character_name.lower())
 
-    # Same order as `rows` (highest ilvl first), not the query's alphabetical order -- so the
-    # chart's default-highlighted raider (see initGearChart in checks/index.html) actually
-    # matches the table's top row rather than an unrelated alphabetical pick.
+    # Same order as `rows` (alphabetical) -- so the chart's default-highlighted raider (see
+    # initGearChart in checks/index.html) matches the table's top row.
     chart_data = {
         "weeks": [w.isoformat() for w in weeks],
         "raiders": [
             {
                 "id": row["raider"].id,
                 "name": row["raider"].character_name,
+                "wow_class": row["raider"].wow_class,
                 "values": [weekly_avg.get(row["raider"].id, {}).get(w) for w in weeks],
             }
             for row in rows
@@ -570,6 +566,11 @@ async def checks_index(
         "vault_show_raid": show_raid,
         "vault_show_world": show_world,
         "checks_synced_at": app_settings.checks_synced_at,
+        # json.dumps, not the `tojson` Jinja filter -- `tojson` is meant for embedding inside a
+        # <script> tag and leaves its double quotes unescaped, which breaks out of an HTML
+        # attribute the moment the JSON contains one (every key/value does). Plain json.dumps
+        # goes through normal Jinja autoescaping instead, same as gear_chart_json below.
+        "class_colors_json": json.dumps(CLASS_COLORS),
     }
     context.update(await _kills_context(session, season))
     context.update(await _mounts_context(session))
