@@ -298,10 +298,10 @@
       return classColors[raider.wow_class] || '#ffffff';
     }
 
-    // Every raider's line is always drawn, colored by class (matching the chip bar/table) --
+    // Every raider's line is always drawn, colored by class (matching the chip bar/table);
     // with ~20 raiders sharing only 13 class colors, ties are broken by stroke pattern rather
     // than a further color split: the 1st raider of a class (in alphabetical order) is solid,
-    // the 2nd dashed, the 3rd dotted, and so on -- assigned once, independent of selection state,
+    // the 2nd dashed, the 3rd dotted, and so on, assigned once, independent of selection state,
     // so a raider's line style never changes as chips are clicked.
     const DASH_PATTERNS = [null, '6,4', '2,3', '1,4'];
     const dashByRaiderId = {};
@@ -313,7 +313,7 @@
     });
 
     // "Emphasized" raiders (chip-clicked) render at full opacity/thicker stroke with an end
-    // label and appear in the hover tooltip; everyone else stays visible at reduced opacity --
+    // label and appear in the hover tooltip; everyone else stays visible at reduced opacity,
     // still their real class color, never grayed out to a generic context line. Empty by default
     // so the chart opens showing every raider equally.
     let emphasized = [];
@@ -406,7 +406,7 @@
 
       // Non-emphasized lines first (so emphasized ones paint on top), then emphasized lines +
       // end markers + direct end-labels. With nothing emphasized, everyone renders at full
-      // opacity -- the "context" treatment only kicks in once at least one raider is picked.
+      // opacity: the "context" treatment only kicks in once at least one raider is picked.
       const anyEmphasized = emphasized.length > 0;
       raiders.forEach(raider => {
         if (emphasized.includes(raider.id)) return;
@@ -562,7 +562,7 @@
       tooltip.classList.remove('hidden');
       // Clamp against the chart's own container (tooltip's positioned ancestor), not just the
       // pointer position, so it can't render off the right/bottom edge when the pointer is near
-      // the edge of a chart with many emphasized raiders (a tall/wide tooltip) -- e.g. "Select
+      // the edge of a chart with many emphasized raiders (a tall/wide tooltip), e.g. "Select
       // all" on a full ~24-raider roster.
       const container = svg.closest('.relative');
       const containerRect = container.getBoundingClientRect();

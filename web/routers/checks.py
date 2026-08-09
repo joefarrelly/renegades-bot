@@ -520,13 +520,12 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
             cells.append({"ilvl": f"{avg:.2f}", "tint": _gear_z_tint(z)})
         rows.append({"raider": raider, "cells": cells})
 
-    # Alphabetical by name -- an ilvl-descending sort only reads sensibly once several weeks of
+    # Alphabetical by name: an ilvl-descending sort only reads sensibly once several weeks of
     # history exist to separate raiders; with only a week or two of data most rows tie, so the
     # order looks arbitrary rather than meaningful.
     rows.sort(key=lambda row: row["raider"].character_name.lower())
 
-    # Same order as `rows` (alphabetical) -- so the chart's default-highlighted raider (see
-    # initGearChart in checks/index.html) matches the table's top row.
+    # Same order as `rows` (alphabetical), matching the table's row order.
     chart_data = {
         "weeks": [w.isoformat() for w in weeks],
         "raiders": [
@@ -566,7 +565,7 @@ async def checks_index(
         "vault_show_raid": show_raid,
         "vault_show_world": show_world,
         "checks_synced_at": app_settings.checks_synced_at,
-        # json.dumps, not the `tojson` Jinja filter -- `tojson` is meant for embedding inside a
+        # json.dumps, not the `tojson` Jinja filter: `tojson` is meant for embedding inside a
         # <script> tag and leaves its double quotes unescaped, which breaks out of an HTML
         # attribute the moment the JSON contains one (every key/value does). Plain json.dumps
         # goes through normal Jinja autoescaping instead, same as gear_chart_json below.
