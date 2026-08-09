@@ -1,3 +1,207 @@
+"""/admin/ -- super-admin only, and always gated on the *real* logged-in identity
+(`require_real_super_admin` in web/deps.py) rather than any active impersonation, so it stays
+reachable to exit a simulation.
+
+Officer emails
+--------------
+Add/remove officer emails. The `SUPER_ADMIN_EMAIL` account always has access regardless of this
+list.
+
+View As
+-------
+Pick any configured officer to browse the site as them: `POST /admin/impersonate` sets
+`session["impersonate_email"]`, and `web/deps.py:get_effective_user` is what
+`require_officer`/`require_super_admin` actually check against, so pages render exactly as that
+officer would see them -- used to verify officer-level permission gating without needing a second
+Google account. A persistent banner (base.html, reading `request.session` directly rather than the
+effective user, since the whole point is it must render even when the simulated user isn't a super
+admin) offers "Exit simulation" (`POST /admin/stop-impersonating`) from any page.
+
+Feature toggles
+---------------
+The Nightly Sync card's Feature Toggles subsection lists runtime on/off switches for things not
+worth an env var and a redeploy, each backed by a boolean column on `AppSetting` (a single-row
+`id=1` table) and flipped through one shared route (`POST /admin/settings/toggle/{flag_name}`,
+checked against a `TOGGLEABLE_FLAGS` allowlist rather than trusting an arbitrary attribute name),
+so adding a new toggle only needs a new column, migration and template row rather than a new
+route. `logs_import_enabled` hides/shows /logs/'s manual "Import report" form (the `POST
+/logs/import` route itself checks the same flag and 404s if off, so a stale tab with the form still
+visible can't bypass it), and `raid_bis_ingest_enabled` hides/shows the "Add a sim" paste form on
+/raid/'s BIS tab (the automated Droptimizer/QE Live runs' own `_ingest_droptimizer`/
+`_ingest_qe_report` calls are unaffected either way, since they call those functions directly
+rather than the HTTP route). Raid/boss creation in /settings/ has no toggle: Blizzard-journal
+import was removed entirely rather than hidden behind a flag.
+
+Sync buttons
+------------
+One button per sync step (`POST /admin/sync/checks`, `/gear`, `/talents`, `/boss-phases`,
+`/discord-tags`, `/reanalyze`) rather than a single "run everything" button, split deliberately so
+that e.g. syncing gear before a Droptimizer run doesn't also kick off a fight reanalyze.
+
+`/admin/sync/checks` is the one exception that isn't a single step: it calls
+`bot/cogs/sync_vault.py:run_checks_sync()` (Kills, Mounts and Vault together, same as their shared
+2-hour background loop) rather than three separate buttons, since /checks/'s "Last synced"
+indicator (`AppSetting.checks_synced_at`) only reflects a full successful run of all three
+together -- a button running just one of them wouldn't update it and would be misleading.
+
+`/admin/sync/gear`/`/talents`/`/boss-phases`/`/discord-tags`/`/reanalyze` remain on the nightly
+1am UTC loop (`bot/cogs/sync_kills.py:run_nightly_sync()`), while kills/mounts/vault run together
+every 2 hours on the clock (`SyncVault.sync_loop`, fixed slots at 00:00/02:00/.../22:00 UTC via
+`tasks.loop(time=SYNC_TIMES)` rather than a rolling `hours=2` interval, so restarts don't drift
+the schedule). `/admin/sync/gear` is the web-request equivalent of
+`bot/cogs/sync_kills.py:sync_gear()`. `/admin/sync/discord-tags` refreshes `Raider.discord_tag`,
+normally the separate 1:10am UTC loop in `bot/cogs/sync_discord_tags.py`, run here via
+`web/discord_client.py:fetch_all_guild_member_tags` (a paginated `GET /guilds/{id}/members` REST
+call) instead of that loop's gateway member cache, since the web process has no gateway
+connection. `/admin/sync/reanalyze` spawns the same background subprocess as everything else that
+triggers a reanalyze, since `reanalyze_all_fights()` is CPU-bound with no `await` in its per-fight
+loop and would otherwise block the web server for the whole pass.
+
+Droptimizer automation (experimental, gated by DROPTIMIZER_AUTOMATION_ENABLED)
+-----------------------------------------------------------------------------
+"Run Droptimizer now" drives a headless Playwright browser (`bot/raidbots_automation.py`, with a
+realistic desktop Chrome UA/viewport rather than Playwright's default headless fingerprint)
+through Raidbots' Droptimizer form, submitting every job in
+`bot.raidbots_automation.ALL_JOBS` for every active, Discord-linked raider and pasting a SimC
+profile generated from each raider's own data (`scripts/run_raidbots_sims.py:_raider_simc_text`,
+sourced from `RaiderCurrentGear`/`Raider.race`/`Raider.level`) rather than looking the character up
+on Raidbots' own armory integration. Each finished report is ingested through the same
+`web/routers/raid.py:_ingest_droptimizer` path a manually pasted report uses.
+
+Before a raider's job batch is submitted, the script also does its own live Blizzard armory
+re-fetch right then (`_refresh_raider_gear`, once per raider not per job), so a sim never runs
+against gear that's gone stale between the last nightly sync and whenever the run actually
+happens; a failed live refresh is logged and falls back to the last-synced data rather than
+aborting that raider's batch.
+
+Healers are excluded from the roster before it's even built (`_active_dps_raiders`/`_is_dps_raider`,
+checked against `Raider.sim_spec` + `wow_class` via `f"{spec} {wow_class}"` in
+`bot/raidbots_automation.py:NON_DPS_SPEC_NAMES`, the 7 healer specs -- rather than the coarse,
+manually-set `Raider.role`, which can go stale in exactly the way `sim_spec` doesn't), so a healer,
+or a raider with no `sim_spec` set at all, never shows up in this page's run summary or the "Test a
+single raider" dropdown at all, rather than being included and then generating a
+`NonDpsSpecError`/`MissingSimSpecError` skip per job (previously the case, and noisy at ~20 rows
+per excluded raider). Augmentation Evoker is deliberately NOT excluded despite its near-zero
+personal damage making a single-target Patchwerk dps number close to meaningless for it: unlike a
+healer spec it has nowhere else to go (the QE Live automation below only covers the 7 healer
+specs), so it's still simmed via Raidbots rather than disappearing from gearing coverage entirely.
+A raider whose `(wow_class, sim_spec)` has no `SimcTalentPreset` is also skipped
+(`MissingTalentPresetError`) rather than falling back to a blank talents line -- deliberately no
+soft fallback, since a fully automated run with no talents selected would queue a real, silently
+wrong Droptimizer sim rather than fail loudly. All of these reasons are independent of which job is
+being submitted, so `_partition_simmable_raiders` checks them once per raider (`_raider_precheck`)
+before any browser page opens, recording a benign skip for every one of that raider's jobs up front
+instead of paying the per-submission stagger job by job only to rediscover the same skip each time.
+
+`bot/raidbots_automation.py:DroptimizerJob` generalizes "what to sim": `RAID_MYTHIC_JOB`
+(Patchwerk, 1 Boss, 5 minutes, gear upgraded to the max available track); `RAID_VOIDFORGED_JOB`
+(clicks the "Voidforged (Myth)" tile, a mutually-exclusive alternative to the Raid Difficulty
+buttons rather than a separate toggle, which also removes the "Upgrade up to" dropdown from the DOM
+entirely since Voidforged/Great Vault tiles fix the item level outright); `SPOREFALL_MYTHIC_JOB` (a
+raid added mid-season that Raidbots hasn't folded into the combined "Season N Raids" tile -- its own
+source tile plus an explicit `difficulty_label` click, landing directly on a configured item list
+with no "Upgrade up to" dropdown at all); `PROFESSION_JOBS` (Epic Profession Items at item levels
+285/295); and `MPLUS_JOBS` (each of the 8 current-season dungeons individually, since Raidbots'
+combined "All Dungeons" option requires Premium, at both `+10 Vault` and `Voidforged (Myth)`).
+`ALL_JOBS` is all of these combined (21 total).
+
+A separate "Test a single raider" form (`POST /admin/run-raidbots-sims-test`, raider picked from a
+dropdown of active raiders) runs `ALL_JOBS` against just one raider, for verifying new job types
+before wiring them into the real all-raiders button.
+
+`NoDroptimizerCandidatesError` (a `SimFailedError` subclass) is raised when Raidbots' own
+"something weird happened" banner appears instead of queuing a run: confirmed real this means the
+source/dungeon selection had no upgrade candidates to offer (the raider's current gear is already
+best-in-slot from that source), not a genuine automation failure, so it's raced against the normal
+queue-confirm redirect (via `asyncio.wait`) and logged/displayed at a lower severity than a real
+failure.
+
+All these routes share a `DroptimizerSimRun` row (created by the route, updated by
+`scripts/run_raidbots_sims.py` as a background subprocess, same `asyncio.create_subprocess_exec`
+pattern as fight reanalysis) that this page both renders on load and polls live every 5s
+(`GET /admin/raidbots-sim-status`, same pattern as /logs/'s pull-tracking poll) while a run is in
+progress, grouped by raider in the UI (`DroptimizerSimRun.pending`/`.results` store `raider`/`job`
+as separate fields, not a combined string, specifically so this page can group multi-job output by
+raider instead of one long flat list). Per-subject rows (`_sim_run_subjects`, shared by the initial
+render and the live poll) are a collapsible `<details>` per raider rather than a flat summary line,
+class-colored via a `Raider.character_name -> wow_class` lookup (`_raider_classes`) the same way
+every other roster listing in the app is, with a "Gear synced"/"Gear stale" badge next to the name
+(omitted entirely if that raider never reached the live-refresh step, e.g. an upfront-skipped
+raider) and, once expanded, every one of that raider's jobs with its own status/error.
+
+The script submits one raider/profile's jobs at a time: every job for the current subject is
+submitted back-to-back with a randomized 5-15s stagger between submissions, then it waits for all
+of that subject's reports to finish (or time out) before moving on -- deliberately serial across
+raiders rather than dozens interleaved in flight at once, so a run looks like one person working
+through Raidbots for one character before starting the next. Within a subject's own jobs it polls
+every pending report's own `data.json` independently until each is ready: Raidbots redirects to the
+report URL as soon as a run is merely *queued*, well before it's finished, so the poll checks the
+report data itself rather than trusting that redirect (that redirect wait also has its own longer
+`QUEUE_CONFIRM_TIMEOUT_MS`, since it alone gets measurably slower once many other sims are already
+queued/running). A second button-triggered run is refused while one is in progress, purely so two
+invocations of the script can't race and double-submit the same raiders.
+
+Confirmed real that Raidbots auto-restores the previously-submitted profile and its already-chosen
+source/difficulty/upgrade-level from browser storage whenever the same page/context revisits the
+blank Droptimizer URL (as this script's one-page-per-run design does for every job after the
+first), rather than showing a genuinely blank form: `submit_paste_job`'s editor click uses
+`force=True` and a `Ctrl+A` select-all before inserting (the restored page's leftover item-icon grid
+otherwise intercepts the click point, and a non-empty editor would just get the new text inserted at
+the old cursor position instead of replacing it), and `_select_source_and_configure`'s three tile
+clicks (source/dungeon/level) also use `force=True` and `.first` on the level tile, since a bare
+item-level number like "295" also appears throughout the restored page's leftover item-candidate
+list.
+
+`scripts/run_raidbots_sims.py`'s `main()` takes an optional `(mode, target)` pair
+(`"raider"`/`"job"`/`"retry"`, or `None` for the default all-raiders flow) selecting which flow to
+run. `"job"` (target a `DroptimizerJob.key`) runs just that one job against every
+active/Discord-linked raider, dispatching through a `WorkItem` list (`label`, `job_key`, and a
+`submit` closure over the `Raider` that item is for) grouped by `label` (`itertools.groupby`,
+relying on `_raider_work_items` already yielding items grouped by raider) so the
+submit-all-of-this-raider's-jobs-then-wait loop needs no special-casing. `retry <source_run_id>`
+(`_retry_work_items`) re-submits only the `(raider, job)` pairs that failed (`results[].ok is
+False` and not `benign`) on a previous run, instead of re-running that run's every raider's full
+`ALL_JOBS` just to retry a handful of flaky jobs; `raider` is looked up by `character_name`. It's
+triggered by this page's "Retry N failed jobs" button (`POST
+/admin/run-raidbots-sims-retry-failed`, shown once a run has finished and has failures), sharing
+the same tracking/subprocess/one-run-at-a-time guard as the other routes.
+
+Since 2026-08 the full all-raiders batch also runs automatically
+(`bot/cogs/sync_droptimizer_sims.py`) at 5am UTC on Monday/Wednesday/Thursday, the mornings after
+each raid night, sharing `bot/raidbots_run_control.py`'s
+`reserve_raidbots_run`/`spawn_raidbots_sim_subprocess` with the button routes so a scheduled run
+and a button-triggered one can't race each other; the button stays for ad-hoc re-runs. Every job
+checks `DroptimizerJobGearSnapshot` before opening a browser page and skips (`GearUnchangedError`,
+benign) a raider whose gear signature for that specific job hasn't changed since it last
+successfully simmed, so a scheduled run on a quiet week mostly no-ops instead of resimming the
+whole roster.
+
+"Purge all sims" (`POST /admin/purge-sims`, confirm-gated) deletes every `DroptimizerSim` row: the
+season-transition step for /raid/'s BIS/Boss Loot tabs, since `DroptimizerSim` has no season column
+and stale prior-season M+/individually-tiled-raid sims have nothing that overwrites them on their
+own. `RaiderCurrentGear` is untouched; officers re-run Droptimizer sims for the roster afterward.
+
+See `bot/raidbots_automation.py`'s module docstring for the full file list to delete if this
+experiment needs to be pulled.
+
+QE Live automation (experimental, gated by QE_AUTOMATION_ENABLED)
+-----------------------------------------------------------------
+"Run QE Live upgrade finder now" is the healer equivalent, driving `bot/qe_automation.py` +
+`scripts/run_qe_upgrade_finder.py` against questionablyepic.com/live's Upgrade Finder instead of
+Raidbots' Droptimizer. Substantially simpler than the Droptimizer flow: QE Live has no talent
+system, no job matrix (Raid/Dungeon/Crafted/Delves upgrades all come back in one synchronous result
+per raider, captured via a Playwright request listener on the `addUpgradeReport.php` POST QE Live's
+own UI fires, not a queued/polled report), and only supports the 7 healer specs
+(`bot/qe_automation.py:HEALER_SPEC_TILES`), so the roster is pre-filtered to just those before a run
+starts, mirroring the DPS side's own healer exclusion.
+
+It shares the same `QeUpgradeFinderRun` tracking, `/admin/qe-run-status` poll, `QeGearSnapshot`
+unchanged-gear skip, and scheduled cog (`bot/cogs/sync_qe_upgrade_finder.py`, 5:30am UTC
+Mon/Wed/Thu -- offset 30 minutes after the Droptimizer run so the two headless-Chromium automations
+don't compete for the VPS's limited RAM at the same instant) shape as the Droptimizer flow, via its
+own independent `bot/qe_run_control.py` guard.
+"""
+
 import logging
 from datetime import datetime
 from urllib.parse import quote

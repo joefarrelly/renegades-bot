@@ -924,6 +924,19 @@
 <h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Required Buff Groups</h2>
 <p class="text-sm text-gray-500 mb-4">Checked by the Buffs tab on a pull's /logs/ page: every player in that pull must have at least one buff from a group's spell IDs. Editing here takes effect immediately, no bot restart needed.</p>
 
+{% macro render_boss_options(bosses, selected_boss_id=None) %}
+  {% set ns = namespace(current_tier=None) %}
+  {% for boss in bosses %}
+  {% if boss.tier.name != ns.current_tier %}
+  {% if ns.current_tier is not none %}</optgroup>{% endif %}
+  {% set ns.current_tier = boss.tier.name %}
+  <optgroup label="{{ boss.tier.name }}">
+  {% endif %}
+  <option value="{{ boss.id }}" {{ 'selected' if boss.id == selected_boss_id }}>{{ boss.name }}</option>
+  {% endfor %}
+  {% if bosses %}</optgroup>{% endif %}
+{% endmacro %}
+
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Buff Group</h3>
   <form method="post" action="/settings/buff-groups" class="flex flex-wrap gap-3 items-end" data-fetch>
@@ -942,9 +955,7 @@
       <select name="boss_id"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
         <option value="">Every boss</option>
-        {% for boss in all_bosses %}
-        <option value="{{ boss.id }}">{{ boss.name }}{% if boss.tier %} ({{ boss.tier.name }}){% endif %}</option>
-        {% endfor %}
+        {{ render_boss_options(all_bosses) }}
       </select>
     </div>
     <button type="submit"
@@ -952,9 +963,7 @@
   </form>
 </div>
 
-{% if buff_groups %}
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
-  {% for group in buff_groups %}
+{% macro render_buff_group_card(group) %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="buff-group-row-{{ group.id }}">
     <div class="view-mode flex items-center justify-between gap-2">
       <div class="min-w-0">
@@ -986,9 +995,7 @@
         <select name="boss_id"
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
           <option value="" {{ 'selected' if not group.boss_id }}>Every boss</option>
-          {% for boss in all_bosses %}
-          <option value="{{ boss.id }}" {{ 'selected' if boss.id == group.boss_id }}>{{ boss.name }}{% if boss.tier %} ({{ boss.tier.name }}){% endif %}</option>
-          {% endfor %}
+          {{ render_boss_options(all_bosses, group.boss_id) }}
         </select>
       </div>
       <button type="submit"
@@ -997,8 +1004,25 @@
         onclick="toggleEdit('buff-group-row-{{ group.id }}')">Cancel</button>
     </form>
   </div>
+{% endmacro %}
+
+{% if buff_groups %}
+{% if buff_groups_every_boss %}
+<h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">Every boss</h3>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-6">
+  {% for group in buff_groups_every_boss %}
+  {{ render_buff_group_card(group) }}
   {% endfor %}
 </div>
+{% endif %}
+{% for tier_name, tier_groups in buff_groups_by_tier.items() %}
+<h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">{{ tier_name }}</h3>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-6">
+  {% for group in tier_groups %}
+  {{ render_buff_group_card(group) }}
+  {% endfor %}
+</div>
+{% endfor %}
 {% else %}
 <p class="text-gray-500 mb-8">No buff groups configured yet.</p>
 {% endif %}
