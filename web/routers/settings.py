@@ -1146,14 +1146,14 @@ async def search_mounts(
 async def create_mount(
     name: str = Form(...),
     drops_per_kill: int = Form(3),
-    blizzard_mount_id: int | None = Form(None),
+    blizzard_mount_id: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
         Mount(
             name=name,
             drops_per_kill=drops_per_kill,
-            blizzard_mount_id=blizzard_mount_id,
+            blizzard_mount_id=int(blizzard_mount_id) if blizzard_mount_id else None,
         )
     )
     await session.commit()
@@ -1165,14 +1165,14 @@ async def update_mount(
     mount_id: int,
     name: str = Form(...),
     drops_per_kill: int = Form(3),
-    blizzard_mount_id: int | None = Form(None),
+    blizzard_mount_id: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     mount = await session.get(Mount, mount_id)
     if mount:
         mount.name = name
         mount.drops_per_kill = drops_per_kill
-        mount.blizzard_mount_id = blizzard_mount_id
+        mount.blizzard_mount_id = int(blizzard_mount_id) if blizzard_mount_id else None
         await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
 
