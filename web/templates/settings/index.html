@@ -29,6 +29,8 @@
 
 {% for expansion in expansions %}
 {% set expansion_seasons = seasons_by_expansion.get(expansion.id, []) %}
+{% set open_seasons = expansion_seasons | selectattr('end_date', 'none') | list %}
+{% set open_season = open_seasons | last if open_seasons else none %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg mb-3" id="expansion-{{ expansion.id }}">
   <div class="view-mode px-5 py-4 flex items-center justify-between">
     <button type="button" class="node-toggle flex items-center gap-3 text-left flex-1 min-w-0" data-node="expansion-{{ expansion.id }}">
@@ -38,7 +40,7 @@
       <span>
         <span class="font-semibold text-white">{{ expansion.name }}</span>
         <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
-        <span class="text-gray-600 text-xs ml-2">{{ expansion_seasons | length }} season{{ 's' if expansion_seasons | length != 1 else '' }}</span>
+        <span class="text-gray-400 text-xs ml-2">{{ expansion_seasons | length }} season{{ 's' if expansion_seasons | length != 1 else '' }}</span>
       </span>
     </button>
     <div class="flex items-center gap-3 shrink-0">
@@ -70,8 +72,9 @@
   <div id="expansion-{{ expansion.id }}-body" class="node-body hidden border-t border-gray-800 px-5 py-4">
     <div class="bg-gray-950 border border-gray-800 rounded-lg p-4 mb-4">
       <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-1">Add Season</h3>
-      <p class="text-xs text-gray-500 mb-3">Drives which season is "current" for this expansion (page defaults, and automatic gear-snapshot/vault/survey stamping) -- see Preseason start. Season start is also used to number preseason weeks as Week 0, -1, etc. on Vault History. End is optional -- typically set once the next season's Preseason start is known.</p>
-      <form method="post" action="/settings/seasons" class="flex flex-wrap gap-3 items-end" data-fetch>
+      <p class="text-xs text-gray-500 mb-3">Drives which season is "current" for this expansion (page defaults, and automatic gear-snapshot/vault/survey stamping) -- see Preseason start. Season start is also used to number preseason weeks as Week 0, -1, etc. on Vault History. Adding a new season automatically sets the previous open season's End date to this one's Preseason start -- edit a season directly if that needs correcting.</p>
+      <form method="post" action="/settings/seasons" class="flex flex-wrap gap-3 items-end" data-fetch
+        data-open-season-name="{{ open_season.name if open_season else '' }}">
         <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
         <div>
           <label class="block text-xs text-gray-400 mb-1">Name</label>
@@ -88,12 +91,8 @@
           <input name="season_start_date" type="date" required
             class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
         </div>
-        <div>
-          <label class="block text-xs text-gray-400 mb-1">End</label>
-          <input name="end_date" type="date"
-            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-        </div>
-        <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add Season</button>
+        <button type="button" onclick="confirmAddSeason(this.closest('form'))"
+          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add Season</button>
       </form>
     </div>
 
@@ -107,7 +106,18 @@
           </svg>
           <span>
             <span class="font-semibold text-white text-sm">{{ season.name }}</span>
-            <span class="text-gray-600 text-xs ml-2">{{ season_tiers | length }} raid{{ 's' if season_tiers | length != 1 else '' }}</span>
+            <span class="text-gray-400 text-xs ml-2">{{ season_tiers | length }} raid{{ 's' if season_tiers | length != 1 else '' }}</span>
+            {% if season.preseason_start_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Preseason {{ season.preseason_start_date.strftime('%d %b %Y') }}</span>
+            {% endif %}
+            {% if season.season_start_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Season {{ season.season_start_date.strftime('%d %b %Y') }}</span>
+            {% endif %}
+            {% if season.end_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Ended {{ season.end_date.strftime('%d %b %Y') }}</span>
+            {% elif season.preseason_start_date or season.season_start_date %}
+            <span class="text-gray-400 text-xs ml-2">&middot; Live</span>
+            {% endif %}
           </span>
         </button>
         <div class="flex items-center gap-3 shrink-0">
@@ -180,7 +190,7 @@
                 </svg>
                 <span>
                   <span class="font-semibold text-white text-sm">{{ tier.name }}</span>
-                  <span class="text-gray-600 text-xs ml-2">{{ tier.bosses | length }} boss{{ 'es' if tier.bosses | length != 1 else '' }}</span>
+                  <span class="text-gray-400 text-xs ml-2">{{ tier.bosses | length }} boss{{ 'es' if tier.bosses | length != 1 else '' }}</span>
                 </span>
               </button>
             </div>
@@ -1445,6 +1455,25 @@
     row.querySelector('.edit-mode').classList.toggle('hidden');
     // Editing needs more horizontal room than a grid cell gives: span the full row while open.
     row.classList.toggle('col-span-full');
+  }
+
+  // Adding a season auto-closes whichever season is currently open for that expansion (see
+  // create_season in web/routers/settings.py) -- this just names that season in a confirm
+  // prompt before submitting, so it's not a silent side effect.
+  function confirmAddSeason(form) {
+    if (!form.reportValidity()) return;
+    const openSeasonName = form.dataset.openSeasonName;
+    if (!openSeasonName) {
+      form.requestSubmit();
+      return;
+    }
+    const preseasonStart = form.querySelector('input[name="preseason_start_date"]').value;
+    openConfirm(
+      `This will also set ${openSeasonName}'s end date to ${preseasonStart}. Continue?`,
+      () => form.requestSubmit(),
+      'Add Season',
+      false,
+    );
   }
 
   // Consumable/talent preset cards show only class/spec: clicking opens a shared modal with

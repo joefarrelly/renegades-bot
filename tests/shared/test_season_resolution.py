@@ -28,12 +28,12 @@ async def test_stays_on_old_season_at_utc_midnight_on_switchover_day(
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
-        preseason_start_date=date(2026, 8, 12),
+        preseason_start_date=date(2000, 8, 9),
     )
     session.add_all([season1, season2])
     await session.flush()
 
-    midnight_utc = datetime(2026, 8, 12, 0, 0, tzinfo=UTC)
+    midnight_utc = datetime(2000, 8, 9, 0, 0, tzinfo=UTC)
     result = await current_season(session, now=midnight_utc)
     assert result.id == season1.id
 
@@ -45,15 +45,15 @@ async def test_switches_at_bst_reset_boundary(session: AsyncSession) -> None:
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
-        preseason_start_date=date(2026, 8, 12),
+        preseason_start_date=date(2000, 8, 9),
     )
     session.add_all([season1, season2])
     await session.flush()
 
-    just_before_reset = datetime(2026, 8, 12, 4, 59, tzinfo=UTC)
+    just_before_reset = datetime(2000, 8, 9, 4, 59, tzinfo=UTC)
     assert (await current_season(session, now=just_before_reset)).id == season1.id
 
-    at_reset = datetime(2026, 8, 12, 5, 0, tzinfo=UTC)
+    at_reset = datetime(2000, 8, 9, 5, 0, tzinfo=UTC)
     assert (await current_season(session, now=at_reset)).id == season2.id
 
 
@@ -66,15 +66,15 @@ async def test_switches_at_gmt_reset_boundary(session: AsyncSession) -> None:
     season2 = Season(
         expansion_id=expansion.id,
         name="Season 2",
-        preseason_start_date=date(2026, 1, 7),
+        preseason_start_date=date(2000, 1, 5),
     )
     session.add_all([season1, season2])
     await session.flush()
 
-    just_before_reset = datetime(2026, 1, 7, 5, 59, tzinfo=UTC)
+    just_before_reset = datetime(2000, 1, 5, 5, 59, tzinfo=UTC)
     assert (await current_season(session, now=just_before_reset)).id == season1.id
 
-    at_reset = datetime(2026, 1, 7, 6, 0, tzinfo=UTC)
+    at_reset = datetime(2000, 1, 5, 6, 0, tzinfo=UTC)
     assert (await current_season(session, now=at_reset)).id == season2.id
 
 
@@ -99,3 +99,12 @@ async def test_falls_back_to_undated_season_when_nothing_has_started(
 # DB (rolled back per test, but pre-existing committed Season rows are still visible within the
 # transaction), which always has at least one real Season row -- that path is exercised by
 # current_season's own early-return on an empty select() rather than something coverable here.
+#
+# current_season() is deliberately not scoped by expansion (see its own docstring), so a "nothing
+# has started yet" assertion needs `started` to be genuinely empty across the *whole* table, not
+# just the rows this test creates -- any real officer-entered Season row with a past
+# preseason_start_date would otherwise always outrank an in-test undated season1. Tests that need
+# that empty-`started` state use year-2000 dates (safely before any real season this app will
+# ever have); tests that only need a real row to *not yet* be live use a `now` before that real
+# row's date instead (see test_falls_back_... below, and shared/season_resolution.py's own
+# docstring on why past-expansion seasons are assumed to stay dated further in the past).
