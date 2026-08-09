@@ -24,8 +24,8 @@ from shared.models import (
     RaiderCurrentGear,
     RaiderGearSnapshot,
     RaiderKill,
-    Tier,
 )
+from shared.season_resolution import current_season
 
 # Blizzard's equipment-slot enum -> the lowercase slug Raidbots uses in a Droptimizer report's
 # profileset results (see bot/raidbots_client.py): shared vocabulary so RaiderSeenItem rows
@@ -214,13 +214,11 @@ async def sync_raider_gear_and_profile(
             session.add(snapshot)
         values = list(item_levels_by_slot.values())
         snapshot.equipped_item_level = sum(values) / len(values)
-        # Same "default to newest" idiom as WeeklyVault.season, resolved per call rather
-        # than passed in from the caller, since it's one cheap indexed query and this
-        # function is called from two different call sites (the nightly batch below, and
-        # /raid/'s single-raider "Refresh Gear" button).
-        snapshot.season = await session.scalar(
-            select(Tier.season).order_by(Tier.season.desc()).limit(1)
-        )
+        # Same current-season idiom as WeeklyVault.season_id, resolved per call rather than
+        # passed in from the caller, since this function is called from two different call sites
+        # (the nightly batch below, and /raid/'s single-raider "Refresh Gear" button).
+        season = await current_season(session)
+        snapshot.season_id = season.id if season else None
 
     return items_touched
 

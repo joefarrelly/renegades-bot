@@ -26,9 +26,13 @@ from bot.blizzard import (
 )
 from bot.cogs.mounts import sync_mounts
 from bot.cogs.sync_kills import sync_kills
-from shared.app_settings import touch_checks_synced_at
+from shared.app_settings import (
+    reset_vault_toggles_if_new_season,
+    touch_checks_synced_at,
+)
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, Tier, WeeklyVault
+from shared.season_resolution import current_season
 from shared.vault import LONDON, RESET_TIME, current_week_start
 
 log = logging.getLogger(__name__)
@@ -231,22 +235,19 @@ _SPECIAL_ASSIGNMENT_IDS = {
 _STORMARION_ASSAULT_IDS = {90962: "Stormarion Assault"}
 
 
-async def _current_season(session: AsyncSession) -> tuple[str | None, set[str]]:
-    """Newest `Tier.season` and its lowercase boss names: same "default to newest" idiom as
-    web/season.py:resolve_season, reimplemented here rather than imported since that helper is
-    web-request-shaped (takes a `requested` override) and this call site has no such override.
+async def _current_season(session: AsyncSession) -> tuple[int | None, set[str]]:
+    """The current season's id (shared/season_resolution.py:current_season) and its lowercase
+    boss names.
     """
-    newest_season = await session.scalar(
-        select(Tier.season).order_by(Tier.season.desc()).limit(1)
-    )
-    if newest_season is None:
+    season = await current_season(session)
+    if season is None:
         return None, set()
     bosses = list(
         await session.scalars(
-            select(Boss).join(Tier).where(Tier.season == newest_season)
+            select(Boss).join(Tier).where(Tier.season_id == season.id)
         )
     )
-    return newest_season, {b.name.lower() for b in bosses}
+    return season.id, {b.name.lower() for b in bosses}
 
 
 def _raid_kills_this_week(
@@ -331,7 +332,9 @@ def _haranir_clears_this_week(
 
 
 async def sync_vault() -> tuple[int, int]:
-    """Upserts this week's WeeklyVault row for every active, Discord-linked raider. Returns
+    """Upserts this week's WeeklyVault row for every active, Discord-linked raider, and bulk-
+    resets every raider's vault_mplus_done/vault_fully_done toggle the first run of a new season
+    (see shared/app_settings.py:reset_vault_toggles_if_new_season). Returns
     (raiders_checked, rows_updated).
     """
     try:
@@ -352,7 +355,8 @@ async def sync_vault() -> tuple[int, int]:
                 )
             )
         )
-        season, season_boss_names = await _current_season(session)
+        season_id, season_boss_names = await _current_season(session)
+        await reset_vault_toggles_if_new_season(session, season_id)
 
         rows_updated = 0
         async with httpx.AsyncClient(timeout=15) as client:
@@ -416,7 +420,7 @@ async def sync_vault() -> tuple[int, int]:
                 existing.stormarion_clears = _quest_clears(
                     completed_quest_ids, _STORMARION_ASSAULT_IDS
                 )
-                existing.season = season
+                existing.season_id = season_id
                 existing.synced_at = now
                 rows_updated += 1
 

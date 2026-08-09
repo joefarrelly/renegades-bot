@@ -1,0 +1,54 @@
+name: Test
+
+on:
+  pull_request:
+    branches: [dev, main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: renegades
+          POSTGRES_PASSWORD: renegades
+          POSTGRES_DB: renegades
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+asyncpg://renegades:renegades@localhost:5432/renegades
+      DISCORD_TOKEN: test-discord-token
+      DISCORD_GUILD_ID: "1"
+      BNET_CLIENT_ID: test-bnet-client-id
+      BNET_CLIENT_SECRET: test-bnet-client-secret
+      WARCRAFTLOGS_CLIENT_ID: test-wcl-client-id
+      WARCRAFTLOGS_CLIENT_SECRET: test-wcl-client-secret
+      WARCRAFTLOGS_GUILD_ID: "1"
+      SECRET_KEY: test-secret-key
+      GOOGLE_CLIENT_ID: test-google-client-id
+      GOOGLE_CLIENT_SECRET: test-google-client-secret
+      SUPER_ADMIN_EMAIL: test@example.com
+      WOWAUDIT_API_KEY: test-wowaudit-api-key
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Run migrations
+        run: alembic upgrade head
+
+      - name: Run pytest
+        run: python -m pytest

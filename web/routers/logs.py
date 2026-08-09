@@ -26,6 +26,7 @@ from bot.wcl_analysis import (
     character_ability_timeline,
     dawn_crystal_violations,
 )
+from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_client import fetch_fight_phase_data, get_token
 from bot.wcl_positions import capture_position_window
 from shared.app_settings import get_app_settings
@@ -37,6 +38,8 @@ from shared.models import (
     FightAbilityUsage,
     FightPositionCapture,
     FightRawEvents,
+    RequiredBuffGroup,
+    Season,
     Tier,
     WarcraftLogsReport,
 )
@@ -45,6 +48,25 @@ from web.season import resolve_season
 
 router = APIRouter(prefix="/logs", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
+
+# Mirrors base.html's `class_colors` Jinja global (also duplicated in web/routers/settings.py
+# and checks.py): the Buffs tab fragment below is rendered standalone, outside a full page's
+# {% extends %} chain, so that global isn't reachable from it.
+CLASS_COLORS = {
+    "Warrior": "#C79C6E",
+    "Paladin": "#F58CBA",
+    "Hunter": "#ABD473",
+    "Rogue": "#FFF569",
+    "Priest": "#FFFFFF",
+    "Death Knight": "#C41E3A",
+    "Shaman": "#0070DE",
+    "Mage": "#69CCF0",
+    "Warlock": "#9482C9",
+    "Monk": "#00FF96",
+    "Druid": "#FF7D0A",
+    "Demon Hunter": "#A330C9",
+    "Evoker": "#33937F",
+}
 
 # A boss can accumulate 200+ ingested pulls over a tier (see FightRawEvents.damage_ability_names
 # docstring): bound how many raid nights the consistency view pulls in one page load.
@@ -608,6 +630,39 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     }
 
 
+async def _buff_groups_for_boss(
+    session: AsyncSession, boss_name: str
+) -> tuple[int | None, list[dict]]:
+    """Resolves Fight.boss_name to a Boss.id (case-insensitive, same best-effort match as
+    _fight_view_context above) and returns it alongside every RequiredBuffGroup as plain dicts
+    (bot.wcl_buffs.missing_buffs_for_fight's expected shape).
+    """
+    boss_id = await session.scalar(
+        select(Boss.id).where(func.lower(Boss.name) == boss_name.lower())
+    )
+    buff_groups = [
+        {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
+        for g in await session.scalars(select(RequiredBuffGroup))
+    ]
+    return boss_id, buff_groups
+
+
+async def _capture_buff_tables(fight: Fight) -> list[dict]:
+    """Fallback for a pull ingested before buff-table capture moved into bot/cogs/logs.py: a
+    live WCL fetch, same rationale as _capture_position_window below. Shouldn't be hit for new
+    pulls going forward, since capture_buff_tables already runs once at ingestion for those.
+    """
+    token = await get_token()
+    async with httpx.AsyncClient(timeout=60) as client:
+        return await capture_buff_tables(
+            client,
+            token,
+            fight.report.report_code,
+            fight.wcl_fight_id,
+            fight.raw_events.player_details,
+        )
+
+
 @router.get("/", response_class=HTMLResponse)
 async def logs_index(
     request: Request,
@@ -628,7 +683,7 @@ async def logs_index(
             select(Fight.report_id)
             .join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
             .join(Tier, Boss.tier_id == Tier.id)
-            .where(Tier.season == season)
+            .where(Tier.season.has(Season.name == season))
         )
         known_reports = select(Fight.report_id).join(
             Boss, func.lower(Boss.name) == func.lower(Fight.boss_name)
@@ -719,7 +774,7 @@ async def bosses_index(
         query = (
             query.join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
             .join(Tier, Boss.tier_id == Tier.id)
-            .where(Tier.season == season)
+            .where(Tier.season.has(Season.name == season))
         )
     query = query.group_by(Fight.boss_name, Fight.difficulty).order_by(
         func.max(WarcraftLogsReport.start_time).desc()
@@ -1024,6 +1079,60 @@ async def _capture_position_window(
             player_details,
             window,
         )
+
+
+@router.get(
+    "/{report_id}/fights/{pull_number}/buffs",
+    response_class=HTMLResponse,
+)
+async def fight_buffs(
+    request: Request,
+    report_id: int,
+    pull_number: int,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    """Serves Fight.buff_check, normally already populated at ingestion time (see
+    bot/cogs/logs.py, which captures FightRawEvents.buff_tables and computes this together with
+    Fight.analysis for every new pull) -- so this route usually just reads a cached column, same
+    as everything else on Fight, with no WCL call and no lazy-on-tab-open cost.
+
+    A pull ingested before buff-table capture existed (buff_tables empty) is the one case that
+    still computes here: a one-time live WCL fetch (see _capture_buff_tables), persisted so it's
+    never fetched live again after this. A RequiredBuffGroup added/edited/deleted later is
+    reflected here automatically too, via the background reanalyze it triggers (see
+    bot/wcl_reanalyze.py), which recomputes Fight.buff_check for every fight with buff_tables
+    already captured -- no WCL calls either, since that raw data is already unfiltered.
+    """
+    fight = await session.scalar(
+        select(Fight)
+        .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
+        .options(selectinload(Fight.raw_events), selectinload(Fight.report))
+    )
+    if fight is None:
+        raise HTTPException(status_code=404, detail="Fight not found")
+    if fight.buff_check is None:
+        raw = fight.raw_events
+        if raw is None:
+            fight.buff_check = {"groups": None}
+        else:
+            if not raw.buff_tables:
+                raw.buff_tables = await _capture_buff_tables(fight)
+            boss_id, buff_groups = await _buff_groups_for_boss(session, fight.boss_name)
+            fight.buff_check = {
+                "groups": missing_buffs_for_fight(
+                    boss_id, raw.buff_tables, raw.player_details, buff_groups
+                )
+            }
+        await session.commit()
+    return templates.TemplateResponse(
+        "logs/_buffs.html",
+        {
+            "request": request,
+            "class_colors": CLASS_COLORS,
+            "groups": fight.buff_check["groups"],
+        },
+    )
 
 
 @router.get(

@@ -201,6 +201,7 @@
   <button type="button" data-tab="summary" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Summary</button>
   <button type="button" data-tab="details" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Details</button>
   <button type="button" data-tab="player" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Player</button>
+  <button type="button" data-tab="buffs" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Buffs</button>
   {% if position_windows %}
   <button type="button" data-tab="positions" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Positions</button>
   {% endif %}
@@ -412,6 +413,12 @@
   </div>
   {% endfor %}
   {% endif %}
+</div>
+
+<div id="panel-buffs" class="fight-panel hidden">
+  <div class="buffs-content" data-report-id="{{ fight.report_id }}" data-pull-number="{{ fight.pull_number }}">
+    <p class="text-gray-400 text-sm">Loading buff check&hellip;</p>
+  </div>
 </div>
 
 {% if position_windows %}
@@ -629,6 +636,18 @@
         if (playback) initPositionPlayback(playback);
       });
   }
+
+  let buffsLoaded = false;
+  function loadBuffs() {
+    if (buffsLoaded) return;
+    buffsLoaded = true;
+    const el = document.querySelector('.buffs-content');
+    fetch(`/logs/${el.dataset.reportId}/fights/${el.dataset.pullNumber}/buffs`)
+      .then(res => res.text())
+      .then(html => { el.innerHTML = html; });
+  }
+  document.querySelector('.fight-tab[data-tab="buffs"]').addEventListener('click', loadBuffs);
+  if (location.hash.slice(1) === 'buffs') loadBuffs();
 
   {% if position_windows %}
   let positionsLoaded = false;

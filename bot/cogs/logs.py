@@ -33,6 +33,7 @@ from bot.wcl_client import (
     fetch_report_fights,
     get_token,
 )
+from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_positions import capture_position_window
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
@@ -40,6 +41,7 @@ from shared.models import (
     Boss,
     Fight,
     FightRawEvents,
+    RequiredBuffGroup,
     TrackedAbility,
     WarcraftLogsReport,
 )
@@ -246,6 +248,10 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         ]
         tracked_by_name = {a["name"]: a for a in tracked_abilities}
         tracked_rows_by_name = {r.name: r for r in tracked_ability_rows}
+        buff_groups = [
+            {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
+            for g in await session.scalars(select(RequiredBuffGroup))
+        ]
         try:
             deaths_by_fight = _group_by_fight(
                 await fetch_report_events(
@@ -331,20 +337,23 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
         )
 
-        boss_windows_cache: dict[str, list] = {}
+        boss_cache: dict[str, Boss | None] = {}
 
-        async def _windows_for_boss(boss_name: str) -> list:
+        async def _boss_for(boss_name: str) -> Boss | None:
             # Fight.boss_name is a plain string captured from WCL, with no FK to Boss --
             # matched case-insensitively, same convention as web/routers/logs.py.
             key = boss_name.lower()
-            if key not in boss_windows_cache:
-                boss = await session.scalar(
+            if key not in boss_cache:
+                boss_cache[key] = await session.scalar(
                     select(Boss)
                     .where(func.lower(Boss.name) == key)
                     .options(selectinload(Boss.position_windows))
                 )
-                boss_windows_cache[key] = boss.position_windows if boss else []
-            return boss_windows_cache[key]
+            return boss_cache[key]
+
+        async def _windows_for_boss(boss_name: str) -> list:
+            boss = await _boss_for(boss_name)
+            return boss.position_windows if boss else []
 
         pull_number = len(existing_fight_ids) + 1
         for fight in new_fights:
@@ -455,12 +464,25 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 healing,
                 tracked_abilities,
             )
+            # WCL includes filler entries (e.g. unfinished trash pulls) with no name/difficulty/
+            # kill status; fall back to sane defaults rather than erroring.
+            boss_name = fight.get("name") or "Unknown"
+            boss = await _boss_for(boss_name)
+            # Captured now, not lazily on first /logs/ Buffs tab view, so opening it never makes
+            # a live WCL call: same "compute after the pull, not on navigation" pattern as
+            # position capture below. Unfiltered by ability id (see FightRawEvents.buff_tables),
+            # so this doubles as the source data reanalyze later recomputes buff_check from
+            # whenever a RequiredBuffGroup is added/edited/deleted, with no further WCL calls.
+            buff_tables = await capture_buff_tables(
+                client, token, code, fight["id"], player_details
+            )
+            buff_check = missing_buffs_for_fight(
+                boss.id if boss else None, buff_tables, player_details, buff_groups
+            )
             new_fight = Fight(
                 report_id=db_report.id,
                 wcl_fight_id=fight["id"],
-                # WCL includes filler entries (e.g. unfinished trash pulls) with no name/
-                # difficulty/kill status; fall back to sane defaults rather than erroring.
-                boss_name=fight.get("name") or "Unknown",
+                boss_name=boss_name,
                 difficulty=DIFFICULTY_NAMES.get(
                     fight["difficulty"], str(fight["difficulty"])
                 )
@@ -471,6 +493,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 duration_ms=fight_end - fight_start,
                 fight_percentage=fight.get("fightPercentage"),
                 analysis=analysis,
+                buff_check={"groups": buff_check},
             )
             session.add(new_fight)
             await session.flush()
@@ -487,6 +510,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     debuff_ability_names=distinct_ability_names(debuffs),
                     debuffs=debuffs,
                     dawn_crystal_debuffs=dawn_crystal_debuffs,
+                    buff_tables=buff_tables,
                 )
             )
 
