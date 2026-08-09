@@ -121,7 +121,7 @@ async def _mounts_context(session: AsyncSession) -> dict:
             .options(
                 selectinload(Mount.raider_statuses).selectinload(MountStatus.raider)
             )
-            .order_by(Mount.name)
+            .order_by(Mount.order, Mount.name)
         )
     )
     # A raider deactivated (e.g. dropped from wowaudit's tracked roster) keeps their historical
