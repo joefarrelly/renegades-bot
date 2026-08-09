@@ -124,6 +124,7 @@ async def setup_index(
     mounts = list(
         await session.scalars(select(Mount).order_by(Mount.order, Mount.name))
     )
+    next_mount_order = max((m.order for m in mounts), default=-1) + 1
     tracked_abilities = list(
         await session.scalars(
             select(TrackedAbility).order_by(
@@ -207,6 +208,7 @@ async def setup_index(
             "seasons_by_expansion": seasons_by_expansion,
             "live_season_id": live_season.id if live_season else None,
             "mounts": mounts,
+            "next_mount_order": next_mount_order,
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
