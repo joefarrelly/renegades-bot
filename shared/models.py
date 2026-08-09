@@ -386,6 +386,7 @@ class Mount(Base):
     name: Mapped[str] = mapped_column(String(100))
     drops_per_kill: Mapped[int] = mapped_column(Integer, default=3)
     blizzard_mount_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    order: Mapped[int] = mapped_column(Integer, default=0)
 
     raider_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="mount")
 

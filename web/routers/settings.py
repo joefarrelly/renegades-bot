@@ -121,7 +121,10 @@ async def setup_index(
     seasons_by_expansion: dict[int, list[Season]] = defaultdict(list)
     for season in await session.scalars(select(Season).order_by(Season.name)):
         seasons_by_expansion[season.expansion_id].append(season)
-    mounts = list(await session.scalars(select(Mount).order_by(Mount.name)))
+    mounts = list(
+        await session.scalars(select(Mount).order_by(Mount.order, Mount.name))
+    )
+    next_mount_order = max((m.order for m in mounts), default=-1) + 1
     tracked_abilities = list(
         await session.scalars(
             select(TrackedAbility).order_by(
@@ -205,6 +208,7 @@ async def setup_index(
             "seasons_by_expansion": seasons_by_expansion,
             "live_season_id": live_season.id if live_season else None,
             "mounts": mounts,
+            "next_mount_order": next_mount_order,
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
@@ -1146,14 +1150,16 @@ async def search_mounts(
 async def create_mount(
     name: str = Form(...),
     drops_per_kill: int = Form(3),
-    blizzard_mount_id: int | None = Form(None),
+    blizzard_mount_id: str | None = Form(None),
+    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
         Mount(
             name=name,
             drops_per_kill=drops_per_kill,
-            blizzard_mount_id=blizzard_mount_id,
+            blizzard_mount_id=int(blizzard_mount_id) if blizzard_mount_id else None,
+            order=order,
         )
     )
     await session.commit()
@@ -1165,14 +1171,16 @@ async def update_mount(
     mount_id: int,
     name: str = Form(...),
     drops_per_kill: int = Form(3),
-    blizzard_mount_id: int | None = Form(None),
+    blizzard_mount_id: str | None = Form(None),
+    order: int = Form(0),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     mount = await session.get(Mount, mount_id)
     if mount:
         mount.name = name
         mount.drops_per_kill = drops_per_kill
-        mount.blizzard_mount_id = blizzard_mount_id
+        mount.blizzard_mount_id = int(blizzard_mount_id) if blizzard_mount_id else None
+        mount.order = order
         await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
 

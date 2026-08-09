@@ -314,6 +314,11 @@
       <input id="mount-blizzard-id" name="blizzard_mount_id" type="number" placeholder="optional"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
     </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Order</label>
+      <input name="order" type="number" value="{{ next_mount_order }}"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-16">
+    </div>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
@@ -366,12 +371,13 @@
 {% for mount in mounts %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
   <div>
+    <span class="text-gray-600 text-sm mr-2">#{{ mount.order }}</span>
     <span class="font-semibold text-white">{{ mount.name }}</span>
     <span class="text-gray-500 text-sm ml-2">{{ mount.drops_per_kill }}/kill</span>
   </div>
   <div class="flex items-center gap-4">
     <button type="button" class="mount-edit-btn text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
-      data-mount-id="{{ mount.id }}" data-mount-name="{{ mount.name }}" data-mount-drops="{{ mount.drops_per_kill }}" data-mount-blizzard-id="{{ mount.blizzard_mount_id or '' }}">Edit</button>
+      data-mount-id="{{ mount.id }}" data-mount-name="{{ mount.name }}" data-mount-drops="{{ mount.drops_per_kill }}" data-mount-blizzard-id="{{ mount.blizzard_mount_id or '' }}" data-mount-order="{{ mount.order }}">Edit</button>
     <form method="post" action="/settings/mounts/{{ mount.id }}/delete" data-fetch>
       <button type="button" onclick="openConfirm('Delete {{ mount.name }}?', () => this.closest('form').requestSubmit())"
         class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
@@ -400,6 +406,11 @@
       <div>
         <label class="block text-xs text-gray-400 mb-1">Blizzard Mount ID</label>
         <input id="mount-edit-blizzard-id" name="blizzard_mount_id" type="number" placeholder="optional"
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Order</label>
+        <input id="mount-edit-order" name="order" type="number" required
           class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
       </div>
       <div class="flex justify-end gap-3 pt-1">
@@ -1716,11 +1727,12 @@
     });
   });
 
-  function openMountEdit(id, name, drops, blizzardId) {
+  function openMountEdit(id, name, drops, blizzardId, order) {
     document.getElementById('mount-edit-form').action = `/settings/mounts/${id}/edit`;
     document.getElementById('mount-edit-name').value = name;
     document.getElementById('mount-edit-drops').value = drops;
     document.getElementById('mount-edit-blizzard-id').value = blizzardId;
+    document.getElementById('mount-edit-order').value = order;
     document.getElementById('mount-edit-modal').classList.remove('hidden');
   }
 
@@ -1731,7 +1743,7 @@
   document.querySelectorAll('.mount-edit-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const d = btn.dataset;
-      openMountEdit(d.mountId, d.mountName, d.mountDrops, d.mountBlizzardId);
+      openMountEdit(d.mountId, d.mountName, d.mountDrops, d.mountBlizzardId, d.mountOrder);
     });
   });
 
