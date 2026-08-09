@@ -290,7 +290,7 @@
     // see the dataviz skill's guidance on why ~20 distinct hues (one per raider) isn't viable.
     const HIGHLIGHT_COLORS = ['#3987e5', '#d95926', '#199e70'];
     const MAX_HIGHLIGHTED = 3;
-    // Default to the table's top row (furthest behind this week) so the chart never opens blank.
+    // Default to the table's top row (highest current ilvl) so the chart never opens blank.
     let highlighted = raiders.length ? [raiders[0].id] : [];
 
     const margin = { top: 12, right: 16, bottom: 28, left: 40 };

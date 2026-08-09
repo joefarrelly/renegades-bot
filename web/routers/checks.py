@@ -520,24 +520,27 @@ async def _gear_context(session: AsyncSession, gear_season: str | None) -> dict:
             cells.append({"ilvl": round(avg, 1), "tint": _gear_z_tint(z)})
         rows.append({"raider": raider, "cells": cells})
 
-    # Furthest-behind-this-week first -- the table's whole point is surfacing who needs a look,
-    # not an alphabetical roster list officers already see on every other tab.
+    # Highest current ilvl first -- not an alphabetical roster list officers already see on
+    # every other tab.
     rows.sort(
         key=lambda row: next(
             (c["ilvl"] for c in reversed(row["cells"]) if c is not None), 0
-        )
+        ),
+        reverse=True,
     )
 
+    # Same order as `rows` (highest ilvl first), not the query's alphabetical order -- so the
+    # chart's default-highlighted raider (see initGearChart in checks/index.html) actually
+    # matches the table's top row rather than an unrelated alphabetical pick.
     chart_data = {
         "weeks": [w.isoformat() for w in weeks],
         "raiders": [
             {
-                "id": raider.id,
-                "name": raider.character_name,
-                "values": [weekly_avg.get(raider.id, {}).get(w) for w in weeks],
+                "id": row["raider"].id,
+                "name": row["raider"].character_name,
+                "values": [weekly_avg.get(row["raider"].id, {}).get(w) for w in weeks],
             }
-            for raider in raiders
-            if raider.id in weekly_avg
+            for row in rows
         ],
     }
 
