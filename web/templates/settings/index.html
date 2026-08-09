@@ -1027,6 +1027,91 @@
 <p class="text-gray-500 mb-8">No buff groups configured yet.</p>
 {% endif %}
 
+{# ── Required Enchants ── #}
+<h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Required Enchants</h2>
+<p class="text-sm text-gray-500 mb-4">Checked by the Buffs tab on a pull's /logs/ page: every player's equipped item in this slot should have an enchant from Rank 2 IDs. A rank 1 or untracked enchant is flagged as weaker rather than missing; no enchant at all is flagged as missing. List every current choice for the slot in the same group (e.g. all 3 stat options), not just one. Editing here takes effect immediately, no bot restart needed.</p>
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
+  <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Required Enchant</h3>
+  <form method="post" action="/settings/required-enchants" class="flex flex-wrap gap-3 items-end" data-fetch>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Slot</label>
+      <select name="slot" required
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+        {% for value, label in enchant_slot_labels.items() %}
+        <option value="{{ value }}">{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Rank 2 IDs (comma-separated)</label>
+      <input name="rank2_enchant_ids" required placeholder="8018, 8020, 8022"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Rank 1 IDs (comma-separated, reference only)</label>
+      <input name="rank1_enchant_ids" placeholder="8017, 8019, 8021"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+    </div>
+    <button type="submit"
+      class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
+  </form>
+</div>
+
+{% macro render_required_enchant_card(enchant) %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="required-enchant-row-{{ enchant.id }}">
+    <div class="view-mode flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <span class="font-semibold text-white text-sm truncate">{{ enchant_slot_labels.get(enchant.slot, enchant.slot) }}</span>
+        <span class="text-gray-500 text-xs shrink-0">R2: {{ enchant.rank2_enchant_ids | join(', ') }}</span>
+        <span class="text-gray-500 text-xs shrink-0">R1: {{ enchant.rank1_enchant_ids | join(', ') }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('required-enchant-row-{{ enchant.id }}')">Edit</button>
+        <form method="post" action="/settings/required-enchants/{{ enchant.id }}/delete" data-fetch class="flex items-center">
+          <button type="button" onclick="openConfirm('Delete {{ enchant_slot_labels.get(enchant.slot, enchant.slot) }}?', () => this.closest('form').requestSubmit())"
+            class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+        </form>
+      </div>
+    </div>
+    <form method="post" action="/settings/required-enchants/{{ enchant.id }}/edit" class="edit-mode hidden flex flex-wrap gap-3 items-end mt-3" data-fetch>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Slot</label>
+        <select name="slot" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+          {% for value, label in enchant_slot_labels.items() %}
+          <option value="{{ value }}" {{ 'selected' if value == enchant.slot }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Rank 2 IDs (comma-separated)</label>
+        <input name="rank2_enchant_ids" value="{{ enchant.rank2_enchant_ids | join(', ') }}" required
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Rank 1 IDs (comma-separated, reference only)</label>
+        <input name="rank1_enchant_ids" value="{{ enchant.rank1_enchant_ids | join(', ') }}"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <button type="submit"
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+        onclick="toggleEdit('required-enchant-row-{{ enchant.id }}')">Cancel</button>
+    </form>
+  </div>
+{% endmacro %}
+
+{% if required_enchants %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-6">
+  {% for enchant in required_enchants %}
+  {{ render_required_enchant_card(enchant) }}
+  {% endfor %}
+</div>
+{% else %}
+<p class="text-gray-500 mb-8">No required enchants configured yet.</p>
+{% endif %}
+
 </div>
 
 <div id="panel-loot" class="setup-panel hidden">
