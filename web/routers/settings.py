@@ -453,10 +453,12 @@ async def reorder_tiers(
 async def create_boss(
     tier_id: int = Form(...),
     name: str = Form(...),
-    order: int = Form(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    session.add(Boss(tier_id=tier_id, name=name, order=order))
+    max_order = await session.scalar(
+        select(func.max(Boss.order)).where(Boss.tier_id == tier_id)
+    )
+    session.add(Boss(tier_id=tier_id, name=name, order=(max_order or 0) + 1))
     await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
 
@@ -493,15 +495,27 @@ async def edit_boss_form(
 async def update_boss(
     boss_id: int,
     name: str = Form(...),
-    order: int = Form(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss:
         boss.name = name
-        boss.order = order
         await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/bosses/reorder")
+async def reorder_bosses(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    data = await request.json()
+    for index, boss_id in enumerate(data.get("boss_ids", [])):
+        boss = await session.get(Boss, int(boss_id))
+        if boss:
+            boss.order = index + 1
+    await session.commit()
+    return JSONResponse({"ok": True})
 
 
 @router.post("/bosses/{boss_id}/delete")

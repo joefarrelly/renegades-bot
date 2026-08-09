@@ -321,11 +321,7 @@
 {% endmacro %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
-  <a href="/settings/" class="text-gray-400 hover:text-white">Raid Setup</a>
-  <span class="text-gray-600">›</span>
-  <a href="/settings/#expansion-{{ boss.tier.expansion_id }}" class="text-gray-400 hover:text-white">{{ boss.tier.expansion.name }}</a>
-  <span class="text-gray-600">›</span>
-  <a href="/settings/#tier-{{ boss.tier_id }}" class="text-gray-400 hover:text-white">{{ boss.tier.name }}</a>
+  <a href="/settings/#tier-{{ boss.tier_id }}" class="text-gray-400 hover:text-white">Raid Setup</a>
   <span class="text-gray-600">›</span>
   <span class="text-white font-semibold text-base">{{ boss.name }}</span>
 </div>
@@ -335,11 +331,6 @@
     <div class="flex-1 min-w-[12rem]">
       <label class="block text-xs text-gray-400 mb-1">Name</label>
       <input name="name" value="{{ boss.name }}" required
-        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-    </div>
-    <div class="w-32">
-      <label class="block text-xs text-gray-400 mb-1">Order</label>
-      <input name="order" type="number" min="1" value="{{ boss.order }}" required
         class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
     </div>
     <div class="flex gap-3">
