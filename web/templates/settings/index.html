@@ -952,9 +952,7 @@
   </form>
 </div>
 
-{% if buff_groups %}
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-8">
-  {% for group in buff_groups %}
+{% macro render_buff_group_card(group) %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg px-3 py-2" id="buff-group-row-{{ group.id }}">
     <div class="view-mode flex items-center justify-between gap-2">
       <div class="min-w-0">
@@ -997,8 +995,25 @@
         onclick="toggleEdit('buff-group-row-{{ group.id }}')">Cancel</button>
     </form>
   </div>
+{% endmacro %}
+
+{% if buff_groups %}
+{% if buff_groups_every_boss %}
+<h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">Every boss</h3>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-6">
+  {% for group in buff_groups_every_boss %}
+  {{ render_buff_group_card(group) }}
   {% endfor %}
 </div>
+{% endif %}
+{% for tier_name, tier_groups in buff_groups_by_tier.items() %}
+<h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">{{ tier_name }}</h3>
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 mb-6">
+  {% for group in tier_groups %}
+  {{ render_buff_group_card(group) }}
+  {% endfor %}
+</div>
+{% endfor %}
 {% else %}
 <p class="text-gray-500 mb-8">No buff groups configured yet.</p>
 {% endif %}

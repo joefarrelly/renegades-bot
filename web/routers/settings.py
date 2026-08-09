@@ -298,10 +298,25 @@ async def setup_index(
     buff_groups = list(
         await session.scalars(
             select(RequiredBuffGroup)
-            .options(selectinload(RequiredBuffGroup.boss))
+            .options(selectinload(RequiredBuffGroup.boss).selectinload(Boss.tier))
             .order_by(RequiredBuffGroup.label)
         )
     )
+    # Split into "every boss" groups (boss_id is null) and boss-scoped groups bucketed by raid,
+    # so the settings page doesn't dump both kinds into one flat, unordered grid once there are
+    # enough boss-scoped groups to make that hard to scan. Boss-scoped groups are sorted by the
+    # raid's own display order (Tier.order) then boss order within it, matching raid progression
+    # rather than alphabetically, and bucketed into a dict keyed by tier name -- dict insertion
+    # order matches the sort since a tier's groups are contiguous after sorting by tier.order
+    # first.
+    buff_groups_every_boss = [g for g in buff_groups if g.boss_id is None]
+    boss_scoped_buff_groups = sorted(
+        (g for g in buff_groups if g.boss_id is not None),
+        key=lambda g: (g.boss.tier.order, g.boss.order, g.label),
+    )
+    buff_groups_by_tier: dict[str, list[RequiredBuffGroup]] = {}
+    for g in boss_scoped_buff_groups:
+        buff_groups_by_tier.setdefault(g.boss.tier.name, []).append(g)
     # For the Buff Group form's boss scope dropdown: RequiredBuffGroup.boss_id is nullable
     # (null = applies to every boss, e.g. a flask/food group), set (scoped to one boss, e.g. a
     # Vantus Rune, whose spell id differs per boss).
@@ -374,6 +389,8 @@ async def setup_index(
             "wow_classes": WOW_CLASSES,
             "class_specs": CLASS_SPECS,
             "buff_groups": buff_groups,
+            "buff_groups_every_boss": buff_groups_every_boss,
+            "buff_groups_by_tier": buff_groups_by_tier,
             "all_bosses": all_bosses,
             "droptimizer_consumable_options": droptimizer_consumable_options,
             "droptimizer_consumable_presets": droptimizer_consumable_presets,
