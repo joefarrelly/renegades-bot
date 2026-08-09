@@ -321,11 +321,7 @@
 {% endmacro %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
-  <a href="/settings/" class="text-gray-400 hover:text-white">Raid Setup</a>
-  <span class="text-gray-600">›</span>
-  <a href="/settings/#expansion-{{ boss.tier.expansion_id }}" class="text-gray-400 hover:text-white">{{ boss.tier.expansion.name }}</a>
-  <span class="text-gray-600">›</span>
-  <a href="/settings/#tier-{{ boss.tier_id }}" class="text-gray-400 hover:text-white">{{ boss.tier.name }}</a>
+  <a href="/settings/#tier-{{ boss.tier_id }}" class="text-gray-400 hover:text-white">Raid Setup</a>
   <span class="text-gray-600">›</span>
   <span class="text-white font-semibold text-base">{{ boss.name }}</span>
 </div>
