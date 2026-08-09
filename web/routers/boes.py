@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from shared.models import BoeItem
+from shared.models import BoeItem, Season
 from web.deps import get_session, require_officer
 from web.season import resolve_season
 
@@ -26,7 +26,7 @@ async def boes_index(
 
     query = select(BoeItem).options(joinedload(BoeItem.raider))
     if season is not None:
-        query = query.where(BoeItem.season == season)
+        query = query.where(BoeItem.season.has(Season.name == season))
     boes = list(await session.scalars(query.order_by(BoeItem.looted_at.desc())))
     return templates.TemplateResponse(
         "boes/index.html",

@@ -1,5 +1,7 @@
 import json
 from base64 import b64encode
+from collections import defaultdict
+from datetime import date
 from io import BytesIO
 from urllib.parse import quote
 
@@ -34,6 +36,7 @@ from bot.tracked_abilities import (
     store_cooldown_export,
 )
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
+from shared.app_settings import get_app_settings
 from shared.class_data import CLASS_SPECS
 from shared.models import (
     AbilityDisplayName,
@@ -50,6 +53,7 @@ from shared.models import (
     Mount,
     Raider,
     RequiredBuffGroup,
+    Season,
     SimcTalentPreset,
     Tier,
     TrackedAbility,
@@ -106,7 +110,16 @@ async def setup_index(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    expansions = list(await session.scalars(select(Expansion).order_by(Expansion.name)))
+    expansions = list(
+        await session.scalars(
+            select(Expansion)
+            .options(selectinload(Expansion.tiers).selectinload(Tier.bosses))
+            .order_by(Expansion.name)
+        )
+    )
+    seasons_by_expansion: dict[int, list[Season]] = defaultdict(list)
+    for season in await session.scalars(select(Season).order_by(Season.name)):
+        seasons_by_expansion[season.expansion_id].append(season)
     mounts = list(await session.scalars(select(Mount).order_by(Mount.name)))
     tracked_abilities = list(
         await session.scalars(
@@ -119,7 +132,17 @@ async def setup_index(
     class_cooldowns = [a for a in tracked_abilities if a.wow_class is not None]
     buff_groups = list(
         await session.scalars(
-            select(RequiredBuffGroup).order_by(RequiredBuffGroup.label)
+            select(RequiredBuffGroup)
+            .options(selectinload(RequiredBuffGroup.boss))
+            .order_by(RequiredBuffGroup.label)
+        )
+    )
+    # For the Buff Group form's boss scope dropdown: RequiredBuffGroup.boss_id is nullable
+    # (null = applies to every boss, e.g. a flask/food group), set (scoped to one boss, e.g. a
+    # Vantus Rune, whose spell id differs per boss).
+    all_bosses = list(
+        await session.scalars(
+            select(Boss).options(selectinload(Boss.tier)).order_by(Boss.name)
         )
     )
     droptimizer_consumable_options = list(
@@ -170,18 +193,22 @@ async def setup_index(
             .order_by(Raider.character_name)
         )
     )
+    app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
         "settings/index.html",
         {
             "request": request,
             "user": user,
             "expansions": expansions,
+            "seasons_by_expansion": seasons_by_expansion,
             "mounts": mounts,
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
             "wow_classes": WOW_CLASSES,
             "class_specs": CLASS_SPECS,
             "buff_groups": buff_groups,
+            "all_bosses": all_bosses,
+            "raids_import_enabled": app_settings.raids_import_enabled,
             "droptimizer_consumable_options": droptimizer_consumable_options,
             "droptimizer_consumable_presets": droptimizer_consumable_presets,
             "simc_talent_presets": simc_talent_presets,
@@ -226,29 +253,80 @@ async def delete_expansion(
     return RedirectResponse(url="/settings/", status_code=303)
 
 
-# ── Tiers ─────────────────────────────────────────────────────────────────────
+# ── Seasons (see shared/models.py:Season for what the two dates drive) ─────────
 
 
-@router.get("/expansions/{expansion_id}", response_class=HTMLResponse)
-async def tiers_index(
-    request: Request,
-    expansion_id: int,
+@router.post("/seasons")
+async def create_season(
+    expansion_id: int = Form(...),
+    name: str = Form(...),
+    preseason_start_date: date = Form(...),
+    season_start_date: date = Form(...),
+    end_date: date | None = Form(None),
     session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_officer),
-) -> HTMLResponse:
-    expansion = await session.scalar(
-        select(Expansion)
-        .where(Expansion.id == expansion_id)
-        .options(selectinload(Expansion.tiers).selectinload(Tier.bosses))
+) -> RedirectResponse:
+    session.add(
+        Season(
+            expansion_id=expansion_id,
+            name=name,
+            preseason_start_date=preseason_start_date,
+            season_start_date=season_start_date,
+            end_date=end_date,
+        )
     )
-    return templates.TemplateResponse(
-        "settings/tiers.html",
-        {
-            "request": request,
-            "user": user,
-            "expansion": expansion,
-        },
-    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return RedirectResponse(
+            url=_err("/settings/", f"{name} already exists for that expansion"),
+            status_code=303,
+        )
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/seasons/{season_id}/edit")
+async def update_season(
+    season_id: int,
+    expansion_id: int = Form(...),
+    name: str = Form(...),
+    preseason_start_date: date = Form(...),
+    season_start_date: date = Form(...),
+    end_date: date | None = Form(None),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    season = await session.get(Season, season_id)
+    if season:
+        season.expansion_id = expansion_id
+        season.name = name
+        season.preseason_start_date = preseason_start_date
+        season.season_start_date = season_start_date
+        season.end_date = end_date
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/seasons/{season_id}/delete")
+async def delete_season(
+    season_id: int,
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    season = await session.get(Season, season_id)
+    if season:
+        try:
+            await session.delete(season)
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            return RedirectResponse(
+                url=_err("/settings/", "Cannot delete: season has raids"),
+                status_code=303,
+            )
+        return RedirectResponse(url="/settings/", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+# ── Tiers ─────────────────────────────────────────────────────────────────────
 
 
 @router.post("/tiers")
@@ -256,7 +334,7 @@ async def create_tier(
     expansion_id: int = Form(...),
     name: str = Form(...),
     slug: str = Form(...),
-    season: str = Form(...),
+    season_id: int = Form(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     max_order = await session.scalar(
@@ -267,12 +345,12 @@ async def create_tier(
             expansion_id=expansion_id,
             name=name,
             slug=slug,
-            season=season,
+            season_id=season_id,
             order=(max_order or 0) + 1,
         )
     )
     await session.commit()
-    return RedirectResponse(url=f"/settings/expansions/{expansion_id}", status_code=303)
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/tiers/{tier_id}/edit")
@@ -280,19 +358,15 @@ async def update_tier(
     tier_id: int,
     name: str = Form(...),
     slug: str = Form(...),
-    season: str = Form(...),
+    season_id: int = Form(...),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     tier = await session.get(Tier, tier_id)
     if tier:
         tier.name = name
         tier.slug = slug
-        tier.season = season
+        tier.season_id = season_id
         await session.commit()
-        return RedirectResponse(
-            url=f"/settings/expansions/{tier.expansion_id}#tier-{tier.id}",
-            status_code=303,
-        )
     return RedirectResponse(url="/settings/", status_code=303)
 
 
@@ -303,22 +377,16 @@ async def delete_tier(
 ) -> RedirectResponse:
     tier = await session.get(Tier, tier_id)
     if tier:
-        expansion_id = tier.expansion_id
         try:
             await session.delete(tier)
             await session.commit()
         except IntegrityError:
             await session.rollback()
             return RedirectResponse(
-                url=_err(
-                    f"/settings/expansions/{expansion_id}",
-                    "Cannot delete: tier has bosses",
-                ),
+                url=_err("/settings/", "Cannot delete: tier has bosses"),
                 status_code=303,
             )
-        return RedirectResponse(
-            url=f"/settings/expansions/{expansion_id}", status_code=303
-        )
+        return RedirectResponse(url="/settings/", status_code=303)
     return RedirectResponse(url="/settings/", status_code=303)
 
 
@@ -348,12 +416,7 @@ async def create_boss(
 ) -> RedirectResponse:
     session.add(Boss(tier_id=tier_id, name=name, order=order))
     await session.commit()
-    expansion_id = await session.scalar(
-        select(Tier.expansion_id).where(Tier.id == tier_id)
-    )
-    return RedirectResponse(
-        url=f"/settings/expansions/{expansion_id}#tier-{tier_id}", status_code=303
-    )
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.get("/bosses/{boss_id}/edit", response_class=HTMLResponse)
@@ -396,13 +459,6 @@ async def update_boss(
         boss.name = name
         boss.order = order
         await session.commit()
-        expansion_id = await session.scalar(
-            select(Tier.expansion_id).where(Tier.id == boss.tier_id)
-        )
-        return RedirectResponse(
-            url=f"/settings/expansions/{expansion_id}#tier-{boss.tier_id}",
-            status_code=303,
-        )
     return RedirectResponse(url="/settings/", status_code=303)
 
 
@@ -413,25 +469,16 @@ async def delete_boss(
 ) -> RedirectResponse:
     boss = await session.get(Boss, boss_id)
     if boss:
-        tier_id = boss.tier_id
-        expansion_id = await session.scalar(
-            select(Tier.expansion_id).where(Tier.id == tier_id)
-        )
         try:
             await session.delete(boss)
             await session.commit()
         except IntegrityError:
             await session.rollback()
             return RedirectResponse(
-                url=_err(
-                    f"/settings/expansions/{expansion_id}#tier-{tier_id}",
-                    "Cannot delete: boss has kill records",
-                ),
+                url=_err("/settings/", "Cannot delete: boss has kill records"),
                 status_code=303,
             )
-        return RedirectResponse(
-            url=f"/settings/expansions/{expansion_id}#tier-{tier_id}", status_code=303
-        )
+        return RedirectResponse(url="/settings/", status_code=303)
     return RedirectResponse(url="/settings/", status_code=303)
 
 
@@ -1228,39 +1275,54 @@ async def delete_ability_display_name(
     return RedirectResponse(url="/settings/", status_code=303)
 
 
-# ── Required Buff Groups (checked by /check_buffs) ────────────────────────────
+# ── Required Buff Groups (checked by /logs/'s Buffs tab) ───────────────────────
 
 
 @router.post("/buff-groups")
 async def create_buff_group(
+    background_tasks: BackgroundTasks,
     label: str = Form(...),
     ability_ids: str = Form(...),
+    boss_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
-        RequiredBuffGroup(label=label, ability_ids=_parse_ability_ids(ability_ids))
+        RequiredBuffGroup(
+            label=label,
+            ability_ids=_parse_ability_ids(ability_ids),
+            boss_id=boss_id,
+        )
     )
     await session.commit()
+    # Retroactively applies this group to every already-ingested pull with buff_tables captured
+    # (real-time, no WCL calls -- see bot/wcl_reanalyze.py), same trigger TrackedAbility CRUD
+    # already uses.
+    background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/buff-groups/{group_id}/edit")
 async def update_buff_group(
+    background_tasks: BackgroundTasks,
     group_id: int,
     label: str = Form(...),
     ability_ids: str = Form(...),
+    boss_id: int | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     group = await session.get(RequiredBuffGroup, group_id)
     if group:
         group.label = label
         group.ability_ids = _parse_ability_ids(ability_ids)
+        group.boss_id = boss_id
         await session.commit()
+        background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/settings/", status_code=303)
 
 
 @router.post("/buff-groups/{group_id}/delete")
 async def delete_buff_group(
+    background_tasks: BackgroundTasks,
     group_id: int,
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
@@ -1268,6 +1330,7 @@ async def delete_buff_group(
     if group:
         await session.delete(group)
         await session.commit()
+        background_tasks.add_task(spawn_reanalyze_subprocess)
     return RedirectResponse(url="/settings/", status_code=303)
 
 
@@ -1865,8 +1928,12 @@ async def _bnet_get(token: str, path: str) -> dict:
 @router.get("/import/", response_class=HTMLResponse)
 async def import_index(
     request: Request,
+    session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    app_settings = await get_app_settings(session)
+    if not app_settings.raids_import_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
     try:
         token = await _bnet_token()
         data = await _bnet_get(token, "/data/wow/journal-expansion/index")
@@ -1886,8 +1953,12 @@ async def import_index(
 async def import_preview(
     request: Request,
     expansion_id: int,
+    session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    app_settings = await get_app_settings(session)
+    if not app_settings.raids_import_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
     try:
         token = await _bnet_token()
         exp_data = await _bnet_get(token, f"/data/wow/journal-expansion/{expansion_id}")
@@ -1936,6 +2007,9 @@ async def import_seed(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> RedirectResponse:
+    app_settings = await get_app_settings(session)
+    if not app_settings.raids_import_enabled:
+        raise HTTPException(status_code=404, detail="Not found")
     try:
         token = await _bnet_token()
         exp_data = await _bnet_get(token, f"/data/wow/journal-expansion/{expansion_id}")
@@ -1953,6 +2027,18 @@ async def import_seed(
     if expansion is None:
         expansion = Expansion(name=exp_name, slug=exp_slug)
         session.add(expansion)
+        await session.flush()
+
+    # Get-or-create by (expansion, name), same upsert convention as Expansion/Tier above --
+    # kept free-text here (rather than picking from an existing Season dropdown, like the manual
+    # "Add Raid" form does) so importing a brand-new expansion doesn't require pre-creating a
+    # Season first: there's nothing to pick from yet the very first time this runs for it.
+    season_row = await session.scalar(
+        select(Season).where(Season.expansion_id == expansion.id, Season.name == season)
+    )
+    if season_row is None:
+        season_row = Season(expansion_id=expansion.id, name=season)
+        session.add(season_row)
         await session.flush()
 
     for inst_ref in exp_data.get("raids", []):
@@ -1974,7 +2060,7 @@ async def import_seed(
                 expansion_id=expansion.id,
                 name=inst_name,
                 slug=inst_slug,
-                season=season,
+                season_id=season_row.id,
             )
             session.add(tier)
             await session.flush()

@@ -13,7 +13,8 @@ from sqlalchemy.orm import joinedload
 from bot.checks import is_officer
 from bot.config import settings
 from shared.database import AsyncSessionLocal
-from shared.models import BoeItem, Raider, Tier
+from shared.models import BoeItem, Raider
+from shared.season_resolution import current_season
 
 log = logging.getLogger(__name__)
 
@@ -116,19 +117,15 @@ class Boes(commands.Cog):
                 )
                 return
 
-            # Same "newest season" idiom as SeasonSurvey's stamping in bot/cogs/apply.py.
-            all_seasons = list(
-                await session.scalars(
-                    select(Tier.season).distinct().order_by(Tier.season)
-                )
-            )
+            # Same current-season idiom as SeasonSurvey's stamping in bot/cogs/apply.py.
+            season = await current_season(session)
             boe = BoeItem(
                 raider_id=raider.id,
                 armour_type=armour_type,
                 slot=slot,
                 difficulty=difficulty,
                 looted_at=datetime.now(timezone.utc),
-                season=all_seasons[-1] if all_seasons else None,
+                season_id=season.id if season else None,
             )
             session.add(boe)
             await session.commit()

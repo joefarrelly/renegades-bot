@@ -1,0 +1,25 @@
+{% if groups is none %}
+<p class="text-gray-400 text-sm">No player roster found for this pull.</p>
+{% elif groups == [] %}
+<p class="text-gray-400 text-sm">No required buff groups configured in /settings/.</p>
+{% else %}
+<div class="space-y-6">
+  {% for group in groups %}
+  <section>
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h2>
+    {% if not group.missing %}
+    <p class="text-green-400 text-sm">Every player had this buff.</p>
+    {% else %}
+    <div class="flex flex-wrap gap-1.5">
+      {% for player in group.missing %}
+      <span class="text-xs px-2 py-1 rounded bg-gray-900 border border-red-900"
+        style="color: {{ class_colors.get(player.class, '#ffffff') }}">
+        {{ player.name }}
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endif %}

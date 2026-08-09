@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.class_data import ARMOR_TYPE, TIER_TOKEN
-from shared.models import Raider, SeasonSurvey
+from shared.models import Raider, Season, SeasonSurvey
 from web.deps import get_session, require_officer
 from web.season import resolve_season
 
@@ -52,7 +52,7 @@ async def applications_index(
 
     query = select(SeasonSurvey).order_by(SeasonSurvey.submitted_at.desc())
     if season is not None:
-        query = query.where(SeasonSurvey.season == season)
+        query = query.where(SeasonSurvey.season.has(Season.name == season))
     surveys = list(await session.scalars(query))
 
     by_role: dict[str, list[SeasonSurvey]] = {

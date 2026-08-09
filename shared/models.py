@@ -35,6 +35,59 @@ class Expansion(Base):
         return f"<Expansion {self.name}>"
 
 
+class Season(Base):
+    """First-class season date boundaries, driving the app's one shared notion of "current
+    season" (shared/season_resolution.py:current_season), used for both page-default season
+    selection (web/season.py:resolve_season) and the automatic stamps that tag new data with a
+    season on write. `Tier.season_id`/`SeasonSurvey.season_id`/`BoeItem.season_id`/
+    `WeeklyVault.season_id`/`RaiderGearSnapshot.season_id` are all real FKs to this table's `id`;
+    this table only supplies the *dates* deciding which `Season` row currently counts as
+    "current".
+
+    `expansion_id` + `name` is unique together, not `name` alone: a season number resets with
+    each new expansion (the next expansion's own "Season 1" is a different season from this
+    expansion's), so `name` alone can collide across expansions. `id` stays a plain auto-
+    increment primary key regardless (not composite) -- every FK/lookup elsewhere just needs one
+    column to reference.
+
+    `preseason_start_date`: when stamping/resolution switches TO this season -- typically a new
+    patch's release, ahead of the season "officially" starting a week or more later. Compared in
+    `shared/season_resolution.py:current_season()` against `shared/vault.py:current_week_start()`
+    (the most recent Wednesday Great Vault reset, Europe/London-local and so already DST-aware),
+    not a bare UTC calendar date, so switchover lands on the same weekly-reset boundary as the
+    vault/gear-snapshot weeks rather than hours early at UTC midnight. Null for a season that's
+    simply the current baseline with nothing dated yet to supersede it (e.g. a freshly-live
+    season needs no explicit date of its own until the *next* season's preseason_start_date gives
+    resolution something to compare against) -- `current_season()` only picks an undated season
+    as a fallback once no dated season's start has passed yet.
+
+    `season_start_date`: when the season "properly" begins (its first real raid-lockout week),
+    used only to derive the preseason week-numbering offset on `/checks/vault/history` (see
+    `web/routers/checks.py:_vault_history_context`) -- how many Wednesday-week boundaries
+    (`shared/vault.py:current_week_start`) fall between `preseason_start_date` and this, so that
+    gap displays as Week 0, Week -1, etc. rather than Week 1, Week 2. Null if this season has (or
+    had) no preseason gap.
+
+    `end_date`: informational only, not consulted by `current_season()` -- typically set once the
+    next season's `preseason_start_date` is known, to that same date.
+    """
+
+    __tablename__ = "seasons"
+    __table_args__ = (UniqueConstraint("expansion_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    expansion_id: Mapped[int] = mapped_column(ForeignKey("expansions.id"))
+    name: Mapped[str] = mapped_column(String(50))  # e.g. "Season 1"
+    preseason_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    season_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    expansion: Mapped["Expansion"] = relationship()
+
+    def __repr__(self) -> str:
+        return f"<Season {self.name}>"
+
+
 class Tier(Base):
     """A raid instance within an expansion, e.g. 'The Voidspire'."""
 
@@ -44,10 +97,11 @@ class Tier(Base):
     expansion_id: Mapped[int] = mapped_column(ForeignKey("expansions.id"))
     name: Mapped[str] = mapped_column(String(100))
     slug: Mapped[str] = mapped_column(String(50), unique=True)
-    season: Mapped[str] = mapped_column(String(20))  # e.g. "Season 1"
+    season_id: Mapped[int] = mapped_column(ForeignKey("seasons.id"))
     order: Mapped[int] = mapped_column(Integer, default=0)
 
     expansion: Mapped["Expansion"] = relationship(back_populates="tiers")
+    season: Mapped["Season"] = relationship()
     bosses: Mapped[list["Boss"]] = relationship(
         back_populates="tier", order_by="Boss.order"
     )
@@ -384,7 +438,10 @@ class Raider(Base):
     # Officer-set, managed in /settings/'s Vault tab: season-long manual overrides for
     # bot/cogs/vault_reminders.py's Tuesday-morning M+ vault reminder, for a raider who's decided
     # they're done chasing that reward this season (e.g. already has their full BIS list). Persist
-    # until an officer unsets them; no automatic per-week/per-season reset.
+    # until an officer unsets them, or until the season changes -- see
+    # shared/app_settings.py:reset_vault_toggles_if_new_season(), called from sync_vault() so both
+    # flags are cleared for every raider the first sync of a new season, rather than silently
+    # carrying a prior season's "done chasing this" decision into one nobody's made that call for.
     # `vault_mplus_done`: the reminder switches from "3 M+ slots at +10+" to "fewer than 3 total
     # vault options across Raid/M+/World this week" (shared/vault.py:vault_option_count): they
     # can still be nudged if their vault is genuinely empty, just not held to the M+-specific bar.
@@ -461,12 +518,31 @@ class AppSetting(Base):
     which the automated Droptimizer runs (`scripts/run_raidbots_sims.py`) call directly and must
     keep working regardless of this flag.
 
+    `raids_import_enabled` controls whether /settings/'s Raids tab shows the "Import from
+    Blizzard →" button (open to any officer). Manual raid/boss creation via /settings/ itself is
+    unaffected either way -- this only gates pulling from the Blizzard journal API.
+
+    `survey_responses_enabled` controls whether the persistent "Fill in survey" button posted by
+    `/post_season_survey` (see bot/cogs/apply.py:SurveyView.survey_button) accepts new responses:
+    off rejects the click with an ephemeral message before opening the class/role picker, rather
+    than hiding/removing the button on an already-posted embed (a persistent view has no
+    per-message toggle short of editing every embed it was ever posted to).
+
     `checks_synced_at` is stamped by `shared/app_settings.py:touch_checks_synced_at()` at the end
     of a successful `sync_kills()`/`sync_mounts()`/`sync_vault()` run (both the shared 2-hour
     background loop in `bot/cogs/sync_vault.py` and any of `/admin/`'s individual "Sync ..."
     buttons), so `/checks/`'s "Last synced" indicator reflects whichever of the three most
     recently completed rather than needing a per-tab timestamp. Left unset (`None`) if every sync
     has ever failed before reaching that point (e.g. no Blizzard token).
+
+    `vault_toggles_reset_season_id` tracks which `Season` every `Raider.vault_mplus_done`/
+    `vault_fully_done` was last bulk-reset for (`shared/app_settings.py:
+    reset_vault_toggles_if_new_season()`, called from `sync_vault()`): the first vault sync that
+    sees a different current season than this clears both flags for every raider and updates this
+    to that season's id, so the reminder cog doesn't carry a prior season's "done chasing this"
+    decision into a new one nobody's made that call for. Backfilled to the current season at
+    migration time (rather than left null) so upgrading doesn't itself trigger an immediate reset
+    of whatever officers already had set.
     """
 
     __tablename__ = "app_settings"
@@ -474,7 +550,12 @@ class AppSetting(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     logs_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    raids_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    survey_responses_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     checks_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    vault_toggles_reset_season_id: Mapped[int | None] = mapped_column(
+        ForeignKey("seasons.id"), nullable=True
+    )
 
 
 class SeasonSurvey(Base):
@@ -493,13 +574,17 @@ class SeasonSurvey(Base):
     alts: Mapped[str | None] = mapped_column(String(500), nullable=True)
     feedback: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # A plain string, matching Tier.season's own type, not a FK: SeasonSurvey has no need for
-    # a specific Tier/Boss the way Fight does, and this only ever needs to be grouped/filtered the
-    # same way Kills/Boss Loot already group by season. Nullable because rows submitted before
-    # this column existed have no way to know which season they belonged to at insert time (see
-    # the 0075 migration's backfill). Stamped automatically at submission time (bot/cogs/apply.py)
-    # from whichever Tier.season is currently newest: /post_season_survey takes no arguments.
-    season: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # FK to Season, not a specific Tier/Boss the way Fight has: SeasonSurvey only ever needs to
+    # be grouped/filtered the same way Kills/Boss Loot already group by season. Nullable because
+    # rows submitted before this column existed have no way to know which season they belonged
+    # to at insert time (see the 0075 migration's backfill, and 0104's later FK conversion of
+    # what was originally a plain string). Stamped automatically at submission time
+    # (bot/cogs/apply.py) from shared/season_resolution.py:current_season(): /post_season_survey
+    # takes no arguments.
+    season_id: Mapped[int | None] = mapped_column(
+        ForeignKey("seasons.id"), nullable=True
+    )
+    season: Mapped["Season | None"] = relationship()
 
     def __repr__(self) -> str:
         return f"<SeasonSurvey {self.ingame_name} by {self.discord_username}>"
@@ -516,10 +601,12 @@ class BoeItem(Base):
     slot: Mapped[str] = mapped_column(String(20))
     difficulty: Mapped[str] = mapped_column(String(10))
     looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    # Same plain-string-not-FK season dimension as SeasonSurvey.season: see that field's
-    # comment. Stamped automatically at /boe_looted time (bot/cogs/boes.py) from whichever
-    # Tier.season is currently newest.
-    season: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Same FK-to-Season dimension as SeasonSurvey.season_id: see that field's comment. Stamped
+    # automatically at /boe_looted time (bot/cogs/boes.py) from current_season().
+    season_id: Mapped[int | None] = mapped_column(
+        ForeignKey("seasons.id"), nullable=True
+    )
+    season: Mapped["Season | None"] = relationship()
     sale_amount: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sold_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -603,6 +690,15 @@ class Fight(Base):
     # multi-stage/healing-boss encounters, where boss HP alone can be misleading mid-fight.
     fight_percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
     analysis: Mapped[dict] = mapped_column(JSON)
+    # Cached result of /logs/'s Buffs tab (which RequiredBuffGroup rows this pull's roster is
+    # missing), computed from FightRawEvents.buff_tables at ingestion time alongside `analysis`
+    # above -- see bot/cogs/logs.py and bot/wcl_buffs.py:missing_buffs_for_fight. Recomputed for
+    # free (no WCL calls, since buff_tables already has everything needed) by
+    # bot/wcl_reanalyze.py whenever a RequiredBuffGroup is added/edited/deleted, the same way
+    # `analysis` is recomputed for a TrackedAbility change. Null only for a pull ingested before
+    # buff_tables capture existed; the Buffs tab falls back to a one-time live WCL fetch for
+    # those (web/routers/logs.py:_capture_buff_tables).
+    buff_check: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     report: Mapped["WarcraftLogsReport"] = relationship(back_populates="fights")
     raw_events: Mapped["FightRawEvents"] = relationship(
@@ -661,6 +757,17 @@ class FightRawEvents(Base):
     # matched by hardcoded ability names in bot/wcl_analysis.py:dawn_crystal_violations() rather
     # than an officer-configurable list.
     dawn_crystal_debuffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Every roster member's full, unfiltered buff-aura table for this pull (WCL `table` query,
+    # `[{actor_id, auras: [{guid, bands}]}]`), captured once at ingestion for RequiredBuffGroup
+    # checking (/logs/'s Buffs tab). Unfiltered by ability id -- confirmed against the live API
+    # that a per-target `table` call already returns everything the player had regardless (see
+    # bot/wcl_client.py:fetch_report_table) -- so a RequiredBuffGroup added later can be checked
+    # retroactively against already-ingested pulls via reanalyze with no further WCL calls, the
+    # same way `casts` above already lets a newly tracked TrackedAbility be reanalyzed for free.
+    # Empty for pulls ingested before this existed; /logs/'s Buffs tab falls back to a live
+    # capture the first time it's opened for one of those (see
+    # web/routers/logs.py:_capture_buff_tables), same fallback pattern as position capture.
+    buff_tables: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
@@ -1089,12 +1196,11 @@ class RaiderGearSnapshot(Base):
     `date` unique together), so
     a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
     snapshotted just updates that day's row to the latest read rather than creating a duplicate.
-    `season` is stamped at snapshot time from whichever `Tier.season` was newest then, same
-    "default to newest" idiom as `WeeklyVault.season`: lets `/checks/`'s Gear tab scope its
-    season picker the same way Kills/Vault already do. Feeds the Gear tab's week-over-week
-    average-item-level table and drilldown chart, bucketed into the same Wed-6am-London weeks as
-    the Great Vault (`shared/vault.py:current_week_start`) for one consistent notion of "week"
-    across the app.
+    `season_id` is stamped at snapshot time from `shared/season_resolution.py:current_season()`,
+    an FK to Season: lets `/checks/`'s Gear tab scope its season picker the same way Kills/Vault
+    already do. Feeds the Gear tab's week-over-week average-item-level table and drilldown chart,
+    bucketed into the same Wed-6am-London weeks as the Great Vault
+    (`shared/vault.py:current_week_start`) for one consistent notion of "week" across the app.
     """
 
     __tablename__ = "raider_gear_snapshots"
@@ -1104,9 +1210,12 @@ class RaiderGearSnapshot(Base):
     raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
     date: Mapped[date] = mapped_column(Date)
     equipped_item_level: Mapped[float] = mapped_column(Float)
-    season: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    season_id: Mapped[int | None] = mapped_column(
+        ForeignKey("seasons.id"), nullable=True
+    )
 
     raider: Mapped["Raider"] = relationship()
+    season: Mapped["Season | None"] = relationship()
 
     def __repr__(self) -> str:
         return f"<RaiderGearSnapshot raider={self.raider_id} {self.date} ilvl={self.equipped_item_level}>"
@@ -1451,13 +1560,13 @@ class WeeklyVault(Base):
      flagged instead), both columns will read as permanently "done" every week from the point of
      first completion onward, and should be reconsidered rather than trusted at that point.
 
-     `season` is stamped at sync time from whichever `Tier.season` was newest then (same "default
-     to newest" idiom as web/season.py:resolve_season), a plain string rather than a FK: same
-     convention as SeasonSurvey.season/BoeItem.season. Needed so /checks/'s Vault History page can
-     scope its season selector the same way Kills/Surveys/BoEs already do, and so a raid-boss/M+
-     dungeon pool that changes at a season boundary is attributed to the season it was actually
-     earned in rather than whatever season happens to be newest when the page is later viewed.
-     `None` only if no `Tier` rows existed yet at sync time.
+     `season_id` is stamped at sync time from `shared/season_resolution.py:current_season()`, an
+     FK to Season -- same convention as SeasonSurvey.season_id/BoeItem.season_id. Needed so
+     /checks/'s Vault History page can scope its season selector the same way Kills/Surveys/BoEs
+     already do, and so a raid-boss/M+ dungeon pool that changes at a season boundary is
+     attributed to the season it was actually earned in rather than whatever season happens to be
+     current when the page is later viewed. `None` only if no `Season` rows existed yet at sync
+     time.
     """
 
     __tablename__ = "weekly_vaults"
@@ -1466,7 +1575,9 @@ class WeeklyVault(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     raider_id: Mapped[int] = mapped_column(ForeignKey("raiders.id", ondelete="CASCADE"))
     week_start: Mapped[date] = mapped_column(Date)
-    season: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    season_id: Mapped[int | None] = mapped_column(
+        ForeignKey("seasons.id"), nullable=True
+    )
     # [{"boss": "...", "difficulty": "Heroic"}, ...]: current season's bosses only, one entry
     # per boss actually killed that week (lockout means at most one difficulty per boss).
     raid_kills: Mapped[list | None] = mapped_column(JSON, nullable=True)
@@ -1541,17 +1652,23 @@ class WeeklyVault(Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
 
+    season: Mapped["Season | None"] = relationship()
+
     def __repr__(self) -> str:
         return f"<WeeklyVault raider={self.raider_id} week={self.week_start}>"
 
 
 class RequiredBuffGroup(Base):
-    """An officer-configured requirement checked by /check_buffs: every player in the most
-    recently ingested pull must have at least one buff from `ability_ids` at some point during
-    the pull. Replaces the hardcoded REQUIRED_BUFF_GROUPS list in bot/cogs/buff_check.py so
-    officers can manage it from /settings/: read fresh from the database on every command
-    invocation, so editing it never requires a bot restart (only a command's name/parameters/
-    decorators require one, not the data it reads at runtime).
+    """An officer-configured requirement checked by /logs/'s Buffs tab: every player in that
+    pull must have at least one buff from `ability_ids` at some point during it. Managed from
+    /settings/: read fresh from the database on every tab load, so editing it never requires a
+    bot restart.
+
+    `boss_id` is nullable: null means the group applies to every pull regardless of boss (e.g. a
+    world-buff/flask/food group, whose ability id is the same everywhere), while a set `boss_id`
+    scopes it to only that boss's pulls (e.g. a Vantus Rune, which WoW gives a distinct spell id
+    per raid tier/boss rather than one shared id, so checking it against an unrelated boss's pull
+    would always report it as wrongly missing).
     """
 
     __tablename__ = "required_buff_groups"
@@ -1559,6 +1676,9 @@ class RequiredBuffGroup(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     label: Mapped[str] = mapped_column(String(50))
     ability_ids: Mapped[list] = mapped_column(JSON)
+    boss_id: Mapped[int | None] = mapped_column(ForeignKey("bosses.id"), nullable=True)
+
+    boss: Mapped["Boss | None"] = relationship()
 
     def __repr__(self) -> str:
         return f"<RequiredBuffGroup {self.label}>"

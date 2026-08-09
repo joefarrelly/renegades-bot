@@ -6,7 +6,7 @@
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Settings</h1>
 
 <div class="flex gap-1 border-b border-gray-800 mb-6" id="setup-tabs">
-  <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Raids</button>
+  <button type="button" data-tab="raids" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Raid Setup</button>
   <button type="button" data-tab="mounts" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mounts</button>
   <button type="button" data-tab="logs" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Logs</button>
   <button type="button" data-tab="loot" class="setup-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Loot</button>
@@ -14,58 +14,257 @@
 </div>
 
 <div id="panel-raids" class="setup-panel">
-{# ── Expansions ── #}
+{# ── Expansion -> Season -> Raid -> Boss, all inline on this one page. Boss's own settings
+   (flagged abilities, position windows, map images, ...) stay the one separate page linked from
+   each boss row -- everything above that nests as collapsible sections, remembered open/closed
+   per node via localStorage (see the script block below). ── #}
 <div class="flex items-center justify-between mb-3">
-  <h2 class="text-lg font-semibold text-gray-200">Raids</h2>
+  <h2 class="text-lg font-semibold text-gray-200">Raid Setup</h2>
+  {% if raids_import_enabled %}
   <a href="/settings/import/" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
     Import from Blizzard →
   </a>
+  {% endif %}
 </div>
 
 {% for expansion in expansions %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg px-5 py-4 mb-3 flex items-center justify-between">
-  <div>
-    <span class="font-semibold text-white">{{ expansion.name }}</span>
-    <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
+{% set expansion_seasons = seasons_by_expansion.get(expansion.id, []) %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg mb-3" id="expansion-{{ expansion.id }}">
+  <div class="view-mode px-5 py-4 flex items-center justify-between">
+    <button type="button" class="node-toggle flex items-center gap-3 text-left flex-1 min-w-0" data-node="expansion-{{ expansion.id }}">
+      <svg class="node-chevron w-4 h-4 text-gray-400 shrink-0 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+      </svg>
+      <span>
+        <span class="font-semibold text-white">{{ expansion.name }}</span>
+        <span class="text-gray-500 text-sm ml-2">{{ expansion.slug }}</span>
+        <span class="text-gray-600 text-xs ml-2">{{ expansion_seasons | length }} season{{ 's' if expansion_seasons | length != 1 else '' }}</span>
+      </span>
+    </button>
+    <div class="flex items-center gap-3 shrink-0">
+      <button type="button" class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
+        onclick="toggleEdit('expansion-{{ expansion.id }}')">Edit</button>
+      <form method="post" action="/settings/expansions/{{ expansion.id }}/delete" data-fetch>
+        <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
+          class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
+      </form>
+    </div>
   </div>
-  <div class="flex items-center gap-4">
-    <a href="/settings/expansions/{{ expansion.id }}"
-      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Raids →</a>
-    <button type="button" class="expansion-edit-btn text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
-      data-expansion-id="{{ expansion.id }}" data-expansion-name="{{ expansion.name }}" data-expansion-slug="{{ expansion.slug }}">Edit</button>
-    <form method="post" action="/settings/expansions/{{ expansion.id }}/delete" data-fetch>
-      <button type="button" onclick="openConfirm('Delete {{ expansion.name }}?', () => this.closest('form').requestSubmit())"
-        class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
-    </form>
+
+  <form method="post" action="/settings/expansions/{{ expansion.id }}/edit" data-fetch class="edit-mode hidden flex flex-wrap gap-3 items-end px-5 pb-4">
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Name</label>
+      <input name="name" value="{{ expansion.name }}" required
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Slug</label>
+      <input name="slug" value="{{ expansion.slug }}" required
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+    </div>
+    <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+    <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+      onclick="toggleEdit('expansion-{{ expansion.id }}')">Cancel</button>
+  </form>
+
+  <div id="expansion-{{ expansion.id }}-body" class="node-body hidden border-t border-gray-800 px-5 py-4">
+    <div class="bg-gray-950 border border-gray-800 rounded-lg p-4 mb-4">
+      <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-1">Add Season</h3>
+      <p class="text-xs text-gray-500 mb-3">Drives which season is "current" for this expansion (page defaults, and automatic gear-snapshot/vault/survey stamping) -- see Preseason start. Season start is also used to number preseason weeks as Week 0, -1, etc. on Vault History. End is optional -- typically set once the next season's Preseason start is known.</p>
+      <form method="post" action="/settings/seasons" class="flex flex-wrap gap-3 items-end" data-fetch>
+        <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Name</label>
+          <input name="name" required placeholder="Season 2"
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-32">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Preseason start</label>
+          <input name="preseason_start_date" type="date" required
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Season start</label>
+          <input name="season_start_date" type="date" required
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">End</label>
+          <input name="end_date" type="date"
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add Season</button>
+      </form>
+    </div>
+
+    {% for season in expansion_seasons %}
+    {% set season_tiers = expansion.tiers | selectattr('season_id', 'equalto', season.id) | sort(attribute='order') | list %}
+    <div class="bg-gray-950 border border-gray-800 rounded-lg mb-3" id="season-{{ season.id }}">
+      <div class="view-mode px-4 py-3 flex items-center justify-between">
+        <button type="button" class="node-toggle flex items-center gap-3 text-left flex-1 min-w-0" data-node="season-{{ season.id }}">
+          <svg class="node-chevron w-4 h-4 text-gray-400 shrink-0 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+          </svg>
+          <span>
+            <span class="font-semibold text-white text-sm">{{ season.name }}</span>
+            <span class="text-gray-600 text-xs ml-2">{{ season_tiers | length }} raid{{ 's' if season_tiers | length != 1 else '' }}</span>
+          </span>
+        </button>
+        <div class="flex items-center gap-3 shrink-0">
+          <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors"
+            onclick="toggleEdit('season-{{ season.id }}')">Edit</button>
+          <form method="post" action="/settings/seasons/{{ season.id }}/delete" data-fetch>
+            <button type="button" onclick="openConfirm('Delete {{ season.name }}?', () => this.closest('form').requestSubmit())"
+              class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Delete</button>
+          </form>
+        </div>
+      </div>
+
+      <form method="post" action="/settings/seasons/{{ season.id }}/edit" data-fetch class="edit-mode hidden flex flex-wrap gap-3 items-end px-4 pb-3">
+        <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Name</label>
+          <input name="name" value="{{ season.name }}" required
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-28">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Preseason start</label>
+          <input name="preseason_start_date" type="date" value="{{ season.preseason_start_date or '' }}" required
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">Season start</label>
+          <input name="season_start_date" type="date" value="{{ season.season_start_date or '' }}" required
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <div>
+          <label class="block text-xs text-gray-400 mb-1">End</label>
+          <input name="end_date" type="date" value="{{ season.end_date or '' }}"
+            class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+        </div>
+        <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+        <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+          onclick="toggleEdit('season-{{ season.id }}')">Cancel</button>
+      </form>
+
+      <div id="season-{{ season.id }}-body" class="node-body hidden border-t border-gray-800 px-4 py-3">
+        <form method="post" action="/settings/tiers" class="flex flex-wrap gap-3 items-end mb-4">
+          <input type="hidden" name="expansion_id" value="{{ expansion.id }}">
+          <input type="hidden" name="season_id" value="{{ season.id }}">
+          <div>
+            <label class="block text-xs text-gray-400 mb-1">Name</label>
+            <input class="tier-add-name bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white"
+              name="name" required placeholder="The Voidspire">
+          </div>
+          <div>
+            <label class="block text-xs text-gray-400 mb-1">Slug</label>
+            <input class="tier-add-slug bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-400 cursor-not-allowed"
+              name="slug" required readonly placeholder="the-voidspire">
+          </div>
+          <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add Raid</button>
+        </form>
+
+        <div class="tiers-list" data-expansion-id="{{ expansion.id }}">
+        {% for tier in season_tiers %}
+        <div class="tier-row bg-gray-900 border border-gray-800 rounded-lg mb-3" id="tier-{{ tier.id }}" data-tier-id="{{ tier.id }}">
+          <div class="view-mode px-4 py-3 flex items-center justify-between">
+            <div class="flex items-center gap-3 flex-1 min-w-0">
+              <span class="drag-handle cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-300 shrink-0" title="Drag to reorder">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                  <path d="M7 4a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm6-12a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2z"></path>
+                </svg>
+              </span>
+              <button type="button" class="node-toggle flex items-center gap-3 text-left flex-1 min-w-0" data-node="tier-{{ tier.id }}">
+                <svg class="node-chevron w-4 h-4 text-gray-400 shrink-0 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                </svg>
+                <span>
+                  <span class="font-semibold text-white text-sm">{{ tier.name }}</span>
+                  <span class="text-gray-600 text-xs ml-2">{{ tier.bosses | length }} boss{{ 'es' if tier.bosses | length != 1 else '' }}</span>
+                </span>
+              </button>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <button type="button" class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors"
+                onclick="toggleEdit('tier-{{ tier.id }}')">Edit</button>
+              <form method="post" action="/settings/tiers/{{ tier.id }}/delete">
+                <button type="button" onclick="openConfirm('Delete {{ tier.name }}?', () => this.closest('form').requestSubmit())"
+                  class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
+              </form>
+            </div>
+          </div>
+
+          <form method="post" action="/settings/tiers/{{ tier.id }}/edit" data-fetch class="edit-mode hidden flex flex-wrap gap-3 items-end px-4 pb-3">
+            <div>
+              <label class="block text-xs text-gray-400 mb-1">Name</label>
+              <input class="tier-add-name bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white"
+                name="name" value="{{ tier.name }}" required>
+            </div>
+            <div>
+              <label class="block text-xs text-gray-400 mb-1">Slug</label>
+              <input class="tier-add-slug bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-400 cursor-not-allowed"
+                name="slug" value="{{ tier.slug }}" required readonly>
+            </div>
+            <div>
+              <label class="block text-xs text-gray-400 mb-1">Season</label>
+              <select name="season_id" required class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+                {% for s in expansion_seasons %}
+                <option value="{{ s.id }}" {{ 'selected' if s.id == tier.season_id }}>{{ s.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+            <button type="button" class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors"
+              onclick="toggleEdit('tier-{{ tier.id }}')">Cancel</button>
+          </form>
+
+          <div id="tier-{{ tier.id }}-body" class="node-body hidden border-t border-gray-800 px-4 py-3">
+            {% for boss in tier.bosses | sort(attribute='order') %}
+            <div class="bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 mb-2 flex items-center justify-between">
+              <span class="font-semibold text-white text-sm">{{ boss.order }}. {{ boss.name }}</span>
+              <div class="flex items-center gap-3">
+                <a href="/settings/bosses/{{ boss.id }}/edit"
+                  class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
+                <form method="post" action="/settings/bosses/{{ boss.id }}/delete">
+                  <button type="button" onclick="openConfirm('Delete {{ boss.name }}?', () => this.closest('form').requestSubmit())"
+                    class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
+                </form>
+              </div>
+            </div>
+            {% else %}
+            <p class="text-gray-500 text-sm mb-2">No bosses yet.</p>
+            {% endfor %}
+
+            <form method="post" action="/settings/bosses" class="flex flex-wrap gap-3 items-end mt-2">
+              <input type="hidden" name="tier_id" value="{{ tier.id }}">
+              <div>
+                <label class="block text-xs text-gray-400 mb-1">Name</label>
+                <input name="name" required placeholder="Ansurek"
+                  class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+              </div>
+              <div>
+                <label class="block text-xs text-gray-400 mb-1">Order</label>
+                <input name="order" type="number" min="1" value="{{ (tier.bosses | length) + 1 }}" required
+                  class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-20">
+              </div>
+              <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add Boss</button>
+            </form>
+          </div>
+        </div>
+        {% else %}
+        <p class="text-gray-500 text-sm mb-2">No raids yet for this season.</p>
+        {% endfor %}
+        </div>
+      </div>
+    </div>
+    {% else %}
+    <p class="text-gray-500 text-sm">No seasons yet -- add one above before adding raids.</p>
+    {% endfor %}
   </div>
 </div>
 {% else %}
 <p class="text-gray-500 mb-8">No expansions yet.</p>
 {% endfor %}
-
-<!-- Edit Expansion modal -->
-<div id="expansion-edit-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-  <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-md shadow-xl">
-    <h2 class="text-lg font-semibold text-gray-200 mb-4">Edit Expansion</h2>
-    <form id="expansion-edit-form" method="post" data-fetch class="space-y-4">
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Name</label>
-        <input id="expansion-edit-name" name="name" required
-          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-      </div>
-      <div>
-        <label class="block text-xs text-gray-400 mb-1">Slug</label>
-        <input id="expansion-edit-slug" name="slug" required
-          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-      </div>
-      <div class="flex justify-end gap-3 pt-1">
-        <button type="button" class="close-expansion-edit-modal text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
-        <button type="submit"
-          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
-      </div>
-    </form>
-  </div>
-</div>
 </div>
 
 <div id="panel-mounts" class="setup-panel hidden">
@@ -676,7 +875,7 @@
 
 {# ── Required Buff Groups ── #}
 <h2 class="text-lg font-semibold text-gray-200 mb-3 mt-10">Required Buff Groups</h2>
-<p class="text-sm text-gray-500 mb-4">Checked by /check_buffs: every player in the most recently ingested pull must have at least one buff from a group's spell IDs. Editing here takes effect on the next command run, no bot restart needed.</p>
+<p class="text-sm text-gray-500 mb-4">Checked by the Buffs tab on a pull's /logs/ page: every player in that pull must have at least one buff from a group's spell IDs. Editing here takes effect immediately, no bot restart needed.</p>
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Buff Group</h3>
@@ -691,6 +890,16 @@
       <input name="ability_ids" required placeholder="1276682"
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
     </div>
+    <div>
+      <label class="block text-xs text-gray-400 mb-1">Boss (optional)</label>
+      <select name="boss_id"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
+        <option value="">Every boss</option>
+        {% for boss in all_bosses %}
+        <option value="{{ boss.id }}">{{ boss.name }}{% if boss.tier %} ({{ boss.tier.name }}){% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
     <button type="submit"
       class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add</button>
   </form>
@@ -704,6 +913,7 @@
       <div class="min-w-0">
         <span class="font-semibold text-white text-sm truncate">{{ group.label }}</span>
         <span class="text-gray-500 text-xs shrink-0">{{ group.ability_ids | join(', ') }}</span>
+        <span class="text-gray-500 text-xs shrink-0">&middot; {{ group.boss.name if group.boss else 'Every boss' }}</span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('buff-group-row-{{ group.id }}')">Edit</button>
@@ -723,6 +933,16 @@
         <label class="block text-xs text-gray-400 mb-1">Spell IDs (comma-separated)</label>
         <input name="ability_ids" value="{{ group.ability_ids | join(', ') }}" required
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
+      </div>
+      <div>
+        <label class="block text-xs text-gray-400 mb-1">Boss (optional)</label>
+        <select name="boss_id"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
+          <option value="" {{ 'selected' if not group.boss_id }}>Every boss</option>
+          {% for boss in all_bosses %}
+          <option value="{{ boss.id }}" {{ 'selected' if boss.id == group.boss_id }}>{{ boss.name }}{% if boss.tier %} ({{ boss.tier.name }}){% endif %}</option>
+          {% endfor %}
+        </select>
       </div>
       <button type="submit"
         class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
@@ -1386,32 +1606,85 @@
     if (e.target === e.currentTarget) closeCraftedStatsPresetModal();
   });
 
-  // Edit Expansion / Edit Mount modals: same pattern as settings/tiers.html's Edit Raid
-  // modal: values come through data-* attributes rather than an inline onclick with
-  // interpolated JS string literals, since a name containing a quote character would otherwise
-  // break out of the handler's string/attribute delimiters.
-  function openExpansionEdit(id, name, slug) {
-    document.getElementById('expansion-edit-form').action = `/settings/expansions/${id}/edit`;
-    document.getElementById('expansion-edit-name').value = name;
-    document.getElementById('expansion-edit-slug').value = slug;
-    document.getElementById('expansion-edit-modal').classList.remove('hidden');
+  // ── Raid Setup: Expansion -> Season -> Raid -> Boss ──────────────────────
+  // Every collapsible node (expansion/season/raid) remembers open/closed in localStorage,
+  // keyed by its own id ("expansion-3", "season-7", "tier-12"), rather than a URL fragment:
+  // a fragment survives a native form POST redirect fine, but an ajax data-fetch swap's
+  // Response.url always strips fragments (see base.html's own comment on this), so a
+  // fragment-based "reopen what I just edited" scheme would silently break for every
+  // data-fetch form here. localStorage sidesteps that entirely -- whatever was open before an
+  // edit (an officer has to expand a node to reach anything inside it) stays open after,
+  // regardless of whether the save happened via ajax or a full reload.
+  function setNodeOpenState(nodeId, open) {
+    const body = document.getElementById(nodeId + '-body');
+    const btn = document.querySelector(`.node-toggle[data-node="${nodeId}"]`);
+    if (!body || !btn) return;
+    body.classList.toggle('hidden', !open);
+    btn.querySelector('.node-chevron')?.classList.toggle('rotate-90', open);
   }
 
-  function closeExpansionEdit() {
-    document.getElementById('expansion-edit-modal').classList.add('hidden');
-  }
-
-  document.querySelectorAll('.expansion-edit-btn').forEach(btn => {
+  document.querySelectorAll('.node-toggle').forEach(btn => {
+    const nodeId = btn.dataset.node;
+    setNodeOpenState(nodeId, localStorage.getItem('settings-open-' + nodeId) === '1');
     btn.addEventListener('click', () => {
-      const d = btn.dataset;
-      openExpansionEdit(d.expansionId, d.expansionName, d.expansionSlug);
+      const isOpen = !document.getElementById(nodeId + '-body').classList.contains('hidden');
+      localStorage.setItem('settings-open-' + nodeId, isOpen ? '0' : '1');
+      setNodeOpenState(nodeId, !isOpen);
     });
   });
 
-  document.querySelector('.close-expansion-edit-modal')?.addEventListener('click', closeExpansionEdit);
+  // Mirrors web/routers/settings.py:import_seed's own slug generation exactly, so a manually
+  // added raid's slug lines up with whatever Blizzard's importer would derive for the same
+  // raid name later (see RequiredBuffGroup/Boss upsert-by-slug matching). Class-based (not
+  // id-based) since every open season has its own "Add Raid" form on this one page.
+  document.querySelectorAll('.tier-add-name').forEach(input => {
+    input.addEventListener('input', (e) => {
+      const slugField = e.target.closest('form').querySelector('.tier-add-slug');
+      slugField.value = e.target.value.toLowerCase().replaceAll(' ', '-').replaceAll("'", '');
+    });
+  });
 
-  document.getElementById('expansion-edit-modal')?.addEventListener('click', (e) => {
-    if (e.target === e.currentTarget) closeExpansionEdit();
+  // Drag-to-reorder: only the grip handle arms dragging (mousedown sets draggable=true on the
+  // row), so dragging never fires from clicks on the toggle/Edit/Delete controls inside the
+  // row. Delegated per season group (each .tiers-list is its own drag container, since a
+  // raid's order is only ever compared against other raids in the same season -- see
+  // Tier.order's docstring) rather than one page-wide list, so dragging a raid can't cross a
+  // season boundary. The reorder is persisted on 'dragend' (which always fires once a drag
+  // starts, unlike 'drop', which the spec only fires if *both* dragenter and dragover had
+  // their default prevented).
+  document.querySelectorAll('.tiers-list').forEach(list => {
+    let draggingRow = null;
+
+    list.querySelectorAll('.tier-row').forEach(row => {
+      const handle = row.querySelector('.drag-handle');
+      handle.addEventListener('mousedown', () => { row.draggable = true; });
+
+      row.addEventListener('dragstart', (e) => {
+        draggingRow = row;
+        e.dataTransfer.effectAllowed = 'move';
+      });
+
+      row.addEventListener('dragend', async () => {
+        row.draggable = false;
+        draggingRow = null;
+        const tierIds = Array.from(list.querySelectorAll('.tier-row')).map(r => r.dataset.tierId);
+        await fetch('/settings/tiers/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tier_ids: tierIds }),
+        });
+      });
+    });
+
+    list.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!draggingRow) return;
+      const target = e.target.closest('.tier-row');
+      if (!target || target === draggingRow) return;
+      const rect = target.getBoundingClientRect();
+      const before = (e.clientY - rect.top) < rect.height / 2;
+      target.parentNode.insertBefore(draggingRow, before ? target : target.nextSibling);
+    });
   });
 
   function openMountEdit(id, name, drops, blizzardId) {

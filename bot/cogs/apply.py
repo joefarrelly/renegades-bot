@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 import discord
 from discord import app_commands
 from discord.ext import commands
-from sqlalchemy import select
 
 from bot.checks import is_officer
+from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
-from shared.models import SeasonSurvey, Tier
+from shared.models import SeasonSurvey
+from shared.season_resolution import current_season
 
 log = logging.getLogger(__name__)
 
@@ -69,14 +70,10 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
             return
 
         async with AsyncSessionLocal() as session:
-            # Same "newest season" idiom as checks.py:_kills_context: stamped automatically so
+            # Stamped automatically (current_season, see shared/season_resolution.py) so
             # /post_season_survey doesn't need a season argument officers would have to remember
             # to pass at the start of each new season.
-            all_seasons = list(
-                await session.scalars(
-                    select(Tier.season).distinct().order_by(Tier.season)
-                )
-            )
+            season = await current_season(session)
             survey = SeasonSurvey(
                 discord_id=str(interaction.user.id),
                 discord_username=str(interaction.user),
@@ -88,7 +85,7 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
                 alts=self.alts.value.strip() or None,
                 feedback=self.feedback.value.strip() or None,
                 submitted_at=datetime.now(timezone.utc),
-                season=all_seasons[-1] if all_seasons else None,
+                season_id=season.id if season else None,
             )
             session.add(survey)
             await session.commit()
@@ -184,6 +181,13 @@ class SurveyView(discord.ui.View):
     async def survey_button(
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
+        async with AsyncSessionLocal() as session:
+            app_settings = await get_app_settings(session)
+        if not app_settings.survey_responses_enabled:
+            await interaction.response.send_message(
+                "Survey responses are currently closed.", ephemeral=True
+            )
+            return
         await interaction.response.send_message(
             "Select the class, main role, and any off-specs you plan to play **next season**, then click **Continue**.",
             view=SurveyStep1View(self._cog),
