@@ -163,7 +163,7 @@ async def sync_raider_gear_and_profile(
     items_touched = 0
     # Average item level across the real gear slots only (excludes shirt/tabard, which Blizzard's
     # own equipment payload includes but _SLOT_SLUGS doesn't map). A two-handed weapon leaves
-    # off_hand absent entirely rather than returning a zero-item-level entry -- confirmed against
+    # off_hand absent entirely rather than returning a zero-item-level entry: confirmed against
     # a real character sheet's own average that Blizzard counts the main-hand item level a second
     # time for the empty off_hand slot (not a 15-slot average), so item_levels_by_slot is patched
     # up below before averaging.
@@ -214,7 +214,7 @@ async def sync_raider_gear_and_profile(
             session.add(snapshot)
         values = list(item_levels_by_slot.values())
         snapshot.equipped_item_level = sum(values) / len(values)
-        # Same "default to newest" idiom as WeeklyVault.season -- resolved per call rather
+        # Same "default to newest" idiom as WeeklyVault.season, resolved per call rather
         # than passed in from the caller, since it's one cheap indexed query and this
         # function is called from two different call sites (the nightly batch below, and
         # /raid/'s single-raider "Refresh Gear" button).
