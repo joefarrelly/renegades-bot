@@ -251,9 +251,17 @@
           </form>
 
           <div id="tier-{{ tier.id }}-body" class="node-body hidden border-t border-gray-800 px-4 py-3">
+            <div class="bosses-list" data-tier-id="{{ tier.id }}">
             {% for boss in tier.bosses | sort(attribute='order') %}
-            <div class="bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 mb-2 flex items-center justify-between">
-              <span class="font-semibold text-white text-sm">{{ boss.order }}. {{ boss.name }}</span>
+            <div class="boss-row bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 mb-2 flex items-center justify-between" data-boss-id="{{ boss.id }}">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="drag-handle cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-300 shrink-0" title="Drag to reorder">
+                  <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M7 4a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm6-12a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2zm0 6a1 1 0 110-2 1 1 0 010 2z"></path>
+                  </svg>
+                </span>
+                <span class="font-semibold text-white text-sm">{{ boss.order }}. {{ boss.name }}</span>
+              </div>
               <div class="flex items-center gap-3">
                 <a href="/settings/bosses/{{ boss.id }}/edit"
                   class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Edit</a>
@@ -266,6 +274,7 @@
             {% else %}
             <p class="text-gray-500 text-sm mb-2">No bosses yet.</p>
             {% endfor %}
+            </div>
 
             <form method="post" action="/settings/bosses" class="flex flex-wrap gap-3 items-end mt-2" data-fetch autocomplete="off">
               <input type="hidden" name="tier_id" value="{{ tier.id }}">
@@ -273,11 +282,6 @@
                 <label class="block text-xs text-gray-400 mb-1">Name</label>
                 <input name="name" required placeholder="Ansurek"
                   class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
-              </div>
-              <div>
-                <label class="block text-xs text-gray-400 mb-1">Order</label>
-                <input name="order" type="number" min="1" value="{{ (tier.bosses | length) + 1 }}" required
-                  class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-20">
               </div>
               <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add Boss</button>
             </form>
@@ -1744,6 +1748,53 @@
       e.preventDefault();
       if (!draggingRow) return;
       const target = e.target.closest('.tier-row');
+      if (!target || target === draggingRow) return;
+      const rect = target.getBoundingClientRect();
+      const before = (e.clientY - rect.top) < rect.height / 2;
+      target.parentNode.insertBefore(draggingRow, before ? target : target.nextSibling);
+    });
+  });
+
+  // Same drag-to-reorder pattern as .tiers-list above, scoped per .bosses-list (one per raid,
+  // since a boss's order is only ever compared against other bosses on the same raid). Boss
+  // rows additionally display their own order number ("1. Nek'zali"), so dragend also renumbers
+  // the visible labels immediately rather than waiting on the next full page load.
+  document.querySelectorAll('.bosses-list').forEach(list => {
+    let draggingRow = null;
+
+    function renumber() {
+      list.querySelectorAll('.boss-row').forEach((row, index) => {
+        const label = row.querySelector('.font-semibold');
+        if (label) label.textContent = label.textContent.replace(/^\d+\./, `${index + 1}.`);
+      });
+    }
+
+    list.querySelectorAll('.boss-row').forEach(row => {
+      const handle = row.querySelector('.drag-handle');
+      handle.addEventListener('mousedown', () => { row.draggable = true; });
+
+      row.addEventListener('dragstart', (e) => {
+        draggingRow = row;
+        e.dataTransfer.effectAllowed = 'move';
+      });
+
+      row.addEventListener('dragend', async () => {
+        row.draggable = false;
+        draggingRow = null;
+        renumber();
+        const bossIds = Array.from(list.querySelectorAll('.boss-row')).map(r => r.dataset.bossId);
+        await fetch('/settings/bosses/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ boss_ids: bossIds }),
+        });
+      });
+    });
+
+    list.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!draggingRow) return;
+      const target = e.target.closest('.boss-row');
       if (!target || target === draggingRow) return;
       const rect = target.getBoundingClientRect();
       const before = (e.clientY - rect.top) < rect.height / 2;
