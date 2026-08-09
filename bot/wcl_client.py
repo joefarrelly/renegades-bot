@@ -1,4 +1,44 @@
-"""Warcraft Logs v2 API client (OAuth client-credentials + GraphQL)."""
+"""Warcraft Logs v2 API client (OAuth client-credentials + GraphQL).
+
+The only place in the codebase that talks to the WCL v2 API. Key constraints learned from the
+live API, not obvious from the docs:
+
+- Events must be fetched once per report per dataType (not per fight) and grouped locally by the
+  `fight` field each event carries: per-fight queries multiply overhead for no benefit.
+- The `Buffs` dataType is enormous unfiltered (1M+ events/report): always pass `filterExpression`
+  (WCL query-string syntax) to scope it. `Healing` has the same problem but no small fixed
+  ability-name vocabulary to filter by, so bot/cogs/logs.py fetches it per-fight instead, scoped
+  to just that fight's dying players and their death windows.
+- `Healing` conflates real heals (`type: "heal"`) with damage shields being consumed
+  (`type: "absorbed"`, e.g. Will of the Necropolis). Both are tracked separately downstream, since
+  an absorb consumption isn't "healed up" and carries no HP snapshot.
+- WCL archives reports after some retention window; archived reports are only accessible via the
+  subscriber `/user` API (a different OAuth flow), which we don't have. `ReportArchivedError`
+  below is what callers catch to skip them.
+- `hostilityType` (`Friendlies` | `Enemies`) scopes an `events()` query by which side the *target*
+  is on. `Debuffs` + `hostilityType: Friendlies` returns boss-applied debuffs on players (~1-10k
+  events/report, confirmed live), cheap enough to fetch unfiltered by ability name unlike `Buffs`.
+- `masterData.actors` must request the `type` field (not just `subType`) to tell real bosses/adds
+  (`type: "NPC"`) apart from player-owned pets/totems/summons (`type: "Pet"`): a naive
+  `!= "Player"` filter lets pet-attributed self-debuffs through as if they were boss mechanics.
+- A fight's actual boss unit(s) come from `enemyNPCs` filtered to `subType == "Boss"`
+  (fetch_fight_boss_actors), not from matching `Fight.boss_name` against a unit's name: confirmed
+  on a live report that the encounter/boss-slot name and the in-combat unit name don't always
+  match, and some encounters have multiple boss-tagged units.
+- `includeResources: true` makes WCL periodically (roughly once/sec/actor) attach
+  `x`/`y`/`hitPoints`/`facing` to an event's *target*, not its source. This is the only source of
+  position data; see bot/wcl_positions.py.
+- WCL exposes no map/floorplan imagery via the API at all (`ReportMap`/`GameMap` are just
+  `{id, name}`), and world markers (`WORLD_MARKER_PLACED` in the raw combat log) aren't
+  retrievable at all: they carry no source/target actor or ability id, so they don't fit anywhere
+  in WCL's actor/ability-centric event model. Target markers (assigned to a unit via
+  `SET_RAID_TARGET`) are a different thing and *are* retrievable, not as a dedicated dataType but
+  as optional `sourceMarker`/`targetMarker` fields WCL attaches to any regular event whenever the
+  actor happens to be marked at that moment.
+- A `table` aura query's `bands` reflect real uptime within the queried window even if the buff was
+  applied before it, unlike `events`, which only returns an `applybuff` if one fired inside that
+  exact window. See fetch_report_table for why it can't be combined with `filterExpression`.
+"""
 
 from base64 import b64encode
 from typing import Any

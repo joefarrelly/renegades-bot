@@ -1,3 +1,188 @@
+"""/logs/ -- Warcraft Logs pull review, open to any officer (router-level `require_officer`).
+Importing and deleting a report stay `require_super_admin`.
+
+Navigation is list of ingested reports (title, zone, owner, date) -> pulls-as-cards within a
+report (kill/wipe badge, wipe % via `Fight.fight_percentage`) -> per-pull review page, tabbed
+Summary/Details/Player/Buffs/Positions (Summary is the default tab on opening a pull).
+
+Pull numbers shown in both the report's pull-card grid and the per-pull page header
+(`_boss_pull_numbers`) are scoped per boss+difficulty (Pull 1/2 on one boss, then Pull 1 again on
+the next), not `Fight.pull_number` itself, which counts every pull in the report regardless of
+boss and still backs the actual `/logs/<report_id>/fights/<pull_number>` routing/ordering. The
+per-pull header also has Prev/Next pull buttons stepping through `Fight.pull_number` (the whole
+report's pull order, not scoped to one boss), disabled at pull 1 or the report's latest pull:
+`fight_detail`/`latest_pull` compute `prev_pull_number`/`next_pull_number` from `pull_number` and
+`latest_pull_number` directly, relying on pull numbers staying contiguous per report (see the
+reclassified-fight renumbering in bot/cogs/logs.py) rather than querying for neighbouring rows.
+The header additionally shows combat duration, wipe % (on a wipe), and the deepest phase reached
+(no separate elapsed time: combat duration already covers that), live-fetched per page view from
+WCL (`_fight_phase_transitions`, using `bot.wcl_client.fetch_fight_phase_data`) rather than
+cached, since phase reach is only useful for the specific pull being viewed -- same rationale as
+`BossPositionWindow`'s live phase resolution.
+
+Summary tab
+-----------
+The first 6 deaths this pull, in order, each showing the class-colored player name, the killing
+ability (Wowhead-linked, overridden by `ability_display_names.get(...)` if an `AbilityDisplayName`
+exists for it -- Details/Player/boss-consistency views intentionally keep showing WCL's raw name)
+and the time of death. Below that, a "Dawn Crystal violations" section (hidden if empty) lists
+every hit matched by `dawn_crystal_violations()` (see `FightRawEvents.dawn_crystal_debuffs`) as
+"<player> hit by <ability> while holding crystal (mm:ss)": its own row format, not the chip macro
+Details' avoidable-damage hits use, since damage amount/hp% aren't relevant here.
+
+Details tab
+-----------
+Every death shown (not capped), each with a chronological damage/heal/absorb/buff timeline
+(healing collapses into one expandable group per run), defensive cooldown/consumable status (every
+tracked one shown, not just missed ones -- off-cooldown/never-used in orange, still-on-cooldown in
+gray, each with icon + Wowhead link + HP% at time of use for consumables), active defensive buffs
+at death, raid cooldown usage, potion usage, and avoidable-damage hits (any hit on a
+`BossFlaggedAbility` of kind `avoidable_damage` this pull).
+
+Combat potions and Healthstones & healing potions are separate sections, each listing real uses as
+chips plus a comma-separated "No X used" line per roster member who didn't use one that pull:
+healthstone and healing potion are checked independently, since a raider can use both in one pull.
+Healthstone/healing-potion entries also show HP% at use and any officer-flagged heal-absorb debuff
+active at that moment.
+
+Player tab
+----------
+Pick one raider from the pull's roster (class-colored badges, first one selected by default) to
+see their whole-fight chronological ability-usage timeline (any `TrackedAbility` kind --
+cooldowns/potions/interrupts/dispels, not just around a death), their avoidable-damage hits, and
+their death card if they died. All computed live per request from `FightRawEvents`, not stored on
+`Fight.analysis` (see `_fight_view_context`).
+
+Buffs tab
+---------
+Replaces the old `/check_buffs` Discord command: for each officer-configured `RequiredBuffGroup`,
+which roster members never picked up any buff from that group's `ability_ids` this pull. Unlike
+the rest of this page this can't be derived live from `FightRawEvents` for free the way
+avoidable-damage/potion-usage checks can (WCL's `Buffs` `table` data was never stored before
+this), so `bot/cogs/logs.py` captures it once at ingestion (`FightRawEvents.buff_tables`) and
+computes `Fight.buff_check` alongside `Fight.analysis` for every new pull -- the same "capture
+after the pull, not on navigation" pattern Positions uses. Opening the tab is normally just
+reading a cached column, with no WCL call. A pull ingested before this existed falls back to a
+one-time live capture the first time its Buffs tab is opened (`_capture_buff_tables`,
+`GET /logs/<report_id>/fights/<pull>/buffs`), persisting `buff_tables` so it's never fetched live
+again. Editing a `RequiredBuffGroup` in /settings/ applies to already-ingested pulls via the same
+background reanalyze a `TrackedAbility` change triggers, at no WCL cost, so there's no manual
+recheck action on the tab itself.
+
+Positions tab
+-------------
+Only shown if the boss has any `BossPositionWindow` configured. Every configured window is shown
+side by side (captioned, ordered chronologically, up to 3 per row -- this tab uses a wider page
+container than the rest of /logs/ to fit them), each a scrubbable/playable SVG replay of every
+player's position (and the boss's, rendered as a black square) during that window, captured from
+WCL at ingestion time and served straight from Postgres (see `FightPositionCapture`) rather than
+fetched live on tab open. There's a scrub bar and play button but no calibration control here: map
+alignment is done in /settings/.
+
+Live-raid convenience
+---------------------
+`/logs/<report_id>/latest` renders the newest pull at a fixed URL (not a redirect) so refreshing
+during raid always shows whatever's currently newest. Only while viewing that page does the
+browser poll `/logs/<report_id>/latest-pull-id` (a cheap `MAX(pull_number)` query, no WCL API
+cost) every 1.5s, showing a dismiss-free banner ("New pull ingested -- click to reload") linking
+to `/latest` when a newer pull lands, so officers reviewing a death don't need to guess when the
+next pull finished. Browsing the report's pull-card grid or a specific older
+`/fights/<pull_number>` page doesn't poll, since those are typically viewed well after the raid
+night's over.
+
+Import/delete
+-------------
+An "Import report" field at the top of /logs/, visible only to the super admin (`POST /logs/import`,
+`import_report`, additionally gated on `AppSetting.logs_import_enabled`), manually ingests a single
+report by pasting its WCL URL or bare code, through the same
+`bot.cogs.logs.ingest_report`/`_ingest_report_data` path the raid-night poller uses -- for seeding
+a handful of test reports into an environment (e.g. prod) to configure flagged abilities/position
+windows without waiting for the next raid night. Idempotent like the poller: re-submitting the
+same report only fetches fights not already stored, and re-submitting a previously-deleted
+(`ignored`) report un-ignores and re-ingests it. Delete (entire report, cascading to its pulls) is
+also super-admin only.
+
+Boss consistency view
+---------------------
+`/logs/bosses` lists every ingested `(boss_name, difficulty)` combo with pull count and last-seen
+date, linking to `/logs/bosses/<boss-slug>/<difficulty-slug>` (e.g.
+`/logs/bosses/midnight-falls/mythic` for `Fight.boss_name="Midnight Falls"`/`difficulty="Mythic"`:
+`_slugify`/`_resolve_boss_slug`, resolved back to the real values by a cheap distinct-combo scan
+rather than a stored slug column). That page is an all-raiders ability-usage consistency view
+across every pull of that boss (most recent raid night first, capped to `CONSISTENCY_MAX_NIGHTS`),
+reading only `FightAbilityUsage.usage` and `FightRawEvents.player_details` -- never
+`casts`/`Fight.analysis`, both far more expensive to load across many pulls at once (see
+`_boss_consistency_context`). `fights (lower(boss_name), difficulty, report_id)` and
+`warcraftlogs_reports (ignored, start_time)` have dedicated indexes (migration `0047`) covering
+this view's two main queries: functional on `lower(boss_name)` since every lookup already goes
+through `func.lower(...)`, rather than a stored lowercase column, since `boss_name` is write-once
+at ingest and never updated afterward.
+
+The view is tabbed client-side ("All raiders" / "By player", no server round trip on switch).
+"All raiders" groups abilities by kind, each in a collapsible section (click the header to expand)
+with per-group "All"/"None" toggles and a live "x of y selected" count; all start unticked,
+consumables share one section, and every kind (including ones with nothing configured yet) always
+shows so it's visibly ready to be filled in via /settings/. "By player" picks one raider
+(class-colored chips built from every attendee seen across the included pulls) and, once picked,
+auto-ticks every ability relevant to their class (plus class-less universal consumables) from a
+flat alphabetical list rather than the kind-grouped sections: abilities belonging to other classes
+are hidden entirely rather than just unticked, since a raider can never use them. Each tab keeps
+its own independent tick state, so switching tabs never disturbs the other's selections.
+
+Per-pull ability-use markers are deliberately not pre-rendered into the page. A heavily-farmed
+boss (confirmed: Midnight Falls Mythic alone reached 254 pulls / 25,805 recorded uses) made every
+use its own always-present `.ability-use` DOM element with a nested tooltip subtree regardless of
+whether anything was ticked, which was enough DOM weight on its own (~245k total tags) to crash
+the tab on a lower-memory machine the moment any chip/tab interaction touched it. Instead the
+server sends the raw per-pull `uses` list as one JSON blob (`pulls_uses_json` in
+`_boss_consistency_context`, embedded via a `data-pulls-uses` attribute, same pattern as
+`BossPositionWindow`'s `samples_json`) and the client (`rebuildTimelineForTab()` in
+`boss_consistency.html`) builds `.ability-use` elements only for abilities currently ticked in the
+active tab, clearing and rebuilding on every tab switch, player pick or chip toggle: idle DOM size
+then tracks what's actually plotted, not the boss's total history. Selecting a player defers the
+(now much cheaper, but still real) rebuild by two animation frames so a "Loading {name}'s usage..."
+hint has a chance to paint first, and the ability list stays hidden until filtering completes
+rather than flashing unfiltered.
+
+Each tick renders as the ability's own Wowhead icon at its use timestamp with a class-colored
+hover tooltip, on a per-pull timeline with a sticky, horizontally-scroll-synced time axis and a
+100%-1000% zoom slider (dashed 30s reference gridlines throughout) for separating overlapping
+icons. The timeline (`#timeline-scroll`) supports left-click-drag panning -- horizontally within
+the zoomed timeline and vertically via the page's own scroll, since the container has no vertical
+overflow of its own -- and mouse-wheel zoom over the same range, kept in sync with the slider. A
+"Consistency by raider" table underneath gives a compact per-(raider, ability) summary: pulls
+attended, uses, median use time, and the 25th-75th percentile window.
+
+Deaths (`kind="death"`, see `FightAbilityUsage.usage`) and battle rez (`kind="battle_res"`) are
+filterable timeline entries alongside every other tracked ability, in their own kind sections
+("Deaths", "Battle rez"). A death's timeline dot always renders as a fixed skull glyph rather than
+the killing ability's icon (which varies pull to pull and would be harder to spot at a glance than
+one consistent marker), and an `external`/`battle_res` use's hover tooltip shows who it was cast
+on ("X on Y") when a target was resolved.
+
+If a `BossAssignmentNote` exists for this boss+difficulty, a "Plan" row (icons with a yellow ring,
+to distinguish from real usage) sits above the time axis, sticky the same way, showing each matched
+assignment at its converted absolute time -- filtered by the exact same ability chips/toggles that
+control the real timeline below, since the icons share the `.ability-use`/`data-ability` class and
+attribute, so no separate filter UI or JS is needed. It's a genuinely separate sticky box from the
+axis (not nested inside the horizontally-scrolling timeline container) with its own
+width/scrollLeft sync mirroring the axis's approach: nesting it inside the scrolling container was
+tried and silently breaks page-level stickiness, since an ancestor with non-`visible` `overflow-x`
+forces the browser to compute its `overflow-y` as `auto`, making that container (rather than the
+page) the sticky containing block. The box reserves a fixed height tall enough for the tooltip to
+pop into, so `overflow-hidden` (deliberately on both axes, not just `-x`, to avoid retriggering
+that same quirk) never actually clips it. "Edit assignments"/"Delete" live in the zoom-controls
+bar; editing pastes/replaces the raw note text via
+`POST /logs/bosses/<boss-slug>/<difficulty-slug>/assignment-note` (`/assignment-note/delete` to
+remove), both `require_officer`.
+
+The whole tabs/legend/timeline/stats block stays hidden behind a spinner until the page's init
+script has finished computing every group's "x of y selected" count and binding chip listeners,
+swapped in in one go, so officers never see the legend render with blank counts and then jump. The
+"All"/"None" per-group toggles use the same bordered row-action chrome as other buttons in the app
+(not bare text) so they read as clickable.
+"""
+
 import json
 import re
 import statistics

@@ -1,3 +1,169 @@
+"""/raid/ -- officer-facing raid planning and loot council, tabbed client-side (same pattern as
+/settings/): Upcoming Raids (default), Roster, BIS, and Boss Loot.
+
+A single "Sync from wowaudit" button sits outside the tabs, next to the page title
+(`POST /raid/sync-all`), running both the raid-day sync (`_sync_raids`) and the roster sync
+(`_sync_roster`) in one request against one shared `httpx.AsyncClient` and toasting a combined
+result. All mutating actions redirect with a flash message (`_err`/`_ok`, `?msg=`/`&type=success`)
+shown as a toast by base.html's shared `showToast`, rather than an in-page banner.
+
+Upcoming Raids tab
+------------------
+Two-column list of the next 2 upcoming raid days pulled from wowaudit (`WowAuditRaid`), each with
+a "Detailed view" link (`/raid/{id}`) and a per-raider x per-boss selection table (raider, role,
+check/cross per enabled boss).
+
+`/raid/<id>` is a per-boss in-game-style raid frame: a fixed 4x5 grid of the selected 20
+(class-colored background, shield/cross glyphs next to Tank/Heal names, empty dashed slots if
+under 20 are selected) plus a "Benched" chip list underneath, two boss cards per row in the order
+set by `WowAuditRaid.boss_order`/`Boss.order`, with up/down reorder arrows per card
+(`POST /raid/<id>/boss-order`). A "Swaps between bosses" section at the top shows who's subbed out
+(red minus) and in (green plus) between each consecutive boss in that order.
+
+Roster tab
+----------
+Active raiders by default (toggle to show inactive too), with an inline role selector per raider
+plus an inline Sim Spec selector (`Raider.sim_spec`, options from
+`shared/class_data.py:CLASS_SPECS` filtered to that raider's `wow_class`, same
+auto-submit-on-change pattern as role). The sidebar shows composition, armor type and tier token
+breakdowns computed over all active raiders regardless of the toggle.
+
+The roster half of the sync pulls `GET /v1/characters` and upserts `Raider` by `character_name`
+(creating new rows with a class-default role, updating `realm_slug`/`wow_class`/`is_active` on
+existing ones), then deactivates (`is_active=False`, `discord_id` cleared) any active `Raider` no
+longer present in wowaudit's tracked roster: wowaudit's character list is treated as the real
+source of truth for who's on the roster, so there's no manual Deactivate action.
+
+Linked raiders show their Discord tag (`Raider.discord_tag`, cached rather than looked up live:
+`GET /users/{id}` shares a low-limit rate bucket that firing one request per linked raider on
+every page load tripped past ~10 linked raiders) rather than just "Linked". It's set immediately
+at link time from the candidate/verification lookup already made (no extra call) and refreshed
+nightly from the bot's own gateway member cache by a dedicated loop separate from the
+Blizzard/WCL 1am sync (`bot/discord_tags.py:sync_discord_tags`, `bot/cogs/sync_discord_tags.py`,
+1:10am UTC).
+
+Unlinked raiders get a "Link via feedback channel" button (`POST /raid/roster/{id}/link-discord`,
+`web/discord_client.py:find_feedback_channel_candidates`) finding the single non-bot,
+non-officer Discord member with access to that raider's channel under the `Feedbacks` category
+(matched by channel name, the same detection the old `/sync_roster` command used, now run as
+one-off Discord REST calls with the bot token instead of over the bot's gateway cache). Ambiguous
+results (0 candidates, 2+ candidates, or no matching channel) redirect back with
+`?open_picker={raider_id}` set instead, opening an inline picker for that raider row listing every
+non-bot, non-officer member with access to *any* Feedbacks channel who isn't already linked to
+another raider (`find_unclaimed_feedback_members`, deduped by member since one person can have
+access to more than one channel; fetched server-side in `_index_context` only when `open_picker`
+is set, not on every page load). Picking one and submitting
+(`POST /raid/roster/{id}/link-discord-pick`) links it after re-checking it's still unclaimed;
+"Cancel" just links back to /raid/ with no query param. Unlink is the only per-row action, since
+wowaudit sync now owns activation state and there's no character-reassignment path to protect
+against.
+
+BIS tab
+-------
+Best-in-slot loot council view built from ingested `DroptimizerSim` rows (`_bis_context`) and, for
+healers, `QeUpgradeFinderSim` rows (`_healer_bis_context`). An "Add a sim" card feeds one
+report-URL paste form (`POST /raid/bis/ingest`, `data-fetch`) accepting either a Raidbots
+Droptimizer report URL or a QE Live Upgrade Finder report URL, dispatched by domain: no manual
+source/tier fields, everything is auto-detected from the pasted report
+(`bot/raidbots_client.py`); a report whose character doesn't match a rostered raider is rejected
+rather than stored. A per-raider chip selector (same pattern as /logs/'s Player tab) shows one card
+per raider; DPS and healer chips share one merged, alphabetically sorted bar
+(`_index_context`'s `bis_chips`) rather than a separate Healers section, since a raider is either
+DPS or healer and never both. Current gear (from `RaiderCurrentGear`, the nightly Blizzard sync)
+always renders even for a raider with no ingested sim yet: the own-sim column just shows "-" and
+the check/cross stays unresolved (no data to compare against, not a false "missing") until a sim
+exists for them.
+
+Current gear's check/cross is a pure dps-threshold comparison (`BIS_MATCH_THRESHOLD_PCT = 0.05`,
+i.e. within 0.05% dps of the real top pick from this raider's own sim counts as a match), not "is
+it tier" or "is it in an arbitrary top-3 list": a tier slot's #2/#3 pick can trail the #1 pick by
+several percent purely from the 4-set bonus breaking on the swap, which a naive top-3 check would
+wrongly treat as an equally good alternative. The own-sim column shows each slot's top 3 distinct
+candidates (deduped by item, `_top_bis`/`_rank_candidates`) rather than one single "the" pick,
+each showing its resolved boss/dungeon source, whether it's the top pick or how far behind (dps
+and %, red), and how it compares to the raider's actual current-gear baseline (green/red/yellow
+for upgrade/downgrade/unchanged). Ring/trinket duplicate-slot conflicts and
+two-handed-weapon-vs-offhand suppression are resolved automatically.
+
+Tier-slot picks are flagged with a "tier" badge, and a per-card note shows "Own sim: N/5 tier
+pieces" as a manual sanity check, since Droptimizer only ever tests one slot swap at a time and
+can't verify that a *set* of independently-best picks actually keeps the class's 4-set bonus. A
+non-null itemSetId isn't unique to the class tier set (confirmed real: some non-tier items, e.g. a
+paired-ring bonus, also carry one), so the "tier" flag is restricted to the 5 armor slots the tier
+set can actually drop in (head/shoulder/chest/hands/legs) at the source -- both in
+`bot/raidbots_client.py` (Droptimizer results) and `bot/blizzard.py:fetch_character_equipment`
+(the nightly current-gear sync) -- so the same fix applies to both the sim candidates and the
+Current Gear column. Whether a currently-equipped item's `is_current` entry resolves `tier`
+correctly also depends on that specific report's own itemLibrary happening to include it:
+confirmed real that a narrow report (e.g. one of the individually-simmed Mythic+ dungeons) doesn't
+embed data for a raid tier piece equipped from an unrelated source, so `_rank_candidates`
+cross-references tier status across *all* of a raider's sims (a fixed fact about the item, unlike
+baseline_dps) rather than only trusting whichever sim was simmed most recently.
+
+Every dps/rank number on the card (`own_baseline_dps` and everything derived from it) is anchored
+to whichever sim was most recently run, not to today's live gear, so it goes stale the moment a
+raider's gear changes without a re-sim. A per-slot "changed since sim" badge
+(`gear_changed_since_sim`) flags this by comparing today's live item id (`RaiderCurrentGear`)
+against the `is_current` entry's item id from that same latest sim, firing only once a sim exists
+and actually resolved an `is_current` entry for that slot; a raider-level summary line above the
+grid counts how many slots are affected when at least one is. For healers the same badge instead
+compares live `RaiderCurrentGear` against `QeGearSnapshot.gear_signature` (the gear actually
+submitted the last time their QE Live run succeeded), since QE Live's candidate list never records
+what was equipped at run time the way Droptimizer's `is_current` entries do.
+
+A collapsed "Sim & sync details" section per card (default closed) shows when current gear was
+last synced, and a simmed-at timestamp per source/track for the raider's own sims, sorted
+alphabetically by (source, track, dungeon) and, for Mythic+ sims, labeled with which of the 8
+dungeons was simmed (`DroptimizerSim.dungeon`, since `track` alone doesn't distinguish that), each
+linking to the underlying Raidbots report
+(`https://www.raidbots.com/simbot/report/{report_id}`) with a note that the link stops working
+after Raidbots' own ~4-week retention window. `POST /raid/bis/{id}/delete` removes a stale
+ingested sim; "Refresh Gear" (`POST /raid/roster/{id}/refresh-gear`) forces an immediate Blizzard
+armory refresh for one raider rather than waiting for the next nightly cycle.
+
+Healer cards use `HEALER_SLOT_ORDER`, mirroring DPS's `SLOT_ORDER` exactly, including showing
+finger1/finger2 and trinket1/trinket2 as separate cards: QE Live itself only ever gives one shared
+"finger"/"trinket" candidate pool per raider (`_HEALER_QE_SLOT` maps both physical slots to it),
+so the two cards rank the *same* real candidates but each merges in only its own physical slot's
+currently-equipped item as a synthetic `perc_diff=0.0`/`is_current=True` entry (QE has no built-in
+"keep as-is" candidate the way Droptimizer does). An `is_bis` tag (within
+`BIS_MATCH_THRESHOLD_PCT` of that slot's own best genuine `perc_diff`, same idea as
+`_bis_item_ids_for_slot`) marks which of a slot's real candidates count as the actual BIS pick
+rather than merely "a real upgrade": this tab's ranked list still shows every real candidate (up
+to `HEALER_BIS_TOP_N`) regardless, and only Boss Loot uses `is_bis` to decide what's worth
+surfacing.
+
+Boss Loot tab
+-------------
+Reverses the BIS tab's question: which raiders still need each drop. See `_boss_loot_context` for
+why there's no season filter. Lists every configured `Tier` (all seasons at once, in practice just
+the current one right after a purge) and, below that, a "Mythic+ Dungeons" section listing each
+dungeon, showing only items that are a genuine upgrade for at least one raider's own ingested sim.
+Each boss card splits into independent Mythic and Heroic sub-buckets (`track == "raid-heroic"` for
+the latter), each with its own "N Mythic/Heroic BIS pieces" badge (badge and sub-bucket omitted
+entirely when that track has zero pieces): ranked as two entirely separate per-raider BIS lists
+rather than one merged list, so a Heroic item only surfaces if it's still a real upgrade over a
+raider's actual current gear, not merely because it scores below something Mythic-track. Healer
+(QE Live) items aren't difficulty-tagged and only ever merge into the Mythic sub-bucket.
+
+An Expand all/Collapse all button pair sits above the tier list, toggling every
+`.boss-loot-details` `<details>` on the tab at once; every boss/dungeon card is a collapsible
+`<details open>` (same chevron-rotate convention as /logs/'s death timeline). Items within a
+boss/dungeon section are sorted by `_item_max_upgrade_pct` (the biggest dps/HPS % gain the item is
+for any of its listed raiders) descending, not by raider count. A DPS item and a healer item
+sharing the same real `item_id` (e.g. a shared trinket) are merged into one card by
+`_merge_duplicate_items`, with `item.raiders` itself sorted the same way and each entry carrying
+its own `kind` (`"dps"`/`"healer"`) rather than the card as a whole.
+
+Backfilling a raid added mid-season into this view needs its own `DroptimizerJob` (e.g.
+`bot/raidbots_automation.py:SPOREFALL_MYTHIC_JOB`) if Raidbots hasn't folded it into the combined
+"Season N Raids" source tile yet -- see `DroptimizerSim.raid_instance_id` for why the two sims
+have to coexist rather than one silently replacing the other.
+`scripts/run_raidbots_sims.py`'s `job <job_key>` mode runs just one job type against every
+active/Discord-linked/non-DPS-excluded raider, for backfilling a newly added job across the roster
+without re-simming everything else.
+"""
+
 from collections import Counter
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime

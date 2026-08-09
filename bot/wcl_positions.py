@@ -1,6 +1,31 @@
 """Resolves a BossPositionWindow's configured phase indices into actual pull timestamps, and
 turns raw WCL DamageTaken/Healing events into normalized player position samples for the
 position-playback view in /logs/ (see web/routers/logs.py).
+
+capture_position_window is called from bot/cogs/logs.py right after each pull is ingested, for
+every BossPositionWindow configured on that boss, so /logs/ never makes a live WCL call from an
+officer opening a pull's Positions tab; web/routers/logs.py:_capture_position_window is an
+on-demand fallback for pulls ingested before this existed or a window added after its pull already
+happened (see also scripts/backfill_position_captures.py).
+
+Samples come from DamageTaken/Healing events (players) and DamageDone events targeting the fight's
+actual boss unit(s) (bot/wcl_client.py:fetch_fight_boss_actors), all with `includeResources: true`
+so WCL's periodic resource-bar sampling carries x/y/hitPoints. Confirmed that raw `x` maps
+directly to screen-x while raw `y` needs inverting for a normal top-down map.
+
+`ReportFight.phaseTransitions` (`{id, startTime}`) is what resolves an officer-defined
+BossPositionWindow into an absolute timestamp per pull, so a window survives fights of variable
+length. fetch_report_fights returns phaseTransitions on every fight in its one bulk per-report
+query, so ingestion feeds it straight into capture_position_window rather than issuing a separate
+fetch_fight_phase_data call per window; that call remains for callers without the bulk fetch in
+hand (the /logs/ fallback, and bot/wcl_phases.py's nightly example-phases sync).
+
+There is no way to auto-calibrate an uploaded map image against WCL's coordinates: WCL exposes no
+map/floorplan imagery via the API at all, and Blizzard's own `UiMapAssignment` DB2 table
+(browsable via wago.tools) doesn't reconcile with WCL's raw coordinate scale either -- confirmed
+by cross-checking against the raw combat log's own advanced-logging position fields for the same
+pull, where the two coordinate spaces don't share a consistent scale factor. Officers align them
+by eye via drag/zoom in /settings/ instead (see BossPositionWindow).
 """
 
 from typing import Any
