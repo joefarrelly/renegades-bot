@@ -1082,7 +1082,7 @@ class RaiderGearSnapshot(Base):
     (not taken from Blizzard's profile-summary `equipped_item_level` field, which is always a
     whole number matching the in-game character sheet) as a plain average of each equipped item's
     own `item_level` across the 16 real gear slots (`bot/cogs/sync_kills.py:_SLOT_SLUGS`). A
-    two-handed weapon leaves `off_hand` absent from Blizzard's equipment payload entirely --
+    two-handed weapon leaves `off_hand` absent from Blizzard's equipment payload entirely:
     confirmed against a real character sheet's own average that Blizzard counts the main-hand
     item level a second time for that empty slot rather than averaging over 15 slots, so
     `sync_raider_gear_and_profile` mirrors that before dividing. Upserted by date (`raider_id`,
