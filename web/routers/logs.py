@@ -69,6 +69,12 @@ again. Editing a `RequiredBuffGroup` in /settings/ applies to already-ingested p
 background reanalyze a `TrackedAbility` change triggers, at no WCL cost, so there's no manual
 recheck action on the tab itself.
 
+The tab also has a `RequiredEnchant` section (`bot/wcl_enchants.py`), checking each roster
+member's equipped-gear enchants. Unlike the buff-aura check above, this needs no capture/caching
+step -- `permanentEnchant` is already present on the per-pull `FightRawEvents.player_details` gear
+data captured for every pull -- so it's computed live on every tab open, and a `RequiredEnchant`
+edit takes effect immediately with no background reanalyze needed.
+
 Positions tab
 -------------
 Only shown if the boss has any `BossPositionWindow` configured. Every configured window is shown
@@ -213,6 +219,7 @@ from bot.wcl_analysis import (
 )
 from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_client import fetch_fight_phase_data, get_token
+from bot.wcl_enchants import missing_enchants_for_fight
 from bot.wcl_positions import capture_position_window
 from shared.app_settings import get_app_settings
 from shared.models import (
@@ -224,6 +231,7 @@ from shared.models import (
     FightPositionCapture,
     FightRawEvents,
     RequiredBuffGroup,
+    RequiredEnchant,
     Tier,
     WarcraftLogsReport,
 )
@@ -831,6 +839,18 @@ async def _buff_groups_for_boss(
     return boss_id, buff_groups
 
 
+async def _enchant_groups(session: AsyncSession) -> list[dict]:
+    """Every RequiredEnchant as a plain dict (bot.wcl_enchants.missing_enchants_for_fight's
+    expected shape). Not boss-scoped, unlike _buff_groups_for_boss. rank1_enchant_ids isn't
+    included: that check doesn't need it, only /settings/'s own listing does (see
+    RequiredEnchant's docstring).
+    """
+    return [
+        {"slot": g.slot, "rank2_enchant_ids": g.rank2_enchant_ids}
+        for g in await session.scalars(select(RequiredEnchant))
+    ]
+
+
 async def _capture_buff_tables(fight: Fight) -> list[dict]:
     """Fallback for a pull ingested before buff-table capture moved into bot/cogs/logs.py: a
     live WCL fetch, same rationale as _capture_position_window below. Shouldn't be hit for new
@@ -1311,12 +1331,20 @@ async def fight_buffs(
                 )
             }
         await session.commit()
+
+    raw = fight.raw_events
+    enchant_groups = (
+        missing_enchants_for_fight(raw.player_details, await _enchant_groups(session))
+        if raw is not None
+        else None
+    )
     return templates.TemplateResponse(
         "logs/_buffs.html",
         {
             "request": request,
             "class_colors": CLASS_COLORS,
             "groups": fight.buff_check["groups"],
+            "enchant_groups": enchant_groups,
         },
     )
 

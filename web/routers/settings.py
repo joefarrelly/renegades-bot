@@ -197,6 +197,7 @@ from bot.tracked_abilities import (
     parse_cooldown_export,
     store_cooldown_export,
 )
+from bot.wcl_enchants import ENCHANT_SLOT_LABELS
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.class_data import CLASS_SPECS
 from shared.season_resolution import current_season
@@ -215,6 +216,7 @@ from shared.models import (
     Mount,
     Raider,
     RequiredBuffGroup,
+    RequiredEnchant,
     Season,
     SimcTalentPreset,
     Tier,
@@ -346,6 +348,9 @@ async def setup_index(
             .order_by(Season.preseason_start_date.desc(), Tier.order, Boss.order)
         )
     )
+    required_enchants = list(
+        await session.scalars(select(RequiredEnchant).order_by(RequiredEnchant.slot))
+    )
     droptimizer_consumable_options = list(
         await session.scalars(
             select(DroptimizerConsumableOption).order_by(
@@ -412,6 +417,8 @@ async def setup_index(
             "buff_groups": buff_groups,
             "buff_groups_every_boss": buff_groups_every_boss,
             "buff_groups_by_tier": buff_groups_by_tier,
+            "required_enchants": required_enchants,
+            "enchant_slot_labels": ENCHANT_SLOT_LABELS,
             "all_bosses": all_bosses,
             "droptimizer_consumable_options": droptimizer_consumable_options,
             "droptimizer_consumable_presets": droptimizer_consumable_presets,
@@ -1596,6 +1603,55 @@ async def delete_buff_group(
 
 def _parse_ability_ids(raw: str) -> list[int]:
     return [int(part.strip()) for part in raw.split(",") if part.strip()]
+
+
+# ── Required Enchants (checked by /logs/'s Buffs tab) ───────────────────────
+
+
+@router.post("/required-enchants")
+async def create_required_enchant(
+    slot: str = Form(...),
+    rank2_enchant_ids: str = Form(...),
+    rank1_enchant_ids: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    session.add(
+        RequiredEnchant(
+            slot=slot,
+            rank2_enchant_ids=_parse_ability_ids(rank2_enchant_ids),
+            rank1_enchant_ids=_parse_ability_ids(rank1_enchant_ids),
+        )
+    )
+    await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/required-enchants/{enchant_id}/edit")
+async def update_required_enchant(
+    enchant_id: int,
+    slot: str = Form(...),
+    rank2_enchant_ids: str = Form(...),
+    rank1_enchant_ids: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    enchant = await session.get(RequiredEnchant, enchant_id)
+    if enchant:
+        enchant.slot = slot
+        enchant.rank2_enchant_ids = _parse_ability_ids(rank2_enchant_ids)
+        enchant.rank1_enchant_ids = _parse_ability_ids(rank1_enchant_ids)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/required-enchants/{enchant_id}/delete")
+async def delete_required_enchant(
+    enchant_id: int, session: AsyncSession = Depends(get_session)
+) -> RedirectResponse:
+    enchant = await session.get(RequiredEnchant, enchant_id)
+    if enchant:
+        await session.delete(enchant)
+        await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
 
 
 # ── Droptimizer Consumable Options ────────────────────────────────────────────

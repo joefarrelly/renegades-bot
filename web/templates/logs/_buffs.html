@@ -1,25 +1,60 @@
+{% macro player_chips(players, border_class) %}
+<div class="flex flex-wrap gap-1.5">
+  {% for player in players %}
+  <span class="text-xs px-2 py-1 rounded bg-gray-900 border {{ border_class }}"
+    style="color: {{ class_colors.get(player.class, '#ffffff') }}">
+    {{ player.name }}
+  </span>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro render_buff_group(group) %}
+<section>
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h2>
+  {% if not group.missing %}
+  <p class="text-green-400 text-sm">Every player had this buff.</p>
+  {% else %}
+  {{ player_chips(group.missing, 'border-red-900') }}
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% macro render_enchant_group(group) %}
+<section>
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h2>
+  {% if not group.missing and not group.weaker %}
+  <p class="text-green-400 text-sm">Every player had a rank 2 enchant.</p>
+  {% else %}
+  <div class="space-y-2">
+    {% if group.missing %}
+    <div>
+      <p class="text-xs text-gray-500 mb-1">Missing an enchant</p>
+      {{ player_chips(group.missing, 'border-red-900') }}
+    </div>
+    {% endif %}
+    {% if group.weaker %}
+    <div>
+      <p class="text-xs text-gray-500 mb-1">Weaker enchant (rank 1 or untracked)</p>
+      {{ player_chips(group.weaker, 'border-yellow-800') }}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endmacro %}
+
 {% if groups is none %}
 <p class="text-gray-400 text-sm">No player roster found for this pull.</p>
-{% elif groups == [] %}
-<p class="text-gray-400 text-sm">No required buff groups configured in /settings/.</p>
+{% elif groups == [] and enchant_groups == [] %}
+<p class="text-gray-400 text-sm">No required buff groups or enchants configured in /settings/.</p>
 {% else %}
 <div class="space-y-6">
   {% for group in groups %}
-  <section>
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h2>
-    {% if not group.missing %}
-    <p class="text-green-400 text-sm">Every player had this buff.</p>
-    {% else %}
-    <div class="flex flex-wrap gap-1.5">
-      {% for player in group.missing %}
-      <span class="text-xs px-2 py-1 rounded bg-gray-900 border border-red-900"
-        style="color: {{ class_colors.get(player.class, '#ffffff') }}">
-        {{ player.name }}
-      </span>
-      {% endfor %}
-    </div>
-    {% endif %}
-  </section>
+  {{ render_buff_group(group) }}
+  {% endfor %}
+  {% for group in enchant_groups %}
+  {{ render_enchant_group(group) }}
   {% endfor %}
 </div>
 {% endif %}
