@@ -38,6 +38,7 @@ from bot.tracked_abilities import (
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.app_settings import get_app_settings
 from shared.class_data import CLASS_SPECS
+from shared.season_resolution import current_season
 from shared.models import (
     AbilityDisplayName,
     Boss,
@@ -194,6 +195,7 @@ async def setup_index(
         )
     )
     app_settings = await get_app_settings(session)
+    live_season = await current_season(session)
     return templates.TemplateResponse(
         "settings/index.html",
         {
@@ -201,6 +203,7 @@ async def setup_index(
             "user": user,
             "expansions": expansions,
             "seasons_by_expansion": seasons_by_expansion,
+            "live_season_id": live_season.id if live_season else None,
             "mounts": mounts,
             "consumables": consumables,
             "class_cooldowns": class_cooldowns,
