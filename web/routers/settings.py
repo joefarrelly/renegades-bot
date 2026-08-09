@@ -298,21 +298,33 @@ async def setup_index(
     buff_groups = list(
         await session.scalars(
             select(RequiredBuffGroup)
-            .options(selectinload(RequiredBuffGroup.boss).selectinload(Boss.tier))
+            .options(
+                selectinload(RequiredBuffGroup.boss)
+                .selectinload(Boss.tier)
+                .selectinload(Tier.season)
+            )
             .order_by(RequiredBuffGroup.label)
         )
     )
     # Split into "every boss" groups (boss_id is null) and boss-scoped groups bucketed by raid,
     # so the settings page doesn't dump both kinds into one flat, unordered grid once there are
-    # enough boss-scoped groups to make that hard to scan. Boss-scoped groups are sorted by the
-    # raid's own display order (Tier.order) then boss order within it, matching raid progression
-    # rather than alphabetically, and bucketed into a dict keyed by tier name -- dict insertion
-    # order matches the sort since a tier's groups are contiguous after sorting by tier.order
-    # first.
+    # enough boss-scoped groups to make that hard to scan. Boss-scoped groups are sorted newest
+    # season first (most relevant to an officer right now), then the raid's own display order
+    # (Tier.order) and boss order ascending within it: Tier.order alone is only unique *within*
+    # a season (drag-reorder resets per season), so sorting by it alone would interleave unrelated
+    # raids from different seasons that happen to share the same order value. Negating the date's
+    # ordinal (rather than a bare `reverse=True` sort) flips only the season ordering while
+    # leaving tier/boss order ascending within a season. Bucketed into a dict keyed by tier name
+    # -- dict insertion order matches the sort since a tier's groups are contiguous after sorting.
     buff_groups_every_boss = [g for g in buff_groups if g.boss_id is None]
     boss_scoped_buff_groups = sorted(
         (g for g in buff_groups if g.boss_id is not None),
-        key=lambda g: (g.boss.tier.order, g.boss.order, g.label),
+        key=lambda g: (
+            -g.boss.tier.season.preseason_start_date.toordinal(),
+            g.boss.tier.order,
+            g.boss.order,
+            g.label,
+        ),
     )
     buff_groups_by_tier: dict[str, list[RequiredBuffGroup]] = {}
     for g in boss_scoped_buff_groups:
@@ -320,9 +332,18 @@ async def setup_index(
     # For the Buff Group form's boss scope dropdown: RequiredBuffGroup.boss_id is nullable
     # (null = applies to every boss, e.g. a flask/food group), set (scoped to one boss, e.g. a
     # Vantus Rune, whose spell id differs per boss).
+    # Tier.order is only unique *within* a season (drag-reorder resets per season, see Tier's
+    # docstring), so ordering by it alone interleaves unrelated raids from different seasons that
+    # happen to share the same order value. Join Season too and sort by its start date descending
+    # (newest/current season's raids first, most relevant to an officer picking a boss right now)
+    # then Tier.order/Boss.order ascending within a season for real raid-progression order.
     all_bosses = list(
         await session.scalars(
-            select(Boss).options(selectinload(Boss.tier)).order_by(Boss.name)
+            select(Boss)
+            .join(Tier)
+            .join(Season)
+            .options(selectinload(Boss.tier))
+            .order_by(Season.preseason_start_date.desc(), Tier.order, Boss.order)
         )
     )
     droptimizer_consumable_options = list(
