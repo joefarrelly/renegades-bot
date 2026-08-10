@@ -28,10 +28,7 @@
   {% else %}
   <div class="space-y-2">
     {% if group.missing %}
-    <div>
-      <p class="text-xs text-gray-500 mb-1">Missing an enchant</p>
-      {{ player_chips(group.missing, 'border-red-900') }}
-    </div>
+    {{ player_chips(group.missing, 'border-red-900') }}
     {% endif %}
     {% if group.weaker %}
     <div>
