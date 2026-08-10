@@ -273,7 +273,7 @@ async def fetch_character_delve_clears(
         return []
     current_expansion = delves_category["sub_categories"][-1]
     return [
-        {"name": stat["name"], "quantity": stat["quantity"]}
+        {"name": stat["name"], "quantity": int(stat["quantity"])}
         for stat in current_expansion.get("statistics", [])
         if "description" not in stat
     ]
