@@ -110,16 +110,28 @@ assigned once client-side and independent of selection). Clicking a chip in `#ge
 "Select all"/"Clear") "emphasizes" raiders -- full opacity, thicker stroke, end-label, tooltip
 inclusion -- versus a dimmed-but-still-class-colored line for everyone else; nothing is emphasized
 by default, so the chart opens showing every raider equally. The shared pointermove-driven
-crosshair + tooltip lists only emphasized raiders' values at the nearest week (built via
+crosshair + tooltip lists only emphasized raiders' values at the nearest plotted point (built via
 `textContent`/`createElement`, never `innerHTML`, since raider names are user-sourced data as far
 as the DOM is concerned), clamped against the chart's own container bounds so it can't render
 off-screen near an edge.
 
-Chart data (`gear_chart_json`, one `{weeks, raiders: [{id, name, wow_class, values}]}` blob) and
-the class-color map (`class_colors_json`) are both embedded via `data-*` attributes using plain
-`json.dumps()` in Python, not Jinja's `tojson` filter: `tojson` leaves its double quotes unescaped
-for `<script>`-tag use, which breaks out of a quoted HTML attribute the moment the JSON contains
-one.
+The chart alone (not the table below it) also has a client-only Daily toggle switch
+(`#gear-granularity-toggle`, same switch styling as the Vault tab's "All raiders"/"Show Raid"/
+"Show World" toggles): both bucketings are precomputed
+server-side into `gear_chart_json_weekly`/`gear_chart_json_daily` (`_gear_bucket_key`, same
+`{weeks, raiders: [{id, name, wow_class, values}]}` shape as each other, daily bucketed by the
+snapshot's own date verbatim) and embedded together, so switching is a pure client-side re-render
+with no page reload or server round trip -- deliberately, so it doesn't reset chip-emphasized
+raiders or scroll position. Daily is more useful early in a season before enough weekly history
+exists to average meaningfully; weekly is more useful once a season's daily readings would
+otherwise be too noisy to read as a trend. The table stays weekly-only: it's a values-over-time
+read the chart already covers at daily resolution when wanted, and a full season of daily columns
+would be far wider than the roster-comparison table is meant to be.
+
+Both chart datasets and the class-color map (`class_colors_json`) are embedded via `data-*`
+attributes using plain `json.dumps()` in Python, not Jinja's `tojson` filter: `tojson` leaves its
+double quotes unescaped for `<script>`-tag use, which breaks out of a quoted HTML attribute the
+moment the JSON contains one.
 
 Below the chart, the table (one row per raider, alphabetical, since an ilvl-descending sort only
 reads sensibly once several weeks separate raiders) shades each cell on a fixed blue/red diverging
@@ -620,6 +632,58 @@ def _gear_week_start(snapshot_date: datetime.date) -> datetime.date:
     )
 
 
+def _gear_bucket_key(snapshot_date: datetime.date, granularity: str) -> datetime.date:
+    """The date each RaiderGearSnapshot is grouped under: the snapshot's own date verbatim in
+    "daily" granularity (useful early in a season, before there's enough history for weekly
+    averages to mean much), or its Great Vault week start in "weekly" (useful later, once daily
+    noise would otherwise make the trend line hard to read). Both plotted-point counts still
+    average over however many raw readings share a bucket -- daily buckets just usually hold one.
+    """
+    if granularity == "daily":
+        return snapshot_date
+    return _gear_week_start(snapshot_date)
+
+
+def _gear_chart_data(
+    snapshots: list[RaiderGearSnapshot], raiders: list[Raider], granularity: str
+) -> dict:
+    """One `{weeks, raiders: [{id, name, wow_class, values}]}` blob for the drilldown chart at a
+    given granularity -- called twice (once per granularity) so both are ready client-side for
+    the chart's own no-reload Weekly/Daily toggle (see this module's docstring). Raider order is
+    alphabetical, matching the table's row order for whichever raider actually has a reading.
+    """
+    buckets: dict[int, dict[datetime.date, list[int]]] = {}
+    for snap in snapshots:
+        bucket = _gear_bucket_key(snap.date, granularity)
+        buckets.setdefault(snap.raider_id, {}).setdefault(bucket, []).append(
+            snap.equipped_item_level
+        )
+    period_avg = {
+        raider_id: {
+            period: sum(vals) / len(vals) for period, vals in per_period.items()
+        }
+        for raider_id, per_period in buckets.items()
+    }
+    periods = sorted({p for per_raider in period_avg.values() for p in per_raider})
+
+    ordered_raiders = sorted(
+        (r for r in raiders if period_avg.get(r.id)),
+        key=lambda r: r.character_name.lower(),
+    )
+    return {
+        "weeks": [p.isoformat() for p in periods],
+        "raiders": [
+            {
+                "id": raider.id,
+                "name": raider.character_name,
+                "wow_class": raider.wow_class,
+                "values": [period_avg.get(raider.id, {}).get(p) for p in periods],
+            }
+            for raider in ordered_raiders
+        ],
+    }
+
+
 def _gear_z_tint(z: float) -> str:
     if z >= _GEAR_STRONG_Z:
         return "above-strong"
@@ -643,7 +707,8 @@ async def _gear_context(
         "gear_selected_season": selected_season,
         "gear_weeks": [],
         "gear_rows": [],
-        "gear_chart_json": "{}",
+        "gear_chart_json_weekly": "{}",
+        "gear_chart_json_daily": "{}",
     }
     if selected_season is None:
         return empty
@@ -709,26 +774,17 @@ async def _gear_context(
     # order looks arbitrary rather than meaningful.
     rows.sort(key=lambda row: row["raider"].character_name.lower())
 
-    # Same order as `rows` (alphabetical), matching the table's row order.
-    chart_data = {
-        "weeks": [w.isoformat() for w in weeks],
-        "raiders": [
-            {
-                "id": row["raider"].id,
-                "name": row["raider"].character_name,
-                "wow_class": row["raider"].wow_class,
-                "values": [weekly_avg.get(row["raider"].id, {}).get(w) for w in weeks],
-            }
-            for row in rows
-        ],
-    }
-
     return {
         "gear_all_seasons": all_seasons,
         "gear_selected_season": selected_season,
         "gear_weeks": weeks,
         "gear_rows": rows,
-        "gear_chart_json": json.dumps(chart_data),
+        "gear_chart_json_weekly": json.dumps(
+            _gear_chart_data(snapshots, raiders, "weekly")
+        ),
+        "gear_chart_json_daily": json.dumps(
+            _gear_chart_data(snapshots, raiders, "daily")
+        ),
     }
 
 

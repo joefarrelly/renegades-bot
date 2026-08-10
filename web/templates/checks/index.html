@@ -248,13 +248,22 @@
   <p class="text-sm text-gray-500 mb-1">
     Every raider's trend line, colored the same as their name below. Two raiders of the same
     class get a dashed line for the 2nd, dotted for the 3rd, and so on. Click a name below to
-    emphasize their line and see exact values on hover.
+    emphasize their line and see exact values on hover. The Daily toggle only changes this chart
+    -- the table below always stays weekly.
   </p>
   <div class="flex items-center gap-2 mb-3">
     <button type="button" id="gear-select-all"
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs px-3 py-1 rounded border border-gray-600 transition-colors">Select all</button>
     <button type="button" id="gear-clear"
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs px-3 py-1 rounded border border-gray-600 transition-colors">Clear</button>
+    <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none ml-2">
+      <span class="relative inline-block w-9 h-5 shrink-0">
+        <input type="checkbox" id="gear-granularity-toggle" class="peer sr-only">
+        <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
+        <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
+      </span>
+      Daily
+    </label>
   </div>
   <div id="gear-chip-bar" class="flex flex-wrap gap-1.5 mb-4">
     {% for row in gear_rows %}
@@ -267,7 +276,8 @@
   </div>
   <div class="bg-gray-900 border border-gray-800 rounded-lg p-4 relative mb-8">
     <svg id="gear-chart" viewBox="0 0 900 320" class="w-full" style="max-height: 360px; touch-action: none;"
-      data-chart="{{ gear_chart_json }}" data-class-colors="{{ class_colors_json }}"></svg>
+      data-chart-weekly="{{ gear_chart_json_weekly }}" data-chart-daily="{{ gear_chart_json_daily }}"
+      data-class-colors="{{ class_colors_json }}"></svg>
     <div id="gear-tooltip" class="hidden absolute z-10 bg-gray-950 border border-gray-700 rounded px-3 py-2 text-xs text-gray-200 pointer-events-none whitespace-nowrap"></div>
   </div>
 
@@ -288,10 +298,18 @@
     const svg = document.getElementById('gear-chart');
     if (!svg) return;
 
-    const chart = JSON.parse(svg.dataset.chart || '{}');
+    // Both granularities are precomputed server-side and embedded together (see this page's
+    // router module docstring): switching is a pure client-side re-render below, with no page
+    // reload or server round trip, so it can't reset emphasized/chip-selected raiders.
+    const charts = {
+      weekly: JSON.parse(svg.dataset.chartWeekly || '{}'),
+      daily: JSON.parse(svg.dataset.chartDaily || '{}'),
+    };
     const classColors = JSON.parse(svg.dataset.classColors || '{}');
-    const weeks = chart.weeks || [];
-    const raiders = chart.raiders || [];
+    let granularity = 'weekly';
+    let chart = charts[granularity];
+    let weeks = chart.weeks || [];
+    let raiders = chart.raiders || [];
     if (!weeks.length || !raiders.length) return;
 
     function colorFor(raider) {
@@ -302,20 +320,25 @@
     // with ~20 raiders sharing only 13 class colors, ties are broken by stroke pattern rather
     // than a further color split: the 1st raider of a class (in alphabetical order) is solid,
     // the 2nd dashed, the 3rd dotted, and so on, assigned once, independent of selection state,
-    // so a raider's line style never changes as chips are clicked.
+    // so a raider's line style never changes as chips are clicked. Recomputed (not just once at
+    // load) since switching granularity swaps in a different `raiders` array.
     const DASH_PATTERNS = [null, '6,4', '2,3', '1,4'];
-    const dashByRaiderId = {};
-    const classSeen = {};
-    raiders.forEach(raider => {
-      const count = classSeen[raider.wow_class] || 0;
-      dashByRaiderId[raider.id] = DASH_PATTERNS[Math.min(count, DASH_PATTERNS.length - 1)];
-      classSeen[raider.wow_class] = count + 1;
-    });
+    let dashByRaiderId = {};
+    function computeDash() {
+      dashByRaiderId = {};
+      const classSeen = {};
+      raiders.forEach(raider => {
+        const count = classSeen[raider.wow_class] || 0;
+        dashByRaiderId[raider.id] = DASH_PATTERNS[Math.min(count, DASH_PATTERNS.length - 1)];
+        classSeen[raider.wow_class] = count + 1;
+      });
+    }
+    computeDash();
 
     // "Emphasized" raiders (chip-clicked) render at full opacity/thicker stroke with an end
     // label and appear in the hover tooltip; everyone else stays visible at reduced opacity,
     // still their real class color, never grayed out to a generic context line. Empty by default
-    // so the chart opens showing every raider equally.
+    // so the chart opens showing every raider equally. Never reset by a granularity switch.
     let emphasized = [];
 
     const margin = { top: 12, right: 16, bottom: 28, left: 40 };
@@ -324,12 +347,16 @@
     const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
 
-    const allValues = raiders.flatMap(r => r.values.filter(v => v !== null));
-    const minVal = Math.min(...allValues);
-    const maxVal = Math.max(...allValues);
-    const pad = Math.max(1, (maxVal - minVal) * 0.15);
-    const yMin = minVal - pad;
-    const yMax = maxVal + pad;
+    let yMin, yMax;
+    function updateScale() {
+      const allValues = raiders.flatMap(r => r.values.filter(v => v !== null));
+      const minVal = Math.min(...allValues);
+      const maxVal = Math.max(...allValues);
+      const pad = Math.max(1, (maxVal - minVal) * 0.15);
+      yMin = minVal - pad;
+      yMax = maxVal + pad;
+    }
+    updateScale();
 
     function xForIndex(i) {
       return weeks.length === 1
@@ -516,6 +543,30 @@
       emphasized = [];
       updateChips();
       render();
+    });
+
+    const granularityToggle = document.getElementById('gear-granularity-toggle');
+
+    function switchGranularity(next) {
+      const nextChart = charts[next];
+      if (!nextChart || !nextChart.weeks || !nextChart.weeks.length) {
+        // No daily data yet (shouldn't happen once any snapshot exists, but the toggle itself
+        // shouldn't silently look switched if it did): snap the checkbox back to match reality.
+        if (granularityToggle) granularityToggle.checked = granularity === 'daily';
+        return;
+      }
+      granularity = next;
+      chart = nextChart;
+      weeks = chart.weeks;
+      raiders = chart.raiders;
+      computeDash();
+      updateScale();
+      updateChips();
+      render();
+    }
+
+    granularityToggle?.addEventListener('change', () => {
+      switchGranularity(granularityToggle.checked ? 'daily' : 'weekly');
     });
 
     // Crosshair + one shared tooltip listing every currently-highlighted raider's value at the
