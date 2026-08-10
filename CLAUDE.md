@@ -83,6 +83,7 @@ AbilityCooldownExport (name -> cooldown_seconds from the most recent addon expor
 WowAuditRaid (one row per upcoming raid night pulled from wowaudit; signups/encounters/boss_order)
 AbilityDisplayName (per-boss spellID -> officer-given human-readable name; Summary tab only, officer-managed)
 RequiredBuffGroup (label + spell IDs checked by /logs/'s Buffs tab; officer-managed)
+RequiredEnchant (per slot, rank 2 + rank 1 enchant IDs checked by /logs/'s Buffs tab; officer-managed)
 DroptimizerSimRun (one row per /admin/ Droptimizer-automation run, all-raiders or single-raider test; progress/status, experimental)
 DroptimizerJobGearSnapshot (per raider+DroptimizerJob.key, last confirmed-simmed gear signature; lets an unchanged raider's job be skipped)
 DroptimizerConsumableOption (officer-added flask/food/potion value pool; picked by presets below)
@@ -107,6 +108,7 @@ RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightl
 - `AbilityDisplayName`: officer-given readable name for a spell on one boss.
 - `BossMapImage` / `BossPositionWindow` / `FightPositionCapture`: background image, officer-defined pull moment, and cached position samples for position playback.
 - `RequiredBuffGroup`: officer-configured buff requirement checked by `/logs/`'s Buffs tab.
+- `RequiredEnchant`: officer-configured per-slot enchant requirement checked by `/logs/`'s Buffs tab.
 - `WowAuditRaid`: one upcoming raid night pulled from wowaudit, with an officer boss-order override.
 - `DroptimizerSim` / `QeUpgradeFinderSim`: ingested Raidbots (DPS) and QE Live (healer) upgrade reports.
 - `DroptimizerSimRun` / `QeUpgradeFinderRun`: progress/status of one automation run.

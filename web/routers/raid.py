@@ -198,6 +198,7 @@ from bot.raidbots_client import (
 )
 from shared.app_settings import get_app_settings
 from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, CLASS_SPECS, TIER_TOKEN
+from shared.season_resolution import current_season
 from shared.models import (
     DroptimizerSim,
     QeGearSnapshot,
@@ -1569,24 +1570,27 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
 async def _boss_loot_context(
     session: AsyncSession, healer_bis: list[dict]
 ) -> dict[str, Any]:
-    """Data for /raid/'s Boss Loot tab: no season filter, unlike Kills/Surveys/BoEs.
+    """Data for /raid/'s Boss Loot tab: the tier list itself is scoped to the current season
+    (shared/season_resolution.py:current_season), silently -- no season selector like Kills/
+    Surveys/BoEs, since officers have no reason to browse a past season's Boss Loot view. `season`
+    is only ever None if no Tier rows exist at all yet, in which case every tier is shown rather
+    than filtering to nothing (mirrors web/season.py:resolve_season's own None handling).
 
-    DroptimizerSim has no season dimension: a combined-tile raid sim (raid_instance_id=-91)
-    self-replaces as officers re-sim into the next season's tile, but M+ dungeon sims and
-    individually-tiled raid sims (e.g. a mid-season raid with its own source tile, see
-    DroptimizerSim's docstring) don't: their `dungeon`/`raid_instance_id` identity means a new
-    season's sim never overwrites the old one, so stale prior-season rows would otherwise linger
-    indefinitely with nothing to filter them out. Officers are expected to use /admin/'s "Purge
-    all sims" at the start of a new season instead, so this tab only ever has one season's worth
-    of sim data live at a time and needs no season selector.
+    The sims themselves still aren't filtered by season on top of that: DroptimizerSim has no
+    season dimension of its own. A combined-tile raid sim (raid_instance_id=-91) self-replaces as
+    officers re-sim into the next season's tile, but M+ dungeon sims and individually-tiled raid
+    sims (e.g. a mid-season raid with its own source tile, see DroptimizerSim's docstring) don't:
+    their `dungeon`/`raid_instance_id` identity means a new season's sim never overwrites the old
+    one. Officers are expected to use /admin/'s "Purge all sims" at the start of a new season, so
+    in practice only the current season's tiers ever have live sim data to show regardless.
     """
-    tiers = list(
-        await session.scalars(
-            select(Tier)
-            .options(selectinload(Tier.bosses))
-            .order_by(Tier.order, Tier.name)
-        )
+    season = await current_season(session)
+    tiers_query = (
+        select(Tier).options(selectinload(Tier.bosses)).order_by(Tier.order, Tier.name)
     )
+    if season is not None:
+        tiers_query = tiers_query.where(Tier.season_id == season.id)
+    tiers = list(await session.scalars(tiers_query))
 
     raiders = list(
         await session.scalars(

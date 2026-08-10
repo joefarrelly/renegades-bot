@@ -1846,3 +1846,41 @@ class RequiredBuffGroup(Base):
 
     def __repr__(self) -> str:
         return f"<RequiredBuffGroup {self.label}>"
+
+
+class RequiredEnchant(Base):
+    """An officer-configured requirement checked by /logs/'s Buffs tab: every player's equipped
+    item in `slot` this pull should carry a `permanentEnchant` from `rank2_enchant_ids` (the
+    current best-available enchant(s) for that slot -- a slot can have more than one acceptable
+    enchant, e.g. a choice of stat options, so this is a list not a single id). `rank1_enchant_ids`
+    is the older/weaker tier of the same enchant choices: still a real enchant, so distinct from
+    having none at all, but flagged as worth upgrading (see bot/wcl_enchants.py:EnchantStatus).
+    Any `permanentEnchant` matching neither list -- including no enchant at all -- reports as
+    missing.
+
+    Managed from /settings/: read fresh from the database on every tab load, same as
+    RequiredBuffGroup, but computed live from `FightRawEvents.player_details` every request
+    rather than cached on `Fight.buff_check` -- unlike buff-aura uptime, `permanentEnchant` is
+    already present on the per-pull gear data captured at ingestion for every pull, so there's no
+    per-pull WCL cost to defer or cache against.
+
+    Not boss-scoped like RequiredBuffGroup: an enchant requirement doesn't vary by boss.
+
+    `slot` is one of `bot/wcl_enchants.py:ENCHANT_SLOT_IDS`'s keys (head/shoulder/chest/feet/
+    ring/weapon), not a raw WCL slot index -- "ring" and "weapon" each cover more than one actual
+    gear slot (see that module for why). Unique: since one row's id lists already cover every
+    acceptable enchant choice for that slot (e.g. all 3 stat options), there's no case for more
+    than one row per slot, so there's no separate `label` either -- /settings/ and the Buffs tab
+    both just display `slot`'s own human-readable name.
+    """
+
+    __tablename__ = "required_enchants"
+    __table_args__ = (UniqueConstraint("slot"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slot: Mapped[str] = mapped_column(String(20))
+    rank2_enchant_ids: Mapped[list] = mapped_column(JSON)
+    rank1_enchant_ids: Mapped[list] = mapped_column(JSON)
+
+    def __repr__(self) -> str:
+        return f"<RequiredEnchant {self.slot}>"
