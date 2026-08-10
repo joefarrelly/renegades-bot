@@ -61,6 +61,15 @@ visible UI alone:
   jump-to-max behavior, not per-character), while repeated `ArrowRight` presses reliably drive it
   to true max and clamp safely there. The Crafted Gear slider (input index 1) already defaults to
   max on its own, but is driven the same way defensively.
+- The "Secondaries" dropdown (crafted gear's selectable secondary-stat pair) is a native MUI
+  Select, not a react-select combobox like Raidbots' "Preferred Stats": its control is a
+  `role="button"` div that opens a real `<li role="option">` listbox on click. Confirmed live (via
+  a headless-browser spike) it only offers 6 unordered pairs of the 4 secondary stats
+  ("Crit / Mastery", "Crit / Haste", "Crit / Versatility", "Haste / Mastery",
+  "Haste / Versatility", "Mastery / Versatility"), unlike Raidbots' 12 *ordered* pairs -- see
+  _QE_SECONDARIES_OPTIONS. Its default does NOT reliably match a good pair for every spec (unlike
+  what was first assumed), so configure_upgrade_finder now overrides it from the same
+  DroptimizerCraftedStatsPreset used by Raidbots automation, rather than leaving it untouched.
 - Both "Upgrade ALL to Max Level" and "Upgrade Vault to Max Level" checkboxes in the Import Gear
   modal must be checked before Submit: confirmed real that only "Upgrade Vault to Max Level" is
   checked by default, so a first pass that assumed both defaulted correctly under-configured every
@@ -352,18 +361,88 @@ async def _drive_slider_to_max(page: Page, slider_index: int) -> None:
         await page.wait_for_timeout(80)
 
 
-async def configure_upgrade_finder(page: Page) -> None:
+# QE Live's own "Secondaries" dropdown (crafted gear's selectable secondary-stat pair) only
+# offers 6 unordered pairs of the 4 secondary stats, spelling "Versatility" out in full and
+# joining with " / " (confirmed live by opening the dropdown with a headless browser and reading
+# its rendered `li[role="option"]` list) -- unlike Raidbots' PREFERRED_STATS_OPTIONS, which lists
+# all 12 *ordered* pairs using "Vers". Keyed by frozenset so either order of a
+# DroptimizerCraftedStatsPreset.preferred_stats value (e.g. both "Vers/Crit" and "Crit/Vers")
+# resolves to the same QE option text.
+_QE_SECONDARIES_OPTIONS: dict[frozenset[str], str] = {
+    frozenset({"Crit", "Mastery"}): "Crit / Mastery",
+    frozenset({"Crit", "Haste"}): "Crit / Haste",
+    frozenset({"Crit", "Versatility"}): "Crit / Versatility",
+    frozenset({"Haste", "Mastery"}): "Haste / Mastery",
+    frozenset({"Haste", "Versatility"}): "Haste / Versatility",
+    frozenset({"Mastery", "Versatility"}): "Mastery / Versatility",
+}
+
+
+def _qe_secondaries_option_text(preferred_stats: str) -> str:
+    """Converts a DroptimizerCraftedStatsPreset.preferred_stats value (bot.raidbots_automation's
+    PREFERRED_STATS_OPTIONS format, e.g. "Crit/Haste" or "Vers/Mastery") to the matching QE Live
+    "Secondaries" dropdown option text (see _QE_SECONDARIES_OPTIONS). Raises QeSimFailedError if
+    `preferred_stats` doesn't parse into two of the 4 known secondary stats: shouldn't happen
+    since /settings/'s form only ever writes a PREFERRED_STATS_OPTIONS value, but this is talking
+    to a third-party site's UI, so a value it can't map is treated as a configuration error rather
+    than silently skipped.
+    """
+    stats = {
+        s.strip().replace("Vers", "Versatility") for s in preferred_stats.split("/")
+    }
+    option_text = _QE_SECONDARIES_OPTIONS.get(frozenset(stats))
+    if option_text is None:
+        raise QeSimFailedError(
+            f"Preferred stats {preferred_stats!r} has no matching QE Live Secondaries option."
+        )
+    return option_text
+
+
+async def _select_secondary_stats(page: Page, preferred_stats: str) -> None:
+    """Sets the "Secondaries" MUI Select shown on the Upgrade Finder panel (crafted gear's
+    selectable secondary-stat pair) to the option matching `preferred_stats` (see
+    _qe_secondaries_option_text). A native MUI Select, unlike Raidbots' react-select combobox:
+    its `role="button"` control opens a real `<li role="option">` listbox on click.
+    """
+    option_text = _qe_secondaries_option_text(preferred_stats)
+    control = page.locator(
+        "xpath=//label[contains(text(), 'Secondaries')]"
+        "/following-sibling::div[contains(@class, 'MuiInputBase-root')]"
+        "//div[@role='button']"
+    )
+    if await control.count() == 0:
+        raise QeSimFailedError("Could not find the 'Secondaries' dropdown.")
+    await control.first.click(force=True)
+    option = page.locator(f"li[role='option']:has-text('{option_text}')")
+    try:
+        await option.first.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2)
+    except PlaywrightTimeoutError as exc:
+        raise QeSimFailedError(
+            f"'Secondaries' option {option_text!r} never appeared."
+        ) from exc
+    await option.first.click(force=True)
+
+
+async def configure_upgrade_finder(
+    page: Page, preferred_stats: str | None = None
+) -> None:
     """Navigates to the Upgrade Finder tile and configures it for the automated run: Mythic+ Key
     Level driven to true max (NOT the default), and Crafted Gear driven to max defensively
     (already the default, and safe to re-drive since a range slider just clamps at its ceiling).
 
-    Heroic (Max) + Mythic (Max) raid difficulty, Playstyle, and the Secondaries (crafted stat)
-    dropdown are deliberately left untouched, NOT clicked defensively: confirmed real (across
-    two different real healer characters) that Heroic (Max)/Mythic (Max) are already the default
-    difficulty selection, and these render as toggle buttons in a "select up to two" group rather
-    than a one-way selection, so a defensive click on an already-active one would risk deselecting
-    it instead of reinforcing it. Playstyle/Secondaries were confirmed to already default to a
-    sensible per-spec value too.
+    `preferred_stats`, if given (a DroptimizerCraftedStatsPreset.preferred_stats value for the
+    raider's class+spec, same preset reused from Raidbots automation, see
+    _qe_secondaries_option_text), overrides the "Secondaries" dropdown via _select_secondary_stats.
+    Left alone (QE Live's own per-spec default) when None: unlike Raidbots' Preferred Stats, this
+    one does vary sensibly by spec on its own, so a raider with no configured preset is fine left
+    on QE's default rather than forced onto some page-wide fallback.
+
+    Heroic (Max) + Mythic (Max) raid difficulty and Playstyle are deliberately left untouched, NOT
+    clicked defensively: confirmed real (across two different real healer characters) that Heroic
+    (Max)/Mythic (Max) are already the default difficulty selection, and these render as toggle
+    buttons in a "select up to two" group rather than a one-way selection, so a defensive click on
+    an already-active one would risk deselecting it instead of reinforcing it. Playstyle was
+    confirmed to already default to a sensible per-spec value too.
     """
     try:
         await _click_with_consent_retry(page, "Upgrade Finder")
@@ -372,6 +451,8 @@ async def configure_upgrade_finder(page: Page) -> None:
 
         await _drive_slider_to_max(page, slider_index=0)  # Mythic+ Key Level
         await _drive_slider_to_max(page, slider_index=1)  # Crafted Gear
+        if preferred_stats:
+            await _select_secondary_stats(page, preferred_stats)
     except PlaywrightTimeoutError as exc:
         raise QeSimFailedError(f"Could not configure Upgrade Finder: {exc}") from exc
 
