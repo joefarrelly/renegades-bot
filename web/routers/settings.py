@@ -134,7 +134,9 @@ moment the slug field itself is edited by hand. Below it sit Droptimizer Consuma
 SimC Talents by Spec (`SimcTalentPreset`) and Crafted Stats by Spec
 (`DroptimizerCraftedStatsPreset`, whose dropdown options come from
 `bot.raidbots_automation.PREFERRED_STATS_OPTIONS`, validated server-side against that same list on
-both add and edit).
+both add and edit). Crafted Stats by Spec is shared by both automations: Raidbots' own "Preferred
+Stats" dropdown and QE Live's "Secondaries" dropdown (see `bot.qe_automation`'s module docstring
+for how a PREFERRED_STATS_OPTIONS value maps onto QE Live's differently-shaped option list).
 
 All three preset sections render as a dense grid of small class+spec buttons (just the name, up to
 10 per row) rather than full detail cards, since a roster's worth of presets doesn't fit readably
