@@ -8,7 +8,9 @@ job matrix (Raidbots simulates ~20 separate source/dungeon/level combinations pe
 Live's single "Upgrade Finder" run already covers Raid/Dungeon/Crafted/Delves upgrades together
 in one result), no talent system (so no SimcTalentPreset lookup), and no queued/multi-minute sim
 step (QE's "GO!" computes and uploads its result synchronously, captured directly rather than
-submitted-then-polled).
+submitted-then-polled). It does reuse Raidbots automation's DroptimizerCraftedStatsPreset
+(_crafted_stats_by_class_spec) to override QE Live's own "Secondaries" crafted-stat dropdown,
+same as Raidbots' "Preferred Stats" (see bot/qe_automation.py's module docstring).
 
 Every submission pastes an already-built SimC profile string into QE Live's Import Gear form,
 built the same way Raidbots automation builds one: _raider_simc_text/_gear_signature are
@@ -79,6 +81,7 @@ from scripts.run_raidbots_sims import (  # noqa: E402
     SUBMIT_STAGGER_MAX_SECONDS,
     SUBMIT_STAGGER_MIN_SECONDS,
     _active_linked_raiders,
+    _crafted_stats_by_class_spec,
     _gear_by_raider,
     _gear_signature,
     _raider_simc_text,
@@ -306,6 +309,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         gear_snapshot_by_raider = await _gear_snapshot_by_raider(
             session, [r.id for r in candidates]
         )
+        crafted_stats_by_class_spec = await _crafted_stats_by_class_spec(session)
         eligible, skipped_raiders = _partition_healers(candidates, gear_by_raider)
         run.total = len(candidates)
         await session.commit()
@@ -361,7 +365,10 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                         page = await context.new_page()
                         await onboard_if_needed(page, raider.wow_class, raider.sim_spec)
                         await import_gear(page, raw_text)
-                        await configure_upgrade_finder(page)
+                        preferred_stats = crafted_stats_by_class_spec.get(
+                            (raider.wow_class, raider.sim_spec)
+                        )
+                        await configure_upgrade_finder(page, preferred_stats)
                         payload = await submit_and_capture_result(page)
                         slot_items = await scrape_upgrades_by_slot(page)
                     finally:

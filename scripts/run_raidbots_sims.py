@@ -327,9 +327,11 @@ async def _crafted_stats_by_class_spec(
     session: AsyncSession,
 ) -> dict[tuple[str, str], str]:
     """(wow_class, spec) -> preferred_stats, for every configured
-    DroptimizerCraftedStatsPreset. Only ever consulted for PROFESSION_SOURCE_LABEL jobs (see
-    bot.raidbots_automation.PREFERRED_STATS_OPTIONS): a raider whose (wow_class, sim_spec) has
-    no preset here just leaves Raidbots on its own default, unlike a missing talent preset.
+    DroptimizerCraftedStatsPreset (see bot.raidbots_automation.PREFERRED_STATS_OPTIONS). For
+    Raidbots automation, only ever consulted for PROFESSION_SOURCE_LABEL jobs; also reused as-is
+    by scripts/run_qe_upgrade_finder.py to drive QE Live's own "Secondaries" dropdown (see
+    bot.qe_automation._qe_secondaries_option_text). A raider whose (wow_class, sim_spec) has no
+    preset here just leaves the site on its own default, unlike a missing talent preset.
     """
     presets = list(await session.scalars(select(DroptimizerCraftedStatsPreset)))
     return {(p.wow_class, p.spec): p.preferred_stats for p in presets}
