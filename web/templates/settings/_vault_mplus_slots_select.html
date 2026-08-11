@@ -1,0 +1,9 @@
+{% macro render_vault_mplus_slots_select(value, max_slots) %}
+<select id="vault-mplus-slots-select" name="vault_mplus_slots_required"
+  onchange="this.form.requestSubmit()"
+  class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm">
+  {% for n in range(max_slots, -1, -1) %}
+  <option value="{{ n }}" {% if value == n %}selected{% endif %}>{{ "Off" if n == 0 else n }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
