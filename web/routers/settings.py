@@ -150,16 +150,31 @@ filtered to whichever class is currently selected in that same form, rather than
 
 Vault tab
 ---------
-Lists every active, Discord-linked raider with two toggle switches per row
-(`Raider.vault_mplus_done`/`vault_fully_done`) for `bot/cogs/vault_reminders.py`'s Tuesday
-reminder. Both toggles submit together as one fragment-scoped request
-(`web/templates/settings/_vault_row.html`, `POST /settings/roster/{id}/vault-flags`) via the
-`form=""` attribute rather than two separate `<form>`s nested in the row: a `<form>` can't legally
-sit between `<td>`s in a `<tr>` (browsers foster-parent it out of the table), and an earlier
-two-form version that mirrored each other's state via a hidden field was confirmed to race and
-silently drop an edit when both toggles were clicked in quick succession. Fragment-scoped rather
-than a full-page swap for the same reason /raid/'s Sim Spec selector is: a page refresh mid-save
-can't cancel the request and lose the toggle.
+Three side-by-side controls edit the officer-wide reminder settings on the single `AppSetting`
+row (see its docstring in shared/models.py for the exact placeholders each message template
+accepts). "M+ slots required" (`POST /settings/vault-mplus-slots-required`) auto-saves on change,
+fragment-scoped, same pattern as the per-raider toggles below -- a single select isn't worth
+gating behind an explicit Save button. The two reminder message templates
+(`POST /settings/vault-config/mplus-message` / `.../options-message`) use the same view-mode/
+edit-mode `toggleEdit()` pattern as every other inline-editable row on this page (e.g.
+`render_buff_group_card` above): plain text plus an Edit button by default, an Edit click reveals
+a textarea with Save/Cancel, submitted as a plain full-page `data-fetch` swap so the page
+re-renders back into view-mode with the new text. Each message has its own route (rather than one
+combined form like the per-raider toggles' two-checkboxes-one-form trick) since they're edited and
+submitted independently, not together. Both are validated server-side
+(`_validate_message_template`) by rendering them against dummy placeholder values before saving,
+so a typo can't reach `bot/cogs/vault_reminders.py`'s send loop.
+
+Below that, lists every active, Discord-linked raider with two toggle switches per row
+(`Raider.vault_mplus_done`/`vault_fully_done`) for the same reminder. Both toggles submit together
+as one fragment-scoped request (`web/templates/settings/_vault_row.html`,
+`POST /settings/roster/{id}/vault-flags`) via the `form=""` attribute rather than two separate
+`<form>`s nested in the row: a `<form>` can't legally sit between `<td>`s in a `<tr>` (browsers
+foster-parent it out of the table), and an earlier two-form version that mirrored each other's
+state via a hidden field was confirmed to race and silently drop an edit when both toggles were
+clicked in quick succession. Fragment-scoped rather than a full-page swap for the same reason
+/raid/'s Sim Spec selector is: a page refresh mid-save can't cancel the request and lose the
+toggle.
 """
 
 import json
@@ -201,8 +216,10 @@ from bot.tracked_abilities import (
 )
 from bot.wcl_enchants import ENCHANT_SLOT_LABELS
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
+from shared.app_settings import get_app_settings
 from shared.class_data import CLASS_SPECS
 from shared.season_resolution import current_season
+from shared.vault import MAX_MPLUS_SLOTS_REQUIRED
 from shared.models import (
     AbilityDisplayName,
     Boss,
@@ -402,11 +419,14 @@ async def setup_index(
         )
     )
     live_season = await current_season(session)
+    app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
         "settings/index.html",
         {
             "request": request,
             "user": user,
+            "vault_settings": app_settings,
+            "max_mplus_slots_required": MAX_MPLUS_SLOTS_REQUIRED,
             "expansions": expansions,
             "seasons_by_expansion": seasons_by_expansion,
             "live_season_id": live_season.id if live_season else None,
@@ -1469,6 +1489,90 @@ async def update_vault_flags(
         html = templates.get_template(
             "settings/_vault_row.html"
         ).module.render_vault_row(raider, CLASS_COLORS)
+        return JSONResponse({"html": html})
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+_MPLUS_MESSAGE_PLACEHOLDERS = {
+    "mplus_slots_required": 0,
+    "mplus_done": 0,
+    "mplus_required": 0,
+    "mplus_missing": 0,
+}
+_OPTIONS_MESSAGE_PLACEHOLDERS = {
+    "options_target": 0,
+    "options_done": 0,
+    "options_missing": 0,
+}
+
+
+def _validate_message_template(template: str, allowed_placeholders: dict) -> str | None:
+    """Renders `template` against dummy values for every placeholder it's allowed to use, so an
+    officer typo (unknown `{name}`, unmatched brace) is caught at edit time instead of blowing up
+    bot/cogs/vault_reminders.py's send loop for every raider on the next Tuesday run. Returns an
+    error message, or None if the template is valid.
+    """
+    try:
+        template.format(**allowed_placeholders)
+    except (KeyError, IndexError, ValueError) as exc:
+        return f"Invalid message template ({exc}). Check for a typo in a {{placeholder}} name."
+    return None
+
+
+@router.post("/vault-config/mplus-message", response_model=None)
+async def update_vault_mplus_message(
+    vault_mplus_reminder_message: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    error = _validate_message_template(
+        vault_mplus_reminder_message, _MPLUS_MESSAGE_PLACEHOLDERS
+    )
+    if error:
+        return RedirectResponse(url=_err("/settings/", error), status_code=303)
+    app_settings = await get_app_settings(session)
+    app_settings.vault_mplus_reminder_message = vault_mplus_reminder_message
+    await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/vault-config/options-message", response_model=None)
+async def update_vault_options_message(
+    vault_options_reminder_message: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    error = _validate_message_template(
+        vault_options_reminder_message, _OPTIONS_MESSAGE_PLACEHOLDERS
+    )
+    if error:
+        return RedirectResponse(url=_err("/settings/", error), status_code=303)
+    app_settings = await get_app_settings(session)
+    app_settings.vault_options_reminder_message = vault_options_reminder_message
+    await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/vault-mplus-slots-required", response_model=None)
+async def update_vault_mplus_slots_required(
+    vault_mplus_slots_required: int = Form(...),
+    fragment: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse | JSONResponse:
+    """Auto-saves on change (see settings/index.html's Vault tab), same pattern as the
+    per-raider toggles below: unlike the message templates, there's nothing here worth batching
+    behind an explicit Save button.
+    """
+    if not 0 <= vault_mplus_slots_required <= MAX_MPLUS_SLOTS_REQUIRED:
+        raise HTTPException(status_code=400, detail="Invalid M+ slots required value")
+
+    app_settings = await get_app_settings(session)
+    app_settings.vault_mplus_slots_required = vault_mplus_slots_required
+    await session.commit()
+    if fragment:
+        html = templates.get_template(
+            "settings/_vault_mplus_slots_select.html"
+        ).module.render_vault_mplus_slots_select(
+            vault_mplus_slots_required, MAX_MPLUS_SLOTS_REQUIRED
+        )
         return JSONResponse({"html": html})
     return RedirectResponse(url="/settings/", status_code=303)
 

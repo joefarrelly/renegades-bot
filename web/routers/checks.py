@@ -371,6 +371,8 @@ def _active_linked_raiders(session: AsyncSession):
 
 
 async def _vault_context(session: AsyncSession) -> dict:
+    app_settings = await get_app_settings(session)
+    mplus_slots_required = app_settings.vault_mplus_slots_required
     this_week = current_week_start()
     prev_week = this_week - datetime.timedelta(days=7)
     prev2_week = this_week - datetime.timedelta(days=14)
@@ -428,7 +430,9 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "prev2_options": _options_cell(
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
-                "meets_requirement": meets_mplus_requirement(current.mplus_runs or [])
+                "meets_requirement": meets_mplus_requirement(
+                    current.mplus_runs or [], mplus_slots_required
+                )
                 if current
                 else False,
             }

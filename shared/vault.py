@@ -15,20 +15,41 @@ RESET_WEEKDAY = 2  # Wednesday
 # reminder cog (bot/cogs/vault_reminders.py) so both agree on the exact same bar.
 MPLUS_SLOT_THRESHOLDS = (1, 4, 8)
 MPLUS_REQUIREMENT_LEVEL = 10
+# Highest value AppSetting.vault_mplus_slots_required can hold: one entry in MPLUS_SLOT_THRESHOLDS
+# per slot, so "require N slots" always has a matching threshold to check against.
+MAX_MPLUS_SLOTS_REQUIRED = len(MPLUS_SLOT_THRESHOLDS)
 
 
-def meets_mplus_requirement(mplus_runs: list[dict]) -> bool:
-    """All 3 M+ vault slots filled at MPLUS_REQUIREMENT_LEVEL or above: since slots are the
-    1st/4th/8th-highest run this week, this is equivalent to having at least 8 runs where the
-    8th-highest itself clears the bar (the 1st/4th are then guaranteed to as well).
+def meets_mplus_requirement(mplus_runs: list[dict], slots_required: int) -> bool:
+    """`slots_required` of the 3 M+ vault slots filled at MPLUS_REQUIREMENT_LEVEL or above:
+    since slots are the 1st/4th/8th-highest run this week, requiring N slots is equivalent to
+    having at least MPLUS_SLOT_THRESHOLDS[N-1] runs where the run at that rank itself clears the
+    bar (any higher-ranked slots are then guaranteed to as well). `slots_required` is the
+    officer-editable AppSetting.vault_mplus_slots_required (0 disables the check entirely, always
+    returning True, for its "off" option), shared by /checks/'s Vault tab and the Tuesday reminder
+    cog (bot/cogs/vault_reminders.py) so both agree on the exact same bar.
     """
-    if len(mplus_runs) < MPLUS_SLOT_THRESHOLDS[-1]:
+    if slots_required <= 0:
+        return True
+    threshold = MPLUS_SLOT_THRESHOLDS[slots_required - 1]
+    if len(mplus_runs) < threshold:
         return False
     ranked = sorted(mplus_runs, key=lambda r: r["keystone_level"], reverse=True)
-    return (
-        ranked[MPLUS_SLOT_THRESHOLDS[-1] - 1]["keystone_level"]
-        >= MPLUS_REQUIREMENT_LEVEL
-    )
+    return ranked[threshold - 1]["keystone_level"] >= MPLUS_REQUIREMENT_LEVEL
+
+
+def qualifying_mplus_run_count(mplus_runs: list[dict]) -> int:
+    """Runs this week at or above MPLUS_REQUIREMENT_LEVEL, for the reminder message's
+    `{mplus_done}` placeholder (bot/cogs/vault_reminders.py)."""
+    return sum(1 for r in mplus_runs if r["keystone_level"] >= MPLUS_REQUIREMENT_LEVEL)
+
+
+def mplus_runs_required(slots_required: int) -> int:
+    """Run count needed to fill `slots_required` M+ vault slots, for the reminder message's
+    `{mplus_required}` placeholder. 0 if the requirement is switched off."""
+    if slots_required <= 0:
+        return 0
+    return MPLUS_SLOT_THRESHOLDS[slots_required - 1]
 
 
 # Same reward-slot mechanic as M+ (see MPLUS_SLOT_THRESHOLDS), for the Raid and World rows of the

@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 from shared.vault import (
     current_week_start,
     meets_mplus_requirement,
+    mplus_runs_required,
+    qualifying_mplus_run_count,
     vault_option_count,
     world_activity_count,
 )
@@ -17,17 +19,42 @@ def _runs(*levels: int) -> list[dict]:
 
 
 def test_meets_mplus_requirement_needs_at_least_8_runs() -> None:
-    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20))
+    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20), 3)
 
 
 def test_meets_mplus_requirement_gated_on_8th_highest() -> None:
     # 8 runs, but the 8th-highest (lowest here) is below the requirement level.
-    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 9))
-    assert meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 10))
+    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 9), 3)
+    assert meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 10), 3)
 
 
 def test_meets_mplus_requirement_ignores_run_order() -> None:
-    assert meets_mplus_requirement(_runs(10, 15, 10, 10, 12, 10, 10, 10))
+    assert meets_mplus_requirement(_runs(10, 15, 10, 10, 12, 10, 10, 10), 3)
+
+
+def test_meets_mplus_requirement_respects_lower_slots_required() -> None:
+    # Only 4 runs, all at the requirement level: clears the 2-slots-required bar (4th-highest
+    # threshold) but not the default 3-slots-required bar (8th-highest threshold).
+    runs = _runs(10, 10, 10, 10)
+    assert meets_mplus_requirement(runs, 2)
+    assert not meets_mplus_requirement(runs, 3)
+
+
+def test_meets_mplus_requirement_off_always_met() -> None:
+    assert meets_mplus_requirement([], 0)
+
+
+def test_qualifying_mplus_run_count_only_counts_runs_at_or_above_requirement_level() -> (
+    None
+):
+    assert qualifying_mplus_run_count(_runs(10, 9, 15, 8)) == 2
+
+
+def test_mplus_runs_required_maps_slots_to_run_count() -> None:
+    assert mplus_runs_required(1) == 1
+    assert mplus_runs_required(2) == 4
+    assert mplus_runs_required(3) == 8
+    assert mplus_runs_required(0) == 0
 
 
 def test_world_activity_count_delves_sum_and_prey_count_separately() -> None:
