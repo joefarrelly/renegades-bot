@@ -9,9 +9,15 @@ since discord.ext.tasks' `time=` triggers daily with no weekday filter of its ow
 
 Two officer-set overrides on Raider (managed in /settings/'s Vault tab, for a raider who's
 decided they're done chasing M+ vault gear this season) change who gets reminded: `vault_mplus_done`
-relaxes the check from "3 M+ slots at +10+" to "fewer than OPTIONS_TARGET total vault options
+relaxes the check from the M+-specific bar to "fewer than OPTIONS_TARGET total vault options
 across Raid/M+/World this week" (shared/vault.py:vault_option_count), and `vault_fully_done`
 blocks the reminder outright regardless of this week's actual vault state.
+
+The M+-specific bar itself (how many of the 3 slots, at what point does the requirement drop to
+"off" for everyone) is officer-editable via AppSetting.vault_mplus_slots_required, not a code
+constant: /settings/'s Vault tab. Both reminder messages are also stored on AppSetting and
+formatted with str.format() against the placeholders documented on AppSetting itself
+(shared/models.py), so wording can change without a redeploy.
 """
 
 import datetime
@@ -23,13 +29,16 @@ from discord.ext import commands, tasks
 from sqlalchemy import select
 
 from bot.config import settings
+from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
-from shared.models import Raider, WeeklyVault
+from shared.models import AppSetting, Raider, WeeklyVault
 from shared.vault import (
     LONDON,
     OPTIONS_TARGET,
     current_week_start,
     meets_mplus_requirement,
+    mplus_runs_required,
+    qualifying_mplus_run_count,
     vault_option_count,
 )
 
@@ -65,22 +74,32 @@ def _target_channel(
     return fallback, mention
 
 
-def _reminder_message(raider: Raider, vault: WeeklyVault) -> str | None:
+def _reminder_message(
+    raider: Raider, vault: WeeklyVault, app_settings: AppSetting
+) -> str | None:
     """The message to send this raider, or None if they shouldn't be reminded at all."""
     if raider.vault_fully_done:
         return None
     if raider.vault_mplus_done:
-        if vault_option_count(vault) >= OPTIONS_TARGET:
+        options_done = vault_option_count(vault)
+        if options_done >= OPTIONS_TARGET:
             return None
-        return (
-            "Just a friendly reminder: you don't currently have "
-            f"{OPTIONS_TARGET} vault options this week."
+        return app_settings.vault_options_reminder_message.format(
+            options_target=OPTIONS_TARGET,
+            options_done=options_done,
+            options_missing=OPTIONS_TARGET - options_done,
         )
-    if meets_mplus_requirement(vault.mplus_runs or []):
+    slots_required = app_settings.vault_mplus_slots_required
+    mplus_runs = vault.mplus_runs or []
+    if meets_mplus_requirement(mplus_runs, slots_required):
         return None
-    return (
-        "Just a friendly reminder: you don't currently have all 3 Mythic+ vault "
-        "slots filled at a +10 or higher this week."
+    mplus_done = qualifying_mplus_run_count(mplus_runs)
+    mplus_required = mplus_runs_required(slots_required)
+    return app_settings.vault_mplus_reminder_message.format(
+        mplus_slots_required=slots_required,
+        mplus_done=mplus_done,
+        mplus_required=mplus_required,
+        mplus_missing=max(0, mplus_required - mplus_done),
     )
 
 
@@ -119,6 +138,7 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
 
     week_start = current_week_start()
     async with AsyncSessionLocal() as session:
+        app_settings = await get_app_settings(session)
         raiders = list(
             await session.scalars(
                 select(Raider).where(
@@ -139,7 +159,7 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
             vault = vaults_by_raider.get(raider.id)
             if vault is None or vault.mplus_reminder_sent:
                 continue
-            message = _reminder_message(raider, vault)
+            message = _reminder_message(raider, vault, app_settings)
             if message is None:
                 continue
 

@@ -1,7 +1,25 @@
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.app_settings import get_app_settings, reset_vault_toggles_if_new_season
 from shared.models import Expansion, Raider, Season
+
+
+async def _toggled_raider_count(session: AsyncSession) -> int:
+    """Count of raiders with vault_mplus_done/vault_fully_done set, anywhere in the table --
+    not scoped to a single test's own raiders. reset_vault_toggles_if_new_season() itself has no
+    such scoping (it's a genuine reset-everyone side effect), and these tests run against the
+    real dev Postgres (see tests/conftest.py), which can already have real officer-set toggles
+    from actual /settings/ usage independent of any test. Tests below diff against this baseline
+    rather than assuming the table starts empty.
+    """
+    return await session.scalar(
+        select(func.count())
+        .select_from(Raider)
+        .where(
+            or_(Raider.vault_mplus_done.is_(True), Raider.vault_fully_done.is_(True))
+        )
+    )
 
 
 async def _make_season(session: AsyncSession, suffix: str) -> Season:
@@ -39,12 +57,13 @@ async def test_resets_toggled_raiders_on_first_run_for_a_new_season(
     session: AsyncSession,
 ) -> None:
     season = await _make_season(session, "a")
+    baseline = await _toggled_raider_count(session)
     raider = await _make_raider(
         session, "a", vault_mplus_done=True, vault_fully_done=True
     )
 
     count = await reset_vault_toggles_if_new_season(session, season.id)
-    assert count == 1
+    assert count == baseline + 1
     await session.refresh(raider)
     assert raider.vault_mplus_done is False
     assert raider.vault_fully_done is False
@@ -55,12 +74,13 @@ async def test_resets_toggled_raiders_on_first_run_for_a_new_season(
 
 async def test_does_not_reset_again_for_the_same_season(session: AsyncSession) -> None:
     season = await _make_season(session, "b")
+    baseline = await _toggled_raider_count(session)
     raider = await _make_raider(
         session, "b", vault_mplus_done=True, vault_fully_done=False
     )
 
     first = await reset_vault_toggles_if_new_season(session, season.id)
-    assert first == 1
+    assert first == baseline + 1
 
     # Officer re-toggles it on after the auto-reset; a second sync for the *same* season must
     # not immediately wipe it out again.
@@ -98,9 +118,11 @@ async def test_leaves_untoggled_raiders_alone_and_still_updates_marker(
     session: AsyncSession,
 ) -> None:
     season = await _make_season(session, "d")
+    baseline = await _toggled_raider_count(session)
     await _make_raider(session, "d", vault_mplus_done=False, vault_fully_done=False)
 
     count = await reset_vault_toggles_if_new_season(session, season.id)
-    assert count == 0  # nothing was actually True, so the UPDATE matched zero rows
+    # This test's own raider wasn't toggled, so it doesn't add to the baseline count.
+    assert count == baseline
     settings = await get_app_settings(session)
     assert settings.vault_toggles_reset_season_id == season.id

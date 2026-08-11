@@ -643,6 +643,24 @@ class AppSetting(Base):
     decision into a new one nobody's made that call for. Backfilled to the current season at
     migration time (rather than left null) so upgrading doesn't itself trigger an immediate reset
     of whatever officers already had set.
+
+    `vault_mplus_slots_required` is the officer-editable bar for the Tuesday M+ reminder
+    (`bot/cogs/vault_reminders.py`) and /checks/'s Vault tab "meets requirement" flag
+    (`web/routers/checks.py`): how many of the 3 M+ vault slots must be filled at
+    `shared/vault.py`'s `MPLUS_REQUIREMENT_LEVEL` (fixed at +10, not editable) for an untoggled
+    raider. 0 disables the M+-specific check entirely (`shared/vault.py:meets_mplus_requirement`).
+    Editable in /settings/'s Vault tab rather than a code constant, since the guild expects to
+    lower this partway through a season once the initial "all 3" push settles.
+
+    `vault_mplus_reminder_message`/`vault_options_reminder_message` are the two Tuesday reminder
+    templates (see `bot/cogs/vault_reminders.py:_reminder_message`), editable in /settings/'s
+    Vault tab so wording can change without a redeploy. Formatted with `str.format`;
+    `vault_mplus_reminder_message` accepts `{mplus_slots_required}`, `{mplus_done}`,
+    `{mplus_required}`, `{mplus_missing}`; `vault_options_reminder_message` accepts
+    `{options_target}`, `{options_done}`, `{options_missing}` (see `shared/vault.py`'s
+    `qualifying_mplus_run_count`/`mplus_runs_required`/`vault_option_count`/`OPTIONS_TARGET`).
+    Validated at edit time (`web/routers/settings.py:update_vault_settings`) against those exact
+    placeholders so a typo can't blow up the reminder loop for every raider at send time.
     """
 
     __tablename__ = "app_settings"
@@ -654,6 +672,22 @@ class AppSetting(Base):
     checks_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     vault_toggles_reset_season_id: Mapped[int | None] = mapped_column(
         ForeignKey("seasons.id"), nullable=True
+    )
+    vault_mplus_slots_required: Mapped[int] = mapped_column(Integer, default=3)
+    vault_mplus_reminder_message: Mapped[str] = mapped_column(
+        String(500),
+        default=(
+            "Just a friendly reminder: you don't currently have all "
+            "{mplus_slots_required} Mythic+ vault slots filled at a +10 or higher this week "
+            "({mplus_done}/{mplus_required} qualifying runs)."
+        ),
+    )
+    vault_options_reminder_message: Mapped[str] = mapped_column(
+        String(500),
+        default=(
+            "Just a friendly reminder: you don't currently have "
+            "{options_target} vault options this week."
+        ),
     )
 
 
