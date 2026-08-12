@@ -93,7 +93,7 @@ DroptimizerCraftedStatsPreset (per class+spec override for Raidbots' crafted-gea
 QeUpgradeFinderSim (one row per healer raider, overwritten on each ingest: questionablyepic.com/live Upgrade Finder result, % HPS gain per item, experimental)
 QeUpgradeFinderRun (one row per /admin/ QE Live-automation run, all-healers or single-raider test; progress/status, experimental)
 QeGearSnapshot (per raider, last confirmed-run gear signature; lets an unchanged healer's run be skipped)
-WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress, reconstructed/snapshotted from Blizzard since no vault endpoint exists)
+WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists)
 RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightly for a future gearing-trend graph)
 ```
 

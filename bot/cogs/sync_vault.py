@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.blizzard import (
     fetch_character_completed_quest_ids,
     fetch_character_delve_clears,
+    fetch_character_dungeon_encounters,
     fetch_character_mplus_current_period,
     fetch_character_raid_encounters,
     get_token,
@@ -33,7 +34,7 @@ from shared.app_settings import (
 from shared.database import AsyncSessionLocal
 from shared.models import Boss, Raider, Tier, WeeklyVault
 from shared.season_resolution import current_season
-from shared.vault import LONDON, RESET_TIME, current_week_start
+from shared.vault import DUNGEON_DIFFICULTY_RANK, LONDON, RESET_TIME, current_week_start
 
 log = logging.getLogger(__name__)
 
@@ -234,6 +235,22 @@ _SPECIAL_ASSIGNMENT_IDS = {
 }
 _STORMARION_ASSAULT_IDS = {90962: "Stormarion Assault"}
 
+# Current season's Mythic+ rotation dungeons: confirmed real that a Heroic/Normal/Mythic-0
+# (non-keystone) clear of one of these also fills a Great Vault Mythic+ slot (see
+# shared/vault.py:ranked_mplus_row), but Blizzard has no season-scoped dungeon-pool endpoint to
+# read this from, unlike raid bosses (locally modeled via Tier/Boss). Hardcoded and refreshed by
+# hand each season, same provenance/upkeep as this module's quest-id constants above.
+_CURRENT_SEASON_DUNGEON_NAMES = {
+    "Altar of Fangs",
+    "Murder Row",
+    "Den of Nalorakk",
+    "The Blinding Vale",
+    "Voidscar Arena",
+    "Kings' Rest",
+    "Temple of Sethraliss",
+    "Ruby Life Pools",
+}
+
 
 async def _current_season(session: AsyncSession) -> tuple[int | None, set[str]]:
     """The current season's id (shared/season_resolution.py:current_season) and its lowercase
@@ -277,6 +294,48 @@ def _raid_kills_this_week(
                 "difficulty": enc["difficulty_type"],
             }
     return list(kills_by_boss.values())
+
+
+def _dungeon_clears_this_week(
+    encounters: list[dict], week_start: datetime.date
+) -> list[dict]:
+    """This week's Heroic/Normal/Mythic-0 (non-keystone) dungeon clears, restricted to
+    `_CURRENT_SEASON_DUNGEON_NAMES` (the real Mythic+ profile, fetch_character_mplus_current_period,
+    only ever returns keystone runs -- this covers the lower-difficulty runs that also fill a
+    Great Vault Mythic+ slot, see shared/vault.py:ranked_mplus_row). Grouped by
+    (dungeon_name, difficulty_type): a dungeon run kills several bosses in one sitting, so the
+    *last* of those timestamps is used as "when this dungeon was cleared at this difficulty",
+    same idea as _raid_kills_this_week's per-boss dedup but one level up (per dungeon instance,
+    not per encounter).
+    """
+    window_start = datetime.datetime.combine(week_start, RESET_TIME, tzinfo=LONDON)
+    window_end = window_start + datetime.timedelta(days=7)
+    latest_by_group: dict[tuple[str, str], datetime.datetime] = {}
+    for enc in encounters:
+        if enc["dungeon_name"] not in _CURRENT_SEASON_DUNGEON_NAMES:
+            continue
+        # Confirmed real that encounters/dungeons also lists a Mythic-Keystone mode (redundant
+        # with fetch_character_mplus_current_period's keystone runs) whose entries carry no real
+        # NORMAL/HEROIC/MYTHIC difficulty_type: skip anything outside the 3 known non-keystone
+        # difficulties rather than crediting an unranked value (shared/vault.py:
+        # DUNGEON_DIFFICULTY_RANK).
+        if enc["difficulty_type"] not in DUNGEON_DIFFICULTY_RANK:
+            continue
+        timestamp_ms = enc["last_kill_timestamp"]
+        if timestamp_ms is None:
+            continue
+        killed_at = datetime.datetime.fromtimestamp(
+            timestamp_ms / 1000, tz=datetime.timezone.utc
+        )
+        key = (enc["dungeon_name"], enc["difficulty_type"])
+        existing_latest = latest_by_group.get(key)
+        if existing_latest is None or killed_at > existing_latest:
+            latest_by_group[key] = killed_at
+    return [
+        {"dungeon_name": dungeon_name, "difficulty": difficulty}
+        for (dungeon_name, difficulty), killed_at in latest_by_group.items()
+        if window_start <= killed_at < window_end
+    ]
 
 
 def _world_clears_this_week(
@@ -370,6 +429,12 @@ async def sync_vault() -> tuple[int, int]:
                 mplus_runs = await fetch_character_mplus_current_period(
                     client, token, raider.realm_slug, raider.character_name
                 )
+                dungeon_encounters = await fetch_character_dungeon_encounters(
+                    client, token, raider.realm_slug, raider.character_name
+                )
+                dungeon_clears = _dungeon_clears_this_week(
+                    dungeon_encounters, week_start
+                )
                 delve_stats = await fetch_character_delve_clears(
                     client, token, raider.realm_slug, raider.character_name
                 )
@@ -396,6 +461,7 @@ async def sync_vault() -> tuple[int, int]:
                     ]
                 existing.raid_kills = raid_kills
                 existing.mplus_runs = mplus_runs
+                existing.dungeon_clears = dungeon_clears
                 existing.world_clears = _world_clears_this_week(
                     delve_stats, existing.world_baseline
                 )

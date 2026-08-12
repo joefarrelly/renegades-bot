@@ -20,22 +20,77 @@ MPLUS_REQUIREMENT_LEVEL = 10
 MAX_MPLUS_SLOTS_REQUIRED = len(MPLUS_SLOT_THRESHOLDS)
 
 
-def meets_mplus_requirement(mplus_runs: list[dict], slots_required: int) -> bool:
+# Confirmed real that Heroic/Normal/Mythic-0 (non-keystone) dungeon clears also fill the Great
+# Vault's Mythic+ row alongside keystone runs, ranked below every keystone level: Normal < Heroic
+# < Mythic-0 < any Mythic+ level. Keyed by Blizzard's encounters/dungeons `difficulty_type` enum
+# (bot/blizzard.py:fetch_character_dungeon_encounters) -- dungeons have no LFR mode, unlike the
+# raid difficulty rank in web/routers/checks.py's _DIFFICULTY_RANK.
+DUNGEON_DIFFICULTY_RANK = {"NORMAL": 0, "HEROIC": 1, "MYTHIC": 2}
+
+
+def ranked_mplus_row(mplus_runs: list[dict], dungeon_clears: list[dict]) -> list[dict]:
+    """This week's Mythic+ vault row candidates -- real keystone runs (`mplus_runs`) and
+    non-keystone Heroic/Normal/Mythic-0 dungeon clears (`dungeon_clears`) -- merged into one list
+    and ranked descending by the same ordering the Great Vault itself uses: every keystone run
+    outranks every non-keystone clear regardless of level, and within each group higher
+    level/difficulty ranks first. Each entry is annotated `{"kind": "keystone", "dungeon_name",
+    "keystone_level"}` or `{"kind": "dungeon", "dungeon_name", "difficulty"}`, used by both the
+    1st/4th/8th-highest slot-filling logic below and /checks/'s Vault tab display
+    (web/routers/checks.py:_mplus_slot_cells).
+    """
+    entries = [
+        {
+            "kind": "keystone",
+            "dungeon_name": r["dungeon_name"],
+            "keystone_level": r["keystone_level"],
+        }
+        for r in mplus_runs
+    ] + [
+        {
+            "kind": "dungeon",
+            "dungeon_name": d["dungeon_name"],
+            "difficulty": d["difficulty"],
+        }
+        for d in dungeon_clears
+        # Defensive against a stale/unrecognized difficulty value (e.g. a row synced before
+        # bot/cogs/sync_vault.py:_dungeon_clears_this_week started filtering to the 3 known
+        # non-keystone difficulties): silently excluded rather than crashing the whole row.
+        if d["difficulty"] in DUNGEON_DIFFICULTY_RANK
+    ]
+
+    def _rank(entry: dict) -> tuple[int, int]:
+        if entry["kind"] == "keystone":
+            return (2, entry["keystone_level"])
+        return (1, DUNGEON_DIFFICULTY_RANK[entry["difficulty"]])
+
+    return sorted(entries, key=_rank, reverse=True)
+
+
+def meets_mplus_requirement(
+    mplus_runs: list[dict], dungeon_clears: list[dict], slots_required: int
+) -> bool:
     """`slots_required` of the 3 M+ vault slots filled at MPLUS_REQUIREMENT_LEVEL or above:
     since slots are the 1st/4th/8th-highest run this week, requiring N slots is equivalent to
     having at least MPLUS_SLOT_THRESHOLDS[N-1] runs where the run at that rank itself clears the
     bar (any higher-ranked slots are then guaranteed to as well). `slots_required` is the
     officer-editable AppSetting.vault_mplus_slots_required (0 disables the check entirely, always
     returning True, for its "off" option), shared by /checks/'s Vault tab and the Tuesday reminder
-    cog (bot/cogs/vault_reminders.py) so both agree on the exact same bar.
+    cog (bot/cogs/vault_reminders.py) so both agree on the exact same bar. `dungeon_clears`
+    (Heroic/Normal/Mythic-0) can fill a slot count-wise via ranked_mplus_row, but a non-keystone
+    entry never satisfies the level-10 bar itself: real keystone runs always rank above them, so
+    the rank-position check below only ever passes on a genuine keystone entry.
     """
     if slots_required <= 0:
         return True
     threshold = MPLUS_SLOT_THRESHOLDS[slots_required - 1]
-    if len(mplus_runs) < threshold:
+    ranked = ranked_mplus_row(mplus_runs, dungeon_clears)
+    if len(ranked) < threshold:
         return False
-    ranked = sorted(mplus_runs, key=lambda r: r["keystone_level"], reverse=True)
-    return ranked[threshold - 1]["keystone_level"] >= MPLUS_REQUIREMENT_LEVEL
+    entry = ranked[threshold - 1]
+    return (
+        entry["kind"] == "keystone"
+        and entry["keystone_level"] >= MPLUS_REQUIREMENT_LEVEL
+    )
 
 
 def qualifying_mplus_run_count(mplus_runs: list[dict]) -> int:
@@ -111,14 +166,14 @@ def vault_option_count(vault) -> int:
     """Total Great Vault reward slots unlocked this week across Raid/M+/World (0-9) for one
     WeeklyVault row: the same underlying count /checks/'s "Options" column caps display at
     "3+" (OPTIONS_TARGET), returned here uncapped for the vault-reminder cog to compare directly
-    against that target.
+    against that target. M+ slot count includes both real keystone runs and Heroic/Normal/
+    Mythic-0 dungeon clears (see ranked_mplus_row): any of the 3 slots can be filled by either.
     """
     raid_filled = sum(
         1 for t in RAID_SLOT_THRESHOLDS if len(vault.raid_kills or []) >= t
     )
-    mplus_filled = sum(
-        1 for t in MPLUS_SLOT_THRESHOLDS if len(vault.mplus_runs or []) >= t
-    )
+    mplus_row_count = len(vault.mplus_runs or []) + len(vault.dungeon_clears or [])
+    mplus_filled = sum(1 for t in MPLUS_SLOT_THRESHOLDS if mplus_row_count >= t)
     world_count = world_activity_count(
         vault.world_clears,
         vault.prey_clears,
