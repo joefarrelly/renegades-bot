@@ -1773,8 +1773,18 @@ class WeeklyVault(Base):
     # [{"boss": "...", "difficulty": "Heroic"}, ...]: current season's bosses only, one entry
     # per boss actually killed that week (lockout means at most one difficulty per boss).
     raid_kills: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    # [{"dungeon": "...", "keystone_level": 10}, ...]: that week's current_period.best_runs.
+    # [{"dungeon_name": "...", "keystone_level": 10}, ...]: that week's current_period.best_runs.
     mplus_runs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"dungeon_name": "...", "difficulty": "HEROIC"}, ...]: this week's Heroic/Normal/Mythic-0
+    # (non-keystone) dungeon clears, confirmed real that these also fill the Great Vault's
+    # Mythic+ row alongside keystone runs, ranked below every keystone level
+    # (Normal < Heroic < Mythic-0 < any Mythic+ level -- see shared/vault.py:ranked_mplus_row).
+    # Reconstructed the same way raid_kills is, from encounters/dungeons' last_kill_timestamp
+    # (bot/blizzard.py:fetch_character_dungeon_encounters), restricted to the current season's
+    # Mythic+ rotation dungeons: bot/cogs/sync_vault.py:_CURRENT_SEASON_DUNGEON_NAMES, a hardcoded
+    # set refreshed by hand each season (Blizzard has no season-scoped dungeon-pool endpoint),
+    # same provenance/upkeep pattern as this class's quest-id constants.
+    dungeon_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # [{"name": "...", "quantity": 22.0}, ...]: lifetime per-delve clear counts (Delves-only
     # proxy for World, see fetch_character_delve_clears), captured at the first sync after this
     # week's reset and never overwritten again that week. world_clears below is this same

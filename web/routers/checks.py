@@ -170,6 +170,7 @@ from shared.vault import (
     WORLD_SLOT_THRESHOLDS,
     current_week_start,
     meets_mplus_requirement,
+    ranked_mplus_row,
     world_activity_count,
 )
 from web.deps import get_session, require_officer
@@ -319,13 +320,19 @@ def _raid_slot_cells(raid_kills: list[dict]) -> list[dict]:
     ]
 
 
-def _mplus_slot_cells(mplus_runs: list[dict]) -> list[dict]:
-    ranked = sorted(mplus_runs, key=lambda r: r["keystone_level"], reverse=True)
+def _mplus_slot_cell_text(entry: dict) -> str:
+    if entry["kind"] == "keystone":
+        return f"+{entry['keystone_level']}"
+    return entry["difficulty"].title()
+
+
+def _mplus_slot_cells(mplus_runs: list[dict], dungeon_clears: list[dict]) -> list[dict]:
+    ranked = ranked_mplus_row(mplus_runs, dungeon_clears)
     return [
         _slot_cell(
             len(ranked),
             threshold,
-            f"+{ranked[threshold - 1]['keystone_level']}"
+            _mplus_slot_cell_text(ranked[threshold - 1])
             if len(ranked) >= threshold
             else "",
         )
@@ -391,7 +398,10 @@ async def _vault_context(session: AsyncSession) -> dict:
         vaults = [vaults_by_raider_week.get((raider.id, week)) for week in weeks]
         raid_cells = [_raid_slot_cells(v.raid_kills or [] if v else []) for v in vaults]
         mplus_cells = [
-            _mplus_slot_cells(v.mplus_runs or [] if v else []) for v in vaults
+            _mplus_slot_cells(
+                v.mplus_runs or [] if v else [], v.dungeon_clears or [] if v else []
+            )
+            for v in vaults
         ]
         world_cells = [
             _world_slot_cells(
@@ -431,7 +441,9 @@ async def _vault_context(session: AsyncSession) -> dict:
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
                 "meets_requirement": meets_mplus_requirement(
-                    current.mplus_runs or [], mplus_slots_required
+                    current.mplus_runs or [],
+                    current.dungeon_clears or [],
+                    mplus_slots_required,
                 )
                 if current
                 else False,
@@ -517,7 +529,10 @@ async def _vault_history_context(
         for week in weeks:
             vault = vaults_by_raider_week.get((raider.id, week))
             raid_cells = _raid_slot_cells(vault.raid_kills or [] if vault else [])
-            mplus_cells = _mplus_slot_cells(vault.mplus_runs or [] if vault else [])
+            mplus_cells = _mplus_slot_cells(
+                vault.mplus_runs or [] if vault else [],
+                vault.dungeon_clears or [] if vault else [],
+            )
             world_cells = _world_slot_cells(
                 _world_activity_count(
                     vault.world_clears if vault else None,

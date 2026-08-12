@@ -27,6 +27,11 @@ _ENCOUNTERS_URL = (
     "/profile/wow/character/{realm}/{name}/encounters/raids"
     "?namespace=profile-{region}&locale=en_US"
 )
+_DUNGEON_ENCOUNTERS_URL = (
+    "https://{region}.api.blizzard.com"
+    "/profile/wow/character/{realm}/{name}/encounters/dungeons"
+    "?namespace=profile-{region}&locale=en_US"
+)
 _MPLUS_PROFILE_URL = (
     "https://{region}.api.blizzard.com"
     "/profile/wow/character/{realm}/{name}/mythic-keystone-profile"
@@ -200,6 +205,48 @@ async def fetch_character_raid_encounters(
                     encounters.append(
                         {
                             "boss_name": enc["encounter"]["name"],
+                            "difficulty_type": difficulty_type,
+                            "last_kill_timestamp": enc.get("last_kill_timestamp"),
+                        }
+                    )
+    return encounters
+
+
+async def fetch_character_dungeon_encounters(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> list[dict]:
+    """Returns every dungeon encounter this character has ever engaged, across every
+    expansion/instance/difficulty mode, as {"dungeon_name", "difficulty_type",
+    "last_kill_timestamp"} (ms epoch, `None` if never killed at that difficulty). Same shape and
+    same raw/unfiltered contract as fetch_character_raid_encounters, just under
+    encounters/dungeons instead of encounters/raids: the caller is responsible for restricting
+    this to the current season's Mythic+ rotation dungeons and a specific week's window (see
+    bot/cogs/sync_vault.py:_dungeon_clears_this_week), used to credit Heroic/Normal/Mythic-0
+    (non-keystone) dungeon clears toward the Great Vault's Mythic+ row alongside real keystone
+    runs (shared/vault.py:ranked_mplus_row).
+    """
+    url = _DUNGEON_ENCOUNTERS_URL.format(
+        region=settings.bnet_region,
+        realm=realm,
+        name=name.lower(),
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return []
+    encounters: list[dict] = []
+    for expansion in resp.json().get("expansions", []):
+        for instance in expansion.get("instances", []):
+            dungeon_name = instance["instance"]["name"]
+            for mode in instance.get("modes", []):
+                difficulty_type = mode.get("difficulty", {}).get("type")
+                for enc in mode.get("progress", {}).get("encounters", []):
+                    encounters.append(
+                        {
+                            "dungeon_name": dungeon_name,
                             "difficulty_type": difficulty_type,
                             "last_kill_timestamp": enc.get("last_kill_timestamp"),
                         }
