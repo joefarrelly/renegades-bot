@@ -23,7 +23,7 @@ def _settings(**overrides) -> AppSetting:
 
 
 def _runs(*levels: int) -> list[dict]:
-    return [{"keystone_level": lvl} for lvl in levels]
+    return [{"dungeon_name": "Test Dungeon", "keystone_level": lvl} for lvl in levels]
 
 
 def test_fully_done_raider_gets_no_reminder() -> None:

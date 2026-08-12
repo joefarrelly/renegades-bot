@@ -91,7 +91,8 @@ def _reminder_message(
         )
     slots_required = app_settings.vault_mplus_slots_required
     mplus_runs = vault.mplus_runs or []
-    if meets_mplus_requirement(mplus_runs, slots_required):
+    dungeon_clears = vault.dungeon_clears or []
+    if meets_mplus_requirement(mplus_runs, dungeon_clears, slots_required):
         return None
     mplus_done = qualifying_mplus_run_count(mplus_runs)
     mplus_required = mplus_runs_required(slots_required)

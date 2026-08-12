@@ -7,6 +7,7 @@ from shared.vault import (
     meets_mplus_requirement,
     mplus_runs_required,
     qualifying_mplus_run_count,
+    ranked_mplus_row,
     vault_option_count,
     world_activity_count,
 )
@@ -15,33 +16,55 @@ UTC = ZoneInfo("UTC")
 
 
 def _runs(*levels: int) -> list[dict]:
-    return [{"keystone_level": lvl} for lvl in levels]
+    return [{"dungeon_name": "Test Dungeon", "keystone_level": lvl} for lvl in levels]
+
+
+def _dungeon_clears(*difficulties: str) -> list[dict]:
+    return [{"dungeon_name": "Test Dungeon", "difficulty": d} for d in difficulties]
 
 
 def test_meets_mplus_requirement_needs_at_least_8_runs() -> None:
-    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20), 3)
+    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20), [], 3)
 
 
 def test_meets_mplus_requirement_gated_on_8th_highest() -> None:
     # 8 runs, but the 8th-highest (lowest here) is below the requirement level.
-    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 9), 3)
-    assert meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 10), 3)
+    assert not meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 9), [], 3)
+    assert meets_mplus_requirement(_runs(20, 20, 20, 20, 20, 20, 20, 10), [], 3)
 
 
 def test_meets_mplus_requirement_ignores_run_order() -> None:
-    assert meets_mplus_requirement(_runs(10, 15, 10, 10, 12, 10, 10, 10), 3)
+    assert meets_mplus_requirement(_runs(10, 15, 10, 10, 12, 10, 10, 10), [], 3)
 
 
 def test_meets_mplus_requirement_respects_lower_slots_required() -> None:
     # Only 4 runs, all at the requirement level: clears the 2-slots-required bar (4th-highest
     # threshold) but not the default 3-slots-required bar (8th-highest threshold).
     runs = _runs(10, 10, 10, 10)
-    assert meets_mplus_requirement(runs, 2)
-    assert not meets_mplus_requirement(runs, 3)
+    assert meets_mplus_requirement(runs, [], 2)
+    assert not meets_mplus_requirement(runs, [], 3)
 
 
 def test_meets_mplus_requirement_off_always_met() -> None:
-    assert meets_mplus_requirement([], 0)
+    assert meets_mplus_requirement([], [], 0)
+
+
+def test_meets_mplus_requirement_dungeon_clears_fill_slots_but_never_qualify() -> None:
+    # 7 real +10s plus one Heroic dungeon clear: fills all 8 slots count-wise, but the 8th-ranked
+    # entry is the Heroic clear, not a keystone run at/above the requirement level.
+    runs = _runs(10, 10, 10, 10, 10, 10, 10)
+    assert not meets_mplus_requirement(runs, _dungeon_clears("HEROIC"), 3)
+
+
+def test_ranked_mplus_row_keystones_always_outrank_dungeon_clears() -> None:
+    # Even a +2 keystone outranks a Mythic-0 clear, regardless of list order.
+    ranked = ranked_mplus_row(_runs(2), _dungeon_clears("MYTHIC"))
+    assert [entry["kind"] for entry in ranked] == ["keystone", "dungeon"]
+
+
+def test_ranked_mplus_row_orders_dungeon_clears_by_difficulty() -> None:
+    ranked = ranked_mplus_row([], _dungeon_clears("NORMAL", "MYTHIC", "HEROIC"))
+    assert [entry["difficulty"] for entry in ranked] == ["MYTHIC", "HEROIC", "NORMAL"]
 
 
 def test_qualifying_mplus_run_count_only_counts_runs_at_or_above_requirement_level() -> (
@@ -89,6 +112,7 @@ def test_vault_option_count_sums_across_raid_mplus_world() -> None:
     vault = SimpleNamespace(
         raid_kills=[1, 2, 3, 4],  # clears the 2 and 4 thresholds, not 6
         mplus_runs=_runs(10, 10, 10, 10, 10),  # clears 1 and 4 thresholds, not 8
+        dungeon_clears=None,
         world_clears=[{"count": 2}],  # clears the 2 threshold, not 4/8
         prey_clears=None,
         weekly_quest_clears=None,
@@ -101,10 +125,31 @@ def test_vault_option_count_sums_across_raid_mplus_world() -> None:
     assert vault_option_count(vault) == 2 + 2 + 1
 
 
+def test_vault_option_count_dungeon_clears_count_toward_mplus_slots() -> None:
+    vault = SimpleNamespace(
+        raid_kills=None,
+        mplus_runs=_runs(10),  # 1 real run
+        dungeon_clears=_dungeon_clears(
+            "HEROIC", "HEROIC", "NORMAL"
+        ),  # + 3 non-keystone clears
+        world_clears=None,
+        prey_clears=None,
+        weekly_quest_clears=None,
+        haranir_clears=None,
+        abundance_clears=None,
+        fortify_clears=None,
+        special_assignment_clears=None,
+        stormarion_clears=None,
+    )
+    # 4 total M+ row entries: clears the 1 and 4 thresholds, not 8.
+    assert vault_option_count(vault) == 2
+
+
 def test_vault_option_count_treats_none_lists_as_empty() -> None:
     vault = SimpleNamespace(
         raid_kills=None,
         mplus_runs=None,
+        dungeon_clears=None,
         world_clears=None,
         prey_clears=None,
         weekly_quest_clears=None,
