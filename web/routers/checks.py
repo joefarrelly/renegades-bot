@@ -68,10 +68,15 @@ as `2 + (1 if Raid shown) + (1 if World shown)`, and since the fragment is genui
 rendered server-side on every toggle (never CSS-hidden), there's no dynamic-hide edge case left to
 trip on.
 
-The "All raiders" filter (`data-meets-requirement` + a `hidden` class, client-only, no server
-round trip) defaults *off*: despite its name, unchecked is the filtered state (only raiders
-missing this week's M+ requirement) and checked reveals everyone. It needs its own reapplication
-after a Raid/World toggle swap, since `patchFragment` (base.html) replaces `#vault-table-wrapper`
+The "Show missing only" filter (`data-meets-requirement` + a `hidden` class, client-only, no
+server round trip) defaults *off*, showing every raider; checking it hides any row whose
+`meets_requirement` is true. `meets_requirement` (`_meets_vault_requirement`) mirrors the Tuesday
+reminder cog's own logic (`bot/cogs/vault_reminders.py:_reminder_message`) exactly, including its
+two officer-set `/settings/` overrides -- `Raider.vault_fully_done` always counts as met,
+`Raider.vault_mplus_done` swaps the M+-specific bar for the relaxed total-options-across-Raid/M+/
+World check (`vault_option_count` >= `OPTIONS_TARGET`) -- so the filter always agrees with who
+would actually get pinged, not just the raw M+ bar. It needs its own reapplication after a
+Raid/World toggle swap, since `patchFragment` (base.html) replaces `#vault-table-wrapper`
 wholesale via `replaceWith` rather than mutating it in place: a `MutationObserver` on the
 never-replaced ancestor `#panel-vault` re-runs the filter whenever the wrapper's children change,
 catching every swap regardless of which form triggered it.
@@ -171,6 +176,7 @@ from shared.vault import (
     current_week_start,
     meets_mplus_requirement,
     ranked_mplus_row,
+    vault_option_count,
     world_activity_count,
 )
 from web.deps import get_session, require_officer
@@ -366,6 +372,26 @@ def _options_cell(*slot_cell_groups: list[dict]) -> dict:
     return {"text": str(filled), "filled": False}
 
 
+def _meets_vault_requirement(
+    raider: Raider, vault: WeeklyVault | None, mplus_slots_required: int
+) -> bool:
+    """Whether this raider is "done" for the week -- i.e. the Tuesday reminder cog
+    (bot/cogs/vault_reminders.py:_reminder_message) would send them nothing -- for the Vault tab's
+    "Show missing only" filter (web/templates/checks/index.html). Mirrors that function's checks
+    exactly, including the two officer-set /settings/ overrides (`vault_fully_done`,
+    `vault_mplus_done`), so the filter always agrees with who actually gets pinged.
+    """
+    if raider.vault_fully_done:
+        return True
+    if vault is None:
+        return False
+    if raider.vault_mplus_done:
+        return vault_option_count(vault) >= OPTIONS_TARGET
+    return meets_mplus_requirement(
+        vault.mplus_runs or [], vault.dungeon_clears or [], mplus_slots_required
+    )
+
+
 def _active_linked_raiders(session: AsyncSession):
     return session.scalars(
         select(Raider)
@@ -440,13 +466,9 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "prev2_options": _options_cell(
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
-                "meets_requirement": meets_mplus_requirement(
-                    current.mplus_runs or [],
-                    current.dungeon_clears or [],
-                    mplus_slots_required,
-                )
-                if current
-                else False,
+                "meets_requirement": _meets_vault_requirement(
+                    raider, current, mplus_slots_required
+                ),
             }
         )
 
