@@ -1266,16 +1266,19 @@
 </div>
 
 {% if droptimizer_consumable_presets %}
-<div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 mb-8">
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 mb-8">
   {% for preset in droptimizer_consumable_presets %}
   <button type="button"
-    class="consumable-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-center justify-center text-center gap-0.5 px-2 py-3 transition-colors"
+    class="consumable-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-start text-left gap-0.5 px-3 py-2 transition-colors"
     style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};"
     data-preset-id="{{ preset.id }}" data-wow-class="{{ preset.wow_class }}" data-spec="{{ preset.spec }}" data-color="{{ class_colors.get(preset.wow_class, '#4b5563') }}"
     data-flask-id="{{ preset.flask_id or '' }}" data-food-id="{{ preset.food_id or '' }}" data-potion-id="{{ preset.potion_id or '' }}"
     data-flask-label="{{ preset.flask.label if preset.flask else '' }}" data-food-label="{{ preset.food.label if preset.food else '' }}" data-potion-label="{{ preset.potion.label if preset.potion else '' }}">
     <span class="font-semibold text-sm leading-tight truncate w-full" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }}</span>
-    <span class="text-gray-400 text-xs leading-tight truncate w-full">{{ preset.spec }}</span>
+    <span class="text-gray-400 text-xs leading-tight truncate w-full mb-1">{{ preset.spec }}</span>
+    <span class="text-gray-300 text-xs leading-tight truncate w-full">Flask: {{ preset.flask.label if preset.flask else 'SimC Default' }}</span>
+    <span class="text-gray-300 text-xs leading-tight truncate w-full">Potion: {{ preset.potion.label if preset.potion else 'SimC Default' }}</span>
+    <span class="text-gray-300 text-xs leading-tight truncate w-full">Food: {{ preset.food.label if preset.food else 'SimC Default' }}</span>
   </button>
   {% endfor %}
 </div>
@@ -1290,18 +1293,7 @@
       <h2 id="consumable-preset-modal-title" class="text-lg font-semibold text-gray-200"></h2>
       <button type="button" class="close-consumable-preset-modal text-gray-500 hover:text-white text-xl leading-none -m-2 p-2 rounded hover:bg-gray-800 transition-colors">&times;</button>
     </div>
-    <div id="consumable-preset-modal-view">
-      <p id="consumable-preset-modal-summary" class="text-sm text-gray-400 mb-4 whitespace-pre-line"></p>
-      <div class="flex justify-end gap-3">
-        <button type="button" id="consumable-preset-modal-edit-btn"
-          class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">Edit</button>
-        <form id="consumable-preset-modal-delete-form" method="post" data-fetch>
-          <button type="button" id="consumable-preset-modal-delete-btn"
-            class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
-        </form>
-      </div>
-    </div>
-    <form id="consumable-preset-modal-edit-form" method="post" data-fetch class="hidden space-y-4">
+    <form id="consumable-preset-modal-edit-form" method="post" data-fetch class="space-y-4">
       <div>
         <label class="block text-xs text-gray-400 mb-1">Class</label>
         <select id="consumable-preset-modal-class" name="wow_class" required
@@ -1328,13 +1320,18 @@
         <label class="block text-xs text-gray-400 mb-1">Food</label>
         {{ option_select('food_id', droptimizer_consumable_options, 'food', none, id='consumable-preset-modal-food', width_class='w-full') }}
       </div>
-      <div class="flex justify-end gap-3 pt-1">
-        <button type="button" id="consumable-preset-modal-cancel-btn"
-          class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
-        <button type="submit"
-          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <div class="flex justify-between items-center gap-3 pt-1">
+        <button type="button" id="consumable-preset-modal-delete-btn"
+          class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
+        <div class="flex gap-3">
+          <button type="button" id="consumable-preset-modal-cancel-btn"
+            class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+          <button type="submit"
+            class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+        </div>
       </div>
     </form>
+    <form id="consumable-preset-modal-delete-form" method="post" data-fetch class="hidden"></form>
   </div>
 </div>
 
@@ -1465,14 +1462,15 @@
 </div>
 
 {% if droptimizer_crafted_stats_presets %}
-<div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 mb-8">
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 mb-8">
   {% for preset in droptimizer_crafted_stats_presets %}
   <button type="button"
-    class="crafted-stats-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-center justify-center text-center gap-0.5 px-2 py-3 transition-colors"
+    class="crafted-stats-preset-card-btn bg-gray-900 border border-gray-800 hover:border-gray-600 rounded-lg border-l-4 flex flex-col items-start text-left gap-0.5 px-3 py-2 transition-colors"
     style="border-left-color: {{ class_colors.get(preset.wow_class, '#4b5563') }};"
     data-preset-id="{{ preset.id }}" data-wow-class="{{ preset.wow_class }}" data-spec="{{ preset.spec }}" data-color="{{ class_colors.get(preset.wow_class, '#4b5563') }}" data-preferred-stats="{{ preset.preferred_stats }}">
     <span class="font-semibold text-sm leading-tight truncate w-full" style="color: {{ class_colors.get(preset.wow_class, '#ffffff') }};">{{ preset.wow_class }}</span>
-    <span class="text-gray-400 text-xs leading-tight truncate w-full">{{ preset.spec }}</span>
+    <span class="text-gray-400 text-xs leading-tight truncate w-full mb-1">{{ preset.spec }}</span>
+    <span class="text-gray-300 text-xs leading-tight truncate w-full">Stats: {{ preset.preferred_stats }}</span>
   </button>
   {% endfor %}
 </div>
@@ -1487,18 +1485,7 @@
       <h2 id="crafted-stats-preset-modal-title" class="text-lg font-semibold text-gray-200"></h2>
       <button type="button" class="close-crafted-stats-preset-modal text-gray-500 hover:text-white text-xl leading-none -m-2 p-2 rounded hover:bg-gray-800 transition-colors">&times;</button>
     </div>
-    <div id="crafted-stats-preset-modal-view">
-      <p id="crafted-stats-preset-modal-summary" class="text-sm text-gray-300 mb-4"></p>
-      <div class="flex justify-end gap-3">
-        <button type="button" id="crafted-stats-preset-modal-edit-btn"
-          class="text-sm text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-4 py-1.5 rounded transition-colors">Edit</button>
-        <form id="crafted-stats-preset-modal-delete-form" method="post" data-fetch>
-          <button type="button" id="crafted-stats-preset-modal-delete-btn"
-            class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
-        </form>
-      </div>
-    </div>
-    <form id="crafted-stats-preset-modal-edit-form" method="post" data-fetch class="hidden space-y-4">
+    <form id="crafted-stats-preset-modal-edit-form" method="post" data-fetch class="space-y-4">
       <div>
         <label class="block text-xs text-gray-400 mb-1">Class</label>
         <select id="crafted-stats-preset-modal-class" name="wow_class" required
@@ -1522,13 +1509,18 @@
           {% endfor %}
         </select>
       </div>
-      <div class="flex justify-end gap-3 pt-1">
-        <button type="button" id="crafted-stats-preset-modal-cancel-btn"
-          class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
-        <button type="submit"
-          class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+      <div class="flex justify-between items-center gap-3 pt-1">
+        <button type="button" id="crafted-stats-preset-modal-delete-btn"
+          class="text-sm text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-4 py-1.5 rounded transition-colors">Delete</button>
+        <div class="flex gap-3">
+          <button type="button" id="crafted-stats-preset-modal-cancel-btn"
+            class="text-sm text-gray-300 hover:text-white px-4 py-1.5 rounded border border-gray-700 hover:border-gray-500 transition-colors">Cancel</button>
+          <button type="submit"
+            class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+        </div>
       </div>
     </form>
+    <form id="crafted-stats-preset-modal-delete-form" method="post" data-fetch class="hidden"></form>
   </div>
 </div>
 
@@ -1692,12 +1684,6 @@
     title.textContent = `${d.wowClass} – ${d.spec}`;
     title.style.color = d.color || '';
     document.getElementById('consumable-preset-modal-panel').style.borderLeftColor = d.color || '';
-    const parts = [
-      `Flask: ${d.flaskLabel || 'SimC Default'}`,
-      `Potion: ${d.potionLabel || 'SimC Default'}`,
-      `Food: ${d.foodLabel || 'SimC Default'}`,
-    ];
-    document.getElementById('consumable-preset-modal-summary').textContent = parts.join('\n');
 
     const editForm = document.getElementById('consumable-preset-modal-edit-form');
     editForm.action = `/settings/droptimizer-consumables/${d.presetId}/edit`;
@@ -1715,8 +1701,6 @@
     document.getElementById('consumable-preset-modal-food').value = d.foodId || '';
     document.getElementById('consumable-preset-modal-potion').value = d.potionId || '';
 
-    document.getElementById('consumable-preset-modal-view').classList.remove('hidden');
-    editForm.classList.add('hidden');
     document.getElementById('consumable-preset-modal').classList.remove('hidden');
   }
 
@@ -1727,14 +1711,7 @@
   document.querySelectorAll('.consumable-preset-card-btn').forEach(btn => {
     btn.addEventListener('click', () => openConsumablePresetModal(btn.dataset));
   });
-  document.getElementById('consumable-preset-modal-edit-btn')?.addEventListener('click', () => {
-    document.getElementById('consumable-preset-modal-view').classList.add('hidden');
-    document.getElementById('consumable-preset-modal-edit-form').classList.remove('hidden');
-  });
-  document.getElementById('consumable-preset-modal-cancel-btn')?.addEventListener('click', () => {
-    document.getElementById('consumable-preset-modal-edit-form').classList.add('hidden');
-    document.getElementById('consumable-preset-modal-view').classList.remove('hidden');
-  });
+  document.getElementById('consumable-preset-modal-cancel-btn')?.addEventListener('click', closeConsumablePresetModal);
   document.querySelector('.close-consumable-preset-modal')?.addEventListener('click', closeConsumablePresetModal);
   document.getElementById('consumable-preset-modal')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeConsumablePresetModal();
@@ -1801,7 +1778,6 @@
     title.textContent = `${d.wowClass} – ${d.spec}`;
     title.style.color = d.color || '';
     document.getElementById('crafted-stats-preset-modal-panel').style.borderLeftColor = d.color || '';
-    document.getElementById('crafted-stats-preset-modal-summary').textContent = `Preferred stats: ${d.preferredStats}`;
 
     const editForm = document.getElementById('crafted-stats-preset-modal-edit-form');
     editForm.action = `/settings/droptimizer-crafted-stats/${d.presetId}/edit`;
@@ -1817,8 +1793,6 @@
     updateSpecOptions(classSelect);
     document.getElementById('crafted-stats-preset-modal-preferred-stats').value = d.preferredStats;
 
-    document.getElementById('crafted-stats-preset-modal-view').classList.remove('hidden');
-    editForm.classList.add('hidden');
     document.getElementById('crafted-stats-preset-modal').classList.remove('hidden');
   }
 
@@ -1829,14 +1803,7 @@
   document.querySelectorAll('.crafted-stats-preset-card-btn').forEach(btn => {
     btn.addEventListener('click', () => openCraftedStatsPresetModal(btn.dataset));
   });
-  document.getElementById('crafted-stats-preset-modal-edit-btn')?.addEventListener('click', () => {
-    document.getElementById('crafted-stats-preset-modal-view').classList.add('hidden');
-    document.getElementById('crafted-stats-preset-modal-edit-form').classList.remove('hidden');
-  });
-  document.getElementById('crafted-stats-preset-modal-cancel-btn')?.addEventListener('click', () => {
-    document.getElementById('crafted-stats-preset-modal-edit-form').classList.add('hidden');
-    document.getElementById('crafted-stats-preset-modal-view').classList.remove('hidden');
-  });
+  document.getElementById('crafted-stats-preset-modal-cancel-btn')?.addEventListener('click', closeCraftedStatsPresetModal);
   document.querySelector('.close-crafted-stats-preset-modal')?.addEventListener('click', closeCraftedStatsPresetModal);
   document.getElementById('crafted-stats-preset-modal')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeCraftedStatsPresetModal();
