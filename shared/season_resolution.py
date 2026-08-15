@@ -33,6 +33,11 @@ async def current_season(
     nothing live yet), falls back to whichever's start is soonest rather than returning None.
     Returns None only if no Season rows exist at all.
 
+    Ties on preseason_start_date (e.g. two seasons both launching on the same reset day) are
+    broken by highest id, i.e. whichever was created most recently -- same tie-break already used
+    for the undated case below, and needed for determinism: `max()` would otherwise silently keep
+    whichever row the DB happened to return first.
+
     Deliberately not scoped by expansion, even though Season.name only guarantees uniqueness per
     expansion (a season number recurs each expansion): comparing every Season row's dates
     globally still converges on the right one without needing to know which expansion is
@@ -52,7 +57,7 @@ async def current_season(
         if s.preseason_start_date and s.preseason_start_date <= effective_date
     ]
     if started:
-        return max(started, key=lambda s: s.preseason_start_date)
+        return max(started, key=lambda s: (s.preseason_start_date, s.id))
 
     undated = [s for s in seasons if s.preseason_start_date is None]
     if undated:
