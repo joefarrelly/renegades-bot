@@ -3,14 +3,19 @@
 Discord-linked healer raider via a headless browser (bot/qe_automation.py) and ingests each
 result into shared.models.QeUpgradeFinderSim.
 
-The healer equivalent of scripts/run_raidbots_sims.py, substantially simpler: QE Live has no
-job matrix (Raidbots simulates ~20 separate source/dungeon/level combinations per raider; QE
-Live's single "Upgrade Finder" run already covers Raid/Dungeon/Crafted/Delves upgrades together
-in one result), no talent system (so no SimcTalentPreset lookup), and no queued/multi-minute sim
-step (QE's "GO!" computes and uploads its result synchronously, captured directly rather than
-submitted-then-polled). It does reuse Raidbots automation's DroptimizerCraftedStatsPreset
-(_crafted_stats_by_class_spec) to override QE Live's own "Secondaries" crafted-stat dropdown,
-same as Raidbots' "Preferred Stats" (see bot/qe_automation.py's module docstring).
+The healer equivalent of scripts/run_raidbots_sims.py, substantially simpler than Raidbots'
+~20-job matrix: each raider only ever needs bot.qe_automation.RAID_DIFFICULTIES' 2 runs
+("Mythic" then "Heroic", QE Live's own Raid Difficulty picker being confirmed single-select, see
+bot/qe_automation.py:_select_raid_difficulty), not one job per source/dungeon/level combination
+-- a single "Upgrade Finder" run already covers Dungeon/Crafted/Delves upgrades together
+regardless of which raid difficulty is selected, so only the raid-specific candidates actually
+differ between the 2 runs (see web/routers/raid.py:_upsert_qe_sim for how both runs' raid items
+end up coexisting in one stored row). No talent system either (so no SimcTalentPreset lookup),
+and no queued/multi-minute sim step (QE's "GO!" computes and uploads its result synchronously,
+captured directly rather than submitted-then-polled). It does reuse Raidbots automation's
+DroptimizerCraftedStatsPreset (_crafted_stats_by_class_spec) to override QE Live's own
+"Secondaries" crafted-stat dropdown, same as Raidbots' "Preferred Stats" (see
+bot/qe_automation.py's module docstring).
 
 Every submission pastes an already-built SimC profile string into QE Live's Import Gear form,
 built the same way Raidbots automation builds one: _raider_simc_text/_gear_signature are
@@ -64,6 +69,7 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 from bot.blizzard import get_token  # noqa: E402
 from bot.qe_automation import (  # noqa: E402
     HEALER_SPEC_TILES,
+    RAID_DIFFICULTIES,
     QeGearUnchangedError,
     QeMissingSimSpecError,
     QeNonHealerSpecError,
@@ -215,19 +221,27 @@ async def _ingest_qe_result(
     raider: Raider,
     payload: dict,
     slot_items: list[dict],
+    raid_difficulty: str,
 ) -> None:
     """Resolves `simmed_at` from `payload` (best-effort, may be `{}`, see
     submit_and_capture_result) and delegates the actual upsert to
     web/routers/raid.py:_upsert_qe_sim: shared with that module's own manual-paste flow
     (_ingest_qe_report) so both ingestion paths write QeUpgradeFinderSim identically, same
-    reuse pattern as scripts/run_raidbots_sims.py importing _ingest_droptimizer.
+    reuse pattern as scripts/run_raidbots_sims.py importing _ingest_droptimizer. `raid_difficulty`
+    ("mythic"/"heroic") is threaded straight through to _upsert_qe_sim: see that function's
+    docstring for how the two difficulties' raid items coexist in one row.
     """
     try:
         simmed_at = parsedate_to_datetime(payload["timeCreated"])
     except (KeyError, TypeError, ValueError):
         simmed_at = datetime.now(timezone.utc)
     await _upsert_qe_sim(
-        session, raider, simmed_at, payload.get("ufSettings", {}), slot_items
+        session,
+        raider,
+        simmed_at,
+        payload.get("ufSettings", {}),
+        slot_items,
+        raid_difficulty,
     )
     await session.commit()
 
@@ -358,24 +372,38 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                         )
 
                     raw_text = _raider_simc_text(raider, gear_rows, None)
+                    preferred_stats = crafted_stats_by_class_spec.get(
+                        (raider.wow_class, raider.sim_spec)
+                    )
                     context = await browser.new_context(
                         user_agent=BROWSER_USER_AGENT, viewport=BROWSER_VIEWPORT
                     )
+                    # One QE Live run per RAID_DIFFICULTIES entry ("Mythic" then "Heroic"), all
+                    # within the same onboarded/gear-imported context: QE Live's Raid Difficulty
+                    # picker is confirmed single-select (see bot/qe_automation.py:
+                    # _select_raid_difficulty), so a single run no longer covers both the way an
+                    # earlier version of this automation assumed. Gear is imported once, not once
+                    # per difficulty: only the Upgrade Finder's difficulty tile and the resulting
+                    # raid candidates differ between the two runs, not the character's gear.
+                    difficulty_results: list[tuple[str, dict, list[dict]]] = []
                     try:
                         page = await context.new_page()
                         await onboard_if_needed(page, raider.wow_class, raider.sim_spec)
                         await import_gear(page, raw_text)
-                        preferred_stats = crafted_stats_by_class_spec.get(
-                            (raider.wow_class, raider.sim_spec)
-                        )
-                        await configure_upgrade_finder(page, preferred_stats)
-                        payload = await submit_and_capture_result(page)
-                        slot_items = await scrape_upgrades_by_slot(page)
+                        for raid_difficulty in RAID_DIFFICULTIES:
+                            await configure_upgrade_finder(
+                                page, raid_difficulty, preferred_stats
+                            )
+                            payload = await submit_and_capture_result(page)
+                            slot_items = await scrape_upgrades_by_slot(page)
+                            slot_items = await annotate_tier(
+                                slot_items, tier_cache, item_client, item_token
+                            )
+                            difficulty_results.append(
+                                (raid_difficulty.lower(), payload, slot_items)
+                            )
                     finally:
                         await context.close()
-                    slot_items = await annotate_tier(
-                        slot_items, tier_cache, item_client, item_token
-                    )
                 except (
                     QeNonHealerSpecError,
                     QeMissingSimSpecError,
@@ -396,12 +424,14 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 else:
                     async with AsyncSessionLocal() as session:
                         fresh_raider = await session.get(Raider, raider.id)
-                        await _ingest_qe_result(
-                            session,
-                            fresh_raider,
-                            payload,
-                            slot_items,
-                        )
+                        for raid_difficulty, payload, slot_items in difficulty_results:
+                            await _ingest_qe_result(
+                                session,
+                                fresh_raider,
+                                payload,
+                                slot_items,
+                                raid_difficulty,
+                            )
                     await _record_gear_snapshot(raider.id, gear_signature)
                     await _record_result(run_id, raider.character_name, True, None)
 

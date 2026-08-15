@@ -1170,9 +1170,9 @@ class DroptimizerSim(Base):
     its `instanceLibrary` "encounters" are actual profession names like Blacksmithing/Tailoring).
 
     `track` distinguishes multiple loot tracks *within* the same source: confirmed real:
-    raid's `difficulty` is `"raid-mythic"` or `"raid-voidforged-myth"`; Mythic+'s is
-    `"dungeon-mythic10"`, `"dungeon-mythic-weekly10"`, or `"dungeon-voidforged-myth"`; crafted's
-    is `"professionMidnightEpic-285"` vs `"-295"` (different named catalyst tiers). Stored
+    raid's `difficulty` is `"raid-mythic"` or `"raid-heroic"`; Mythic+'s is `"dungeon-mythic10"`
+    (a keystone-completion report) vs `"dungeon-mythic-weekly10"` (the Great Vault +10 track our
+    own automation submits); crafted's is `"professionMidnightEpic-331"`. Stored
     verbatim as Raidbots' own `difficulty` string rather than a derived display label --
     `simbot.publicTitle` was tried first and rejected, since its last segment is sometimes a
     boss-kill-progress suffix (e.g. "Myth 6/6") that changes week to week rather than
@@ -1183,7 +1183,7 @@ class DroptimizerSim(Base):
     first instead of both contributing to the same merged best-in-slot list.
 
     `dungeon` is only ever set for `source="mythicplus"`: Raidbots' Mythic+ `difficulty`
-    string alone (`dungeon-mythic-weekly10`/`dungeon-voidforged-myth`) doesn't distinguish which
+    string alone (`dungeon-mythic10`/`dungeon-mythic-weekly10`) doesn't distinguish which
     dungeon was simmed, since we sim each of the 8 current-season dungeons individually rather
     than in one combined report (their "All Dungeons" option requires Raidbots Premium, which we
     don't have). Confirmed real: `rawFormData.droptimizer.encounter` holds a Blizzard journal
@@ -1195,14 +1195,17 @@ class DroptimizerSim(Base):
     coexist instead of clobbering down to one row per track.
 
     `raid_instance_id` is the `source="raid"` equivalent of `dungeon`: only meaningful for raid
-    sims. Confirmed real: a raid newly released mid-season doesn't automatically fold into
-    Raidbots' combined "Season N Raids" source tile, so it needs its own separate top-level
-    source tile and its own DroptimizerJob (see bot/raidbots_automation.py:SPOREFALL_MYTHIC_JOB),
-    but `track` alone (`difficulty="raid-mythic"`) is identical between that tile and the combined
+    sims. Confirmed real (Season 1): a raid newly released mid-season doesn't automatically fold
+    into Raidbots' combined "Season N Raids" source tile, so it needs its own separate top-level
+    source tile and its own DroptimizerJob until Raidbots merges it in (Season 2's two raids are
+    both already folded into the combined tile, so no job currently sets this), but `track` alone
+    (`difficulty="raid-mythic"`) would be identical between that separate tile and the combined
     one: without a further distinguishing field, ingesting one would silently replace the other
     instead of both contributing to the same merged best-in-slot list. `rawFormData.droptimizer
-    .instance` supplies that: `-91` (a sentinel, confirmed real) for the combined "Season N Raids"
-    tile, or a real positive Blizzard instance id for a raid simmed via its own separate tile.
+    .instance` supplies that: a negative sentinel (confirmed real: `-91` for Season 1, `-102` for
+    Season 2, so this changes season to season and is never hardcoded anywhere) for the combined
+    "Season N Raids" tile, or a real positive Blizzard instance id for a raid simmed via its own
+    separate tile.
     `None` for non-raid sources. Included in the replace-on-ingest identity match, same as
     `dungeon`.
 
@@ -1541,7 +1544,7 @@ class SimcTalentPreset(Base):
 class DroptimizerCraftedStatsPreset(Base):
     """Officer-configured override for one (wow_class, spec) of Raidbots' crafted-gear
     "Preferred Stats" dropdown (shown only on the Epic Profession Items source, i.e.
-    bot.raidbots_automation.PROFESSION_JOBS), applied by bot/raidbots_automation.py's automated
+    bot.raidbots_automation.PROFESSION_JOB), applied by bot/raidbots_automation.py's automated
     Droptimizer runs: confirmed real that dropdown defaults to "Crit/Haste" regardless of spec,
     which isn't necessarily the right secondary-stat pair for every spec. `preferred_stats` is
     one of the exact react-select option labels Raidbots itself shows (see
@@ -1571,11 +1574,17 @@ class QeUpgradeFinderSim(Base):
 
      Unlike DroptimizerSim, this is a single overwritten row per raider rather than one row per
      (source, track, dungeon): QE Live only ever reflects one "current" spec/gear state for a
-     character at a time (there's no separate track/instance dimension to distinguish), so a new
-     ingest simply replaces the previous one. `spec` is a healer spec free-text string (e.g.
-     "Mistweaver Monk"), same convention as DroptimizerSim.spec: see
-     bot.qe_automation.HEALER_SPEC_TILES for the fixed set of 7 healer specs this is ever
-     populated with.
+     character at a time, so a new ingest replaces the previous one -- except for raid items,
+     which do have a track dimension now that QE Live's own Raid Difficulty picker is confirmed
+     single-select (Mythic and Heroic are two separate submissions, see
+     bot/qe_automation.py:_select_raid_difficulty): `web/routers/raid.py:_upsert_qe_sim` stamps a
+     `difficulty` ("mythic"/"heroic") key onto each raid-sourced entry in `results` and merges
+     rather than replaces those specifically, so a Mythic run's raid items and a Heroic run's
+     don't clobber each other the way a plain overwrite would. Non-raid items (Mythic+/crafted/
+     delves) have no `difficulty` key and are still simply replaced by whichever run ingests
+     last. `spec` is a healer spec free-text string (e.g. "Mistweaver Monk"), same convention as
+     DroptimizerSim.spec: see bot.qe_automation.HEALER_SPEC_TILES for the fixed set of 7 healer
+     specs this is ever populated with.
 
      `uf_settings` is QE's own `ufSettings` block verbatim (raid difficulties, dungeon/crafted
      item level, crafted secondary stats): kept for context on what a given result was computed
@@ -1583,8 +1592,9 @@ class QeUpgradeFinderSim(Base):
      POST body QE's own UI fires on "Go!" (captured via a Playwright request listener); `results`
      below does not depend on this payload arriving.
 
-     `results` is `[{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]`,
-     scraped directly from QE Live's own rendered "Upgrades By Slot" tab
+     `results` is `[{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]`, plus
+     a `difficulty` key on raid-sourced entries only (see _upsert_qe_sim above), scraped directly
+     from QE Live's own rendered "Upgrades By Slot" tab
      (bot/qe_automation.py:scrape_upgrades_by_slot) rather than the addUpgradeReport.php POST body
     : confirmed live that tab's DOM has everything needed except `tier` with zero further
      Blizzard API calls (a real Wowhead item link, a real Blizzard icon path, plain-text item

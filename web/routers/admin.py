@@ -93,17 +93,12 @@ being submitted, so `_partition_simmable_raiders` checks them once per raider (`
 before any browser page opens, recording a benign skip for every one of that raider's jobs up front
 instead of paying the per-submission stagger job by job only to rediscover the same skip each time.
 
-`bot/raidbots_automation.py:DroptimizerJob` generalizes "what to sim": `RAID_MYTHIC_JOB`
-(Patchwerk, 1 Boss, 5 minutes, gear upgraded to the max available track); `RAID_VOIDFORGED_JOB`
-(clicks the "Voidforged (Myth)" tile, a mutually-exclusive alternative to the Raid Difficulty
-buttons rather than a separate toggle, which also removes the "Upgrade up to" dropdown from the DOM
-entirely since Voidforged/Great Vault tiles fix the item level outright); `SPOREFALL_MYTHIC_JOB` (a
-raid added mid-season that Raidbots hasn't folded into the combined "Season N Raids" tile -- its own
-source tile plus an explicit `difficulty_label` click, landing directly on a configured item list
-with no "Upgrade up to" dropdown at all); `PROFESSION_JOBS` (Epic Profession Items at item levels
-285/295); and `MPLUS_JOBS` (each of the 8 current-season dungeons individually, since Raidbots'
-combined "All Dungeons" option requires Premium, at both `+10 Vault` and `Voidforged (Myth)`).
-`ALL_JOBS` is all of these combined (21 total).
+`bot/raidbots_automation.py:DroptimizerJob` generalizes "what to sim": `RAID_MYTHIC_JOB`/
+`RAID_HEROIC_JOB` (Patchwerk, 1 Boss, 5 minutes, gear upgraded to the max available track, picked
+via the "Season N Raids" source's own Raid Difficulty tile grid); `PROFESSION_JOB` (Epic
+Profession Items at its highest item-level tile); and `MPLUS_JOBS` (each of the 8 current-season
+dungeons individually, since Raidbots' combined "All Dungeons" option requires Premium, at its
+`+10 Vault` Great Vault tile). `ALL_JOBS` is all of these combined (11 total).
 
 A separate "Test a single raider" form (`POST /admin/run-raidbots-sims-test`, raider picked from a
 dropdown of active raiders) runs `ALL_JOBS` against just one raider, for verifying new job types
@@ -149,7 +144,7 @@ first), rather than showing a genuinely blank form: `submit_paste_job`'s editor 
 otherwise intercepts the click point, and a non-empty editor would just get the new text inserted at
 the old cursor position instead of replacing it), and `_select_source_and_configure`'s three tile
 clicks (source/dungeon/level) also use `force=True` and `.first` on the level tile, since a bare
-item-level number like "295" also appears throughout the restored page's leftover item-candidate
+item-level number like "331" also appears throughout the restored page's leftover item-candidate
 list.
 
 `scripts/run_raidbots_sims.py`'s `main()` takes an optional `(mode, target)` pair
@@ -189,11 +184,14 @@ QE Live automation (experimental, gated by QE_AUTOMATION_ENABLED)
 "Run QE Live upgrade finder now" is the healer equivalent, driving `bot/qe_automation.py` +
 `scripts/run_qe_upgrade_finder.py` against questionablyepic.com/live's Upgrade Finder instead of
 Raidbots' Droptimizer. Substantially simpler than the Droptimizer flow: QE Live has no talent
-system, no job matrix (Raid/Dungeon/Crafted/Delves upgrades all come back in one synchronous result
-per raider, captured via a Playwright request listener on the `addUpgradeReport.php` POST QE Live's
-own UI fires, not a queued/polled report), and only supports the 7 healer specs
-(`bot/qe_automation.py:HEALER_SPEC_TILES`), so the roster is pre-filtered to just those before a run
-starts, mirroring the DPS side's own healer exclusion.
+system and no job matrix in the Raidbots sense (Dungeon/Crafted/Delves upgrades all come back in
+one synchronous result, captured via a Playwright request listener on the `addUpgradeReport.php`
+POST QE Live's own UI fires, not a queued/polled report) -- but it does need 2 such results per
+raider, not 1: `bot.qe_automation.RAID_DIFFICULTIES` ("Mythic" then "Heroic"), since QE Live's own
+Raid Difficulty picker is confirmed single-select (a stale earlier assumption here had it covering
+both at once). Only supports the 7 healer specs (`bot/qe_automation.py:HEALER_SPEC_TILES`), so the
+roster is pre-filtered to just those before a run starts, mirroring the DPS side's own healer
+exclusion.
 
 It shares the same `QeUpgradeFinderRun` tracking, `/admin/qe-run-status` poll, `QeGearSnapshot`
 unchanged-gear skip, and scheduled cog (`bot/cogs/sync_qe_upgrade_finder.py`, 5:30am UTC
@@ -208,7 +206,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -224,9 +222,11 @@ from bot.wcl_reanalyze import spawn_reanalyze_subprocess
 from bot.wcl_talents import sync_talent_nodes
 from shared.app_settings import get_app_settings
 from shared.models import (
+    DroptimizerJobGearSnapshot,
     DroptimizerSim,
     DroptimizerSimRun,
     OfficerEmail,
+    QeGearSnapshot,
     QeUpgradeFinderRun,
     QeUpgradeFinderSim,
     Raider,
@@ -512,14 +512,16 @@ async def reanalyze_fights_now(
     )
 
 
-@router.post("/purge-sims")
+@router.post("/purge-sims", response_model=None)
 async def purge_all_sims(
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Deletes every ingested DroptimizerSim, for a clean start at the beginning of a new season.
 
-    DroptimizerSim has no season column: a combined-tile raid sim (raid_instance_id=-91)
+    DroptimizerSim has no season column: a combined-tile raid sim (raid_instance_id is Raidbots'
+    own negative sentinel for that season's tile, see DroptimizerSim's docstring)
     naturally gets replaced as officers re-sim into the next season's tile, but M+ dungeon sims
     (dungeon rotation changes every season) and individually-tiled raid sims don't have anything
     that overwrites them, so they'd otherwise linger as stale prior-season data forever. Wiping
@@ -527,25 +529,56 @@ async def purge_all_sims(
     scoping onto a model that was deliberately built without it (see DroptimizerSim's docstring).
     RaiderCurrentGear (the nightly Blizzard armory sync) is untouched, so the BIS/Boss Loot tabs
     just show no sim data until the roster is re-simmed.
+
+    Also wipes `DroptimizerSimRun` (every past run's tracking row, including the one the
+    "Last run: N succeeded" status box on this page reads) and `DroptimizerJobGearSnapshot`
+    (the per-raider/job "gear unchanged since last sim" cache): confirmed real that leaving
+    either behind after a purge is actively misleading/broken, not just stale -- the status box
+    would keep showing a since-deleted run's results, and every raider whose gear genuinely
+    hasn't changed would immediately skip via `GearUnchangedError` on the very next run despite
+    the sim data it was guarding having just been wiped, since that check only compares gear
+    signatures and has no idea the underlying DroptimizerSim it was protecting is gone.
     """
-    result = await session.execute(delete(DroptimizerSim))
+    sim_result = await session.execute(delete(DroptimizerSim))
+    await session.execute(delete(DroptimizerSimRun))
+    await session.execute(delete(DroptimizerJobGearSnapshot))
     await session.commit()
-    log.info("Purged %d DroptimizerSim rows", result.rowcount)
-    return RedirectResponse("/admin/", status_code=303)
+    log.info(
+        "Purged %d DroptimizerSim rows (+ run history/gear snapshots)",
+        sim_result.rowcount,
+    )
+    msg = f"Purged {sim_result.rowcount} Droptimizer sim(s)."
+    if fragment:
+        return JSONResponse({"toast": msg, "toast_type": "success"})
+    return RedirectResponse(_ok("/admin/", msg), status_code=303)
 
 
-@router.post("/purge-qe-sims")
+@router.post("/purge-qe-sims", response_model=None)
 async def purge_all_qe_sims(
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Deletes every ingested QeUpgradeFinderSim, same season-transition rationale as
     purge_all_sims: QeUpgradeFinderSim has no season column either.
+
+    Also wipes `QeUpgradeFinderRun` and `QeGearSnapshot`, same reasoning as purge_all_sims
+    wiping their Droptimizer equivalents: a leftover run row leaves a stale "Last run" status
+    behind, and a leftover gear snapshot would skip every unchanged healer via
+    `QeGearUnchangedError` on the next run despite the sim it was guarding now being gone.
     """
-    result = await session.execute(delete(QeUpgradeFinderSim))
+    sim_result = await session.execute(delete(QeUpgradeFinderSim))
+    await session.execute(delete(QeUpgradeFinderRun))
+    await session.execute(delete(QeGearSnapshot))
     await session.commit()
-    log.info("Purged %d QeUpgradeFinderSim rows", result.rowcount)
-    return RedirectResponse("/admin/", status_code=303)
+    log.info(
+        "Purged %d QeUpgradeFinderSim rows (+ run history/gear snapshots)",
+        sim_result.rowcount,
+    )
+    msg = f"Purged {sim_result.rowcount} QE Live sim(s)."
+    if fragment:
+        return JSONResponse({"toast": msg, "toast_type": "success"})
+    return RedirectResponse(_ok("/admin/", msg), status_code=303)
 
 
 def _sim_run_subjects(run: DroptimizerSimRun) -> list[dict]:
@@ -625,7 +658,8 @@ async def _start_raidbots_run(
     session: AsyncSession,
     mode: str | None,
     target: str | None,
-) -> RedirectResponse:
+    fragment: bool,
+) -> RedirectResponse | JSONResponse:
     """Shared body for the four /admin/ Raidbots sim trigger routes below: refuses to start a
     second *run* while one is already in progress (button-triggered or scheduled, see
     bot/cogs/sync_droptimizer_sims.py), so two invocations of the script can't race each other
@@ -633,26 +667,39 @@ async def _start_raidbots_run(
     and spawns the subprocess in the background. reserve_raidbots_run/spawn_raidbots_sim_subprocess
     (bot/raidbots_run_control.py) are shared with that scheduled cog so both trigger paths behave
     identically.
+
+    `fragment` (see the "Fragment swap" pattern in CLAUDE.md): every caller here only needs a
+    toast, not a visual change (the Droptimizer card's own status box is already kept live by its
+    own poll loop, see /admin/raidbots-sim-status), so the JSON response carries no `html`/
+    `removed` at all -- confirmed real that a full-page swap (the old RedirectResponse-only
+    behavior) discarded the *other* card's (QE Live's) client-side state too, e.g. an officer's
+    expanded per-raider job breakdown, even though starting a Raidbots run has nothing to do with
+    QE Live at all.
     """
     run = await reserve_raidbots_run(session)
     if run is None:
-        return RedirectResponse(
-            "/admin/?msg=A+Raidbots+sim+run+is+already+in+progress.", status_code=303
-        )
+        msg = "A Raidbots sim run is already in progress."
+        if fragment:
+            return JSONResponse({"toast": msg, "toast_type": "error"})
+        return RedirectResponse(f"/admin/?msg={quote(msg)}", status_code=303)
 
     background_tasks.add_task(spawn_raidbots_sim_subprocess, run.id, mode, target)
+    if fragment:
+        return JSONResponse(
+            {"toast": "Raidbots sim run started.", "toast_type": "success"}
+        )
     return RedirectResponse("/admin/", status_code=303)
 
 
-@router.post("/run-raidbots-sims")
+@router.post("/run-raidbots-sims", response_model=None)
 async def run_raidbots_sims_now(
     background_tasks: BackgroundTasks,
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Experimental: starts every Droptimizer job type (bot/raidbots_automation.py:ALL_JOBS --
-    raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
-    variants) for every active, Discord-linked, non-healer raider via headless-browser automation
+    raid Mythic, raid Heroic, Epic Profession Items, and all 8 dungeons' +10 Vault) for every active, Discord-linked, non-healer raider via headless-browser automation
     (bot/raidbots_automation.py, scripts/run_raidbots_sims.py), submitted in capped batches rather
     than one at a time: see that script's module docstring for why (Raidbots runs multiple
     non-premium submissions in parallel, so there's no need to wait out each job's
@@ -661,19 +708,19 @@ async def run_raidbots_sims_now(
     """
     if not settings.droptimizer_automation_enabled:
         raise HTTPException(status_code=404, detail="Not found")
-    return await _start_raidbots_run(background_tasks, session, None, None)
+    return await _start_raidbots_run(background_tasks, session, None, None, fragment)
 
 
-@router.post("/run-raidbots-sims-test")
+@router.post("/run-raidbots-sims-test", response_model=None)
 async def run_raidbots_sims_test(
     background_tasks: BackgroundTasks,
     raider_id: int = Form(...),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Experimental: runs every Droptimizer job type (bot/raidbots_automation.py:ALL_JOBS --
-    raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
-    variants) against a single named raider, for verifying new job types work before wiring them
+    raid Mythic, raid Heroic, Epic Profession Items, and all 8 dungeons' +10 Vault) against a single named raider, for verifying new job types work before wiring them
     into run_raidbots_sims_now's real all-raiders flow. Shares the same DroptimizerSimRun
     tracking/subprocess/one-run-at-a-time guard as that route.
     """
@@ -685,17 +732,18 @@ async def run_raidbots_sims_test(
         raise HTTPException(status_code=404, detail="Raider not found")
 
     return await _start_raidbots_run(
-        background_tasks, session, "raider", raider.character_name
+        background_tasks, session, "raider", raider.character_name, fragment
     )
 
 
-@router.post("/run-raidbots-sims-retry-failed")
+@router.post("/run-raidbots-sims-retry-failed", response_model=None)
 async def run_raidbots_sims_retry_failed(
     background_tasks: BackgroundTasks,
     source_run_id: int = Form(...),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Experimental: re-submits only the (raider/profile, job) pairs that failed on a previous
     Raidbots sim run (see scripts/run_raidbots_sims.py:_retry_work_items), instead of re-running
     that run's every raider's full ALL_JOBS just to retry a handful of flaky jobs. Shares the
@@ -705,7 +753,7 @@ async def run_raidbots_sims_retry_failed(
         raise HTTPException(status_code=404, detail="Not found")
 
     return await _start_raidbots_run(
-        background_tasks, session, "retry", str(source_run_id)
+        background_tasks, session, "retry", str(source_run_id), fragment
     )
 
 
@@ -767,28 +815,35 @@ async def _start_qe_run(
     session: AsyncSession,
     mode: str | None,
     target: str | None,
-) -> RedirectResponse:
+    fragment: bool,
+) -> RedirectResponse | JSONResponse:
     """Shared body for the QE Live trigger routes below: mirrors _start_raidbots_run, its own
     independent reserve_qe_run/spawn_qe_sim_subprocess guard (see bot/qe_run_control.py) so a
-    Raidbots run in progress never blocks a QE Live run or vice versa.
+    Raidbots run in progress never blocks a QE Live run or vice versa. `fragment` mirrors
+    _start_raidbots_run's own reasoning: a toast-only JSON response (no `html`/`removed`) so
+    triggering a QE Live run doesn't blow away the Raidbots card's own client-side state (or vice
+    versa) via an unrelated full-page swap.
     """
     run = await reserve_qe_run(session)
     if run is None:
-        return RedirectResponse(
-            "/admin/?msg=A+QE+Live+upgrade+finder+run+is+already+in+progress.",
-            status_code=303,
-        )
+        msg = "A QE Live upgrade finder run is already in progress."
+        if fragment:
+            return JSONResponse({"toast": msg, "toast_type": "error"})
+        return RedirectResponse(f"/admin/?msg={quote(msg)}", status_code=303)
 
     background_tasks.add_task(spawn_qe_sim_subprocess, run.id, mode, target)
+    if fragment:
+        return JSONResponse({"toast": "QE Live run started.", "toast_type": "success"})
     return RedirectResponse("/admin/", status_code=303)
 
 
-@router.post("/run-qe-upgrade-finder")
+@router.post("/run-qe-upgrade-finder", response_model=None)
 async def run_qe_upgrade_finder_now(
     background_tasks: BackgroundTasks,
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Experimental: runs questionablyepic.com/live's Upgrade Finder for every active,
     Discord-linked healer raider via headless-browser automation (bot/qe_automation.py,
     scripts/run_qe_upgrade_finder.py). Gated by settings.qe_automation_enabled as a quick kill
@@ -796,16 +851,17 @@ async def run_qe_upgrade_finder_now(
     """
     if not settings.qe_automation_enabled:
         raise HTTPException(status_code=404, detail="Not found")
-    return await _start_qe_run(background_tasks, session, None, None)
+    return await _start_qe_run(background_tasks, session, None, None, fragment)
 
 
-@router.post("/run-qe-upgrade-finder-test")
+@router.post("/run-qe-upgrade-finder-test", response_model=None)
 async def run_qe_upgrade_finder_test(
     background_tasks: BackgroundTasks,
     raider_id: int = Form(...),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Experimental: runs QE Live's Upgrade Finder against a single named healer raider, for
     verifying the automation works before wiring it into run_qe_upgrade_finder_now's real
     all-healers flow. Shares the same QeUpgradeFinderRun tracking/subprocess/one-run-at-a-time
@@ -819,17 +875,18 @@ async def run_qe_upgrade_finder_test(
         raise HTTPException(status_code=404, detail="Raider not found")
 
     return await _start_qe_run(
-        background_tasks, session, "raider", raider.character_name
+        background_tasks, session, "raider", raider.character_name, fragment
     )
 
 
-@router.post("/run-qe-upgrade-finder-retry-failed")
+@router.post("/run-qe-upgrade-finder-retry-failed", response_model=None)
 async def run_qe_upgrade_finder_retry_failed(
     background_tasks: BackgroundTasks,
     source_run_id: int = Form(...),
+    fragment: bool = Form(False),
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
+) -> RedirectResponse | JSONResponse:
     """Experimental: re-runs only the raiders that failed non-benignly on a previous QE Live run
     (see scripts/run_qe_upgrade_finder.py:_retry_targets). Shares the same QeUpgradeFinderRun
     tracking/subprocess/one-run-at-a-time guard as run_qe_upgrade_finder_now.
@@ -837,7 +894,9 @@ async def run_qe_upgrade_finder_retry_failed(
     if not settings.qe_automation_enabled:
         raise HTTPException(status_code=404, detail="Not found")
 
-    return await _start_qe_run(background_tasks, session, "retry", str(source_run_id))
+    return await _start_qe_run(
+        background_tasks, session, "retry", str(source_run_id), fragment
+    )
 
 
 @router.get("/qe-run-status")

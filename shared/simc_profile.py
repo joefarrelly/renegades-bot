@@ -14,8 +14,8 @@ from datetime import datetime
 # tab appears to gate its verified/unverified badge on recognizing this header shape, separately
 # from the checksum itself: these are just the addon/client version, not character data, so
 # hardcoding them is safe, but they'll need bumping if a future WoW patch changes the TOC/build.
-_SIMC_ADDON_VERSION = "12.1.0-01"
-_WOW_VERSION_COMMENT = "12.0.7.68887, TOC 120007"
+_SIMC_ADDON_VERSION = "12.1.0-02"
+_WOW_VERSION_COMMENT = "12.1.0.69299, TOC 120100"
 
 
 def simc_slug(text: str) -> str:

@@ -90,7 +90,7 @@ DroptimizerConsumableOption (officer-added flask/food/potion value pool; picked 
 DroptimizerConsumablePreset (per class+spec flask/food/potion override for automated Droptimizer runs)
 SimcTalentPreset (per class+spec SimC talent loadout string, used by the automated Droptimizer sims)
 DroptimizerCraftedStatsPreset (per class+spec override for Raidbots' crafted-gear "Preferred Stats" dropdown and QE Live's "Secondaries" dropdown, used by the automated profession-item Droptimizer sims and QE Live Upgrade Finder runs)
-QeUpgradeFinderSim (one row per healer raider, overwritten on each ingest: questionablyepic.com/live Upgrade Finder result, % HPS gain per item, experimental)
+QeUpgradeFinderSim (one row per healer raider, overwritten on each ingest except Mythic/Heroic raid items, which coexist via a per-item difficulty tag: questionablyepic.com/live Upgrade Finder result, % HPS gain per item, experimental)
 QeUpgradeFinderRun (one row per /admin/ QE Live-automation run, all-healers or single-raider test; progress/status, experimental)
 QeGearSnapshot (per raider, last confirmed-run gear signature; lets an unchanged healer's run be skipped)
 WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists)

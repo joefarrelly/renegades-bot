@@ -29,16 +29,15 @@ redirect, before the subprocess has even launched a browser).
 
 `mode`/`target` select one of four flows:
   - (omitted): the normal all-raiders flow: every job type (bot/raidbots_automation.py:ALL_JOBS
-   : raid Mythic, raid Voidforged, both profession levels, and all 8 dungeons' vault/Voidforged
-    variants) for every active, Discord-linked raider (non-DPS specs skipped per-raider, see
-    above).
+   : raid Mythic, raid Heroic, Epic Profession Items, and all 8 dungeons' +10 Vault) for every
+    active, Discord-linked raider (non-DPS specs skipped per-raider, see above).
   - `raider <character_name>`: ALL_JOBS against just that one raider, for verifying new job types
     work before wiring them into the real all-raiders flow (see /admin/'s "Test a single raider"
     form).
   - `job <job_key>`: just one job (bot/raidbots_automation.py:ALL_JOBS, matched by
     DroptimizerJob.key) against every active/Discord-linked raider: the same raider selection
     as the normal all-raiders flow, but without re-running every other job type for everyone
-    (e.g. `job raid-sporefall-mythic` to backfill a newly added job for the whole roster without
+    (e.g. `job raid-heroic` to backfill a newly added job for the whole roster without
     re-simming raid/M+/profession jobs that are already current).
   - `retry <source_run_id>`: re-submits only the `(raider, job)` pairs that failed
     (`results[].ok is False`) on a previous run, instead of re-running that run's every raider's
