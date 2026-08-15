@@ -121,8 +121,8 @@
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 lg:col-span-2">
   <h2 class="text-lg font-semibold text-white mb-1">Raidbots Droptimizer <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
   <p class="text-sm text-gray-500 mb-4">
-    Runs every job type (raid Mythic, raid Voidforged, both profession levels, all 8 dungeons'
-    vault/Voidforged variants) for every active, Discord-linked non-healer raider via
+    Runs every job type (raid Mythic, raid Heroic, Epic Profession Items, all 8 dungeons'
+    +10 Vault) for every active, Discord-linked non-healer raider via
     headless-browser automation, submitted in batches, and ingests each finished report the same
     as a manually pasted one on /raid/'s BIS tab.
   </p>
@@ -175,7 +175,7 @@
     {% endif %}
     {% set failed_count = latest_sim_run.failed %}
     {% if failed_count and latest_sim_run.status != "running" %}
-    <form method="post" action="/admin/run-raidbots-sims-retry-failed" data-fetch class="mt-2">
+    <form method="post" action="/admin/run-raidbots-sims-retry-failed" data-admin-run-trigger="droptimizer" class="mt-2">
       <input type="hidden" name="source_run_id" value="{{ latest_sim_run.id }}">
       <button type="submit" data-loading="Starting&hellip;"
         class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors">
@@ -186,7 +186,7 @@
     {% endif %}
   </div>
 
-  <form method="post" action="/admin/run-raidbots-sims" data-fetch>
+  <form method="post" action="/admin/run-raidbots-sims" data-admin-run-trigger="droptimizer">
     <button type="submit" id="droptimizer-run-btn" data-loading="Starting&hellip;"
       {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
       class="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
@@ -196,20 +196,20 @@
 
   <div class="mt-4 pt-4 border-t border-gray-800">
     <p class="text-xs text-gray-500 mb-2">
-      Test every job type (raid Mythic, raid Voidforged, both profession levels, all 8 dungeons'
-      vault/Voidforged variants) against a single raider, without touching the full roster.
+      Test every job type (raid Mythic, raid Heroic, Epic Profession Items, all 8 dungeons'
+      +10 Vault) against a single raider, without touching the full roster.
     </p>
-    <form method="post" action="/admin/run-raidbots-sims-test" class="flex gap-2" data-fetch>
-      <select name="raider_id" required
-        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
+    <form method="post" action="/admin/run-raidbots-sims-test" class="flex gap-2" data-admin-run-trigger="droptimizer">
+      <select name="raider_id" id="droptimizer-test-select" required
+        class="w-56 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
         <option value="" disabled selected>Select a raider&hellip;</option>
         {% for raider in droptimizer_test_raiders %}
         <option value="{{ raider.id }}">{{ raider.character_name }}</option>
         {% endfor %}
       </select>
-      <button type="submit" data-loading="Starting&hellip;"
+      <button type="submit" id="droptimizer-test-btn" data-loading="Starting&hellip;"
         {% if latest_sim_run and latest_sim_run.status == "running" %}disabled{% endif %}
-        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
         Test raider (all jobs)
       </button>
     </form>
@@ -222,7 +222,7 @@
       stale prior-season data on their own. Current gear (nightly Blizzard sync) is unaffected;
       re-run Droptimizer sims for the roster afterward.
     </p>
-    <form method="post" action="/admin/purge-sims" data-fetch>
+    <form method="post" action="/admin/purge-sims" data-admin-purge-trigger="droptimizer">
       <button type="button"
         onclick="openConfirm('Delete every ingested Droptimizer sim? This cannot be undone.', () => this.closest('form').requestSubmit())"
         class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1.5 rounded transition-colors text-sm">
@@ -263,6 +263,14 @@
         return;
       }
       box.style.display = '';
+      // Rebuilt from scratch every 5s poll below (box.innerHTML = ''), which would otherwise
+      // reset every subject's <details open> back to closed each time: captured here (by
+      // subject name, the only stable identity across a rebuild) so a subject an officer has
+      // expanded stays expanded across polls instead of snapping shut mid-watch.
+      const openSubjects = new Set(
+        Array.from(box.querySelectorAll('#droptimizer-subjects > details[open]'))
+          .map((el) => el.dataset.subjectName)
+      );
       box.innerHTML = '';
       const summary = document.createElement('p');
       if (data.status === 'running') {
@@ -284,6 +292,8 @@
         for (const subject of data.subjects) {
           const details = document.createElement('details');
           details.className = 'py-1.5 group';
+          details.dataset.subjectName = subject.name;
+          if (openSubjects.has(subject.name)) details.open = true;
 
           const summary = document.createElement('summary');
           summary.className = 'flex items-center justify-between gap-2 cursor-pointer list-none';
@@ -353,7 +363,7 @@
         const form = document.createElement('form');
         form.method = 'post';
         form.action = '/admin/run-raidbots-sims-retry-failed';
-        form.dataset.fetch = '';
+        form.dataset.adminRunTrigger = 'droptimizer';
         form.className = 'mt-2';
         const hidden = document.createElement('input');
         hidden.type = 'hidden';
@@ -370,10 +380,18 @@
       }
 
       btn.disabled = data.status === 'running';
+      // The "Test raider" button/select reflect the same shared reservation (only one
+      // Droptimizer run at a time, regardless of which control started it): kept in sync here
+      // rather than duplicating this disable logic in the submit handler below, so either
+      // trigger path converges on the same state once the next poll tick lands.
+      const testBtn = document.getElementById('droptimizer-test-btn');
+      const testSelect = document.getElementById('droptimizer-test-select');
+      if (testBtn) testBtn.disabled = data.status === 'running';
+      if (testSelect) testSelect.disabled = data.status === 'running';
     }
 
     function pollDroptimizerStatus() {
-      const intervalId = setInterval(async () => {
+      const tick = async () => {
         try {
           const res = await fetch('/admin/raidbots-sim-status');
           if (!res.ok) return;
@@ -383,8 +401,91 @@
         } catch {
           // Network blip: just try again on the next tick.
         }
-      }, 5000);
+      };
+      const intervalId = setInterval(tick, 5000);
+      // Fires once immediately (not just after the first 5s tick): matters for a run just
+      // started via one of the submit handlers below, so the "already running" disabled state
+      // (on every control, not just whichever one was clicked) reflects reality right away
+      // instead of leaving a 5s window where a second trigger could race the first.
+      tick();
     }
+
+    // Delegated (not bound per-form) so it still catches the JS-rebuilt retry-failed form above,
+    // which doesn't exist in the DOM until a poll tick creates it: see the "Fragment swap"/
+    // "Client-owned UI" patterns in CLAUDE.md. These trigger forms return a toast-only JSON
+    // response (no `html`/`removed`) rather than the generic data-fetch/data-fragment-target
+    // handling in base.html, since a full-page swap was confirmed real to also discard the QE
+    // Live card's own client-side state (e.g. an officer's expanded per-raider job breakdown)
+    // even though starting/purging a Droptimizer run has nothing to do with QE Live at all.
+    document.addEventListener('submit', async (e) => {
+      const form = e.target;
+      if (form.dataset.adminRunTrigger !== 'droptimizer') return;
+      e.preventDefault();
+      const btn = form.querySelector('[type="submit"]');
+      const select = form.querySelector('select');
+      if (btn && btn.disabled) return;
+      const originalText = btn ? btn.textContent : null;
+      if (btn) {
+        btn.disabled = true;
+        if (btn.dataset.loading) btn.textContent = btn.dataset.loading;
+      }
+      if (select) select.disabled = true;
+      try {
+        const body = new URLSearchParams(new FormData(form));
+        body.set('fragment', '1');
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        const data = res.ok ? await res.json() : null;
+        if (data && data.toast) showToast(data.toast, data.toast_type);
+        if (!data) showToast(`Something went wrong (${res.status}). Please try again.`, 'error');
+        if (data && data.toast_type === 'success') {
+          if (btn) btn.textContent = originalText;
+          pollDroptimizerStatus();
+          return;
+        }
+      } catch {
+        showToast('Something went wrong. Please try again.', 'error');
+      }
+      // Reservation was already taken, or the request itself failed: nothing actually started,
+      // so restore this form to its normal, re-submittable state instead of leaving it stuck.
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+      if (select) select.disabled = false;
+    });
+
+    document.addEventListener('submit', async (e) => {
+      const form = e.target;
+      if (form.dataset.adminPurgeTrigger !== 'droptimizer') return;
+      e.preventDefault();
+      const controls = [...form.elements];
+      controls.forEach((el) => { el.disabled = true; });
+      try {
+        const body = new URLSearchParams(new FormData(form));
+        body.set('fragment', '1');
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        const data = res.ok ? await res.json() : null;
+        if (data && data.toast) showToast(data.toast, data.toast_type);
+        if (!data) showToast(`Something went wrong (${res.status}). Please try again.`, 'error');
+        // A purge always empties this card's run history regardless of the exact count, so hide
+        // the (now stale) status box rather than leaving a since-deleted run's results on screen
+        // until the next full page load.
+        const box = document.getElementById('droptimizer-status-box');
+        if (box) box.style.display = 'none';
+      } catch {
+        showToast('Something went wrong. Please try again.', 'error');
+      } finally {
+        controls.forEach((el) => { el.disabled = false; });
+      }
+    });
 
     const runningBtn = document.getElementById('droptimizer-run-btn');
     if (runningBtn && runningBtn.disabled) pollDroptimizerStatus();
@@ -425,7 +526,7 @@
     {% endif %}
     {% set qe_failed_count = latest_qe_run.failed %}
     {% if qe_failed_count and latest_qe_run.status != "running" %}
-    <form method="post" action="/admin/run-qe-upgrade-finder-retry-failed" data-fetch class="mt-2">
+    <form method="post" action="/admin/run-qe-upgrade-finder-retry-failed" data-admin-run-trigger="qe" class="mt-2">
       <input type="hidden" name="source_run_id" value="{{ latest_qe_run.id }}">
       <button type="submit" data-loading="Starting&hellip;"
         class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1 rounded border border-gray-600 transition-colors">
@@ -436,7 +537,7 @@
     {% endif %}
   </div>
 
-  <form method="post" action="/admin/run-qe-upgrade-finder" data-fetch>
+  <form method="post" action="/admin/run-qe-upgrade-finder" data-admin-run-trigger="qe">
     <button type="submit" id="qe-run-btn" data-loading="Starting&hellip;"
       {% if latest_qe_run and latest_qe_run.status == "running" %}disabled{% endif %}
       class="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">
@@ -448,17 +549,17 @@
     <p class="text-xs text-gray-500 mb-2">
       Test the Upgrade Finder against a single healer raider, without touching the full roster.
     </p>
-    <form method="post" action="/admin/run-qe-upgrade-finder-test" class="flex gap-2" data-fetch>
-      <select name="raider_id" required
-        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
+    <form method="post" action="/admin/run-qe-upgrade-finder-test" class="flex gap-2" data-admin-run-trigger="qe">
+      <select name="raider_id" id="qe-test-select" required
+        class="w-56 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
         <option value="" disabled selected>Select a healer&hellip;</option>
         {% for raider in qe_test_raiders %}
         <option value="{{ raider.id }}">{{ raider.character_name }}</option>
         {% endfor %}
       </select>
-      <button type="submit" data-loading="Starting&hellip;"
+      <button type="submit" id="qe-test-btn" data-loading="Starting&hellip;"
         {% if latest_qe_run and latest_qe_run.status == "running" %}disabled{% endif %}
-        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
         Test raider
       </button>
     </form>
@@ -470,7 +571,7 @@
       no season scoping of their own. Current gear (nightly Blizzard sync) is unaffected; re-run
       the upgrade finder for the roster afterward.
     </p>
-    <form method="post" action="/admin/purge-qe-sims" data-fetch>
+    <form method="post" action="/admin/purge-qe-sims" data-admin-purge-trigger="qe">
       <button type="button"
         onclick="openConfirm('Delete every ingested QE Live result? This cannot be undone.', () => this.closest('form').requestSubmit())"
         class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1.5 rounded transition-colors text-sm">
@@ -544,7 +645,7 @@
         const form = document.createElement('form');
         form.method = 'post';
         form.action = '/admin/run-qe-upgrade-finder-retry-failed';
-        form.dataset.fetch = '';
+        form.dataset.adminRunTrigger = 'qe';
         form.className = 'mt-2';
         const hidden = document.createElement('input');
         hidden.type = 'hidden';
@@ -561,10 +662,14 @@
       }
 
       btn.disabled = data.status === 'running';
+      const testBtn = document.getElementById('qe-test-btn');
+      const testSelect = document.getElementById('qe-test-select');
+      if (testBtn) testBtn.disabled = data.status === 'running';
+      if (testSelect) testSelect.disabled = data.status === 'running';
     }
 
     function pollQeStatus() {
-      const intervalId = setInterval(async () => {
+      const tick = async () => {
         try {
           const res = await fetch('/admin/qe-run-status');
           if (!res.ok) return;
@@ -574,8 +679,77 @@
         } catch {
           // Network blip: just try again on the next tick.
         }
-      }, 5000);
+      };
+      const intervalId = setInterval(tick, 5000);
+      tick();
     }
+
+    // Mirrors the Droptimizer card's own delegated submit handlers above -- see their comments
+    // for the full "why toast-only JSON, why delegated" rationale.
+    document.addEventListener('submit', async (e) => {
+      const form = e.target;
+      if (form.dataset.adminRunTrigger !== 'qe') return;
+      e.preventDefault();
+      const btn = form.querySelector('[type="submit"]');
+      const select = form.querySelector('select');
+      if (btn && btn.disabled) return;
+      const originalText = btn ? btn.textContent : null;
+      if (btn) {
+        btn.disabled = true;
+        if (btn.dataset.loading) btn.textContent = btn.dataset.loading;
+      }
+      if (select) select.disabled = true;
+      try {
+        const body = new URLSearchParams(new FormData(form));
+        body.set('fragment', '1');
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        const data = res.ok ? await res.json() : null;
+        if (data && data.toast) showToast(data.toast, data.toast_type);
+        if (!data) showToast(`Something went wrong (${res.status}). Please try again.`, 'error');
+        if (data && data.toast_type === 'success') {
+          if (btn) btn.textContent = originalText;
+          pollQeStatus();
+          return;
+        }
+      } catch {
+        showToast('Something went wrong. Please try again.', 'error');
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }
+      if (select) select.disabled = false;
+    });
+
+    document.addEventListener('submit', async (e) => {
+      const form = e.target;
+      if (form.dataset.adminPurgeTrigger !== 'qe') return;
+      e.preventDefault();
+      const controls = [...form.elements];
+      controls.forEach((el) => { el.disabled = true; });
+      try {
+        const body = new URLSearchParams(new FormData(form));
+        body.set('fragment', '1');
+        const res = await fetch(form.action, {
+          method: 'POST',
+          body,
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        });
+        const data = res.ok ? await res.json() : null;
+        if (data && data.toast) showToast(data.toast, data.toast_type);
+        if (!data) showToast(`Something went wrong (${res.status}). Please try again.`, 'error');
+        const box = document.getElementById('qe-status-box');
+        if (box) box.style.display = 'none';
+      } catch {
+        showToast('Something went wrong. Please try again.', 'error');
+      } finally {
+        controls.forEach((el) => { el.disabled = false; });
+      }
+    });
 
     const runningBtn = document.getElementById('qe-run-btn');
     if (runningBtn && runningBtn.disabled) pollQeStatus();

@@ -165,7 +165,7 @@ def parse_droptimizer_report(data: dict) -> dict:
     elif difficulty.startswith("dungeon-"):
         source = "mythicplus"
     elif difficulty.startswith("profession"):
-        # Confirmed against a real report: difficulty="professionMidnightEpic-285", and its
+        # Confirmed against a real report: difficulty="professionMidnightEpic-331", and its
         # instanceLibrary entry's "encounters" are actual profession names (Blacksmithing,
         # Tailoring, ...) rather than bosses/dungeons: _resolve_source_label needs no special
         # handling for this, it already resolves whatever the instance/encounter names are.
@@ -174,10 +174,10 @@ def parse_droptimizer_report(data: dict) -> dict:
         source = "raid"
 
     # Raidbots offers more than one loot track within a single source: confirmed real:
-    # difficulty="raid-mythic" vs "raid-voidforged-myth" for raid; "dungeon-mythic10" vs
-    # "dungeon-mythic-weekly10" vs "dungeon-voidforged-myth" for M+; "professionMidnightEpic-285"
-    # vs "-295" for crafted (different named catalyst tiers). Two sims of the same source but a
-    # different track must NOT replace each other on ingest, or one gets silently lost.
+    # difficulty="raid-mythic" vs "raid-heroic" for raid; "dungeon-mythic10" (a keystone-completion
+    # report, e.g. an officer's manual paste) vs "dungeon-mythic-weekly10" (the Great Vault +10
+    # track our own automation submits) for M+. Two sims of the same source but a different track
+    # must NOT replace each other on ingest, or one gets silently lost.
     #
     # `publicTitle`'s bullet-separated segments were tried first but rejected: confirmed real
     # that its *last* segment is sometimes a boss-kill-progress suffix ("Myth 6/6") that changes
@@ -194,9 +194,9 @@ def parse_droptimizer_report(data: dict) -> dict:
     baseline_dps = data["sim"]["players"][0]["collected_data"]["dps"]["mean"]
 
     # Only meaningful for source="mythicplus": we sim each of the 8 current-season dungeons
-    # individually (Raidbots' combined "All Dungeons" option requires Premium), and `track`
-    # alone (`dungeon-mythic-weekly10`/`dungeon-voidforged-myth`) doesn't distinguish which one
-    # was simmed: confirmed real that `rawFormData.droptimizer.encounter` is a Blizzard journal
+    # individually (Raidbots' combined "All Dungeons" option requires Premium), and `track` alone
+    # (`dungeon-mythic10`/`dungeon-mythic-weekly10`) doesn't distinguish which one was simmed:
+    # confirmed real that `rawFormData.droptimizer.encounter` is a Blizzard journal
     # encounter id resolving to the real dungeon name via instanceLibrary, and is -1 for a raid/
     # crafted sim or a hypothetical combined M+ report, so `dungeon` stays None in both of those.
     dungeon = None
@@ -215,10 +215,11 @@ def parse_droptimizer_report(data: dict) -> dict:
                 dungeon = match
                 break
 
-    # Only meaningful for source="raid": see DroptimizerSim.raid_instance_id. -91 is Raidbots'
-    # sentinel for the combined "Season N Raids" source tile; a raid simmed via its own separate
-    # tile (confirmed real for a raid added mid-season, not yet folded into that combined tile)
-    # reports its real positive Blizzard instance id here instead.
+    # Only meaningful for source="raid": see DroptimizerSim.raid_instance_id. A negative value is
+    # Raidbots' own sentinel for the combined "Season N Raids" source tile (confirmed real: -91
+    # for Season 1, -102 for Season 2, so never hardcoded here); a raid simmed via its own
+    # separate tile (confirmed real for a raid added mid-season, not yet folded into that combined
+    # tile) reports its real positive Blizzard instance id here instead.
     raid_instance_id = (
         raw_form.get("droptimizer", {}).get("instance") if source == "raid" else None
     )
