@@ -190,7 +190,7 @@
 <div id="panel-vault" class="checks-panel">
   <p class="text-sm text-gray-500 mb-6">
     Synced every 2 hours from Blizzard. <span class="text-white">White</span> = slot unlocked, <span class="text-yellow-400">yellow</span> = progress toward the next slot, <span class="text-green-400">green</span> = Options requirement met, <span class="text-red-400">red</span> = not yet.
-    Defaults to raiders missing this week's requirement (3 M+ slots at +10 or above).
+    Shows every raider by default; "Show missing only" narrows to raiders who still haven't met the vault requirement configured in /settings/'s Vault tab.
   </p>
 
   <div class="mb-6 flex items-center gap-6">
@@ -204,7 +204,7 @@
         <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
         <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
       </span>
-      All raiders
+      Show missing only
     </label>
     <form method="post" action="/checks/vault/toggle" data-fetch data-fragment-target="#vault-table-wrapper"
       class="flex items-center gap-6">
@@ -230,6 +230,7 @@
   </div>
 
   {{ vault_table.render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) }}
+  <p id="vault-filter-empty" class="hidden text-gray-400 text-base mt-4">Everyone's met this week's vault requirement.</p>
 </div>
 
 <div id="panel-gear" class="checks-panel hidden">
@@ -689,14 +690,25 @@
   // and DOMContentLoaded only ever fires once for the whole document, never again on a swap.
   selectChecksTab(location.hash.slice(1) || 'vault');
 
-  // Client-owned UI, no server round trip: the row data (data-meets-requirement) is already
-  // rendered, this just toggles visibility. Defaults to the filtered view (checkbox unchecked)
-  //: checking "All raiders" is what reveals raiders who already meet the requirement.
+  // Client-owned UI, no server round trip: the row data (data-meets-requirement, itself mirroring
+  // the Tuesday reminder cog's own logic including its /settings/ overrides -- see
+  // web/routers/checks.py:_meets_vault_requirement) is already rendered, this just toggles
+  // visibility. Defaults to showing every raider (checkbox unchecked): checking "Show missing
+  // only" hides raiders who've already met (or been excused from) this week's requirement.
   function applyVaultFilter() {
-    const showAll = document.getElementById('vault-filter-toggle')?.checked;
-    document.querySelectorAll('#panel-vault tbody tr').forEach((tr) => {
-      tr.classList.toggle('hidden', !showAll && tr.dataset.meetsRequirement === 'true');
+    const missingOnly = document.getElementById('vault-filter-toggle')?.checked;
+    const rows = document.querySelectorAll('#panel-vault tbody tr');
+    let anyVisible = false;
+    rows.forEach((tr) => {
+      const hide = missingOnly && tr.dataset.meetsRequirement === 'true';
+      tr.classList.toggle('hidden', hide);
+      if (!hide) anyVisible = true;
     });
+    // Only relevant once the filter is actually narrowing the view: an empty roster (no rows at
+    // all) is already covered by _vault_table.html's own "No active, linked raiders" message.
+    document.getElementById('vault-filter-empty')?.classList.toggle(
+      'hidden', !(missingOnly && rows.length > 0 && !anyVisible)
+    );
   }
   document.getElementById('vault-filter-toggle')?.addEventListener('change', applyVaultFilter);
   applyVaultFilter();
