@@ -155,10 +155,10 @@ sharing the same real `item_id` (e.g. a shared trinket) are merged into one card
 `_merge_duplicate_items`, with `item.raiders` itself sorted the same way and each entry carrying
 its own `kind` (`"dps"`/`"healer"`) rather than the card as a whole.
 
-Backfilling a raid added mid-season into this view needs its own `DroptimizerJob` (e.g.
-`bot/raidbots_automation.py:SPOREFALL_MYTHIC_JOB`) if Raidbots hasn't folded it into the combined
-"Season N Raids" source tile yet -- see `DroptimizerSim.raid_instance_id` for why the two sims
-have to coexist rather than one silently replacing the other.
+Backfilling a raid added mid-season into this view needs its own `DroptimizerJob` if Raidbots
+hasn't folded it into the combined "Season N Raids" source tile yet -- see
+`DroptimizerSim.raid_instance_id` for why the two sims have to coexist rather than one silently
+replacing the other.
 `scripts/run_raidbots_sims.py`'s `job <job_key>` mode runs just one job type against every
 active/Discord-linked/non-DPS-excluded raider, for backfilling a newly added job across the roster
 without re-simming everything else.
@@ -200,6 +200,7 @@ from shared.app_settings import get_app_settings
 from shared.class_data import ARMOR_TYPE, CLASS_DEFAULT_ROLE, CLASS_SPECS, TIER_TOKEN
 from shared.season_resolution import current_season
 from shared.models import (
+    Boss,
     DroptimizerSim,
     QeGearSnapshot,
     QeUpgradeFinderSim,
@@ -1376,9 +1377,11 @@ def _bucket_items_by_boss(
     """Groups mythic_items_by_id/heroic_items_by_id (each from _raider_bis_drops, run
     separately per raid difficulty track: see _boss_loot_context) into per-tier boss/
     other_drops buckets, each holding an independent Mythic and Heroic sub-bucket so an officer
-    can see at a glance which bosses are worth killing on which difficulty. Healer items (which
-    QE Live never attributes to a specific difficulty) are only ever merged into the Mythic
-    sub-bucket.
+    can see at a glance which bosses are worth killing on which difficulty. Healer items are
+    split the same way, via each item's own `difficulty` tag (see
+    web/routers/raid.py:_upsert_qe_sim/_healer_bis_drops): an untagged healer item (no
+    `difficulty` at all, e.g. it was ingested before QE Live's Raid Difficulty picker was
+    confirmed single-select) still falls back to the Mythic sub-bucket rather than disappearing.
 
     A raid item's Heroic version is only surfaced here if it's still a real upgrade over a
     raider's actual current gear (the same is_covered check _raider_bis_drops already applies) --
@@ -1387,13 +1390,23 @@ def _bucket_items_by_boss(
     Mythic is BIS" special-casing needed.
     """
     healer_items_by_id = healer_items_by_id or {}
+    healer_mythic_items_by_id = {
+        item_id: item
+        for item_id, item in healer_items_by_id.items()
+        if item.get("difficulty") != "heroic"
+    }
+    healer_heroic_items_by_id = {
+        item_id: item
+        for item_id, item in healer_items_by_id.items()
+        if item.get("difficulty") == "heroic"
+    }
     sections = []
     for tier in tiers:
         mythic_by_boss_id, mythic_other = _bucket_items_for_tier(
-            tier, mythic_items_by_id, healer_items_by_id
+            tier, mythic_items_by_id, healer_mythic_items_by_id
         )
         heroic_by_boss_id, heroic_other = _bucket_items_for_tier(
-            tier, heroic_items_by_id, {}
+            tier, heroic_items_by_id, healer_heroic_items_by_id
         )
 
         bosses = []
@@ -1537,6 +1550,10 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
                         "slot": item["slot"],
                         "source": item["source"],
                         "tier": item.get("tier", False),
+                        # "mythic"/"heroic" for a raid item (see _upsert_qe_sim), absent for
+                        # Mythic+/crafted/delves: read by _bucket_items_by_boss to route a
+                        # Heroic-tagged item into the Heroic sub-bucket instead of always Mythic.
+                        "difficulty": item.get("difficulty"),
                         "raiders": [],
                     },
                 )
@@ -1577,7 +1594,8 @@ async def _boss_loot_context(
     than filtering to nothing (mirrors web/season.py:resolve_season's own None handling).
 
     The sims themselves still aren't filtered by season on top of that: DroptimizerSim has no
-    season dimension of its own. A combined-tile raid sim (raid_instance_id=-91) self-replaces as
+    season dimension of its own. A combined-tile raid sim (raid_instance_id is Raidbots' own
+    negative sentinel for that season's tile, see DroptimizerSim's docstring) self-replaces as
     officers re-sim into the next season's tile, but M+ dungeon sims and individually-tiled raid
     sims (e.g. a mid-season raid with its own source tile, see DroptimizerSim's docstring) don't:
     their `dungeon`/`raid_instance_id` identity means a new season's sim never overwrites the old
@@ -2128,15 +2146,35 @@ async def _upsert_qe_sim(
     simmed_at: datetime,
     uf_settings: dict,
     slot_items: list[dict],
+    raid_difficulty: str = "mythic",
 ) -> QeUpgradeFinderSim:
     """Upserts `slot_items` (bot/qe_automation.py:scrape_upgrades_by_slot's DOM-scraped, tier
-    -annotated results) into QeUpgradeFinderSim, replacing any existing row for this raider: QE
-    Live only ever reflects one "current" result per raider, unlike DroptimizerSim's multi-track
-    history. Shared between scripts/run_qe_upgrade_finder.py's automated flow and
-    _ingest_qe_report's manual-paste flow below, so both paths write the exact same shape --
-    `spec` deliberately comes from `raider.sim_spec` (our own roster data), not the source
-    report's own embedded spec string, so a raider's QeUpgradeFinderSim.spec stays consistent
-    regardless of which ingestion path last touched it.
+    -annotated results) into QeUpgradeFinderSim. Shared between
+    scripts/run_qe_upgrade_finder.py's automated flow and _ingest_qe_report's manual-paste flow
+    below, so both paths write the exact same shape -- `spec` deliberately comes from
+    `raider.sim_spec` (our own roster data), not the source report's own embedded spec string, so
+    a raider's QeUpgradeFinderSim.spec stays consistent regardless of which ingestion path last
+    touched it.
+
+    `raid_difficulty` ("mythic" or "heroic", see bot.qe_automation.RAID_DIFFICULTIES) is stamped
+    as a `difficulty` key onto whichever of `slot_items` are raid-sourced (matched against every
+    known `Boss.name`, case-insensitively, the same idiom _bucket_items_for_tier already uses for
+    display-time healer-item matching) -- QE Live's Upgrade Finder is single-select on raid
+    difficulty as of a confirmed live UI change (see bot/qe_automation.py:_select_raid_difficulty),
+    so a Mythic run and a Heroic run are two separate submissions whose raid results need to
+    coexist rather than one overwriting the other, mirroring DroptimizerSim's own Mythic/Heroic
+    raid_instance_id split for DPS. Non-raid items (Mythic+/crafted/delves, QE Live's own "source"
+    text not matching any boss) are left untagged, since M+/crafted results aren't difficulty-
+    scoped the same way and there's no coexistence problem to solve for them.
+
+    Unlike DroptimizerSim's multi-row-per-track history, this is still a single overwritten row
+    per raider (`raider_id` unique) -- not a genuine dual-difficulty schema, just enough to let
+    both raid tracks' results live in the same row's `results` list at once: a fresh ingest
+    replaces every non-raid item and every raid item tagged with *this* `raid_difficulty`, but
+    carries forward any existing raid item tagged with the *other* difficulty untouched. This
+    means whichever of the two runs (Mythic/Heroic) happens to ingest last "wins" for the
+    non-raid items, which is fine since those aren't meaningfully different between the two raid-
+    difficulty submissions in the first place.
     """
     now = datetime.now(timezone.utc)
     existing = await session.scalar(
@@ -2149,7 +2187,25 @@ async def _upsert_qe_sim(
     sim.simmed_at = simmed_at
     sim.imported_at = now
     sim.uf_settings = uf_settings
-    sim.results = slot_items
+
+    boss_names = {name.lower() for name in await session.scalars(select(Boss.name))}
+    tagged_items = [
+        {**item, "difficulty": raid_difficulty}
+        if (item.get("source") or "").strip().lower() in boss_names
+        else item
+        for item in slot_items
+    ]
+    carried_over = (
+        [
+            item
+            for item in existing.results
+            if item.get("difficulty") and item["difficulty"] != raid_difficulty
+        ]
+        if existing is not None
+        else []
+    )
+    sim.results = tagged_items + carried_over
+
     if existing is None:
         session.add(sim)
     return sim
@@ -2215,6 +2271,11 @@ async def _ingest_qe_report(session: AsyncSession, report_url: str) -> RedirectR
     except (KeyError, TypeError, ValueError):
         simmed_at = datetime.now(timezone.utc)
 
+    # raid_difficulty defaults to "mythic": a pasted report has no reliable way to tell us which
+    # Raid Difficulty tile the officer had selected on QE Live (getUpgradeReport.php's summary
+    # doesn't expose it, see fetch_qe_report_summary's docstring), so this assumes the common
+    # case rather than guessing. An officer who specifically wants a Heroic-track paste ingested
+    # should still be able to via the automated flow's own difficulty-scoped submissions.
     await _upsert_qe_sim(session, matched_raider, simmed_at, {}, slot_items)
     await session.commit()
     return RedirectResponse(

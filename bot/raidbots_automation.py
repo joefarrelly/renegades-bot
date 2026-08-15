@@ -59,12 +59,12 @@ log = logging.getLogger(__name__)
 
 # Raidbots' source tile label for the current season's raid instances (see the "Choose a
 # source" tile grid on the Droptimizer form): update when a new raid tier releases and gets
-# its own tile.
-RAID_SOURCE_LABEL = "Season 1 Raids"
-# Confirmed real: Sporefall (Season 1's newest raid) hasn't been folded into the "Season 1 Raids"
-# umbrella tile: it's its own separate source tile, so it needs its own job to be simmed at all
-# (see SPOREFALL_JOB below). Update/remove this once Raidbots merges it into RAID_SOURCE_LABEL.
-SPOREFALL_SOURCE_LABEL = "Sporefall"
+# its own tile. Confirmed real for Season 2: both of the season's raids are already folded into
+# this one combined tile (unlike Season 1, where the newest raid needed its own separate tile/
+# job until Raidbots merged it in), and selecting it now reveals its own "RAID DIFFICULTY" tile
+# grid (see RAID_MYTHIC_JOB/RAID_HEROIC_JOB) rather than reaching the "Upgrade up to" dropdown
+# directly.
+RAID_SOURCE_LABEL = "Season 2 Raids"
 PROFESSION_SOURCE_LABEL = "Epic Profession Items"
 MPLUS_SOURCE_LABEL = "Mythic+ Dungeons"
 
@@ -95,14 +95,14 @@ PREFERRED_STATS_OPTIONS = [
 # itself), so each dungeon has to be simmed individually instead of in one combined run. Update
 # this list when the Mythic+ rotation changes.
 MPLUS_DUNGEONS = [
-    "Algeth'ar Academy",
-    "Magisters' Terrace",
-    "Maisara Caverns",
-    "Nexus-Point Xenas",
-    "Pit of Saron",
-    "Seat of the Triumvirate",
-    "Skyreach",
-    "Windrunner Spire",
+    "Altar of Fangs",
+    "Den of Nalorakk",
+    "Kings' Rest",
+    "Murder Row",
+    "Ruby Life Pools",
+    "Temple of Sethraliss",
+    "The Blinding Vale",
+    "Voidscar Arena",
 ]
 
 # Sanity-checked (not set) against Raidbots' own "Simulation Options" summary text, which
@@ -114,6 +114,12 @@ EXPECTED_SIM_SUMMARY = "Patchwerk, 1 Boss, 5 minutes"
 RUN_TIMEOUT_MS = 15 * 60 * 1000
 PAGE_LOAD_TIMEOUT_MS = 30 * 1000
 REPORT_POLL_INTERVAL_SECONDS = 60
+
+# Settle time either side of typing into the "Custom APL and SimC Options" box
+# (_apply_consumable_preset): confirmed real via live report data that skipping this lets a
+# race silently drop the whole edit on the first job of a fresh page, see that function's
+# docstring for the full story.
+CUSTOM_APL_SETTLE_MS = 3000
 
 # Separate, more generous timeout for the post-click redirect to the queued report page --
 # confirmed real that this step alone (not character load or form config, both consistently
@@ -233,63 +239,51 @@ class DroptimizerJob:
     """One (source, dungeon, level) combination to sim. `key` is a short human-readable id used
     only for our own logging/results, not anything Raidbots itself understands.
 
-    `level_label` is None for the default "drop upgrade track" flow (raid Mythic, or a plain
-    Mythic+ dungeon level): selecting a Voidforged or Great Vault tile instead fixes the item
-    level outright and removes the "Upgrade up to" dropdown from the DOM entirely (confirmed
-    real), so those jobs set `level_label` to that tile's own text instead.
+    `tile_label` is an extra tile clicked after the source (and dungeon) tile but before the
+    "Upgrade up to" dropdown becomes visible: confirmed real for Season 2 that this covers both
+    `RAID_SOURCE_LABEL`'s own "RAID DIFFICULTY" grid (Mythic/Heroic) and `MPLUS_SOURCE_LABEL`'s
+    own "GREAT VAULT" grid (`+10 Vault`, the only vault tile we sim) -- picking either kind of
+    tile still reaches the normal upgrade-track flow afterward, unlike `level_label` below.
 
-    `difficulty_label` is only needed for a raid source that shows its own "Raid Difficulty" tile
-    grid (confirmed real for Sporefall: Raid Finder/Normal/Heroic/Mythic, each paired with a
-    "Sporefused: <tier>" gear-track caption): unlike "Season 1 Raids", which reaches the
-    "Upgrade up to" dropdown with no difficulty tile click at all, presumably because Raidbots
-    already knows those raids' difficulty from the character's own raid progress. A newly added
-    raid apparently needs it picked explicitly.
+    `level_label` fixes the item level outright instead, removing the "Upgrade up to" dropdown
+    from the DOM entirely (confirmed real): Epic Profession Items' item-level tile is the only
+    remaining job shape that works this way this season.
     """
 
     key: str
     source_label: str
     dungeon_label: str | None = None
-    difficulty_label: str | None = None
+    tile_label: str | None = None
     level_label: str | None = None
 
 
-RAID_MYTHIC_JOB = DroptimizerJob(key="raid-mythic", source_label=RAID_SOURCE_LABEL)
-RAID_VOIDFORGED_JOB = DroptimizerJob(
-    key="raid-voidforged-myth",
-    source_label=RAID_SOURCE_LABEL,
-    level_label="Voidforged (Myth)",
+RAID_MYTHIC_JOB = DroptimizerJob(
+    key="raid-mythic", source_label=RAID_SOURCE_LABEL, tile_label="Mythic"
 )
-SPOREFALL_MYTHIC_JOB = DroptimizerJob(
-    key="raid-sporefall-mythic",
-    source_label=SPOREFALL_SOURCE_LABEL,
-    difficulty_label="Mythic",
+RAID_HEROIC_JOB = DroptimizerJob(
+    key="raid-heroic", source_label=RAID_SOURCE_LABEL, tile_label="Heroic"
 )
-PROFESSION_JOBS = [
-    DroptimizerJob(
-        key=f"profession-{level}",
-        source_label=PROFESSION_SOURCE_LABEL,
-        level_label=level,
-    )
-    for level in ("285", "295")
-]
+# Confirmed real for Season 2: Epic Profession Items now offers 3 item-level tiles (305/318/331)
+# instead of the 2 separate catalyst tiers simmed before, but only the highest (331) is a
+# meaningful BIS check, same as raid/M+ only ever simming their own highest track.
+PROFESSION_JOB = DroptimizerJob(
+    key="profession-331", source_label=PROFESSION_SOURCE_LABEL, level_label="331"
+)
+# Confirmed real for Season 2: the M+ "Voidforged (Myth)" catch-up tile is gone (same as raid's),
+# leaving "+10 Vault" as the one Great Vault tile worth simming per dungeon.
 MPLUS_JOBS = [
     DroptimizerJob(
-        key=f"dungeon-{dungeon}-{suffix}",
+        key=f"dungeon-{dungeon}-vault10",
         source_label=MPLUS_SOURCE_LABEL,
         dungeon_label=dungeon,
-        level_label=level_label,
+        tile_label="+10 Vault",
     )
     for dungeon in MPLUS_DUNGEONS
-    for suffix, level_label in (
-        ("vault10", "+10 Vault"),
-        ("voidforged-myth", "Voidforged (Myth)"),
-    )
 ]
 ALL_JOBS = [
     RAID_MYTHIC_JOB,
-    RAID_VOIDFORGED_JOB,
-    SPOREFALL_MYTHIC_JOB,
-    *PROFESSION_JOBS,
+    RAID_HEROIC_JOB,
+    PROFESSION_JOB,
     *MPLUS_JOBS,
 ]
 
@@ -482,12 +476,12 @@ async def _select_source_and_configure(
     _select_preferred_stats). Ignored for every other job type, same as consumable_preset being
     a no-op when unset.
 
-    `.first` on the level tile specifically: a bare item-level number like "295" is short
+    `.first` on the level tile specifically: a bare item-level number like "331" is short
     enough that it also appears throughout the "Items to Sim" candidate list once a source has
     ever been configured on this page/context before (each candidate item's own item-level badge
-    reads the same "295"/"285"/etc.), confirmed real to throw a strict-mode "resolved to N
-    elements" error rather than a timeout. The real level tile always renders above that
-    candidate list in DOM order, so `.first` reliably picks it over any leftover candidate badge.
+    reads the same "331"), confirmed real to throw a strict-mode "resolved to N elements" error
+    rather than a timeout. The real level tile always renders above that candidate list in DOM
+    order, so `.first` reliably picks it over any leftover candidate badge.
 
     `exact=True` on the source tile specifically: confirmed real that when a prior job on the
     same page/context found a spec had no loot from a given source, Raidbots leaves a
@@ -498,38 +492,37 @@ async def _select_source_and_configure(
     strict-mode violation that wedges every later job for that raider/profile in the run, not
     just this one. `exact=True` only matches an element whose full text equals the label, which
     the leftover message never does, so the real tile resolves cleanly regardless of what's left
-    over from a previous job. Not applied to the dungeon/level tiles: no equivalent collision has
-    been observed for a dungeon name, and the level tile can't use it anyway (its "295"/"285"
-    collision above is against an equally exact duplicate, not a superstring, which is why it
-    needs `.first` instead).
+    over from a previous job. Also applied to `tile_label` for the same reason. Not applied to the
+    dungeon/level tiles: no equivalent collision has been observed for a dungeon name, and the
+    level tile can't use it anyway (its "331" collision above is against an equally exact
+    duplicate, not a superstring, which is why it needs `.first` instead).
     """
     try:
         await _click_tile(page.get_by_text(job.source_label, exact=True))
         if job.dungeon_label:
             await _click_tile(page.get_by_text(job.dungeon_label, exact=False))
-        if job.difficulty_label:
-            await _click_tile(page.get_by_text(job.difficulty_label, exact=True))
+        if job.tile_label:
+            await _click_tile(page.get_by_text(job.tile_label, exact=True))
         await _verify_sim_defaults(page)
         if job.level_label:
             await _click_tile(page.get_by_text(job.level_label, exact=False).first)
             await _configure_fixed_level_options(page)
             if job.source_label == PROFESSION_SOURCE_LABEL and preferred_stats:
                 await _select_preferred_stats(page, preferred_stats)
-        elif job.difficulty_label:
-            # Confirmed real for Sporefall: picking a Raid Difficulty tile (unlike the older
-            # "Season 1 Raids" flow, which needs no difficulty click at all) lands directly on
-            # the fully-configured "Items to Sim" list with no "Upgrade up to" dropdown: that
-            # raid's Mythic drops apparently have no separate upgrade track to set.
-            await _configure_fixed_level_options(page)
         else:
+            # Covers both the plain default flow (no tiles beyond source) and a tile_label job
+            # (RAID_MYTHIC_JOB/RAID_HEROIC_JOB/every MPLUS_JOBS entry): confirmed real for Season 2
+            # that picking a Raid Difficulty or Great Vault tile still reaches the normal
+            # "Upgrade up to" dropdown afterward, unlike a level_label tile, which fixes the item
+            # level outright.
             await page.get_by_text("Upgrade up to", exact=False).wait_for(
                 state="visible", timeout=PAGE_LOAD_TIMEOUT_MS
             )
             await _configure_default_upgrade_options(page)
     except PlaywrightError as exc:
-        # Catches PlaywrightTimeoutError (a subclass) too: a bare "295"/"285" level-tile match
-        # can also raise a strict-mode "resolved to N elements" Error rather than timing out (see
-        # the `.first` note above), which deserves the same "could not set sim options" wrapping
+        # Catches PlaywrightTimeoutError (a subclass) too: a bare "331" level-tile match can also
+        # raise a strict-mode "resolved to N elements" Error rather than timing out (see the
+        # `.first` note above), which deserves the same "could not set sim options" wrapping
         # rather than falling through to the caller's generic "Unexpected error" handling.
         raise SimFailedError(f"Could not set sim options: {exc}") from exc
 
@@ -596,16 +589,33 @@ async def _apply_consumable_preset(
     widget type they turn out to be (a react-select combobox like "Upgrade up to" would need the
     same kind of force-click/retry workarounds documented above).
 
-    Uses the same CodeMirror-interaction pattern as submit_paste_job's SimC Addon paste
-    (`.cm-content`, `force=True` click, `Control+A` then `insert_text`), but: unlike that
-    function: cannot assume `.cm-content` is unqualified-safe: confirmed real that once a SimC
-    Addon paste has already been submitted earlier in the same page/session, the "Custom APL and
-    SimC Options" accordion starts collapsed, and its own CodeMirror editor isn't even mounted
-    until expanded, so an unqualified `.cm-content` would silently
-    re-target the *other* editor (the SimC Addon input itself) instead: no error, just a
-    no-op that leaves "SimC Defaults" in place. `editor` is scoped to whichever `.cm-content`
-    comes after the section's own header in document order (`xpath=following::...`), so it
-    still finds the right one even when more than one editor is present on the page.
+    `editor` is scoped to whichever `.cm-content` comes after the section's own header in
+    document order (`xpath=following::...`), not an unqualified `.cm-content`: confirmed real
+    that once a SimC Addon paste has already been submitted earlier in the same page/session,
+    the "Custom APL and SimC Options" accordion starts collapsed and its own CodeMirror editor
+    isn't even mounted until expanded, so an unqualified selector would silently re-target the
+    *other* editor (the SimC Addon input itself) instead: no error, just a no-op that leaves
+    "SimC Defaults" in place.
+
+    Confirmed real via live report data (`rawFormData.apl` / `sim.players[0].flask`/`potion`),
+    not just DOM inspection: a DOM-only readback of the editor's own text is NOT sufficient
+    proof this landed. On the very first job of a fresh page (the accordion's initial
+    collapsed-to-expanded transition, unlike a later job where browser-storage restore leaves it
+    already expanded), the typed text can sit correctly in the DOM indefinitely -- readable back
+    right after typing and still there seconds later -- while Raidbots' own submitted form
+    state captures nothing at all, silently falling back to its own default flask/potion for the
+    character's class/spec instead. `CUSTOM_APL_SETTLE_MS` waits on both sides of the edit (once
+    the editor's visible/expanded, and once more after typing, before this function returns and
+    the caller moves on to clicking "Run Droptimizer") close that race: 0/1 real submissions
+    landed correctly without the waits, 3/3 landed correctly with them, in repeated testing
+    against a real raider profile. `page.keyboard.type()` (real per-character key events) is
+    used instead of `insert_text` (a CDP-level raw DOM/IME insertion, used elsewhere in this
+    module for the SimC Addon paste) for the same reason: `insert_text` was confirmed to still
+    fail even with the settle waits added. Every later job on the same page/session (where the
+    accordion is already expanded from an earlier job) doesn't appear to need either the waits
+    or real-keystroke typing, but there's no cheap way to tell that case apart from a fresh one
+    here, and both are individually inexpensive next to a multi-minute sim, so they're applied
+    unconditionally rather than only on a page's first-ever use of this box.
     """
     lines = [
         f"{option}={value.slug}"
@@ -618,15 +628,23 @@ async def _apply_consumable_preset(
     ]
     if not lines:
         return
+    expected_text = "\n".join(lines)
     header = page.get_by_text("Custom APL and SimC Options", exact=False)
     editor = header.locator(
         "xpath=following::*[contains(concat(' ', normalize-space(@class), ' '), ' cm-content ')][1]"
     )
     if not await editor.is_visible():
         await header.first.click()
+        await editor.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2)
+    await page.wait_for_timeout(CUSTOM_APL_SETTLE_MS)
     await editor.click(force=True)
     await page.keyboard.press("Control+A")
-    await page.keyboard.insert_text("\n".join(lines))
+    await page.keyboard.type(expected_text, delay=20)
+    await page.wait_for_timeout(CUSTOM_APL_SETTLE_MS)
+    if await editor.inner_text() != expected_text:
+        raise SimFailedError(
+            "Could not apply the consumable preset: the Custom APL box doesn't reflect it."
+        )
 
 
 async def submit_paste_job(

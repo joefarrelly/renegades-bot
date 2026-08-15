@@ -98,6 +98,7 @@ import re
 
 import httpx
 from playwright.async_api import (
+    Locator,
     Page,
     TimeoutError as PlaywrightTimeoutError,
     async_playwright,
@@ -215,16 +216,28 @@ async def _dismiss_cookie_consent(page: Page) -> None:
 
 
 async def _click_with_consent_retry(
-    page: Page, text: str, *, tries: int = 3, timeout: int = 8000, force: bool = False
+    page: Page,
+    text: str,
+    *,
+    tries: int = 3,
+    timeout: int = 8000,
+    force: bool = False,
+    locator: Locator | None = None,
 ) -> None:
-    """Clicks the element matched by the substring `text=` locator (see module docstring),
+    """Clicks `locator` (defaulting to the substring `text=` locator, see module docstring),
     retrying up to `tries` times with a fresh _dismiss_cookie_consent before each attempt --
     confirmed real that QE Live's consent modal can non-deterministically reappear at any click
     point in this flow (see _dismiss_cookie_consent's docstring), so a single dismiss-then-click
     isn't reliable enough on its own: a click occasionally still lands on a modal that reappeared
     in the brief window between the dismiss check and the click itself.
+
+    `locator`, if given, overrides the default `text=` lookup entirely (still retried the same
+    way): confirmed real (see _select_raid_difficulty) that a plain `text=` match isn't always
+    safe even with `.first` -- an unrelated hidden/empty element earlier in DOM order can win the
+    match, so a caller that knows the target's real tag (e.g. a `<button>`) should scope to that
+    instead of trusting substring text search alone.
     """
-    locator = page.locator(f"text={text}").first
+    locator = locator or page.locator(f"text={text}").first
     last_exc: PlaywrightTimeoutError | None = None
     for _ in range(tries):
         await _dismiss_cookie_consent(page)
@@ -423,12 +436,49 @@ async def _select_secondary_stats(page: Page, preferred_stats: str) -> None:
     await option.first.click(force=True)
 
 
+RAID_DIFFICULTIES = ("Mythic", "Heroic")
+
+
+async def _select_raid_difficulty(page: Page, raid_difficulty: str) -> None:
+    """Clicks the `raid_difficulty` ('Mythic' or 'Heroic', see RAID_DIFFICULTIES) tile in the
+    "Raid Difficulty" section.
+
+    Confirmed real via a live click-through that this is a genuine single-select tile row (LFR/
+    Normal/Heroic/Mythic, "Select a difficulty to check for upgrades."), NOT the "up to two"
+    multi-select toggle group an earlier version of this function assumed (see git history):
+    clicking "Heroic" was directly observed to deselect "Mythic", not add to it. That stale
+    assumption meant every automated run only ever reflected whichever difficulty happened to be
+    QE Live's own default (confirmed still Mythic) regardless of what officers actually wanted,
+    which is why scripts/run_qe_upgrade_finder.py now submits one run per difficulty explicitly
+    rather than trusting a single default run to cover both.
+
+    Scoped to a `<button>` element (confirmed live this is the real tile's tag), NOT a bare
+    `text=` substring match: confirmed real that plain `text=raid_difficulty` resolves `.first`
+    to a hidden, empty `<h6>` that happens to sit earlier in DOM order than the actual visible
+    button (some MUI portal/tooltip decoy, not the difficulty tile at all), so every click
+    silently timed out waiting for that decoy to become visible/stable. A bare substring match
+    against "Mythic+ Key Level" (the section heading just below the tile row, also not a
+    `<button>`) is excluded the same way.
+    """
+    locator = page.locator(f'button:has-text("{raid_difficulty}")').first
+    await _click_with_consent_retry(page, raid_difficulty, locator=locator)
+
+
 async def configure_upgrade_finder(
-    page: Page, preferred_stats: str | None = None
+    page: Page, raid_difficulty: str, preferred_stats: str | None = None
 ) -> None:
-    """Navigates to the Upgrade Finder tile and configures it for the automated run: Mythic+ Key
-    Level driven to true max (NOT the default), and Crafted Gear driven to max defensively
-    (already the default, and safe to re-drive since a range slider just clamps at its ceiling).
+    """Navigates to the Upgrade Finder page and configures it for the automated run: the
+    requested Raid Difficulty tile (see _select_raid_difficulty), Mythic+ Key Level driven to
+    true max (NOT the default), and Crafted Gear driven to max defensively (already the default,
+    and safe to re-drive since a range slider just clamps at its ceiling).
+
+    Navigates via a direct `page.goto` to QE_LIVE_URL + "upgradefinder" rather than clicking the
+    "Upgrade Finder" nav tile: confirmed live (2026-08) that QE Live's homepage shows "QE is
+    updated for 12.1. Upgrade Finder will return shortly, after the patch is stable" and the nav
+    tile click is a no-op while that banner is up (the page just stays on the homepage, so every
+    later selector in this function times out against the wrong page). The direct URL bypasses
+    whatever gates the nav tile specifically -- confirmed real it still lands on a fully
+    functional, correctly-gear-populated Upgrade Finder page even while that banner is showing.
 
     `preferred_stats`, if given (a DroptimizerCraftedStatsPreset.preferred_stats value for the
     raider's class+spec, same preset reused from Raidbots automation, see
@@ -437,18 +487,15 @@ async def configure_upgrade_finder(
     one does vary sensibly by spec on its own, so a raider with no configured preset is fine left
     on QE's default rather than forced onto some page-wide fallback.
 
-    Heroic (Max) + Mythic (Max) raid difficulty and Playstyle are deliberately left untouched, NOT
-    clicked defensively: confirmed real (across two different real healer characters) that Heroic
-    (Max)/Mythic (Max) are already the default difficulty selection, and these render as toggle
-    buttons in a "select up to two" group rather than a one-way selection, so a defensive click on
-    an already-active one would risk deselecting it instead of reinforcing it. Playstyle was
-    confirmed to already default to a sensible per-spec value too.
+    Playstyle is deliberately left untouched, NOT clicked defensively: confirmed real (across two
+    different real healer characters) that it already defaults to a sensible per-spec value.
     """
     try:
-        await _click_with_consent_retry(page, "Upgrade Finder")
+        await page.goto(f"{QE_LIVE_URL}upgradefinder", timeout=PAGE_LOAD_TIMEOUT_MS)
         await page.wait_for_timeout(1500)
         await _dismiss_cookie_consent(page)
 
+        await _select_raid_difficulty(page, raid_difficulty)
         await _drive_slider_to_max(page, slider_index=0)  # Mythic+ Key Level
         await _drive_slider_to_max(page, slider_index=1)  # Crafted Gear
         if preferred_stats:
