@@ -118,6 +118,7 @@ import re
 
 import httpx
 from playwright.async_api import (
+    Error as PlaywrightError,
     Locator,
     Page,
     TimeoutError as PlaywrightTimeoutError,
@@ -838,9 +839,18 @@ async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
         try:
             await headers.nth(i).click(force=True, timeout=5000)
             await page.wait_for_timeout(200)
-        except PlaywrightTimeoutError:
+        except (PlaywrightTimeoutError, PlaywrightError) as exc:
             # A single slot failing to expand shouldn't blank out every other slot's results.
-            log.warning("Could not expand slot accordion %s of %s.", i, header_count)
+            # `force=True` still attempts to scroll the target into view first and raises a
+            # plain PlaywrightError (not PlaywrightTimeoutError) if that scroll can't bring it
+            # fully into the viewport -- confirmed live once ~12 of the 14 accordions are
+            # already expanded (each expansion adds real height with no virtualization), the
+            # page is tall enough that a later accordion's own scroll-into-view attempt can fail
+            # outright rather than time out. Both exception types are equally a "couldn't expand
+            # this one slot" outcome, not a reason to fail the whole scrape.
+            log.warning(
+                "Could not expand slot accordion %s of %s: %s", i, header_count, exc
+            )
 
     raw_items = await page.evaluate(_EXTRACT_SLOT_ITEMS_JS)
     items = []
