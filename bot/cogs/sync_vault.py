@@ -146,6 +146,19 @@ _PREY_QUEST_IDS = {
     91267: "Prey: Thorn-Witch Liset (Nightmare)",
     91268: "Prey: Grothoz, the Burning Shadow (Nightmare)",
     91269: "Prey: Dengzag, the Darkened Blaze (Nightmare)",
+    # Season 2 additions, found 2026-08-17 by diffing live /data/wow/quest/category/656 against
+    # this dict. Only these 8 matched the existing "Prey: <name> (<difficulty>)" pattern; several
+    # other new ids in the category (91277, 92177-92182, 92926, 92945, 93043, 93086, 94446) don't
+    # fit that pattern and were left out -- 94446 in particular is the already-known "A
+    # Nightmarish Task" reward-pick wrapper, not a real target, same as the Meta Quest wrappers.
+    95021: "Prey: Janoa the Fang (Nightmare)",
+    95022: "Prey: Kursak the Coiled (Nightmare)",
+    95023: "Prey: Batani the Scaled (Nightmare)",
+    95024: "Prey: Kadani the Claw (Nightmare)",
+    97124: "Prey: Target 31 (Hard)",
+    97125: "Prey: Target 32 (Hard)",
+    97126: "Prey: Target 33 (Hard)",
+    97127: "Prey: Target 34 (Hard)",
 }
 
 # The weekly "pick one of several, all pay the same reward" Meta Quest choice: confirmed real
@@ -168,6 +181,14 @@ _META_QUEST_IDS = {
     94457: "Midnight: Battlegrounds",
     95842: "Midnight: Void Assaults",
     95843: "Midnight: Ritual Sites",
+    # Found 2026-08-17 by diffing live /data/wow/quest/category/645 against this dict, all
+    # confirmed real via /data/wow/quest/{id} (same category, same "Spark of Tides" reward as
+    # the ids above). 95468/96727 already existed at the time the original 2026-08-07
+    # investigation was done but were missed off this dict; 98232 is new with Season 2's raid
+    # zone.
+    95468: "Hope in the Darkest Corners",
+    96727: "Midnight: Offworld Showdowns",
+    98232: "Midnight: Vaults of Atal'Utek",
 }
 
 # Legends of the Haranir's 7 one-time intro quests (no `is_weekly` flag: confirmed via
@@ -358,8 +379,8 @@ def _world_clears_this_week(
 
 def _quest_clears(completed_ids: set[int], known_quests: dict[int, str]) -> list[dict]:
     """Every known quest id present in `completed_ids`, as {"quest_id", "name"}. No baseline/delta
-    needed (unlike _world_clears_this_week): this assumes quests/completed itself drops a
-    weekly-repeatable quest back out at the next reset, an unconfirmed working theory (see
+    needed (unlike _world_clears_this_week): relies on quests/completed itself dropping a
+    weekly-repeatable quest back out at the next reset, confirmed true 2026-08-17 (see
     WeeklyVault's docstring).
     """
     return [
@@ -378,7 +399,7 @@ def _haranir_clears_this_week(
     quest that's newly present since `one_time_baseline` (that week's first-sync snapshot, see
     WeeklyVault.haranir_baseline), the same reasoning as _world_clears_this_week's delta for
     Delves. The 7 weekly-repeatable "Story of X" successors are checked the plain way instead,
-    same unconfirmed weekly-reset assumption as _quest_clears.
+    same confirmed weekly-reset behavior as _quest_clears.
     """
     baseline_set = set(one_time_baseline)
     clears = [

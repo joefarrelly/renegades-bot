@@ -1699,76 +1699,75 @@ class QeGearSnapshot(Base):
 
 class WeeklyVault(Base):
     """One row per (raider, week), tracking Great Vault progress for the Raid, Mythic+, and (via
-     the *_clears columns below) a partial proxy for the World row. Of the 5 in-game activities
-     that count toward World (Delves, Prey Hunts, Zone Events, Weekly Quests, Assignments), most
-     now have real per-activity tracking: Delves via a lifetime clear-count stat delta-tracked
-     forward-only (world_baseline/world_clears); Prey Hunts, the "Meta Quest" pick-one-of-several
-     reward choice, Legends of the Haranir, Abundance Weekly and Fortify the Runestones via fixed
-     sets of known quest ids checked against quests/completed (see bot/cogs/sync_vault.py's
-     `_PREY_QUEST_IDS`/`_META_QUEST_IDS`/`_HARANIR_*`/`_ABUNDANCE_QUEST_IDS`/
-     `_FORTIFY_RUNESTONES_IDS`, sourced from the community SavedInstances addon and Joe's own
-     live in-game testing rather than Blizzard's API, since several real quest ids 404 against
-     Blizzard's own quest-data endpoint). Special Assignments and Stormarion Assault are wired up
-     the same way but confirmed untrackable right now (see special_assignment_clears/
-     stormarion_clears below); Zone Events remains a confirmed dead end, since regular
-     quests/quests-completed only exposes a single undifferentiated lifetime counter with no
-     per-activity breakdown. Joe's memory notes on this investigation have the full history.
-     Upserted by bot/cogs/sync_vault.py's scheduled sync rather than appended, so the same week's
-     row just gets overwritten as the week progresses.
+    the *_clears columns below) a partial proxy for the World row. Of the 5 in-game activities
+    that count toward World (Delves, Prey Hunts, Zone Events, Weekly Quests, Assignments), most
+    now have real per-activity tracking: Delves via a lifetime clear-count stat delta-tracked
+    forward-only (world_baseline/world_clears); Prey Hunts, the "Meta Quest" pick-one-of-several
+    reward choice, Legends of the Haranir, Abundance Weekly and Fortify the Runestones via fixed
+    sets of known quest ids checked against quests/completed (see bot/cogs/sync_vault.py's
+    `_PREY_QUEST_IDS`/`_META_QUEST_IDS`/`_HARANIR_*`/`_ABUNDANCE_QUEST_IDS`/
+    `_FORTIFY_RUNESTONES_IDS`, sourced from the community SavedInstances addon and Joe's own
+    live in-game testing rather than Blizzard's API, since several real quest ids 404 against
+    Blizzard's own quest-data endpoint). Special Assignments and Stormarion Assault are wired up
+    the same way but confirmed untrackable right now (see special_assignment_clears/
+    stormarion_clears below); Zone Events remains a confirmed dead end, since regular
+    quests/quests-completed only exposes a single undifferentiated lifetime counter with no
+    per-activity breakdown. Joe's memory notes on this investigation have the full history.
+    Upserted by bot/cogs/sync_vault.py's scheduled sync rather than appended, so the same week's
+    row just gets overwritten as the week progresses.
 
-     Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
-     are derived from raw activity data. The Raid row is fully reconstructable for any past week
-     from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
-     credit once per week thanks to the shared weekly lockout across difficulties, so filtering
-     that timestamp into a week's window reproduces that week's kills exactly): stored here
-     anyway, alongside M+, so the UI reads from one table. Confirmed real that Blizzard's
-     `encounters/raids` response lists some raid instances twice (identical encounter/timestamp
-     data under two different journal instance ids), so `_raid_kills_this_week` dedupes by boss
-     name rather than assuming one entry per boss. The M+ row is forward-only: Blizzard's
-     `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
-     currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
-     per-week history: once a period rolls over at reset, that week's detail is unrecoverable
-     unless it was captured before then, which is why this needs a periodic sync rather than being
-     computed live like the Raid row could be.
+    Blizzard has no dedicated vault endpoint (a long-standing open feature request), so both rows
+    are derived from raw activity data. The Raid row is fully reconstructable for any past week
+    from `encounters/raids`' `last_kill_timestamp` per boss (a boss can only earn loot/vault
+    credit once per week thanks to the shared weekly lockout across difficulties, so filtering
+    that timestamp into a week's window reproduces that week's kills exactly): stored here
+    anyway, alongside M+, so the UI reads from one table. Confirmed real that Blizzard's
+    `encounters/raids` response lists some raid instances twice (identical encounter/timestamp
+    data under two different journal instance ids), so `_raid_kills_this_week` dedupes by boss
+    name rather than assuming one entry per boss. The M+ row is forward-only: Blizzard's
+    `mythic-keystone-profile.current_period.best_runs` only ever reflects whichever period is
+    currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
+    per-week history: once a period rolls over at reset, that week's detail is unrecoverable
+    unless it was captured before then, which is why this needs a periodic sync rather than being
+    computed live like the Raid row could be.
 
-     `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
-     difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
-     mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
-     tuned later without needing to re-sync from Blizzard.
+    `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
+    difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
+    mapping (currently just the difficulty name / keystone level, no ilvl conversion) can be
+    tuned later without needing to re-sync from Blizzard.
 
-     Delves have no per-week API scoping at all (unlike M+'s `current_period`): Blizzard's
-     achievements/statistics endpoint only ever returns a lifetime running total per delve, so
-     `world_clears` has to be computed the same way an addon would track it locally: `sync_vault()`
-     captures `world_baseline` (that delve's lifetime quantity) once, on the first sync after this
-     week's reset creates a new row, then every sync afterwards (including that first one)
-     recomputes `world_clears` as current lifetime quantity minus `world_baseline`'s, per delve.
-     This means, like the M+ row, a week's Delve detail is unrecoverable if the baseline capture
-     was missed (bot down across a reset): there's no way to ask Blizzard "how many of these were
-     cleared since last Wednesday." Not yet surfaced on `/checks/`'s Vault tab as its own slot row
-    : the real per-slot activity-count thresholds for World aren't confirmed, so showing this
-     without them risked a wrong "not enough" or "enough" read; `world_clears` is captured now so
-     the data exists once thresholds are confirmed, without needing a backfill.
+    Delves have no per-week API scoping at all (unlike M+'s `current_period`): Blizzard's
+    achievements/statistics endpoint only ever returns a lifetime running total per delve, so
+    `world_clears` has to be computed the same way an addon would track it locally: `sync_vault()`
+    captures `world_baseline` (that delve's lifetime quantity) once, on the first sync after this
+    week's reset creates a new row, then every sync afterwards (including that first one)
+    recomputes `world_clears` as current lifetime quantity minus `world_baseline`'s, per delve.
+    This means, like the M+ row, a week's Delve detail is unrecoverable if the baseline capture
+    was missed (bot down across a reset): there's no way to ask Blizzard "how many of these were
+    cleared since last Wednesday." Surfaced on `/checks/`'s Vault tab as its own World slot row
+    (`shared/vault.py:WORLD_SLOT_THRESHOLDS`, confirmed 2 / 4 / 8 against Blizzard's own Great
+    Vault documentation), summed across Delves + Prey Hunts + Weekly Quests (see
+    `world_activity_count`).
 
-     `prey_clears`/`weekly_quest_clears` take a different, simpler approach than Delves: no
-     baseline/delta, just a fresh `quests/completed` check every sync intersected against a fixed
-     set of known quest ids for that content (`bot/cogs/sync_vault.py:_PREY_QUEST_IDS`/
-     `_META_QUEST_IDS`, sourced from the community SavedInstances addon's own tracking config
-     rather than Blizzard's API, since several of the quest ids involved 404 against Blizzard's
-     quest-data endpoint despite being real: see the same addon's `Modules/Progress.lua` for the
-     canonical list if these ever need refreshing for a new season). This assumes a weekly-
-     repeatable quest actually drops back out of `quests/completed` at the next reset: unconfirmed
-     as of the day this shipped (2026-08-07), built on Joe's live-tested working theory rather than
-     documented Blizzard behavior. If that assumption turns out wrong (the quest stays permanently
-     flagged instead), both columns will read as permanently "done" every week from the point of
-     first completion onward, and should be reconsidered rather than trusted at that point.
+    `prey_clears`/`weekly_quest_clears` take a different, simpler approach than Delves: no
+    baseline/delta, just a fresh `quests/completed` check every sync intersected against a fixed
+    set of known quest ids for that content (`bot/cogs/sync_vault.py:_PREY_QUEST_IDS`/
+    `_META_QUEST_IDS`, sourced from the community SavedInstances addon's own tracking config
+    rather than Blizzard's API, since several of the quest ids involved 404 against Blizzard's
+    quest-data endpoint despite being real: see the same addon's `Modules/Progress.lua` for the
+    canonical list if these ever need refreshing for a new season). This assumes a weekly-
+    repeatable quest actually drops back out of `quests/completed` at the next reset: confirmed
+    true on 2026-08-17 (Fazzmend/Fazzbloom's Meta Quest group, Prey, and Fortify Runestones all
+    read back at 0 after the 2026-08-12 reset, having been fully completed on 2026-08-07), not
+    just Joe's live-tested working theory anymore.
 
-     `season_id` is stamped at sync time from `shared/season_resolution.py:current_season()`, an
-     FK to Season -- same convention as SeasonSurvey.season_id/BoeItem.season_id. Needed so
-     /checks/'s Vault History page can scope its season selector the same way Kills/Surveys/BoEs
-     already do, and so a raid-boss/M+ dungeon pool that changes at a season boundary is
-     attributed to the season it was actually earned in rather than whatever season happens to be
-     current when the page is later viewed. `None` only if no `Season` rows existed yet at sync
-     time.
+    `season_id` is stamped at sync time from `shared/season_resolution.py:current_season()`, an
+    FK to Season -- same convention as SeasonSurvey.season_id/BoeItem.season_id. Needed so
+    /checks/'s Vault History page can scope its season selector the same way Kills/Surveys/BoEs
+    already do, and so a raid-boss/M+ dungeon pool that changes at a season boundary is
+    attributed to the season it was actually earned in rather than whatever season happens to be
+    current when the page is later viewed. `None` only if no `Season` rows existed yet at sync
+    time.
     """
 
     __tablename__ = "weekly_vaults"
@@ -1808,15 +1807,16 @@ class WeeklyVault(Base):
     # Prey Hunt target completed this week (multiple different targets can count in the same
     # week, unlike weekly_quest_clears below), matched against quests/completed by a fixed set of
     # known repeatable quest ids (bot/cogs/sync_vault.py:_PREY_QUEST_IDS). No baseline/delta
-    # needed here, unlike Delves: this assumes quests/completed itself drops a weekly-repeatable
-    # quest back out at the next reset (unconfirmed, see fetch_character_completed_quest_ids).
+    # needed here, unlike Delves: relies on quests/completed itself dropping a weekly-repeatable
+    # quest back out at the next reset (confirmed 2026-08-17, see
+    # fetch_character_completed_quest_ids).
     prey_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # [{"quest_id": 93889, "name": "Midnight: Saltheril's Soiree"}, ...]: confirmed real that
     # completing any single Meta Quest flips every other flavor variant to completed too (they
     # share one underlying criterion in Blizzard's data), so this can list more than one entry
     # once satisfied: only whether it's non-empty is meaningful, not how many. Matched the same
-    # way as prey_clears (bot/cogs/sync_vault.py:_META_QUEST_IDS), same unconfirmed weekly-reset
-    # assumption.
+    # way as prey_clears (bot/cogs/sync_vault.py:_META_QUEST_IDS), same confirmed weekly-reset
+    # behavior.
     weekly_quest_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # [88993, 88995, ...]: which of Legends of the Haranir's 7 one-time intro quests
     # (bot/cogs/sync_vault.py:_HARANIR_ONE_TIME_IDS) were already completed as of the first sync
@@ -1831,8 +1831,8 @@ class WeeklyVault(Base):
     # haranir_baseline) or any of the 7 weekly-repeatable "Story of X" successors
     # (_HARANIR_REPEATABLE_IDS) currently completed. Only whether this is non-empty is
     # meaningful, not how many entries: same "presence, not count" caveat as
-    # weekly_quest_clears, and the repeatable half rests on the same unconfirmed weekly-reset
-    # assumption as prey_clears/weekly_quest_clears.
+    # weekly_quest_clears, and the repeatable half rests on the same confirmed weekly-reset
+    # behavior as prey_clears/weekly_quest_clears.
     haranir_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # [{"quest_id": 89507, "name": "Abundant Offerings"}]: "Abundance Weekly", a single already-
     # repeatable quest with no one-time/successor split, checked the plain way like prey_clears/

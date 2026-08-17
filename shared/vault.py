@@ -112,7 +112,11 @@ def mplus_runs_required(slots_required: int) -> int:
 # vault_option_count() below, used by the Tuesday reminder cog once a raider is marked "done with
 # M+ vault" (Raider.vault_mplus_done) to fall back to a total-options check instead.
 RAID_SLOT_THRESHOLDS = (2, 4, 6)
-WORLD_SLOT_THRESHOLDS = (2, 4, 8)
+WORLD_SLOT_THRESHOLDS = (
+    2,
+    4,
+    8,
+)  # confirmed against Blizzard's own Great Vault documentation
 # Having any 3 slots unlocked, in any combination across Raid/M+/World, guarantees the maximum
 # catch-up currency from a bad vault roll regardless of which category they came from: so
 # /checks/'s combined "Options" column only ever distinguishes 0/1/2 from "3 or more".
