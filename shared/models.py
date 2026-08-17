@@ -1592,8 +1592,9 @@ class QeUpgradeFinderSim(Base):
      POST body QE's own UI fires on "Go!" (captured via a Playwright request listener); `results`
      below does not depend on this payload arriving.
 
-     `results` is `[{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]`, plus
-     a `difficulty` key on raid-sourced entries only (see _upsert_qe_sim above), scraped directly
+     `results` is
+     `[{item_id, name, icon, item_level, perc_diff, hps_diff, slot, source, tier}, ...]`, plus a
+     `difficulty` key on raid-sourced entries only (see _upsert_qe_sim above), scraped directly
      from QE Live's own rendered "Upgrades By Slot" tab
      (bot/qe_automation.py:scrape_upgrades_by_slot) rather than the addUpgradeReport.php POST body
     : confirmed live that tab's DOM has everything needed except `tier` with zero further
@@ -1608,15 +1609,21 @@ class QeUpgradeFinderSim(Base):
      name>" text per candidate (blank for some crafted/catalyst items): a bare name with no
      raid-tier prefix, unlike DroptimizerSim's `source_label`, so matching it to a `Tier`/`Boss`
      means looking up by boss name directly rather than parsing an "Instance / Boss" string.
-     `perc_diff` is the `%` value shown in QE's own UI and the metric this feature actually
-     surfaces; QE Live's Upgrade Finder only ever reports genuine upgrades, so a non-upgrade
+     `perc_diff` is the `%` value shown in QE's own UI and the metric ranking/BIS logic actually
+     uses; QE Live's Upgrade Finder only ever reports genuine upgrades, so a non-upgrade
      candidate is always exactly `0.0`, never negative: confirmed live scraping the full (not
      just genuine-upgrade) candidate list per slot, not just the "N Upgrades" subset, so a slot
-     with a real upgrade still shows every candidate around it for context. `tier` (unlike every
-     other field, not available from QE's own DOM at all) is resolved separately via
-     bot/blizzard.py:fetch_item_tier, restricted to the 5 armor slots the class tier set can
-     actually drop in (scripts/run_qe_upgrade_finder.py:_TIER_ELIGIBLE_SLOTS) to avoid a wasted API
-     call per candidate for slots that can never be tier.
+     with a real upgrade still shows every candidate around it for context. `hps_diff` is a 2nd,
+     separately-scraped pass over the same candidate list with Optional Settings' "Upgrade
+     Finder" dropdown switched to "Show HPS" (bot/qe_automation.py:
+     UPGRADE_FINDER_DISPLAY_MODES/configure_upgrade_finder), merged onto each `perc_diff` entry
+     by `item_id` (confirmed live the two passes always return the same candidate set): display
+     only, giving healers the same "absolute value gained" number DPS raiders already get from
+     DroptimizerSim's `dps_gain` -- not used for ranking/BIS, `perc_diff` remains the sole metric
+     for that. `tier` (unlike every other field, not available from QE's own DOM at all) is
+     resolved separately via bot/blizzard.py:fetch_item_tier, restricted to the 5 armor slots the
+     class tier set can actually drop in (scripts/run_qe_upgrade_finder.py:_TIER_ELIGIBLE_SLOTS)
+     to avoid a wasted API call per candidate for slots that can never be tier.
     """
 
     __tablename__ = "qe_upgrade_finder_sims"

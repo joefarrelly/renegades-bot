@@ -40,10 +40,9 @@
   <div class="text-xs text-gray-400 pl-7">
     {% if item.is_current %}
     Currently equipped{{ ' · top pick' if item.rank == 1 }}
-    {% elif item.source %}
-    {{ item.source }}
     {% else %}
-    <span class="text-gray-600">unknown source</span>
+    {% if item.source %}{{ item.source }}{% else %}<span class="text-gray-600">unknown source</span>{% endif %}
+    · <span class="text-green-400">+{{ '%.0f' | format(item.hps_diff) }} hps</span>
     {% endif %}
   </div>
 </div>
