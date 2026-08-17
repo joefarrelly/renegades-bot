@@ -1563,6 +1563,7 @@ def _healer_bis_drops(healer_bis: list[dict]) -> dict[int, dict]:
                         "kind": "healer",
                         "perc_diff": item["perc_diff"],
                         "upgrade_pct": item["perc_diff"],
+                        "hps_diff": item.get("hps_diff", 0.0),
                         # The physical slot this evaluation came from (finger1/finger2,
                         # trinket1/trinket2: see HEALER_SLOT_ORDER), not the generic slot in
                         # `item["slot"]`/the bucket above: real candidates keep QE's own generic

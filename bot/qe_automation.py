@@ -55,12 +55,26 @@ visible UI alone:
   before its own first click, since a swallowed click lands silently on the modal's backdrop
   instead of the intended element with no exception raised, and this was confirmed to happen at
   every one of those points during manual testing, not just onboarding.
-- The Mythic+ Key Level slider is a real `<input type="range" min="0" max="13">` (index-based,
-  13 marked breakpoints from 246 to 289 ilvl): confirmed against two different real characters
-  that focusing it and pressing `End` only moves it one step (a site quirk fighting the native
-  jump-to-max behavior, not per-character), while repeated `ArrowRight` presses reliably drive it
-  to true max and clamp safely there. The Crafted Gear slider (input index 1) already defaults to
-  max on its own, but is driven the same way defensively.
+- The Crafted Gear item-level control is a real `<input type="range">` nested inside a MUI
+  `Slider` component (not a plain native control): focusing it and pressing `End` was confirmed
+  live to only move it one step (a site quirk fighting the native jump-to-max behavior), while
+  repeated `ArrowRight` presses reliably drive it to true max and clamp safely there. It already
+  defaults to max on its own, but is driven the same way defensively (see
+  _drive_crafted_gear_slider_to_max).
+- The Mythic+ Key Level control used to be a second `<input type="range">` (confirmed live via
+  index-based `querySelectorAll` lookup, see git history) but QE Live replaced it at some point
+  before 2026-08-17 with a `MuiToggleButtonGroup` of discrete tiles (M0/+2/3/+4/.../+10, no
+  slider at all): confirmed live this broke the old index-based lookup outright (`slider_index=1`
+  resolved to `undefined` once only one native range input remained on the page, raising
+  `Cannot read properties of undefined (reading 'focus')` -- the exact failure every automated
+  run hit until this was found and fixed). The highest tile is confirmed selected by default
+  already, but _select_max_mythic_plus_key_level still clicks it defensively rather than trusting
+  that default blindly, same rationale as the Crafted Gear slider above.
+- Both controls above are now located by scoping to their own section heading (`<h5>` text
+  "Mythic+ Key Level"/"Crafted Gear") via _find_element_after_heading, not a page-wide element
+  index: the index-based approach is exactly what broke when QE Live's layout changed one control
+  but not the other, and a heading-scoped lookup survives that kind of layout change since it
+  doesn't depend on how many matching elements exist elsewhere on the page.
 - The "Secondaries" dropdown (crafted gear's selectable secondary-stat pair) is a native MUI
   Select, not a react-select combobox like Raidbots' "Preferred Stats": its control is a
   `role="button"` div that opens a real `<li role="option">` listbox on click. Confirmed live (via
@@ -70,6 +84,12 @@ visible UI alone:
   _QE_SECONDARIES_OPTIONS. Its default does NOT reliably match a good pair for every spec (unlike
   what was first assumed), so configure_upgrade_finder now overrides it from the same
   DroptimizerCraftedStatsPreset used by Raidbots automation, rather than leaving it untouched.
+  _select_secondary_stats's opening click on this control is deliberately NOT `force=True`
+  (unlike most clicks in this module): confirmed live (2026-08-17) that a forced click here no
+  longer opens the listbox at all, while a plain, actionability-checked click does.
+- QE Live's Import Gear modal gained a 3rd checkbox, "Auto Catalyze", at some point before
+  2026-08-17: left untouched (neither checked nor unchecked) by import_gear, same as Playstyle
+  above -- only "Upgrade ALL to Max Level"/"Upgrade Vault to Max Level" are still explicitly set.
 - Both "Upgrade ALL to Max Level" and "Upgrade Vault to Max Level" checkboxes in the Import Gear
   modal must be checked before Submit: confirmed real that only "Upgrade Vault to Max Level" is
   checked by default, so a first pass that assumed both defaulted correctly under-configured every
@@ -148,10 +168,10 @@ RESULT_CAPTURE_TIMEOUT_MS = 30 * 1000
 
 _UPGRADE_REPORT_URL_FRAGMENT = "addUpgradeReport.php"
 
-# Number of ArrowRight presses to drive a slider from its lowest observed default toward max --
-# confirmed live that 10 presses from index 6 (the Mythic+ Key Level slider's own default) reaches
-# index 13 (true max) and clamps safely there; used for both sliders since the input silently
-# stops moving once it hits its own max regardless of how many extra presses are sent.
+# Number of ArrowRight presses to drive the Crafted Gear item-level slider to its own max --
+# generous headroom since the input silently stops moving once it hits its own max regardless of
+# how many extra presses are sent. Only used for that one slider now: the Mythic+ Key Level
+# control is a MuiToggleButtonGroup, not a slider (see module docstring).
 _SLIDER_MAX_ARROW_PRESSES = 13
 
 
@@ -359,16 +379,64 @@ async def import_gear(page: Page, simc_text: str) -> None:
     await page.wait_for_timeout(2500)
 
 
-async def _drive_slider_to_max(page: Page, slider_index: int) -> None:
-    """Focuses the `slider_index`-th `input[type="range"]` on the page and presses ArrowRight
+_FIND_ELEMENT_AFTER_HEADING_JS = """([headingText, selector]) => {
+    const headings = Array.from(document.querySelectorAll('h5'));
+    const idx = headings.findIndex(h => h.textContent.includes(headingText));
+    if (idx === -1) return null;
+    const heading = headings[idx];
+    const nextHeading = headings[idx + 1] || null;
+    const candidates = Array.from(document.querySelectorAll(selector));
+    const inRange = candidates.filter(el => {
+        const afterHeading = heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
+        const beforeNext = !nextHeading
+            || (el.compareDocumentPosition(nextHeading) & Node.DOCUMENT_POSITION_FOLLOWING);
+        return afterHeading && beforeNext;
+    });
+    return inRange.length ? inRange[inRange.length - 1] : null;
+}"""
+
+
+async def _find_element_after_heading(page: Page, heading_text: str, css_selector: str):
+    """Returns the last element matching `css_selector` that appears in DOM order between the
+    `<h5>` heading whose text contains `heading_text` and the next `<h5>` heading (or the end of
+    the page, if `heading_text` is the last section) -- `None` if no such heading or element is
+    found. Used instead of a page-wide element index (see module docstring) so a lookup for one
+    section's control survives QE Live changing how many matching elements another section has.
+    """
+    handle = await page.evaluate_handle(
+        _FIND_ELEMENT_AFTER_HEADING_JS, [heading_text, css_selector]
+    )
+    return handle.as_element()
+
+
+async def _select_max_mythic_plus_key_level(page: Page) -> None:
+    """Clicks the highest tile ("+10" as of 2026-08-17) in the Mythic+ Key Level
+    MuiToggleButtonGroup, unless it's already selected (see module docstring for why this is a
+    button click, not a slider drag).
+    """
+    button = await _find_element_after_heading(
+        page, "Mythic+ Key Level", "button.MuiToggleButton-root"
+    )
+    if button is None:
+        raise QeSimFailedError("Could not find the Mythic+ Key Level control.")
+    already_pressed = await button.get_attribute("aria-pressed")
+    if already_pressed != "true":
+        await button.click(force=True)
+
+
+async def _drive_crafted_gear_slider_to_max(page: Page) -> None:
+    """Focuses the Crafted Gear section's `input[type="range"]` and presses ArrowRight
     repeatedly to drive it to its own max: NOT `End`, which was confirmed live to move the
     slider only one step regardless of starting position (a site quirk in how QE Live's
     controlled-input re-render fights the browser's native jump-to-max behavior). Safe to call on
     a slider that's already at max: extra ArrowRight presses past the ceiling are no-ops.
     """
-    await page.evaluate(
-        f"() => document.querySelectorAll('input[type=\"range\"]')[{slider_index}].focus()"
+    slider = await _find_element_after_heading(
+        page, "Crafted Gear", 'input[type="range"]'
     )
+    if slider is None:
+        raise QeSimFailedError("Could not find the Crafted Gear item-level slider.")
+    await slider.focus()
     for _ in range(_SLIDER_MAX_ARROW_PRESSES):
         await page.keyboard.press("ArrowRight")
         await page.wait_for_timeout(80)
@@ -416,6 +484,12 @@ async def _select_secondary_stats(page: Page, preferred_stats: str) -> None:
     selectable secondary-stat pair) to the option matching `preferred_stats` (see
     _qe_secondaries_option_text). A native MUI Select, unlike Raidbots' react-select combobox:
     its `role="button"` control opens a real `<li role="option">` listbox on click.
+
+    The opening click is deliberately NOT `force=True`, unlike most other clicks in this module:
+    confirmed live (2026-08-17) that a forced click on this control no longer opens the listbox
+    at all (the option `<li>`s never render), while a plain, actionability-checked click does --
+    the opposite of _select_raid_difficulty's own tile click, which does need `force=True`. Not
+    yet understood why the two controls differ, just confirmed live which each one needs.
     """
     option_text = _qe_secondaries_option_text(preferred_stats)
     control = page.locator(
@@ -425,13 +499,59 @@ async def _select_secondary_stats(page: Page, preferred_stats: str) -> None:
     )
     if await control.count() == 0:
         raise QeSimFailedError("Could not find the 'Secondaries' dropdown.")
-    await control.first.click(force=True)
+    await control.first.click(timeout=10000)
     option = page.locator(f"li[role='option']:has-text('{option_text}')")
     try:
         await option.first.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2)
     except PlaywrightTimeoutError as exc:
         raise QeSimFailedError(
             f"'Secondaries' option {option_text!r} never appeared."
+        ) from exc
+    await option.first.click(force=True)
+
+
+# The two options QE Live's Optional Settings > "Upgrade Finder" dropdown offers (confirmed live
+# 2026-08-17): "Show % Upgrade" is the page's own default on every fresh visit (never selected
+# explicitly), "Show HPS" is opted into via _select_upgrade_finder_display_mode for a second pass
+# over the same configuration (see scripts/run_qe_upgrade_finder.py).
+UPGRADE_FINDER_DISPLAY_MODES = ("Show % Upgrade", "Show HPS")
+
+
+async def _select_upgrade_finder_display_mode(page: Page, mode: str) -> None:
+    """Sets Optional Settings > "Upgrade Finder"'s display-mode dropdown (see
+    UPGRADE_FINDER_DISPLAY_MODES) to `mode`, a no-op if it's already selected.
+
+    Unlike every other Upgrade Finder control, this one lives inside the "Optional Settings"
+    MUI Accordion, collapsed by default on every fresh visit to the page (confirmed live via
+    `MuiCollapse-hidden`): expanded here (once, idempotently -- re-clicking an already-expanded
+    accordion header would collapse it again) by checking the dropdown control's own visibility
+    rather than tracking expand state separately. The opening click on the dropdown itself is
+    deliberately NOT `force=True`, same rationale as _select_secondary_stats's own control.
+    """
+    control = page.locator(
+        "xpath=//label[contains(text(), 'Upgrade Finder')]"
+        "/following-sibling::div[contains(@class, 'MuiInputBase-root')]"
+        "//div[@role='button']"
+    )
+    if not await control.first.is_visible():
+        await _click_with_consent_retry(page, "Optional Settings")
+        await page.wait_for_timeout(500)
+    if await control.count() == 0:
+        raise QeSimFailedError(
+            "Could not find the 'Upgrade Finder' display-mode dropdown."
+        )
+
+    current_text = (await control.first.inner_text()).strip()
+    if current_text == mode:
+        return
+
+    await control.first.click(timeout=10000)
+    option = page.locator(f"li[role='option']:has-text('{mode}')")
+    try:
+        await option.first.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2)
+    except PlaywrightTimeoutError as exc:
+        raise QeSimFailedError(
+            f"Upgrade Finder display-mode option {mode!r} never appeared."
         ) from exc
     await option.first.click(force=True)
 
@@ -464,21 +584,57 @@ async def _select_raid_difficulty(page: Page, raid_difficulty: str) -> None:
     await _click_with_consent_retry(page, raid_difficulty, locator=locator)
 
 
+# QE Live's own logo, a real `<a href="/live/">` in the header on every page (confirmed live,
+# including the `/upgradereport/<id>` results page, which has no "Upgrade Finder" nav tile of its
+# own): used by _navigate_to_upgrade_finder_page as the only confirmed-live way back to the
+# homepage from a results page without a hard page reload.
+_QE_LOGO_HOME_LINK_SELECTOR = 'a[href="/live/"]'
+
+
+async def _navigate_to_upgrade_finder_page(page: Page) -> None:
+    """Gets `page` onto the Upgrade Finder configuration page (`/upgradefinder`), a no-op if
+    already there, by clicking real in-app nav elements only -- never `page.goto`.
+
+    Confirmed live (2026-08-17) that QE Live keeps a raider's imported gear only in client-side
+    JS runtime memory, not anything persisted server-side/localStorage until "Go!" is clicked: a
+    `page.goto`, being a genuine full page reload, wipes that memory unconditionally, landing back
+    on "Import your gear via the 'Import Gear' button above" with `Go!` disabled every time, no
+    matter how long after import it's issued (ruling out the initial suspicion that this was a
+    race with some async persistence step). An in-app navigation (a real click on a `<Link>`-
+    backed element) is the only kind of navigation that survives with gear intact.
+
+    RAID_DIFFICULTIES' 2nd call onward lands here already on a `/upgradereport/<id>` page (see
+    submit_and_capture_result), which was confirmed live to have no "Upgrade Finder" nav tile of
+    its own (its header is a stripped-down variant with only "Import Gear" and the spec picker):
+    routed via the QE Live logo link (see _QE_LOGO_HOME_LINK_SELECTOR), confirmed live to be a
+    real in-app link back to the homepage on every page including this one, then the normal
+    "Upgrade Finder" tile click from there.
+    """
+    if page.url.rstrip("/").endswith("upgradefinder"):
+        return
+    if "/upgradereport/" in page.url:
+        await _dismiss_cookie_consent(page)
+        await page.locator(_QE_LOGO_HOME_LINK_SELECTOR).first.click(timeout=10000)
+        await page.wait_for_timeout(1000)
+    await _click_with_consent_retry(page, "Upgrade Finder")
+    await page.wait_for_timeout(1500)
+    await _dismiss_cookie_consent(page)
+
+
 async def configure_upgrade_finder(
-    page: Page, raid_difficulty: str, preferred_stats: str | None = None
+    page: Page,
+    raid_difficulty: str,
+    preferred_stats: str | None = None,
+    display_mode: str = "Show % Upgrade",
 ) -> None:
     """Navigates to the Upgrade Finder page and configures it for the automated run: the
     requested Raid Difficulty tile (see _select_raid_difficulty), Mythic+ Key Level driven to
     true max (NOT the default), and Crafted Gear driven to max defensively (already the default,
     and safe to re-drive since a range slider just clamps at its ceiling).
 
-    Navigates via a direct `page.goto` to QE_LIVE_URL + "upgradefinder" rather than clicking the
-    "Upgrade Finder" nav tile: confirmed live (2026-08) that QE Live's homepage shows "QE is
-    updated for 12.1. Upgrade Finder will return shortly, after the patch is stable" and the nav
-    tile click is a no-op while that banner is up (the page just stays on the homepage, so every
-    later selector in this function times out against the wrong page). The direct URL bypasses
-    whatever gates the nav tile specifically -- confirmed real it still lands on a fully
-    functional, correctly-gear-populated Upgrade Finder page even while that banner is showing.
+    Delegates the actual navigation to _navigate_to_upgrade_finder_page (real in-app clicks only,
+    never `page.goto`, and routed via the QE Live logo on RAID_DIFFICULTIES' 2nd call onward): see
+    that function's docstring for why.
 
     `preferred_stats`, if given (a DroptimizerCraftedStatsPreset.preferred_stats value for the
     raider's class+spec, same preset reused from Raidbots automation, see
@@ -487,19 +643,26 @@ async def configure_upgrade_finder(
     one does vary sensibly by spec on its own, so a raider with no configured preset is fine left
     on QE's default rather than forced onto some page-wide fallback.
 
+    `display_mode` (see UPGRADE_FINDER_DISPLAY_MODES) is set explicitly on every call, not just
+    when it differs from the page's own default: whether Optional Settings' dropdown selection
+    survives _navigate_to_upgrade_finder_page's in-app navigation back from a report page isn't
+    confirmed either way, and _select_upgrade_finder_display_mode is already a no-op when the
+    requested mode is already selected, so asserting it unconditionally here is free when it's
+    already correct and correct either way when it isn't. Callers needing both display modes for
+    the same raid_difficulty (see scripts/run_qe_upgrade_finder.py) call this function twice, once
+    per mode, and merge the two scrape_upgrades_by_slot results themselves.
+
     Playstyle is deliberately left untouched, NOT clicked defensively: confirmed real (across two
     different real healer characters) that it already defaults to a sensible per-spec value.
     """
     try:
-        await page.goto(f"{QE_LIVE_URL}upgradefinder", timeout=PAGE_LOAD_TIMEOUT_MS)
-        await page.wait_for_timeout(1500)
-        await _dismiss_cookie_consent(page)
-
+        await _navigate_to_upgrade_finder_page(page)
         await _select_raid_difficulty(page, raid_difficulty)
-        await _drive_slider_to_max(page, slider_index=0)  # Mythic+ Key Level
-        await _drive_slider_to_max(page, slider_index=1)  # Crafted Gear
+        await _select_max_mythic_plus_key_level(page)
+        await _drive_crafted_gear_slider_to_max(page)
         if preferred_stats:
             await _select_secondary_stats(page, preferred_stats)
+        await _select_upgrade_finder_display_mode(page, display_mode)
     except PlaywrightTimeoutError as exc:
         raise QeSimFailedError(f"Could not configure Upgrade Finder: {exc}") from exc
 
@@ -577,14 +740,21 @@ _QE_SLOT_SLUGS = {
 # Extracts every slot accordion's candidate items directly from QE Live's own rendered DOM --
 # confirmed live (see the "Wire QeUpgradeFinderSim..." plan's spike) that each item card is a
 # real Wowhead link (`item=<id>` in the href), a real Blizzard icon path
-# (`/live/Images/Icons/<icon>.jpg`), a plain-text name/item-level/percent-upgrade, and a
+# (`/live/Images/Icons/<icon>.jpg`), a plain-text name/item-level/upgrade-value, and a
 # "Source: <boss/dungeon/profession name>" line (blank for some crafted/catalyst items): giving
-# item_id/name/icon/item_level/perc_diff/source all in one place with zero Blizzard API calls
+# item_id/name/icon/item_level/value/source all in one place with zero Blizzard API calls
 # needed, unlike the old addUpgradeReport.php-only approach (item_id only, name/icon resolved
 # separately via a Blizzard API call per item). Runs entirely client-side via page.evaluate rather than
 # chained Playwright locator calls per item: confirmed live this page renders ~190 candidate
 # items across the 14 slots, and per-item locator round trips at that volume were noticeably
 # slower than one JS pass returning structured JSON directly.
+#
+# `valueMatch` covers both of the Optional Settings > "Upgrade Finder" dropdown's display modes
+# (see _select_upgrade_finder_display_mode) with one regex: "Show % Upgrade" (default) renders
+# e.g. "+3.19%"/"-1.05%", "Show HPS" renders the same badge as a bare signed integer, e.g.
+# "+9575"/"+0" (confirmed live, no "%" suffix in that mode). The 2nd alternative's required
+# leading `[+-]` is what keeps this from ever matching the unsigned plain item-level number
+# (`ilvlMatch` above) that appears earlier in the same card's text.
 _EXTRACT_SLOT_ITEMS_JS = r"""
 () => {
   const results = [];
@@ -606,7 +776,7 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
       const nameEl = card.querySelector('h6');
       const cardText = card.innerText;
       const ilvlMatch = cardText.match(/^\s*(\d+)/);
-      const percMatch = cardText.match(/([+-]?\d+(\.\d+)?%|\+0(?!\d))/);
+      const valueMatch = cardText.match(/([+-]?\d+(\.\d+)?%|[+-]\d+(\.\d+)?)/);
       const sourceMatch = cardText.match(/Source:\s*(.*)/);
       results.push({
         slot_label: slotLabel,
@@ -614,7 +784,7 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
         name: nameEl ? nameEl.innerText.trim() : null,
         icon: img ? img.getAttribute('src') : null,
         item_level: ilvlMatch ? parseInt(ilvlMatch[1], 10) : null,
-        perc_text: percMatch ? percMatch[0] : null,
+        value_text: valueMatch ? valueMatch[0] : null,
         source: sourceMatch ? sourceMatch[1].trim() : "",
       });
     }
@@ -624,13 +794,14 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
 """
 
 
-def _parse_perc_text(perc_text: str | None) -> float:
-    """QE Live renders every candidate's upgrade value as e.g. "+0.05%" or "+0" (no "%" suffix
-    for a flat zero, confirmed live): both parse to a plain float percentage.
+def _parse_value_text(value_text: str | None) -> float:
+    """Parses a candidate's scraped upgrade-value badge (see _EXTRACT_SLOT_ITEMS_JS's
+    `valueMatch`) to a plain float: a trailing "%" (Show % Upgrade mode) is stripped if present,
+    a bare signed integer (Show HPS mode) parses as-is.
     """
-    if not perc_text:
+    if not value_text:
         return 0.0
-    return float(perc_text.rstrip("%"))
+    return float(value_text.rstrip("%"))
 
 
 async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
@@ -642,6 +813,13 @@ async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
     list already spans every drop_loc (Raid/Dungeon/Crafted/Delves) QE Live knows about, not just
     one: so unlike the old RAID/DUNGEON/CRAFTED/DELVES tabs, this single tab is a complete
     result set on its own.
+
+    `perc_diff` reflects whichever of Optional Settings > "Upgrade Finder"'s two display modes
+    was active when "Go!" was last clicked (see _select_upgrade_finder_display_mode): a genuine
+    percent in the default "Show % Upgrade" mode, or a raw HPS number in "Show HPS" mode --
+    callers that need both call this function once per mode and merge the two result sets
+    themselves (see scripts/run_qe_upgrade_finder.py), since a single page visit only ever
+    reflects one mode's numbers at a time.
 
     Must be called after either submit_and_capture_result (i.e. after "Go!" has actually computed
     a result) or a direct page.goto of an existing report's own shareable URL (see
@@ -679,7 +857,7 @@ async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
                 if entry["icon"]
                 else None,
                 "item_level": entry["item_level"],
-                "perc_diff": _parse_perc_text(entry["perc_text"]),
+                "perc_diff": _parse_value_text(entry["value_text"]),
                 "slot": slot,
                 "source": entry["source"],
             }
@@ -745,6 +923,13 @@ async def scrape_report_by_id(report_id: str) -> list[dict]:
     reloading the URL fresh lands straight on the populated "Upgrades By Slot" tab). Self-contained
     (owns its own `async_playwright()`/browser lifecycle) since, unlike the automated flow, a
     manual paste from /raid/'s BIS tab has no existing page/context to reuse.
+
+    Unlike the automated flow, this never gets a `hps_diff` merge pass: an existing report's URL
+    reflects whichever single display mode was active when it was originally submitted (see
+    UPGRADE_FINDER_DISPLAY_MODES), and there's no gear/config left to resubmit a 2nd pass against
+    from a read-only report page. `hps_diff` is left absent on every item this returns; callers
+    default it to `0.0` (see web/routers/raid.py:_upsert_qe_sim/_healer_bis_drops) rather than
+    treating it as an error, since the next automated run naturally overwrites it anyway.
     """
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()

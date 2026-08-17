@@ -51,6 +51,13 @@ deliberately serial across raiders, so the run looks like one person working thr
 one character before starting the next, rather than dozens of raiders' jobs interleaved in
 flight at once.
 
+A fresh Chromium browser is launched per raider (closed before the next one starts), not one
+launched once for the whole ~198-job run: confirmed live on prod (2026-08-17) that a single
+long-lived browser instance accumulates orphaned renderer processes faster than the OS reaps
+them, which exhausted a memory-constrained VPS's swap mid-run and stalled every subsequent
+`page.goto` outright. Safe to recycle at the per-raider boundary since the pending-report wait
+(`_resolve_ready`) is pure HTTP polling, not page-driven.
+
 Experimental and self-contained: see bot/raidbots_automation.py's module docstring for what to
 delete to remove this feature.
 """
@@ -883,88 +890,93 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
     run_status = "done"
     try:
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch()
-            context = await browser.new_context(
-                user_agent=BROWSER_USER_AGENT, viewport=BROWSER_VIEWPORT
-            )
-            page = await context.new_page()
-
             for label, group_iter in itertools.groupby(
                 work_items, key=lambda item: item.label
             ):
                 group_items = list(group_iter)
-                if gear_refresh_token is not None:
-                    await _refresh_raider_gear(
-                        run_id,
-                        group_items[0].raider,
-                        gear_by_raider,
-                        gear_refresh_token,
+                # Fresh browser per raider -- see module docstring for why.
+                browser = await playwright.chromium.launch()
+                try:
+                    context = await browser.new_context(
+                        user_agent=BROWSER_USER_AGENT, viewport=BROWSER_VIEWPORT
                     )
-                pending: list[dict] = []
-                for item in group_items:
-                    display = (
-                        f"{item.label} ({item.job_key})" if item.job_key else item.label
-                    )
-                    await _set_status(run_id, f"Submitting {display}")
-                    try:
-                        report_id = await item.submit(page)
-                    except (
-                        NoDroptimizerCandidatesError,
-                        NonDpsSpecError,
-                        MissingSimSpecError,
-                        MissingTalentPresetError,
-                        GearUnchangedError,
-                    ) as exc:
-                        await _record_result(
+                    page = await context.new_page()
+
+                    if gear_refresh_token is not None:
+                        await _refresh_raider_gear(
                             run_id,
-                            item.label,
-                            item.job_key,
-                            False,
-                            str(exc),
-                            benign=True,
+                            group_items[0].raider,
+                            gear_by_raider,
+                            gear_refresh_token,
                         )
-                    except SimFailedError as exc:
-                        await _record_result(
-                            run_id, item.label, item.job_key, False, str(exc)
+                    pending: list[dict] = []
+                    for item in group_items:
+                        display = (
+                            f"{item.label} ({item.job_key})"
+                            if item.job_key
+                            else item.label
                         )
-                    except Exception as exc:  # noqa: BLE001 - one job's failure must not abort the run
-                        await _record_result(
-                            run_id,
-                            item.label,
-                            item.job_key,
-                            False,
-                            f"Unexpected error: {exc}",
+                        await _set_status(run_id, f"Submitting {display}")
+                        try:
+                            report_id = await item.submit(page)
+                        except (
+                            NoDroptimizerCandidatesError,
+                            NonDpsSpecError,
+                            MissingSimSpecError,
+                            MissingTalentPresetError,
+                            GearUnchangedError,
+                        ) as exc:
+                            await _record_result(
+                                run_id,
+                                item.label,
+                                item.job_key,
+                                False,
+                                str(exc),
+                                benign=True,
+                            )
+                        except SimFailedError as exc:
+                            await _record_result(
+                                run_id, item.label, item.job_key, False, str(exc)
+                            )
+                        except Exception as exc:  # noqa: BLE001 - one job's failure must not abort the run
+                            await _record_result(
+                                run_id,
+                                item.label,
+                                item.job_key,
+                                False,
+                                f"Unexpected error: {exc}",
+                            )
+                        else:
+                            pending.append(
+                                {
+                                    "raider_name": item.label,
+                                    "raider_id": item.raider.id,
+                                    "job_key": item.job_key,
+                                    "report_id": report_id,
+                                    "submitted_at": asyncio.get_running_loop().time(),
+                                    "gear_signature": _gear_signature(
+                                        gear_by_raider.get(item.raider.id, [])
+                                    ),
+                                }
+                            )
+                            await _sync_pending(run_id, pending)
+                        await asyncio.sleep(
+                            random.uniform(
+                                SUBMIT_STAGGER_MIN_SECONDS, SUBMIT_STAGGER_MAX_SECONDS
+                            )
                         )
-                    else:
-                        pending.append(
-                            {
-                                "raider_name": item.label,
-                                "raider_id": item.raider.id,
-                                "job_key": item.job_key,
-                                "report_id": report_id,
-                                "submitted_at": asyncio.get_running_loop().time(),
-                                "gear_signature": _gear_signature(
-                                    gear_by_raider.get(item.raider.id, [])
-                                ),
-                            }
-                        )
+
+                    # Don't start the next raider/profile until every one of this subject's
+                    # jobs has finished (or timed out): keeps submissions from ever
+                    # overlapping across subjects. Purely HTTP-polling (_resolve_ready), not
+                    # page-driven, so it's safe to run with the browser about to close below.
+                    while pending:
+                        await _set_status(run_id, f"{label}: {len(pending)} pending")
+                        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+                        pending = await _resolve_ready(run_id, pending)
                         await _sync_pending(run_id, pending)
-                    await asyncio.sleep(
-                        random.uniform(
-                            SUBMIT_STAGGER_MIN_SECONDS, SUBMIT_STAGGER_MAX_SECONDS
-                        )
-                    )
-
-                # Don't start the next raider/profile until every one of this subject's
-                # jobs has finished (or timed out): keeps submissions from ever
-                # overlapping across subjects.
-                while pending:
-                    await _set_status(run_id, f"{label}: {len(pending)} pending")
-                    await asyncio.sleep(POLL_INTERVAL_SECONDS)
-                    pending = await _resolve_ready(run_id, pending)
-                    await _sync_pending(run_id, pending)
-
-            await browser.close()
+                finally:
+                    await browser.close()
     except Exception:
         log.exception("Raidbots sim run %s failed", run_id)
         run_status = "failed"
