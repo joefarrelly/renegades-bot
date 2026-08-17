@@ -24,11 +24,13 @@
    `entry.alternatives` in the normal case, and the Equipped badge renders inline on that row
    instead of as a separate one.
 
-   Healer entries: {raider, slot, kind, perc_diff, upgrade_pct, current, gear_changed_since_sim}
-  : simpler than DPS, since QE Live never reports a downgrade (every non-upgrade candidate
-   floors to perc_diff=0, see QeUpgradeFinderSim's docstring), so every raider listed is by
-   definition missing a genuine upgrade; `upgrade_pct` is just `perc_diff` under the shared name
-   the two kinds sort by. `current` (from RaiderCurrentGear, see _healer_bis_drops) is name/ilvl
+   Healer entries: {raider, slot, kind, perc_diff, hps_diff, upgrade_pct, current,
+   gear_changed_since_sim}: simpler than DPS, since QE Live never reports a downgrade (every
+   non-upgrade candidate floors to perc_diff=0, see QeUpgradeFinderSim's docstring), so every
+   raider listed is by definition missing a genuine upgrade; `upgrade_pct` is just `perc_diff`
+   under the shared name the two kinds sort by. `hps_diff` (see QeUpgradeFinderSim's docstring)
+   is display-only, shown alongside `perc_diff`, same idea as DPS's `dps_gain`/`dps_gain_pct`
+   pair below. `current` (from RaiderCurrentGear, see _healer_bis_drops) is name/ilvl
    only: no dps/percent delta, since QE Live's candidate list has no synthetic "keep as-is"
    entry the way Droptimizer does. `gear_changed_since_sim` (from _healer_bis_context's own
    QeGearSnapshot comparison, unlike DPS's own item-id-lookup version: see _healer_bis_drops)
@@ -62,7 +64,7 @@
       <div class="flex items-center gap-2">
         <span class="font-medium" style="color: {{ class_colors.get(entry.raider.wow_class, '#ffffff') }}">{{ entry.raider.character_name }}</span>
         <span class="text-xs text-gray-500">{{ entry.slot }}</span>
-        <span class="text-green-400">+{{ '%.2f' | format(entry.perc_diff) }}%</span>
+        <span class="text-green-400">+{{ '%.0f' | format(entry.hps_diff) }} hps (+{{ '%.2f' | format(entry.perc_diff) }}%)</span>
       </div>
       {% if entry.current %}
       <div class="mt-1">

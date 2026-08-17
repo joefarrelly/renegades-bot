@@ -510,6 +510,52 @@ async def _select_secondary_stats(page: Page, preferred_stats: str) -> None:
     await option.first.click(force=True)
 
 
+# The two options QE Live's Optional Settings > "Upgrade Finder" dropdown offers (confirmed live
+# 2026-08-17): "Show % Upgrade" is the page's own default on every fresh visit (never selected
+# explicitly), "Show HPS" is opted into via _select_upgrade_finder_display_mode for a second pass
+# over the same configuration (see scripts/run_qe_upgrade_finder.py).
+UPGRADE_FINDER_DISPLAY_MODES = ("Show % Upgrade", "Show HPS")
+
+
+async def _select_upgrade_finder_display_mode(page: Page, mode: str) -> None:
+    """Sets Optional Settings > "Upgrade Finder"'s display-mode dropdown (see
+    UPGRADE_FINDER_DISPLAY_MODES) to `mode`, a no-op if it's already selected.
+
+    Unlike every other Upgrade Finder control, this one lives inside the "Optional Settings"
+    MUI Accordion, collapsed by default on every fresh visit to the page (confirmed live via
+    `MuiCollapse-hidden`): expanded here (once, idempotently -- re-clicking an already-expanded
+    accordion header would collapse it again) by checking the dropdown control's own visibility
+    rather than tracking expand state separately. The opening click on the dropdown itself is
+    deliberately NOT `force=True`, same rationale as _select_secondary_stats's own control.
+    """
+    control = page.locator(
+        "xpath=//label[contains(text(), 'Upgrade Finder')]"
+        "/following-sibling::div[contains(@class, 'MuiInputBase-root')]"
+        "//div[@role='button']"
+    )
+    if not await control.first.is_visible():
+        await _click_with_consent_retry(page, "Optional Settings")
+        await page.wait_for_timeout(500)
+    if await control.count() == 0:
+        raise QeSimFailedError(
+            "Could not find the 'Upgrade Finder' display-mode dropdown."
+        )
+
+    current_text = (await control.first.inner_text()).strip()
+    if current_text == mode:
+        return
+
+    await control.first.click(timeout=10000)
+    option = page.locator(f"li[role='option']:has-text('{mode}')")
+    try:
+        await option.first.wait_for(state="visible", timeout=PAGE_LOAD_TIMEOUT_MS // 2)
+    except PlaywrightTimeoutError as exc:
+        raise QeSimFailedError(
+            f"Upgrade Finder display-mode option {mode!r} never appeared."
+        ) from exc
+    await option.first.click(force=True)
+
+
 RAID_DIFFICULTIES = ("Mythic", "Heroic")
 
 
@@ -576,7 +622,10 @@ async def _navigate_to_upgrade_finder_page(page: Page) -> None:
 
 
 async def configure_upgrade_finder(
-    page: Page, raid_difficulty: str, preferred_stats: str | None = None
+    page: Page,
+    raid_difficulty: str,
+    preferred_stats: str | None = None,
+    display_mode: str = "Show % Upgrade",
 ) -> None:
     """Navigates to the Upgrade Finder page and configures it for the automated run: the
     requested Raid Difficulty tile (see _select_raid_difficulty), Mythic+ Key Level driven to
@@ -594,6 +643,15 @@ async def configure_upgrade_finder(
     one does vary sensibly by spec on its own, so a raider with no configured preset is fine left
     on QE's default rather than forced onto some page-wide fallback.
 
+    `display_mode` (see UPGRADE_FINDER_DISPLAY_MODES) is set explicitly on every call, not just
+    when it differs from the page's own default: whether Optional Settings' dropdown selection
+    survives _navigate_to_upgrade_finder_page's in-app navigation back from a report page isn't
+    confirmed either way, and _select_upgrade_finder_display_mode is already a no-op when the
+    requested mode is already selected, so asserting it unconditionally here is free when it's
+    already correct and correct either way when it isn't. Callers needing both display modes for
+    the same raid_difficulty (see scripts/run_qe_upgrade_finder.py) call this function twice, once
+    per mode, and merge the two scrape_upgrades_by_slot results themselves.
+
     Playstyle is deliberately left untouched, NOT clicked defensively: confirmed real (across two
     different real healer characters) that it already defaults to a sensible per-spec value.
     """
@@ -604,6 +662,7 @@ async def configure_upgrade_finder(
         await _drive_crafted_gear_slider_to_max(page)
         if preferred_stats:
             await _select_secondary_stats(page, preferred_stats)
+        await _select_upgrade_finder_display_mode(page, display_mode)
     except PlaywrightTimeoutError as exc:
         raise QeSimFailedError(f"Could not configure Upgrade Finder: {exc}") from exc
 
@@ -681,14 +740,21 @@ _QE_SLOT_SLUGS = {
 # Extracts every slot accordion's candidate items directly from QE Live's own rendered DOM --
 # confirmed live (see the "Wire QeUpgradeFinderSim..." plan's spike) that each item card is a
 # real Wowhead link (`item=<id>` in the href), a real Blizzard icon path
-# (`/live/Images/Icons/<icon>.jpg`), a plain-text name/item-level/percent-upgrade, and a
+# (`/live/Images/Icons/<icon>.jpg`), a plain-text name/item-level/upgrade-value, and a
 # "Source: <boss/dungeon/profession name>" line (blank for some crafted/catalyst items): giving
-# item_id/name/icon/item_level/perc_diff/source all in one place with zero Blizzard API calls
+# item_id/name/icon/item_level/value/source all in one place with zero Blizzard API calls
 # needed, unlike the old addUpgradeReport.php-only approach (item_id only, name/icon resolved
 # separately via a Blizzard API call per item). Runs entirely client-side via page.evaluate rather than
 # chained Playwright locator calls per item: confirmed live this page renders ~190 candidate
 # items across the 14 slots, and per-item locator round trips at that volume were noticeably
 # slower than one JS pass returning structured JSON directly.
+#
+# `valueMatch` covers both of the Optional Settings > "Upgrade Finder" dropdown's display modes
+# (see _select_upgrade_finder_display_mode) with one regex: "Show % Upgrade" (default) renders
+# e.g. "+3.19%"/"-1.05%", "Show HPS" renders the same badge as a bare signed integer, e.g.
+# "+9575"/"+0" (confirmed live, no "%" suffix in that mode). The 2nd alternative's required
+# leading `[+-]` is what keeps this from ever matching the unsigned plain item-level number
+# (`ilvlMatch` above) that appears earlier in the same card's text.
 _EXTRACT_SLOT_ITEMS_JS = r"""
 () => {
   const results = [];
@@ -710,7 +776,7 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
       const nameEl = card.querySelector('h6');
       const cardText = card.innerText;
       const ilvlMatch = cardText.match(/^\s*(\d+)/);
-      const percMatch = cardText.match(/([+-]?\d+(\.\d+)?%|\+0(?!\d))/);
+      const valueMatch = cardText.match(/([+-]?\d+(\.\d+)?%|[+-]\d+(\.\d+)?)/);
       const sourceMatch = cardText.match(/Source:\s*(.*)/);
       results.push({
         slot_label: slotLabel,
@@ -718,7 +784,7 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
         name: nameEl ? nameEl.innerText.trim() : null,
         icon: img ? img.getAttribute('src') : null,
         item_level: ilvlMatch ? parseInt(ilvlMatch[1], 10) : null,
-        perc_text: percMatch ? percMatch[0] : null,
+        value_text: valueMatch ? valueMatch[0] : null,
         source: sourceMatch ? sourceMatch[1].trim() : "",
       });
     }
@@ -728,13 +794,14 @@ _EXTRACT_SLOT_ITEMS_JS = r"""
 """
 
 
-def _parse_perc_text(perc_text: str | None) -> float:
-    """QE Live renders every candidate's upgrade value as e.g. "+0.05%" or "+0" (no "%" suffix
-    for a flat zero, confirmed live): both parse to a plain float percentage.
+def _parse_value_text(value_text: str | None) -> float:
+    """Parses a candidate's scraped upgrade-value badge (see _EXTRACT_SLOT_ITEMS_JS's
+    `valueMatch`) to a plain float: a trailing "%" (Show % Upgrade mode) is stripped if present,
+    a bare signed integer (Show HPS mode) parses as-is.
     """
-    if not perc_text:
+    if not value_text:
         return 0.0
-    return float(perc_text.rstrip("%"))
+    return float(value_text.rstrip("%"))
 
 
 async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
@@ -746,6 +813,13 @@ async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
     list already spans every drop_loc (Raid/Dungeon/Crafted/Delves) QE Live knows about, not just
     one: so unlike the old RAID/DUNGEON/CRAFTED/DELVES tabs, this single tab is a complete
     result set on its own.
+
+    `perc_diff` reflects whichever of Optional Settings > "Upgrade Finder"'s two display modes
+    was active when "Go!" was last clicked (see _select_upgrade_finder_display_mode): a genuine
+    percent in the default "Show % Upgrade" mode, or a raw HPS number in "Show HPS" mode --
+    callers that need both call this function once per mode and merge the two result sets
+    themselves (see scripts/run_qe_upgrade_finder.py), since a single page visit only ever
+    reflects one mode's numbers at a time.
 
     Must be called after either submit_and_capture_result (i.e. after "Go!" has actually computed
     a result) or a direct page.goto of an existing report's own shareable URL (see
@@ -783,7 +857,7 @@ async def scrape_upgrades_by_slot(page: Page) -> list[dict]:
                 if entry["icon"]
                 else None,
                 "item_level": entry["item_level"],
-                "perc_diff": _parse_perc_text(entry["perc_text"]),
+                "perc_diff": _parse_value_text(entry["value_text"]),
                 "slot": slot,
                 "source": entry["source"],
             }
@@ -849,6 +923,13 @@ async def scrape_report_by_id(report_id: str) -> list[dict]:
     reloading the URL fresh lands straight on the populated "Upgrades By Slot" tab). Self-contained
     (owns its own `async_playwright()`/browser lifecycle) since, unlike the automated flow, a
     manual paste from /raid/'s BIS tab has no existing page/context to reuse.
+
+    Unlike the automated flow, this never gets a `hps_diff` merge pass: an existing report's URL
+    reflects whichever single display mode was active when it was originally submitted (see
+    UPGRADE_FINDER_DISPLAY_MODES), and there's no gear/config left to resubmit a 2nd pass against
+    from a read-only report page. `hps_diff` is left absent on every item this returns; callers
+    default it to `0.0` (see web/routers/raid.py:_upsert_qe_sim/_healer_bis_drops) rather than
+    treating it as an error, since the next automated run naturally overwrites it anyway.
     """
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()

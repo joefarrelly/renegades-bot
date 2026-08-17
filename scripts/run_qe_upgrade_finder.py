@@ -17,6 +17,17 @@ DroptimizerCraftedStatsPreset (_crafted_stats_by_class_spec) to override QE Live
 "Secondaries" crafted-stat dropdown, same as Raidbots' "Preferred Stats" (see
 bot/qe_automation.py's module docstring).
 
+Each of those 2 runs is itself now 2 passes, not 1: QE Live's own "% Upgrade" value (the default,
+matching what this script always captured before) alongside a raw HPS number, giving healers the
+same "absolute value gained, not just a percent" data DPS raiders already get from Droptimizer's
+`dps_gain` (see shared/models.py:DroptimizerSim's docstring). The 2nd pass reconfigures the same
+raid_difficulty with Optional Settings' "Upgrade Finder" dropdown switched to "Show HPS" (see
+bot/qe_automation.py:UPGRADE_FINDER_DISPLAY_MODES/configure_upgrade_finder) and merges its
+candidates into the 1st pass's by item_id, confirmed live to always be the same candidate set
+just with a different displayed value -- so this doubles this script's own page-navigation count
+per raider (4 "Go!" clicks total per raider now, not 2), which is also why the browser is now
+recycled per raider (see below) rather than once for the whole run.
+
 Every submission pastes an already-built SimC profile string into QE Live's Import Gear form,
 built the same way Raidbots automation builds one: _raider_simc_text/_gear_signature are
 imported straight from scripts/run_raidbots_sims.py rather than duplicated, since the logic is
@@ -39,13 +50,17 @@ progresses, it doesn't create it (same rationale as run_raidbots_sims.py).
     single healer before trusting a full run (see /admin/'s "Test a single raider" form).
   - `retry <source_run_id>`: re-runs only the raiders that failed non-benignly on a previous run.
 
-Unlike Raidbots automation (one browser page reused across ~20 jobs for the same raider, relying
-on the form auto-restoring its previous state), each raider here gets a fresh
-`browser.new_context()` off one Chromium browser launched for the whole run: QE Live's
-onboarding modal only needs to run once per *context* cleanly, and there's no per-job overhead to
-amortize away by reusing a page across the whole run the way Raidbots' ~20-job matrix has.
-Submissions across raiders are still staggered with a random delay, same as Raidbots automation,
-so a scheduled run doesn't look scripted.
+Unlike Raidbots automation (one browser page reused across ~20 jobs for the same raider), each
+raider here gets a fresh browser (not just a fresh `browser.new_context()` off one shared
+Chromium instance, as an earlier version of this script did): confirmed live on prod (2026-08-17,
+see scripts/run_raidbots_sims.py's own module docstring) that a single long-lived Chromium
+instance accumulates orphaned renderer processes over a long run faster than the OS reaps them,
+which is enough to exhaust a memory-constrained VPS's swap outright -- a real risk this script now
+shares, having doubled its own per-raider page-navigation count (see the "Show HPS" 2nd pass
+above). Safe to recycle at the per-raider boundary for the same reason as Raidbots automation: no
+QE Live submission is ever left in flight across that boundary. Submissions across raiders are
+still staggered with a random delay, same as Raidbots automation, so a scheduled run doesn't look
+scripted.
 
 Experimental and self-contained: see bot/qe_automation.py's module docstring for what to delete
 to remove this feature.
@@ -352,8 +367,6 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             async_playwright() as playwright,
             httpx.AsyncClient(timeout=15) as item_client,
         ):
-            browser = await playwright.chromium.launch()
-
             for raider in eligible:
                 gear_rows = gear_by_raider.get(raider.id, [])
                 existing_signature = gear_snapshot_by_raider.get(raider.id)
@@ -375,6 +388,8 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     preferred_stats = crafted_stats_by_class_spec.get(
                         (raider.wow_class, raider.sim_spec)
                     )
+                    # Fresh browser per raider -- see module docstring for why.
+                    browser = await playwright.chromium.launch()
                     context = await browser.new_context(
                         user_agent=BROWSER_USER_AGENT, viewport=BROWSER_VIEWPORT
                     )
@@ -399,11 +414,40 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                             slot_items = await annotate_tier(
                                 slot_items, tier_cache, item_client, item_token
                             )
+
+                            # A 2nd pass over the same raid_difficulty/gear, switching Optional
+                            # Settings' "Upgrade Finder" dropdown to "Show HPS" (see
+                            # bot.qe_automation.UPGRADE_FINDER_DISPLAY_MODES): item ids are
+                            # confirmed live identical between the two passes (same candidate
+                            # set, only the displayed value differs), so this is a plain merge
+                            # by item_id, not a fresh candidate list to reconcile.
+                            await configure_upgrade_finder(
+                                page,
+                                raid_difficulty,
+                                preferred_stats,
+                                display_mode="Show HPS",
+                            )
+                            await submit_and_capture_result(page)
+                            hps_items = await scrape_upgrades_by_slot(page)
+                            hps_by_item_id = {
+                                item["item_id"]: item["perc_diff"] for item in hps_items
+                            }
+                            slot_items = [
+                                {
+                                    **item,
+                                    "hps_diff": hps_by_item_id.get(
+                                        item["item_id"], 0.0
+                                    ),
+                                }
+                                for item in slot_items
+                            ]
+
                             difficulty_results.append(
                                 (raid_difficulty.lower(), payload, slot_items)
                             )
                     finally:
                         await context.close()
+                        await browser.close()
                 except (
                     QeNonHealerSpecError,
                     QeMissingSimSpecError,
