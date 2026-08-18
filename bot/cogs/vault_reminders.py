@@ -58,19 +58,22 @@ def _target_channel(
     raider: Raider,
 ) -> tuple[discord.TextChannel | None, str]:
     """Resolves where a vault reminder for this raider should go: same fallback as
-    bot/cogs/boes.py:_target_channel: DISCORD_BOE_FALLBACK_CHANNEL_ID (with the raider
-    @mentioned, since that channel isn't theirs alone) when they have no personal Feedbacks
-    channel, true for some officers whose characters were never set up with one.
+    bot/cogs/boes.py:_target_channel: DISCORD_BOE_FALLBACK_CHANNEL_ID when they have no personal
+    Feedbacks channel, true for some officers whose characters were never set up with one.
+
+    The raider is @mentioned either way, not just in the shared fallback channel: even in their
+    own Feedbacks channel, an unmentioned message is easy to miss among older messages and won't
+    trigger a push notification the way a real mention does.
     """
+    mention = f"<@{raider.discord_id}> " if raider.discord_id else ""
     channel = channel_by_name.get(_ascii_lower(raider.character_name))
     if channel is not None:
-        return channel, ""
+        return channel, mention
     fallback = (
         guild.get_channel(settings.discord_boe_fallback_channel_id)
         if settings.discord_boe_fallback_channel_id
         else None
     )
-    mention = f"<@{raider.discord_id}> " if raider.discord_id else ""
     return fallback, mention
 
 

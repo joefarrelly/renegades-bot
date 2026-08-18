@@ -198,6 +198,41 @@ unchanged-gear skip, and scheduled cog (`bot/cogs/sync_qe_upgrade_finder.py`, 5:
 Mon/Wed/Thu -- offset 30 minutes after the Droptimizer run so the two headless-Chromium automations
 don't compete for the VPS's limited RAM at the same instant) shape as the Droptimizer flow, via its
 own independent `bot/qe_run_control.py` guard.
+
+wowaudit wishlist upload (experimental)
+----------------------------------------
+"Upload to wowaudit" pushes each raider's latest Heroic/Mythic raid report (a DPS raider's
+`DroptimizerSim` with `source="raid"`, or a healer's `QeUpgradeFinderSim.mythic_report_id`/
+`heroic_report_id`) to wowaudit's own per-character wishlist via `POST /v1/wishlists`
+(`web/wowaudit_client.py:upload_wishlist_report`, confirmed by wowaudit to accept a QE Live
+report id the same way as a Raidbots one). Mythic and Heroic upload as two separate wowaudit
+"configurations" (`configuration_name="Mythic"`/`"Heroic"`) rather than one, since wowaudit's own
+multi-configuration wishlist feature would otherwise let one difficulty's upload silently replace
+the other's.
+
+A plain synchronous route, not a background subprocess like the Droptimizer/QE Live automations
+above: unlike those, this makes no headless-browser calls, just a handful of small HTTP POSTs, so
+there's nothing to poll/track and no `*Run` row for it. `character_id` is `Raider.wowaudit_id`
+(wowaudit's own numeric character id, stamped during `raid.py:_sync_roster`, distinct from this
+app's own `Raider.id`): a raider with no `wowaudit_id` (never seen by a roster sync since that
+column was added) is skipped outright, and a raider with neither a raid `DroptimizerSim` nor a
+QE Live report on file has nothing to upload either.
+
+"Upload raider" (`POST /admin/upload-wowaudit-wishlists-test`) scopes the same logic to one raider,
+for verifying the upload works before using the all-raiders button.
+
+Confirmed live (2026-08-18): the QE Live (healer) half of this actually works end-to-end -- a
+report uploaded this way shows up in wowaudit's own UI. The Droptimizer (DPS) half currently
+does not: wowaudit always rejects it with `{"created": false, "base": ["Report character doesn't
+match"]}` (see web/wowaudit_client.py:WishlistUploadRejectedError), because a Raidbots report
+generated from `bot/raidbots_automation.py`'s pasted-SimC-profile flow has no server/realm field
+anywhere in its own `data.json` (confirmed live by fetching a real report), so wowaudit can't
+verify it belongs to the `character_id` being posted. Fixing this would mean reworking Raidbots
+automation to submit via Raidbots' own Armory-import flow instead of a raw paste -- deliberately
+not attempted here, since that flow was avoided in the first place specifically so this
+automation doesn't depend on Raidbots' own character lookup (see this docstring's "Droptimizer
+automation" section above). Until then, this button's Droptimizer-sourced uploads will keep
+failing with that same error; the QE Live-sourced ones are unaffected.
 """
 
 import logging
@@ -234,6 +269,7 @@ from shared.models import (
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
+from web.wowaudit_client import WishlistUploadRejectedError, upload_wishlist_report
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_real_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
@@ -285,6 +321,10 @@ async def admin_index(
     ]
     qe_run_subjects = _qe_run_subjects(latest_qe_run) if latest_qe_run else []
 
+    wowaudit_upload_test_raiders = [
+        raider for raider in active_raiders if raider.wowaudit_id is not None
+    ]
+
     app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
         "admin/index.html",
@@ -306,6 +346,7 @@ async def admin_index(
             "latest_qe_run": latest_qe_run,
             "qe_run_subjects": qe_run_subjects,
             "qe_test_raiders": qe_test_raiders,
+            "wowaudit_upload_test_raiders": wowaudit_upload_test_raiders,
             "logs_import_enabled": app_settings.logs_import_enabled,
             "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
             "survey_responses_enabled": app_settings.survey_responses_enabled,
@@ -928,3 +969,148 @@ async def qe_run_status(
         "subjects": subjects,
         "raider_classes": await _raider_classes(session, [s["name"] for s in subjects]),
     }
+
+
+# Raid difficulty (DroptimizerSim.track for source="raid") -> the wowaudit wishlist
+# "configuration" name that difficulty's report uploads under. See the module docstring's
+# "wowaudit wishlist upload" section for why Mythic/Heroic are kept as two separate
+# configurations rather than one.
+_WOWAUDIT_TRACK_CONFIG_NAMES = {"raid-mythic": "Mythic", "raid-heroic": "Heroic"}
+
+
+async def _raider_wowaudit_reports(
+    session: AsyncSession, raider_id: int
+) -> list[tuple[str, str]]:
+    """Every (configuration_name, report_id) pair /admin/'s "Upload to wowaudit" button can push
+    to one raider's wowaudit wishlist: their latest Mythic/Heroic raid DroptimizerSim for a DPS
+    raider, or QeUpgradeFinderSim.mythic_report_id/heroic_report_id for a healer -- whichever this
+    raider actually has data for. Role isn't checked here: a raider's own sim history already
+    reflects which automation (if either) has produced results for them.
+    """
+    pairs: list[tuple[str, str]] = []
+
+    sims = list(
+        await session.scalars(
+            select(DroptimizerSim)
+            .where(
+                DroptimizerSim.raider_id == raider_id,
+                DroptimizerSim.source == "raid",
+                DroptimizerSim.track.in_(_WOWAUDIT_TRACK_CONFIG_NAMES),
+            )
+            .order_by(DroptimizerSim.imported_at.desc())
+        )
+    )
+    seen_tracks: set[str] = set()
+    for sim in sims:
+        if sim.track in seen_tracks:
+            continue
+        seen_tracks.add(sim.track)
+        pairs.append((_WOWAUDIT_TRACK_CONFIG_NAMES[sim.track], sim.report_id))
+
+    qe_sim = await session.scalar(
+        select(QeUpgradeFinderSim).where(QeUpgradeFinderSim.raider_id == raider_id)
+    )
+    if qe_sim is not None:
+        if qe_sim.mythic_report_id:
+            pairs.append(("Mythic", qe_sim.mythic_report_id))
+        if qe_sim.heroic_report_id:
+            pairs.append(("Heroic", qe_sim.heroic_report_id))
+
+    return pairs
+
+
+async def _upload_raider_wishlists(
+    client: httpx.AsyncClient, session: AsyncSession, raider: Raider
+) -> list[dict]:
+    """Uploads every (configuration_name, report_id) pair _raider_wowaudit_reports finds for
+    `raider` to wowaudit's own wishlist. Returns one {"config", "ok", "error"} dict per pair
+    attempted, for the calling route to tally into a summary toast/message.
+    """
+    pairs = await _raider_wowaudit_reports(session, raider.id)
+    results = []
+    for config_name, report_id in pairs:
+        try:
+            await upload_wishlist_report(
+                client,
+                report_id=report_id,
+                character_id=raider.wowaudit_id,
+                character_name=raider.character_name,
+                configuration_name=config_name,
+            )
+            results.append({"config": config_name, "ok": True, "error": None})
+        except (httpx.HTTPError, WishlistUploadRejectedError) as exc:
+            results.append({"config": config_name, "ok": False, "error": str(exc)})
+    return results
+
+
+@router.post("/upload-wowaudit-wishlists", response_model=None)
+async def upload_wowaudit_wishlists(
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: pushes each active, wowaudit-linked raider's latest Heroic/Mythic raid
+    report to wowaudit's own per-character wishlist. See the module docstring's "wowaudit wishlist
+    upload" section for the full rationale. A raider with no `wowaudit_id` is skipped outright;
+    one with a `wowaudit_id` but no raid DroptimizerSim/QE Live report on file counts toward
+    `skipped` too, since there's nothing to upload for them.
+    """
+    raiders = list(
+        await session.scalars(
+            select(Raider)
+            .where(Raider.is_active.is_(True), Raider.wowaudit_id.is_not(None))
+            .order_by(Raider.character_name)
+        )
+    )
+    uploaded = 0
+    failed = 0
+    skipped = 0
+    async with httpx.AsyncClient(timeout=15) as client:
+        for raider in raiders:
+            results = await _upload_raider_wishlists(client, session, raider)
+            if not results:
+                skipped += 1
+                continue
+            for result in results:
+                if result["ok"]:
+                    uploaded += 1
+                else:
+                    failed += 1
+    msg = f"Uploaded {uploaded} wishlist(s) to wowaudit."
+    if failed:
+        msg += f" {failed} failed."
+    if skipped:
+        msg += f" {skipped} raider(s) skipped (no report on file)."
+    return RedirectResponse(_ok("/admin/", msg), status_code=303)
+
+
+@router.post("/upload-wowaudit-wishlists-test", response_model=None)
+async def upload_wowaudit_wishlists_test(
+    raider_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: uploads a single raider's latest Heroic/Mythic report(s) to wowaudit, for
+    verifying the upload works before using upload_wowaudit_wishlists's all-raiders flow.
+    """
+    raider = await session.get(Raider, raider_id)
+    if raider is None:
+        raise HTTPException(status_code=404, detail="Raider not found")
+    if raider.wowaudit_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{raider.character_name} has no wowaudit_id: sync roster from wowaudit first.",
+        )
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        results = await _upload_raider_wishlists(client, session, raider)
+    if not results:
+        return RedirectResponse(
+            _ok("/admin/", f"{raider.character_name} has no report on file to upload."),
+            status_code=303,
+        )
+    ok = sum(1 for r in results if r["ok"])
+    failed = len(results) - ok
+    msg = f"Uploaded {ok} wishlist(s) for {raider.character_name}."
+    if failed:
+        msg += f" {failed} failed."
+    return RedirectResponse(_ok("/admin/", msg), status_code=303)

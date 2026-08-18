@@ -237,6 +237,7 @@ async def _ingest_qe_result(
     payload: dict,
     slot_items: list[dict],
     raid_difficulty: str,
+    report_id: str | None,
 ) -> None:
     """Resolves `simmed_at` from `payload` (best-effort, may be `{}`, see
     submit_and_capture_result) and delegates the actual upsert to
@@ -244,7 +245,9 @@ async def _ingest_qe_result(
     (_ingest_qe_report) so both ingestion paths write QeUpgradeFinderSim identically, same
     reuse pattern as scripts/run_raidbots_sims.py importing _ingest_droptimizer. `raid_difficulty`
     ("mythic"/"heroic") is threaded straight through to _upsert_qe_sim: see that function's
-    docstring for how the two difficulties' raid items coexist in one row.
+    docstring for how the two difficulties' raid items coexist in one row. `report_id` (from the
+    "% Upgrade" pass's own submit_and_capture_result, best-effort/may be None) stamps
+    mythic_report_id/heroic_report_id.
     """
     try:
         simmed_at = parsedate_to_datetime(payload["timeCreated"])
@@ -257,6 +260,7 @@ async def _ingest_qe_result(
         payload.get("ufSettings", {}),
         slot_items,
         raid_difficulty,
+        report_id,
     )
     await session.commit()
 
@@ -400,7 +404,9 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                     # earlier version of this automation assumed. Gear is imported once, not once
                     # per difficulty: only the Upgrade Finder's difficulty tile and the resulting
                     # raid candidates differ between the two runs, not the character's gear.
-                    difficulty_results: list[tuple[str, dict, list[dict]]] = []
+                    difficulty_results: list[
+                        tuple[str, dict, list[dict], str | None]
+                    ] = []
                     try:
                         page = await context.new_page()
                         await onboard_if_needed(page, raider.wow_class, raider.sim_spec)
@@ -409,7 +415,7 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                             await configure_upgrade_finder(
                                 page, raid_difficulty, preferred_stats
                             )
-                            payload = await submit_and_capture_result(page)
+                            payload, report_id = await submit_and_capture_result(page)
                             slot_items = await scrape_upgrades_by_slot(page)
                             slot_items = await annotate_tier(
                                 slot_items, tier_cache, item_client, item_token
@@ -443,7 +449,12 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                             ]
 
                             difficulty_results.append(
-                                (raid_difficulty.lower(), payload, slot_items)
+                                (
+                                    raid_difficulty.lower(),
+                                    payload,
+                                    slot_items,
+                                    report_id,
+                                )
                             )
                     finally:
                         await context.close()
@@ -468,13 +479,19 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                 else:
                     async with AsyncSessionLocal() as session:
                         fresh_raider = await session.get(Raider, raider.id)
-                        for raid_difficulty, payload, slot_items in difficulty_results:
+                        for (
+                            raid_difficulty,
+                            payload,
+                            slot_items,
+                            report_id,
+                        ) in difficulty_results:
                             await _ingest_qe_result(
                                 session,
                                 fresh_raider,
                                 payload,
                                 slot_items,
                                 raid_difficulty,
+                                report_id,
                             )
                     await _record_gear_snapshot(raider.id, gear_signature)
                     await _record_result(run_id, raider.character_name, True, None)
@@ -484,8 +501,6 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
                         SUBMIT_STAGGER_MIN_SECONDS, SUBMIT_STAGGER_MAX_SECONDS
                     )
                 )
-
-            await browser.close()
     except Exception:
         log.exception("QE Live upgrade finder run %s failed", run_id)
         run_status = "failed"

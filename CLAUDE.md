@@ -145,7 +145,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.
 - `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows).
 - `/logs/`: any officer, except report import/delete which are super-admin. Warcraft Logs pull review, plus the per-boss ability-usage consistency view at `/logs/bosses/`.
-- `/admin/`: super-admin only (checked against the real identity, not an impersonation). Officer emails, View As, feature toggles, manual sync buttons, and the Droptimizer/QE Live automation runs.
+- `/admin/`: super-admin only (checked against the real identity, not an impersonation). Officer emails, View As, feature toggles, manual sync buttons, the Droptimizer/QE Live automation runs, and a button to upload raiders' latest raid sims to wowaudit's own wishlist.
 
 Each page's detailed behavior, route-level rationale and UI gotchas live in the module docstring of
 its router in `web/routers/`. Keep new detail there, not here.
