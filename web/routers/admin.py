@@ -372,6 +372,8 @@ async def admin_index(
             "logs_import_enabled": app_settings.logs_import_enabled,
             "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
             "survey_responses_enabled": app_settings.survey_responses_enabled,
+            "sim_automation_enabled": app_settings.sim_automation_enabled,
+            "wowaudit_auto_upload_enabled": app_settings.wowaudit_auto_upload_enabled,
         },
     )
 
@@ -383,6 +385,8 @@ TOGGLEABLE_FLAGS = {
     "logs_import_enabled",
     "raid_bis_ingest_enabled",
     "survey_responses_enabled",
+    "sim_automation_enabled",
+    "wowaudit_auto_upload_enabled",
 }
 
 
@@ -1221,16 +1225,21 @@ async def _upload_raider_wishlists(
     return results
 
 
-@router.post("/upload-wowaudit-wishlists", response_model=None)
-async def upload_wowaudit_wishlists(
-    session: AsyncSession = Depends(get_session),
-    user: dict = Depends(require_real_super_admin),
-) -> RedirectResponse:
-    """Experimental: pushes each active, wowaudit-linked raider's latest Heroic/Mythic raid
-    report to wowaudit's own per-character wishlist. See the module docstring's "wowaudit wishlist
-    upload" section for the full rationale. A raider with no `wowaudit_id` is skipped outright;
-    one with a `wowaudit_id` but no raid DroptimizerSim/QE Live report on file counts toward
-    `skipped` too, since there's nothing to upload for them.
+async def run_wowaudit_wishlist_upload(
+    session: AsyncSession,
+) -> dict[str, int | str | None]:
+    """Pushes each active, wowaudit-linked raider's latest Heroic/Mythic raid report to
+    wowaudit's own per-character wishlist. See the module docstring's "wowaudit wishlist upload"
+    section for the full rationale. A raider with no `wowaudit_id` is skipped outright; one with a
+    `wowaudit_id` but no raid DroptimizerSim/QE Live report on file counts toward `skipped` too,
+    since there's nothing to upload for them.
+
+    A plain function, not a route: shared by the `/admin/upload-wowaudit-wishlists` button and the
+    scheduled Droptimizer/QE Live cogs (`bot/cogs/sync_droptimizer_sims.py`/
+    `sync_qe_upgrade_finder.py`, gated there by `AppSetting.wowaudit_auto_upload_enabled`) so a
+    scheduled sim run also keeps wowaudit current without needing an officer to click the button
+    afterward. Returns `{"uploaded", "preserved", "failed", "skipped", "error"}`, `error` set only
+    if `GET /v1/wishlists` itself couldn't be fetched (nothing was attempted in that case).
     """
     raiders = list(
         await session.scalars(
@@ -1248,10 +1257,13 @@ async def upload_wowaudit_wishlists(
         try:
             characters = await fetch_wishlists(client)
         except httpx.HTTPError as exc:
-            return RedirectResponse(
-                f"/admin/?msg={quote(f'Could not fetch wowaudit wishlists: {exc}')}",
-                status_code=303,
-            )
+            return {
+                "uploaded": 0,
+                "preserved": 0,
+                "failed": 0,
+                "skipped": 0,
+                "error": str(exc),
+            }
         for raider in raiders:
             results = await _upload_raider_wishlists(
                 client,
@@ -1270,13 +1282,37 @@ async def upload_wowaudit_wishlists(
                     preserved += 1
                 else:
                     failed += 1
-    msg = f"Uploaded {uploaded} wishlist(s) to wowaudit."
-    if preserved:
-        msg += f" {preserved} preserved (recent raider upload)."
-    if failed:
-        msg += f" {failed} failed."
-    if skipped:
-        msg += f" {skipped} raider(s) skipped (no report on file)."
+    return {
+        "uploaded": uploaded,
+        "preserved": preserved,
+        "failed": failed,
+        "skipped": skipped,
+        "error": None,
+    }
+
+
+@router.post("/upload-wowaudit-wishlists", response_model=None)
+async def upload_wowaudit_wishlists(
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Experimental: manual trigger for run_wowaudit_wishlist_upload, see that function's
+    docstring for the full rationale.
+    """
+    result = await run_wowaudit_wishlist_upload(session)
+    if result["error"]:
+        error_msg = f"Could not fetch wowaudit wishlists: {result['error']}"
+        return RedirectResponse(
+            f"/admin/?msg={quote(error_msg)}",
+            status_code=303,
+        )
+    msg = f"Uploaded {result['uploaded']} wishlist(s) to wowaudit."
+    if result["preserved"]:
+        msg += f" {result['preserved']} preserved (recent raider upload)."
+    if result["failed"]:
+        msg += f" {result['failed']} failed."
+    if result["skipped"]:
+        msg += f" {result['skipped']} raider(s) skipped (no report on file)."
     return RedirectResponse(_ok("/admin/", msg), status_code=303)
 
 
