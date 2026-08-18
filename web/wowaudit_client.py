@@ -54,6 +54,32 @@ async def fetch_characters(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     return resp.json()
 
 
+async def fetch_wishlists(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    """Return every character's current wowaudit wishlist state (GET /v1/wishlists) in one call:
+    unlike /characters, this endpoint takes no per-character filter, so a caller wanting one
+    character's state (see /admin/'s "Upload to wowaudit" preserve-recent-upload check) still
+    fetches the whole team and looks its own character up locally.
+
+    Each character is `{id, name, realm, instances: [{id, name, difficulties: [{difficulty,
+    wishlist: {report_id, report_uploaded_at, updated_at, encounters}}]}]}` -- confirmed live
+    (2026-08-18) against this team's own real data, not wowaudit's own example docs response,
+    which shows a different `wishlists: [...]` named-configuration wrapper this app's team
+    doesn't actually get back. `report_id`/`report_uploaded_at` are keyed by spec display name
+    (e.g. "Shadow") and, confirmed live, identical across every difficulty/instance entry for a
+    given spec: whichever report was uploaded most recently, full stop, not "whichever report
+    backs this specific difficulty's numbers" (the `encounters` items/percentages underneath ARE
+    kept genuinely separate per difficulty; only this metadata pair isn't). `report_uploaded_at`
+    is also not literally "when POSTed to wowaudit" despite the name -- confirmed live it matches
+    the underlying report's own creation/job-submission timestamp (Raidbots' `jobSubmitted`/QE
+    Live's `timeCreated`) to the second, carried through from the report data itself. Not modeled
+    any further here since only that nested `report_id`/`report_uploaded_at` pair is actually read
+    (see web/routers/admin.py:_wowaudit_current_wishlist_state).
+    """
+    resp = await client.get(f"{BASE_URL}/wishlists", headers=_headers())
+    resp.raise_for_status()
+    return resp.json()["characters"]
+
+
 class WishlistUploadRejectedError(Exception):
     """Raised by upload_wishlist_report when wowaudit responds 200 OK but `created` is False:
     confirmed live (2026-08-18) that wowaudit validates the *report's own* embedded character

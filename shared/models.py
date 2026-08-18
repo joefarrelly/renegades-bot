@@ -670,6 +670,34 @@ class AppSetting(Base):
     `qualifying_mplus_run_count`/`mplus_runs_required`/`vault_option_count`/`OPTIONS_TARGET`).
     Validated at edit time (`web/routers/settings.py:update_vault_settings`) against those exact
     placeholders so a typo can't blow up the reminder loop for every raider at send time.
+
+    `wowaudit_wishlist_preserve_days` is the officer-editable freshness window /admin/'s "Upload
+    to wowaudit" button checks before overwriting a character's wowaudit wishlist (see
+    `WowauditWishlistUpload`'s docstring for the full comparison this gates and what "freshness"
+    actually measures here): a wowaudit-side report that differs from what this app last pushed is
+    left untouched as long as it's within this many days old, on the assumption it's a raider's
+    own more-recent manual upload rather than something stale to just overwrite. Editable in
+    /admin/ rather than a code constant since officers may want to loosen or tighten it once they
+    see how it behaves in practice.
+
+    `wowaudit_auto_upload_enabled` gates whether the scheduled Droptimizer/QE Live sim runs
+    (`bot/cogs/sync_droptimizer_sims.py`/`sync_qe_upgrade_finder.py`) also push to wowaudit
+    afterward (`web/routers/admin.py:run_wowaudit_wishlist_upload`), independently of
+    `sim_automation_enabled` below (which gates the sims themselves): lets an officer turn off
+    unattended wowaudit writes without also disabling the sim automation itself. The manual
+    "Upload to wowaudit" button is unaffected either way, same rationale as `raid_bis_ingest_enabled`
+    leaving the automated ingest path alone.
+
+    `sim_automation_enabled` gates whether the scheduled Mon/Wed/Thu Droptimizer *and* QE Live sim
+    runs happen at all (checked by both `bot/cogs/sync_droptimizer_sims.py:run_scheduled_sims` and
+    `sync_qe_upgrade_finder.py:run_scheduled_qe_sims`): one combined runtime toggle for both,
+    rather than two, since officers think of "the sims" as one thing to pause, not two independent
+    automations. Distinct from the env-var kill switches `DROPTIMIZER_AUTOMATION_ENABLED`/
+    `QE_AUTOMATION_ENABLED`, which additionally hide/404 each button and dropdown on /admin/ itself
+    (a redeploy-requiring "does this experimental feature exist at all" switch) -- this only pauses
+    the *unattended* schedule, so the manual "Run Droptimizer now"/"Run QE Live upgrade finder now"
+    buttons keep working even while this is off, for an ad-hoc run without turning the whole
+    schedule back on.
     """
 
     __tablename__ = "app_settings"
@@ -678,6 +706,9 @@ class AppSetting(Base):
     logs_import_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     survey_responses_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    wowaudit_wishlist_preserve_days: Mapped[int] = mapped_column(Integer, default=7)
+    wowaudit_auto_upload_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    sim_automation_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     checks_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     vault_toggles_reset_season_id: Mapped[int | None] = mapped_column(
         ForeignKey("seasons.id"), nullable=True
@@ -1124,6 +1155,66 @@ class WowAuditRaid(Base):
 
     def __repr__(self) -> str:
         return f"<WowAuditRaid {self.date} {self.instance}>"
+
+
+class WowauditWishlistUpload(Base):
+    """One row per raider (unique), recording the Heroic/Mythic report_id(s) /admin/'s "Upload to
+    wowaudit" button most recently pushed to that character's wowaudit wishlist -- the DPS
+    (DroptimizerSim) or healer (QeUpgradeFinderSim) equivalent of a report doesn't matter here,
+    since a wowaudit wishlist doesn't distinguish which of our automations produced it.
+
+    Exists so a re-upload can tell "wowaudit's current state is still something this app pushed"
+    (safe to overwrite with a fresh sim) apart from "a raider replaced it with their own upload
+    since" (should be left alone, at least for a while):
+    `web/routers/admin.py:_upload_raider_wishlists` fetches wowaudit's live state
+    (`GET /v1/wishlists`, web/wowaudit_client.py:fetch_wishlists) and checks whether its single
+    `report_id` for this character+spec equals *either* `heroic_report_id` or `mythic_report_id`
+    here. A match (either one) means wowaudit's current state is still something this app pushed,
+    so it's safe to overwrite. Neither matching means *something* uploaded a different report
+    since -- almost certainly the raider themselves, since nothing else in this codebase writes to
+    wowaudit -- so it's preserved rather than clobbered, but only while that other report is
+    within `AppSetting.wowaudit_wishlist_preserve_days`: past that window it's treated as stale
+    enough to overwrite regardless of source, same as if nothing were there at all. That freshness
+    check reads wowaudit's `report_uploaded_at`, which despite the name is NOT when it was posted
+    to wowaudit -- confirmed live (2026-08-18) it's the underlying Raidbots/QE Live report's own
+    creation/job-submission timestamp, carried through from the report data itself. Still the
+    right signal for this check in practice: a manually-uploaded report is almost always freshly
+    simmed right before being uploaded, so "how recently was this actually simmed" and "how
+    recently was this actually uploaded" track each other closely for real officer/raider
+    behavior, and arguably the former is the more honest freshness signal of the two anyway (an
+    old report someone re-uploads today shouldn't count as "fresh" just because the upload itself
+    is recent).
+
+    Split into two nullable columns rather than a single `report_id`, and matched against
+    *either*, specifically because of what's confirmed live (2026-08-18) about wowaudit's own
+    `report_id` field: it's shared across every difficulty/instance row for a given character+spec
+    (whichever report was uploaded most recently, Mythic or Heroic, is reflected identically
+    everywhere), even though the underlying per-difficulty item/percentage data it actually
+    computes from IS kept genuinely separate. A single "last pushed" value would make the match
+    check depend on this app always uploading Heroic and Mythic in the exact same order every
+    single run (see `_raider_wowaudit_reports`'s Heroic-then-Mythic order, kept for wowaudit's own
+    *display* purposes, not for this comparison) -- fragile, and wrong the moment only one of the
+    two gets (re-)uploaded in a given run. Remembering both removes that dependency: either one
+    still being live is equally "safe," regardless of which was pushed last.
+    """
+
+    __tablename__ = "wowaudit_wishlist_uploads"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raider_id: Mapped[int] = mapped_column(
+        ForeignKey("raiders.id", ondelete="CASCADE"), unique=True
+    )
+    heroic_report_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    mythic_report_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    raider: Mapped["Raider"] = relationship()
+
+    def __repr__(self) -> str:
+        return (
+            f"<WowauditWishlistUpload raider={self.raider_id} "
+            f"heroic={self.heroic_report_id} mythic={self.mythic_report_id}>"
+        )
 
 
 class RaiderKill(Base):
