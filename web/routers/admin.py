@@ -1032,7 +1032,10 @@ def _wowaudit_current_wishlist_state(
     entry for a given spec (whichever report was uploaded most recently), even though the
     per-difficulty item/percentage data underneath genuinely differs. So this just reads the
     first difficulty entry with a non-null `report_id` for `spec` it finds, in any instance --
-    every entry would give the same answer.
+    every entry would give the same answer. `report_uploaded_at`, despite the name, isn't when it
+    was posted to wowaudit -- confirmed live it's the underlying report's own creation/
+    job-submission timestamp (see WowauditWishlistUpload's docstring for why that's still the
+    right freshness signal for the preserve check this feeds).
     """
     character = next((c for c in characters if c.get("id") == wowaudit_id), None)
     if character is None:
@@ -1068,7 +1071,7 @@ async def _wowaudit_upload_decision(
     live report_id for this character+spec either matches what this app last pushed, or there's
     nothing there, or nothing recorded of our own to compare against, or the raider has no
     `sim_spec` to look this up by at all. "preserve" only when wowaudit's live report_id differs
-    from what we last pushed *and* it was uploaded within `preserve_days`.
+    from what we last pushed *and* that other report was simmed within `preserve_days`.
     """
     if not raider.sim_spec:
         return "upload"
