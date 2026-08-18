@@ -668,19 +668,24 @@ async def configure_upgrade_finder(
         raise QeSimFailedError(f"Could not configure Upgrade Finder: {exc}") from exc
 
 
-async def submit_and_capture_result(page: Page) -> dict:
-    """Clicks "GO!" and returns the parsed JSON body of the `addUpgradeReport.php` POST it
-    triggers, if one arrives within RESULT_CAPTURE_TIMEOUT_MS: QE Live's own telemetry upload
-    of the full computed result, captured via a request listener registered before the click
-    since it's an outgoing request, not a fetchable response (see module docstring).
+async def submit_and_capture_result(page: Page) -> tuple[dict, str | None]:
+    """Clicks "GO!" and returns `(payload, report_id)`: `payload` is the parsed JSON body of the
+    `addUpgradeReport.php` POST the click triggers, if one arrives within
+    RESULT_CAPTURE_TIMEOUT_MS -- QE Live's own telemetry upload of the full computed result,
+    captured via a request listener registered before the click since it's an outgoing request,
+    not a fetchable response (see module docstring). `report_id` is parsed (QE_REPORT_ID_RE) from
+    `page.url` once it's navigated to the resulting `/upgradereport/<id>` page.
 
-    Best-effort only: `{}` on a capture timeout rather than raising, since
-    scrape_upgrades_by_slot below (not this payload) is the actual source of truth for
-    QeUpgradeFinderSim.results as of the DOM-scraping rework (this POST body has no slot and no
-    boss/dungeon attribution: see that function's docstring). Only `timeCreated`/`ufSettings`
-    are still sourced from here, both non-essential context. Still raises if the "Go!" click
-    itself fails, since that means the sim never even started and there's nothing to scrape
-    afterward either.
+    Both are best-effort, independently of each other: `payload` is `{}` on a capture timeout
+    rather than raising, since scrape_upgrades_by_slot below (not this payload) is the actual
+    source of truth for QeUpgradeFinderSim.results as of the DOM-scraping rework (this POST body
+    has no slot and no boss/dungeon attribution: see that function's docstring) -- only
+    `timeCreated`/`ufSettings` are still sourced from here, both non-essential context.
+    `report_id` is `None` if that navigation doesn't resolve in time: a report-id capture hiccup
+    must never block ingestion of the DOM-scraped results, which don't depend on it either (it
+    only feeds QeUpgradeFinderSim.mythic_report_id/heroic_report_id, used by /admin/'s "Upload to
+    wowaudit" button). Still raises if the "Go!" click itself fails, since that means the sim
+    never even started and there's nothing to scrape afterward either.
     """
     loop = asyncio.get_running_loop()
     result_future: asyncio.Future[dict] = loop.create_future()
@@ -698,7 +703,7 @@ async def submit_and_capture_result(page: Page) -> dict:
     try:
         await _click_with_consent_retry(page, "Go!", force=True)
         try:
-            return await asyncio.wait_for(
+            payload = await asyncio.wait_for(
                 result_future, timeout=RESULT_CAPTURE_TIMEOUT_MS / 1000
             )
         except (PlaywrightTimeoutError, TimeoutError):
@@ -707,9 +712,19 @@ async def submit_and_capture_result(page: Page) -> dict:
                 "continuing with DOM-scraped results only.",
                 RESULT_CAPTURE_TIMEOUT_MS // 1000,
             )
-            return {}
+            payload = {}
     finally:
         page.remove_listener("request", on_request)
+
+    try:
+        await page.wait_for_url(
+            re.compile(r"upgradereport/"), timeout=RESULT_CAPTURE_TIMEOUT_MS
+        )
+    except PlaywrightTimeoutError:
+        log.warning("QE Live never navigated to a /upgradereport/<id> URL after Go!.")
+        return payload, None
+    match = QE_REPORT_ID_RE.search(page.url)
+    return payload, match.group(1) if match else None
 
 
 # QE Live's own "Upgrades By Slot" tab label -> this repo's slot slugs (see
