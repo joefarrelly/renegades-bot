@@ -221,18 +221,21 @@ QE Live report on file has nothing to upload either.
 "Upload raider" (`POST /admin/upload-wowaudit-wishlists-test`) scopes the same logic to one raider,
 for verifying the upload works before using the all-raiders button.
 
-Confirmed live (2026-08-18): the QE Live (healer) half of this actually works end-to-end -- a
-report uploaded this way shows up in wowaudit's own UI. The Droptimizer (DPS) half currently
-does not: wowaudit always rejects it with `{"created": false, "base": ["Report character doesn't
-match"]}` (see web/wowaudit_client.py:WishlistUploadRejectedError), because a Raidbots report
-generated from `bot/raidbots_automation.py`'s pasted-SimC-profile flow has no server/realm field
-anywhere in its own `data.json` (confirmed live by fetching a real report), so wowaudit can't
-verify it belongs to the `character_id` being posted. Fixing this would mean reworking Raidbots
-automation to submit via Raidbots' own Armory-import flow instead of a raw paste -- deliberately
-not attempted here, since that flow was avoided in the first place specifically so this
-automation doesn't depend on Raidbots' own character lookup (see this docstring's "Droptimizer
-automation" section above). Until then, this button's Droptimizer-sourced uploads will keep
-failing with that same error; the QE Live-sourced ones are unaffected.
+Confirmed live (2026-08-18) both halves of this now work end-to-end -- a report uploaded either
+way shows up in wowaudit's own UI. The Droptimizer (DPS) half initially always failed with
+`{"created": false, "base": ["Report character doesn't match"]}` (see
+web/wowaudit_client.py:WishlistUploadRejectedError): tracked down to shared/simc_profile.py
+generating an invalid `server=` value (Blizzard's own REST-API realm slug, hyphenated, e.g.
+"shattered-hand") where SimC's real addon-export convention is underscore-separated instead
+("shattered_hand") -- confirmed against a real in-game SimC-addon export. Raidbots silently
+accepted the hyphenated value with no error banner, but the resulting report never resolved a
+real realm/guild identity, which is what wowaudit's own character-matching then rejected on. A
+second, independent bug in the same generated text (multi-word class names using
+simc_slug()'s general underscore convention, e.g. `demon_hunter=`, instead of SimC's actual
+no-separator class token `demonhunter=`) went further and made Raidbots fail to parse the profile
+at all ("No character loaded", no tiles ever render) for Demon Hunter/Death Knight raiders
+specifically -- unrelated to wowaudit, but found via the same investigation. Both are now fixed
+in shared/simc_profile.py:build_simc_text/_simc_class_token.
 """
 
 import logging

@@ -22,6 +22,17 @@ def simc_slug(text: str) -> str:
     return text.lower().replace("'", "").replace(" ", "_").replace("-", "_")
 
 
+def _simc_class_token(class_name: str) -> str:
+    """SimC's own class identifier has no separator between words at all (confirmed against a
+    real in-game SimC-addon export for a Demon Hunter: `demonhunter="<name>"`, not
+    `demon_hunter="<name>"` -- the latter, simc_slug()'s general convention, silently failed to
+    parse at all on Raidbots, landing on "No character loaded" with no error banner). A dedicated
+    helper since simc_slug() is correctly used elsewhere in this file (spec=, race=) with its
+    underscore behavior.
+    """
+    return class_name.lower().replace(" ", "").replace("'", "")
+
+
 def simc_addon_checksum(body: str) -> str:
     """Replicate the Adler-32 checksum the in-game SimC addon appends to its export, so
     Raidbots' "SimC Addon" tab shows the pasted profile as verified rather than unverified.
@@ -40,6 +51,16 @@ def build_simc_text(
     spec_name: str,
     talent_string: str | None,
 ) -> str:
+    # `realm_slug` is Blizzard's own REST API slug convention (hyphenated, e.g.
+    # "shattered-hand": see web/wowaudit_client.py:slugify_realm), reused here since it's already
+    # stored on Raider -- but confirmed against a real in-game SimC-addon export that SimC's own
+    # `server=` value is underscore-separated instead (`shattered_hand`), not Blizzard's hyphenated
+    # form: a hyphenated value was silently accepted by Raidbots (no error banner) but produced a
+    # report with no resolved realm/guild identity, which wowaudit's own wishlist-upload character
+    # matching then rejected. Converting the separator here is equivalent to slugifying the
+    # realm's real display name the way SimC itself would, since Blizzard's hyphens sit at exactly
+    # the same word boundaries SimC's underscores would.
+    simc_realm_slug = realm_slug.replace("-", "_")
     spec_slug = simc_slug(spec_name) if spec_name else ""
     lines = [
         f"# {profile['name']} - {spec_name or 'unknown'} - "
@@ -48,11 +69,11 @@ def build_simc_text(
         f"# WoW {_WOW_VERSION_COMMENT}",
         "# Requires SimulationCraft 1000-01 or newer",
         "",
-        f'{simc_slug(profile["class_name"])}="{profile["name"]}"',
+        f'{_simc_class_token(profile["class_name"])}="{profile["name"]}"',
         f"level={profile['level']}",
         f"race={simc_slug(profile['race_name'])}",
         f"region={region}",
-        f"server={realm_slug}",
+        f"server={simc_realm_slug}",
         "role=",
         "professions=",
         f"spec={spec_slug}",
