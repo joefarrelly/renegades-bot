@@ -763,8 +763,26 @@
     Pushes each raider's latest Heroic/Mythic raid report (Droptimizer for DPS, QE Live for
     healers) to wowaudit's own per-character wishlist, uploaded as separate Mythic/Heroic
     configurations. Only raiders synced from wowaudit (with a known wowaudit character id) and
-    with a raid report on file are uploaded.
+    with a raid report on file are uploaded. A raider's own more-recent wowaudit upload is left
+    alone rather than overwritten, as long as it's within the preserve window below.
   </p>
+
+  <div class="mb-4 flex items-center justify-between bg-gray-800 rounded px-3 py-2">
+    <div>
+      <span class="text-sm text-gray-200">Preserve a raider's own upload for</span>
+      <p class="text-xs text-gray-500">Only overwrites wowaudit's current wishlist if it still matches our own last push, or is older than this many days.</p>
+    </div>
+    <form method="post" action="/admin/settings/wowaudit-wishlist-preserve-days" class="flex items-center gap-2" data-fetch>
+      <input type="number" name="wowaudit_wishlist_preserve_days" min="0" max="90"
+        value="{{ wowaudit_wishlist_preserve_days }}"
+        class="w-16 bg-gray-900 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200 text-right focus:outline-none focus:border-blue-600">
+      <span class="text-sm text-gray-400">days</span>
+      <button type="submit" data-loading="Saving&hellip;"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-xs px-3 py-1 rounded border border-gray-600 transition-colors">
+        Save
+      </button>
+    </form>
+  </div>
 
   <form method="post" action="/admin/upload-wowaudit-wishlists" data-fetch>
     <button type="submit" data-loading="Uploading&hellip;"

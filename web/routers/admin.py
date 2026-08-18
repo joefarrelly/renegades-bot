@@ -205,10 +205,13 @@ wowaudit wishlist upload (experimental)
 `DroptimizerSim` with `source="raid"`, or a healer's `QeUpgradeFinderSim.mythic_report_id`/
 `heroic_report_id`) to wowaudit's own per-character wishlist via `POST /v1/wishlists`
 (`web/wowaudit_client.py:upload_wishlist_report`, confirmed by wowaudit to accept a QE Live
-report id the same way as a Raidbots one). Mythic and Heroic upload as two separate wowaudit
-"configurations" (`configuration_name="Mythic"`/`"Heroic"`) rather than one, since wowaudit's own
-multi-configuration wishlist feature would otherwise let one difficulty's upload silently replace
-the other's.
+report id the same way as a Raidbots one). Mythic and Heroic each upload under their own
+`configuration_name` ("Mythic"/"Heroic"): confirmed live wowaudit genuinely keeps each
+difficulty's computed item/percentage data separate even though it's driven from the same
+uploaded report per spec (see WowauditWishlistUpload's docstring) -- pushed Heroic-then-Mythic
+(`_raider_wowaudit_reports`'s own fixed order), specifically so Mythic (the more complete/
+authoritative difficulty, and the only one still being simmed once a season is Mythic-only) is
+whichever report wowaudit's own `report_id`/`report_uploaded_at` fields end up reflecting.
 
 A plain synchronous route, not a background subprocess like the Droptimizer/QE Live automations
 above: unlike those, this makes no headless-browser calls, just a handful of small HTTP POSTs, so
@@ -220,6 +223,16 @@ QE Live report on file has nothing to upload either.
 
 "Upload raider" (`POST /admin/upload-wowaudit-wishlists-test`) scopes the same logic to one raider,
 for verifying the upload works before using the all-raiders button.
+
+Before overwriting, each raider (not each difficulty -- see WowauditWishlistUpload's docstring for
+why wowaudit's own live state can't distinguish Mythic from Heroic once uploaded) is checked
+against wowaudit's own live state (`GET /v1/wishlists`, `web/wowaudit_client.py:fetch_wishlists`,
+fetched once per run since that endpoint has no per-character filter) so a raider's own
+more-recent manual wishlist upload isn't silently clobbered: see `_wowaudit_upload_decision` for
+the full comparison and `AppSetting.wowaudit_wishlist_preserve_days` for the officer-editable
+freshness window. A raider with no `Raider.sim_spec` set skips this check entirely and always
+uploads, since wowaudit's wishlist state is keyed per spec and there's nothing to look up without
+one.
 
 Confirmed live (2026-08-18) both halves of this now work end-to-end -- a report uploaded either
 way shows up in wowaudit's own UI. The Droptimizer (DPS) half initially always failed with
@@ -239,7 +252,7 @@ in shared/simc_profile.py:build_simc_text/_simc_class_token.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
 import httpx
@@ -268,11 +281,16 @@ from shared.models import (
     QeUpgradeFinderRun,
     QeUpgradeFinderSim,
     Raider,
+    WowauditWishlistUpload,
 )
 from web.config import settings
 from web.deps import get_session, require_real_super_admin
 from web.discord_client import fetch_all_guild_member_tags
-from web.wowaudit_client import WishlistUploadRejectedError, upload_wishlist_report
+from web.wowaudit_client import (
+    WishlistUploadRejectedError,
+    fetch_wishlists,
+    upload_wishlist_report,
+)
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_real_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
@@ -350,6 +368,7 @@ async def admin_index(
             "qe_run_subjects": qe_run_subjects,
             "qe_test_raiders": qe_test_raiders,
             "wowaudit_upload_test_raiders": wowaudit_upload_test_raiders,
+            "wowaudit_wishlist_preserve_days": app_settings.wowaudit_wishlist_preserve_days,
             "logs_import_enabled": app_settings.logs_import_enabled,
             "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
             "survey_responses_enabled": app_settings.survey_responses_enabled,
@@ -381,6 +400,25 @@ async def toggle_app_setting(
         raise HTTPException(status_code=404, detail="Not found")
     app_settings = await get_app_settings(session)
     setattr(app_settings, flag_name, not getattr(app_settings, flag_name))
+    await session.commit()
+    return RedirectResponse("/admin/", status_code=303)
+
+
+@router.post("/settings/wowaudit-wishlist-preserve-days")
+async def update_wowaudit_wishlist_preserve_days(
+    wowaudit_wishlist_preserve_days: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_real_super_admin),
+) -> RedirectResponse:
+    """Sets AppSetting.wowaudit_wishlist_preserve_days, the freshness window the "Upload to
+    wowaudit" button's preserve check uses (see WowauditWishlistUpload's docstring). Bounded to a
+    sane range rather than trusting arbitrary input, same rationale as
+    settings.py:update_vault_mplus_slots_required's own bound.
+    """
+    if not 0 <= wowaudit_wishlist_preserve_days <= 90:
+        raise HTTPException(status_code=400, detail="Must be between 0 and 90 days")
+    app_settings = await get_app_settings(session)
+    app_settings.wowaudit_wishlist_preserve_days = wowaudit_wishlist_preserve_days
     await session.commit()
     return RedirectResponse("/admin/", status_code=303)
 
@@ -976,9 +1014,85 @@ async def qe_run_status(
 
 # Raid difficulty (DroptimizerSim.track for source="raid") -> the wowaudit wishlist
 # "configuration" name that difficulty's report uploads under. See the module docstring's
-# "wowaudit wishlist upload" section for why Mythic/Heroic are kept as two separate
-# configurations rather than one.
+# "wowaudit wishlist upload" section for why Mythic/Heroic are still uploaded as two separate
+# `configuration_name` values even though wowaudit's own report_id/report_uploaded_at fields
+# don't distinguish between them once uploaded (see WowauditWishlistUpload's docstring).
 _WOWAUDIT_TRACK_CONFIG_NAMES = {"raid-mythic": "Mythic", "raid-heroic": "Heroic"}
+
+
+def _wowaudit_current_wishlist_state(
+    characters: list[dict], wowaudit_id: int | None, spec: str
+) -> dict | None:
+    """Finds wowaudit's own current `{report_id, report_uploaded_at}` for one character+spec
+    inside a GET /v1/wishlists response (see web/wowaudit_client.py:fetch_wishlists), or None if
+    nothing's there yet. Confirmed live (2026-08-18) the real per-character shape is flat --
+    `{id, name, realm, instances: [{id, name, difficulties: [{difficulty, wishlist: {...}}]}]}`
+    -- not the named-multi-configuration `wishlists: [...]` wrapper wowaudit's own example docs
+    show; and that `report_id`/`report_uploaded_at` are identical across every difficulty/instance
+    entry for a given spec (whichever report was uploaded most recently), even though the
+    per-difficulty item/percentage data underneath genuinely differs. So this just reads the
+    first difficulty entry with a non-null `report_id` for `spec` it finds, in any instance --
+    every entry would give the same answer.
+    """
+    character = next((c for c in characters if c.get("id") == wowaudit_id), None)
+    if character is None:
+        return None
+    for instance in character.get("instances", []):
+        for entry in instance.get("difficulties", []):
+            data = entry.get("wishlist", {})
+            report_id = (data.get("report_id") or {}).get(spec)
+            if not report_id:
+                continue
+            uploaded_at_raw = (data.get("report_uploaded_at") or {}).get(spec)
+            uploaded_at = None
+            if uploaded_at_raw:
+                try:
+                    uploaded_at = datetime.fromisoformat(
+                        uploaded_at_raw.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    uploaded_at = None
+            return {"report_id": report_id, "report_uploaded_at": uploaded_at}
+    return None
+
+
+async def _wowaudit_upload_decision(
+    session: AsyncSession,
+    characters: list[dict],
+    raider: Raider,
+    preserve_days: int,
+) -> str:
+    """Returns "upload" or "preserve" for `raider`'s wowaudit push -- see
+    WowauditWishlistUpload's docstring for the full rationale, and why this covers a raider's
+    Mythic and Heroic reports together rather than independently. "upload" whenever wowaudit's
+    live report_id for this character+spec either matches what this app last pushed, or there's
+    nothing there, or nothing recorded of our own to compare against, or the raider has no
+    `sim_spec` to look this up by at all. "preserve" only when wowaudit's live report_id differs
+    from what we last pushed *and* it was uploaded within `preserve_days`.
+    """
+    if not raider.sim_spec:
+        return "upload"
+
+    live = _wowaudit_current_wishlist_state(
+        characters, raider.wowaudit_id, raider.sim_spec
+    )
+    if live is None:
+        return "upload"
+
+    last_pushed = await session.scalar(
+        select(WowauditWishlistUpload).where(
+            WowauditWishlistUpload.raider_id == raider.id
+        )
+    )
+    if last_pushed is not None and live["report_id"] == last_pushed.report_id:
+        return "upload"
+
+    uploaded_at = live["report_uploaded_at"]
+    if uploaded_at is None:
+        return "upload"
+    if datetime.now(timezone.utc) - uploaded_at <= timedelta(days=preserve_days):
+        return "preserve"
+    return "upload"
 
 
 async def _raider_wowaudit_reports(
@@ -989,8 +1103,15 @@ async def _raider_wowaudit_reports(
     raider, or QeUpgradeFinderSim.mythic_report_id/heroic_report_id for a healer -- whichever this
     raider actually has data for. Role isn't checked here: a raider's own sim history already
     reflects which automation (if either) has produced results for them.
+
+    Always returns Heroic before Mythic (when both exist): confirmed live that wowaudit's own
+    report_id/report_uploaded_at reflect whichever report was uploaded *last* for a character
+    (see WowauditWishlistUpload's docstring), so uploading Heroic first means Mythic -- the more
+    complete/authoritative difficulty -- is what wowaudit shows as current, matching what'll still
+    be true once a season progresses to Mythic-only sims and Heroic naturally stops being
+    reuploaded at all.
     """
-    pairs: list[tuple[str, str]] = []
+    reports_by_config: dict[str, str] = {}
 
     sims = list(
         await session.scalars(
@@ -1003,33 +1124,60 @@ async def _raider_wowaudit_reports(
             .order_by(DroptimizerSim.imported_at.desc())
         )
     )
-    seen_tracks: set[str] = set()
     for sim in sims:
-        if sim.track in seen_tracks:
-            continue
-        seen_tracks.add(sim.track)
-        pairs.append((_WOWAUDIT_TRACK_CONFIG_NAMES[sim.track], sim.report_id))
+        config_name = _WOWAUDIT_TRACK_CONFIG_NAMES[sim.track]
+        reports_by_config.setdefault(config_name, sim.report_id)
 
     qe_sim = await session.scalar(
         select(QeUpgradeFinderSim).where(QeUpgradeFinderSim.raider_id == raider_id)
     )
     if qe_sim is not None:
         if qe_sim.mythic_report_id:
-            pairs.append(("Mythic", qe_sim.mythic_report_id))
+            reports_by_config.setdefault("Mythic", qe_sim.mythic_report_id)
         if qe_sim.heroic_report_id:
-            pairs.append(("Heroic", qe_sim.heroic_report_id))
+            reports_by_config.setdefault("Heroic", qe_sim.heroic_report_id)
 
-    return pairs
+    return [
+        (config_name, reports_by_config[config_name])
+        for config_name in ("Heroic", "Mythic")
+        if config_name in reports_by_config
+    ]
 
 
 async def _upload_raider_wishlists(
-    client: httpx.AsyncClient, session: AsyncSession, raider: Raider
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    raider: Raider,
+    characters: list[dict],
+    preserve_days: int,
 ) -> list[dict]:
     """Uploads every (configuration_name, report_id) pair _raider_wowaudit_reports finds for
-    `raider` to wowaudit's own wishlist. Returns one {"config", "ok", "error"} dict per pair
-    attempted, for the calling route to tally into a summary toast/message.
+    `raider` to wowaudit's own wishlist, skipping any that _wowaudit_upload_decision says to
+    preserve. Returns one {"config", "status", "error"} dict per pair considered (`status` one of
+    "uploaded"/"preserved"/"failed"), for the calling route to tally into a summary toast/message.
+    A successful upload upserts WowauditWishlistUpload so a future run's own preserve check has
+    something to compare wowaudit's live state against.
+
+    The preserve decision is made once per raider, not once per (config, report_id) pair: see
+    WowauditWishlistUpload's docstring for why wowaudit's own state gives no reliable way to tell
+    Mythic and Heroic apart once uploaded. If preserved, every pair is skipped; otherwise every
+    pair uploads, Heroic before Mythic (`_raider_wowaudit_reports`'s own fixed order) so Mythic --
+    the more complete/authoritative difficulty -- ends up as wowaudit's final "last uploaded"
+    state when both are pushed in the same run.
     """
     pairs = await _raider_wowaudit_reports(session, raider.id)
+    if not pairs:
+        return []
+
+    decision = await _wowaudit_upload_decision(
+        session, characters, raider, preserve_days
+    )
+    if decision == "preserve":
+        return [
+            {"config": config_name, "status": "preserved", "error": None}
+            for config_name, _ in pairs
+        ]
+
     results = []
     for config_name, report_id in pairs:
         try:
@@ -1040,9 +1188,33 @@ async def _upload_raider_wishlists(
                 character_name=raider.character_name,
                 configuration_name=config_name,
             )
-            results.append({"config": config_name, "ok": True, "error": None})
         except (httpx.HTTPError, WishlistUploadRejectedError) as exc:
-            results.append({"config": config_name, "ok": False, "error": str(exc)})
+            results.append(
+                {"config": config_name, "status": "failed", "error": str(exc)}
+            )
+            continue
+
+        now = datetime.now(timezone.utc)
+        existing = await session.scalar(
+            select(WowauditWishlistUpload).where(
+                WowauditWishlistUpload.raider_id == raider.id
+            )
+        )
+        if existing is None:
+            session.add(
+                WowauditWishlistUpload(
+                    raider_id=raider.id,
+                    difficulty=config_name.lower(),
+                    report_id=report_id,
+                    uploaded_at=now,
+                )
+            )
+        else:
+            existing.difficulty = config_name.lower()
+            existing.report_id = report_id
+            existing.uploaded_at = now
+        await session.commit()
+        results.append({"config": config_name, "status": "uploaded", "error": None})
     return results
 
 
@@ -1064,21 +1236,40 @@ async def upload_wowaudit_wishlists(
             .order_by(Raider.character_name)
         )
     )
+    app_settings = await get_app_settings(session)
     uploaded = 0
+    preserved = 0
     failed = 0
     skipped = 0
     async with httpx.AsyncClient(timeout=15) as client:
+        try:
+            characters = await fetch_wishlists(client)
+        except httpx.HTTPError as exc:
+            return RedirectResponse(
+                f"/admin/?msg={quote(f'Could not fetch wowaudit wishlists: {exc}')}",
+                status_code=303,
+            )
         for raider in raiders:
-            results = await _upload_raider_wishlists(client, session, raider)
+            results = await _upload_raider_wishlists(
+                client,
+                session,
+                raider,
+                characters,
+                app_settings.wowaudit_wishlist_preserve_days,
+            )
             if not results:
                 skipped += 1
                 continue
             for result in results:
-                if result["ok"]:
+                if result["status"] == "uploaded":
                     uploaded += 1
+                elif result["status"] == "preserved":
+                    preserved += 1
                 else:
                     failed += 1
     msg = f"Uploaded {uploaded} wishlist(s) to wowaudit."
+    if preserved:
+        msg += f" {preserved} preserved (recent raider upload)."
     if failed:
         msg += f" {failed} failed."
     if skipped:
@@ -1104,16 +1295,33 @@ async def upload_wowaudit_wishlists_test(
             detail=f"{raider.character_name} has no wowaudit_id: sync roster from wowaudit first.",
         )
 
+    app_settings = await get_app_settings(session)
     async with httpx.AsyncClient(timeout=15) as client:
-        results = await _upload_raider_wishlists(client, session, raider)
+        try:
+            characters = await fetch_wishlists(client)
+        except httpx.HTTPError as exc:
+            return RedirectResponse(
+                f"/admin/?msg={quote(f'Could not fetch wowaudit wishlists: {exc}')}",
+                status_code=303,
+            )
+        results = await _upload_raider_wishlists(
+            client,
+            session,
+            raider,
+            characters,
+            app_settings.wowaudit_wishlist_preserve_days,
+        )
     if not results:
         return RedirectResponse(
             _ok("/admin/", f"{raider.character_name} has no report on file to upload."),
             status_code=303,
         )
-    ok = sum(1 for r in results if r["ok"])
-    failed = len(results) - ok
-    msg = f"Uploaded {ok} wishlist(s) for {raider.character_name}."
+    uploaded = sum(1 for r in results if r["status"] == "uploaded")
+    preserved = sum(1 for r in results if r["status"] == "preserved")
+    failed = sum(1 for r in results if r["status"] == "failed")
+    msg = f"Uploaded {uploaded} wishlist(s) for {raider.character_name}."
+    if preserved:
+        msg += f" {preserved} preserved (recent raider upload)."
     if failed:
         msg += f" {failed} failed."
     return RedirectResponse(_ok("/admin/", msg), status_code=303)
