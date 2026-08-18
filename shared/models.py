@@ -1137,42 +1137,44 @@ class WowAuditRaid(Base):
 
 
 class WowauditWishlistUpload(Base):
-    """One row per raider (unique), recording the report_id /admin/'s "Upload to wowaudit" button
-    most recently pushed to that character's wowaudit wishlist -- the DPS (DroptimizerSim) or
-    healer (QeUpgradeFinderSim) equivalent of a raid-mythic/raid-heroic report doesn't matter
-    here, since a wowaudit wishlist doesn't distinguish which of our automations produced it.
+    """One row per raider (unique), recording the Heroic/Mythic report_id(s) /admin/'s "Upload to
+    wowaudit" button most recently pushed to that character's wowaudit wishlist -- the DPS
+    (DroptimizerSim) or healer (QeUpgradeFinderSim) equivalent of a report doesn't matter here,
+    since a wowaudit wishlist doesn't distinguish which of our automations produced it.
 
-    Exists so a re-upload can tell "wowaudit's current state is still exactly what we pushed last
-    time" (safe to overwrite with a fresh sim) apart from "a raider replaced it with their own
-    upload since" (should be left alone, at least for a while):
+    Exists so a re-upload can tell "wowaudit's current state is still something this app pushed"
+    (safe to overwrite with a fresh sim) apart from "a raider replaced it with their own upload
+    since" (should be left alone, at least for a while):
     `web/routers/admin.py:_upload_raider_wishlists` fetches wowaudit's live state
-    (`GET /v1/wishlists`, web/wowaudit_client.py:fetch_wishlists) and compares its `report_id` for
-    this character/spec against `report_id` here. A match means nothing has changed wowaudit-side
-    since our last push, so it's safe to overwrite. A mismatch means *something* uploaded a
-    different report since -- almost certainly the raider themselves, since nothing else in this
-    codebase writes to wowaudit -- so it's preserved rather than clobbered, but only while that
-    other report is within `AppSetting.wowaudit_wishlist_preserve_days`: past that window it's
-    treated as stale enough to overwrite regardless of source, same as if nothing were there at
-    all. That freshness check reads wowaudit's `report_uploaded_at`, which despite the name is
-    NOT when it was posted to wowaudit -- confirmed live (2026-08-18) it's the underlying Raidbots/
-    QE Live report's own creation/job-submission timestamp, carried through from the report data
-    itself. Still the right signal for this check in practice: a manually-uploaded report is
-    almost always freshly simmed right before being uploaded, so "how recently was this actually
-    simmed" and "how recently was this actually uploaded" track each other closely for real
-    officer/raider behavior, and arguably the former is the more honest freshness signal of the
-    two anyway (an old report someone re-uploads today shouldn't count as "fresh" just because the
-    upload itself is recent).
+    (`GET /v1/wishlists`, web/wowaudit_client.py:fetch_wishlists) and checks whether its single
+    `report_id` for this character+spec equals *either* `heroic_report_id` or `mythic_report_id`
+    here. A match (either one) means wowaudit's current state is still something this app pushed,
+    so it's safe to overwrite. Neither matching means *something* uploaded a different report
+    since -- almost certainly the raider themselves, since nothing else in this codebase writes to
+    wowaudit -- so it's preserved rather than clobbered, but only while that other report is
+    within `AppSetting.wowaudit_wishlist_preserve_days`: past that window it's treated as stale
+    enough to overwrite regardless of source, same as if nothing were there at all. That freshness
+    check reads wowaudit's `report_uploaded_at`, which despite the name is NOT when it was posted
+    to wowaudit -- confirmed live (2026-08-18) it's the underlying Raidbots/QE Live report's own
+    creation/job-submission timestamp, carried through from the report data itself. Still the
+    right signal for this check in practice: a manually-uploaded report is almost always freshly
+    simmed right before being uploaded, so "how recently was this actually simmed" and "how
+    recently was this actually uploaded" track each other closely for real officer/raider
+    behavior, and arguably the former is the more honest freshness signal of the two anyway (an
+    old report someone re-uploads today shouldn't count as "fresh" just because the upload itself
+    is recent).
 
-    Deliberately one row per raider, not per (raider, difficulty): confirmed live (2026-08-18)
-    that wowaudit's `report_id`/`report_uploaded_at` fields are shared across every
-    difficulty/instance row for a given character+spec (whichever report was uploaded most
-    recently, Mythic or Heroic, is reflected identically everywhere), even though the underlying
-    per-difficulty item/percentage data it actually computes from IS kept genuinely separate --
-    confirmed by comparing real encounter data between a character's mythic and heroic entries.
-    So there's no reliable per-difficulty signal to preserve-check against on wowaudit's side: the
-    check (and the upload/skip decision it drives) covers a raider's Mythic and Heroic pushes
-    together, not independently. `difficulty` here is purely informational (which of the two this
-    row's `report_id` happened to be), not part of any comparison.
+    Split into two nullable columns rather than a single `report_id`, and matched against
+    *either*, specifically because of what's confirmed live (2026-08-18) about wowaudit's own
+    `report_id` field: it's shared across every difficulty/instance row for a given character+spec
+    (whichever report was uploaded most recently, Mythic or Heroic, is reflected identically
+    everywhere), even though the underlying per-difficulty item/percentage data it actually
+    computes from IS kept genuinely separate. A single "last pushed" value would make the match
+    check depend on this app always uploading Heroic and Mythic in the exact same order every
+    single run (see `_raider_wowaudit_reports`'s Heroic-then-Mythic order, kept for wowaudit's own
+    *display* purposes, not for this comparison) -- fragile, and wrong the moment only one of the
+    two gets (re-)uploaded in a given run. Remembering both removes that dependency: either one
+    still being live is equally "safe," regardless of which was pushed last.
     """
 
     __tablename__ = "wowaudit_wishlist_uploads"
@@ -1181,14 +1183,17 @@ class WowauditWishlistUpload(Base):
     raider_id: Mapped[int] = mapped_column(
         ForeignKey("raiders.id", ondelete="CASCADE"), unique=True
     )
-    difficulty: Mapped[str] = mapped_column(String(10))
-    report_id: Mapped[str] = mapped_column(String(30))
+    heroic_report_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    mythic_report_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     raider: Mapped["Raider"] = relationship()
 
     def __repr__(self) -> str:
-        return f"<WowauditWishlistUpload raider={self.raider_id} report_id={self.report_id}>"
+        return (
+            f"<WowauditWishlistUpload raider={self.raider_id} "
+            f"heroic={self.heroic_report_id} mythic={self.mythic_report_id}>"
+        )
 
 
 class RaiderKill(Base):
