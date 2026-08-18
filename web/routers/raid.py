@@ -1860,12 +1860,14 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
         if raider is None:
             raider = Raider(
                 character_name=char["name"],
+                wowaudit_id=char["id"],
                 realm_slug=realm_slug,
                 wow_class=char["class"],
                 role=CLASS_DEFAULT_ROLE.get(char["class"], "melee"),
             )
             session.add(raider)
         else:
+            raider.wowaudit_id = char["id"]
             raider.realm_slug = realm_slug
             raider.wow_class = char["class"]
             raider.is_active = True
@@ -2148,6 +2150,7 @@ async def _upsert_qe_sim(
     uf_settings: dict,
     slot_items: list[dict],
     raid_difficulty: str = "mythic",
+    report_id: str | None = None,
 ) -> QeUpgradeFinderSim:
     """Upserts `slot_items` (bot/qe_automation.py:scrape_upgrades_by_slot's DOM-scraped, tier
     -annotated results) into QeUpgradeFinderSim. Shared between
@@ -2176,6 +2179,12 @@ async def _upsert_qe_sim(
     means whichever of the two runs (Mythic/Heroic) happens to ingest last "wins" for the
     non-raid items, which is fine since those aren't meaningfully different between the two raid-
     difficulty submissions in the first place.
+
+    `report_id` (QE Live's own opaque report slug, best-effort/may be None -- see
+    bot/qe_automation.py:submit_and_capture_result) is stamped onto whichever of
+    mythic_report_id/heroic_report_id matches `raid_difficulty`, only when actually given: a
+    failed capture (None) leaves a previously-captured id in place rather than clobbering it,
+    same carry-forward idiom as `results` itself.
     """
     now = datetime.now(timezone.utc)
     existing = await session.scalar(
@@ -2188,6 +2197,11 @@ async def _upsert_qe_sim(
     sim.simmed_at = simmed_at
     sim.imported_at = now
     sim.uf_settings = uf_settings
+    if report_id is not None:
+        if raid_difficulty == "mythic":
+            sim.mythic_report_id = report_id
+        else:
+            sim.heroic_report_id = report_id
 
     boss_names = {name.lower() for name in await session.scalars(select(Boss.name))}
     tagged_items = [
@@ -2277,7 +2291,9 @@ async def _ingest_qe_report(session: AsyncSession, report_url: str) -> RedirectR
     # doesn't expose it, see fetch_qe_report_summary's docstring), so this assumes the common
     # case rather than guessing. An officer who specifically wants a Heroic-track paste ingested
     # should still be able to via the automated flow's own difficulty-scoped submissions.
-    await _upsert_qe_sim(session, matched_raider, simmed_at, {}, slot_items)
+    await _upsert_qe_sim(
+        session, matched_raider, simmed_at, {}, slot_items, report_id=report_id
+    )
     await session.commit()
     return RedirectResponse(
         _ok(

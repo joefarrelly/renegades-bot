@@ -52,3 +52,60 @@ async def fetch_characters(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     resp = await client.get(f"{BASE_URL}/characters", headers=_headers())
     resp.raise_for_status()
     return resp.json()
+
+
+class WishlistUploadRejectedError(Exception):
+    """Raised by upload_wishlist_report when wowaudit responds 200 OK but `created` is False:
+    confirmed live (2026-08-18) that wowaudit validates the *report's own* embedded character
+    identity against `character_id`, separately from HTTP status -- a Raidbots report generated
+    from a raw pasted SimC profile (as bot/raidbots_automation.py's paste-based automation
+    submits, rather than Raidbots' own Armory-import flow) has no server/realm field anywhere in
+    its data.json (confirmed live), so wowaudit can't match it to a character and always rejects
+    it with `{"created": false, "base": ["Report character doesn't match"]}`. A QE Live report
+    (browser-driven gear import, not a raw paste) doesn't hit this: confirmed live it uploads and
+    shows up in wowaudit's UI correctly. Raising here (instead of returning the rejected body)
+    means callers checking `resp.raise_for_status()` alone can't mistake this for success, the
+    trap the first version of this client fell into.
+    """
+
+
+async def upload_wishlist_report(
+    client: httpx.AsyncClient,
+    *,
+    report_id: str,
+    character_id: int,
+    character_name: str,
+    configuration_name: str,
+) -> dict[str, Any]:
+    """Uploads one already-ingested report (a Raidbots Droptimizer report_id, or a QE Live
+    upgradereport id -- wowaudit accepts both through this same endpoint) to wowaudit's own
+    per-character wishlist (POST /v1/wishlists), so wowaudit's gearing/loot views reflect the
+    same sim data this app already ingested. `character_id` is wowaudit's own numeric character
+    id (`Raider.wowaudit_id`, see /admin/'s "Upload to wowaudit" button), not this app's Raider.id.
+
+    `replace_manual_edits`/`clear_conduits` are always sent True: an officer-triggered upload
+    should fully replace whatever a raider hand-edited on wowaudit's own wishlist page, not merge
+    with it.
+
+    Raises WishlistUploadRejectedError if wowaudit's response body has `created: false` despite
+    a 200 OK: see that exception's docstring for why this happens for every Raidbots report our
+    own paste-based automation currently produces.
+    """
+    resp = await client.post(
+        f"{BASE_URL}/wishlists",
+        json={
+            "report_id": report_id,
+            "character_id": character_id,
+            "character_name": character_name,
+            "configuration_name": configuration_name,
+            "replace_manual_edits": True,
+            "clear_conduits": True,
+        },
+        headers=_headers(),
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if not data.get("created"):
+        errors = data.get("base") or [str(data)]
+        raise WishlistUploadRejectedError("; ".join(errors))
+    return data

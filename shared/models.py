@@ -505,12 +505,21 @@ class Raider(Base):
     `is_active` is owned by the wowaudit roster sync, not set by hand: a raider no longer present
     in wowaudit's tracked roster is deactivated (and `discord_id` cleared) rather than deleted,
     so their kill/mount history survives while dropping out of every display.
+
+    `wowaudit_id` is wowaudit's own numeric character id (`/v1/characters`' `id` field), stamped
+    during roster sync alongside `character_name` (web/routers/raid.py:_sync_roster). Nullable
+    until the first roster sync after this column was added; not the upsert key itself
+    (`character_name` still is, see above) but required by `/admin/`'s "Upload to wowaudit"
+    wishlist button (POST /v1/wishlists) to identify which wowaudit character a Droptimizer/QE
+    Live report belongs to -- a raider synced before this column existed simply can't be uploaded
+    to until the next roster sync fills it in.
     """
 
     __tablename__ = "raiders"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     character_name: Mapped[str] = mapped_column(String(50), unique=True)
+    wowaudit_id: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
     realm_slug: Mapped[str] = mapped_column(String(50))
     wow_class: Mapped[str] = mapped_column(String(30))
     discord_id: Mapped[str | None] = mapped_column(
@@ -1624,6 +1633,18 @@ class QeUpgradeFinderSim(Base):
      resolved separately via bot/blizzard.py:fetch_item_tier, restricted to the 5 armor slots the
      class tier set can actually drop in (scripts/run_qe_upgrade_finder.py:_TIER_ELIGIBLE_SLOTS)
      to avoid a wasted API call per candidate for slots that can never be tier.
+
+     `mythic_report_id`/`heroic_report_id` are QE Live's own opaque report-id slugs (the
+     `/upgradereport/<id>` a "Go!" submission lands on, confirmed live: see
+     bot/qe_automation.py:submit_and_capture_result/QE_REPORT_ID_RE), one per raid difficulty
+     since each of the two per-raider submissions produces its own separate report -- the QE
+     equivalent of DroptimizerSim.report_id, needed by /admin/'s "Upload to wowaudit" wishlist
+     button (POST /v1/wishlists, which wowaudit confirmed accepts a QE Live report id the same way
+     as a Raidbots one). Nullable: best-effort capture (a report-id capture hiccup must never block
+     ingestion of the DOM-scraped `results`, which don't depend on it), and absent entirely for
+     rows ingested before this column existed. `_upsert_qe_sim` only overwrites whichever
+     difficulty's id was actually captured this run, leaving the other (and a None from a failed
+     capture) untouched, same carry-forward idiom as `results` itself.
     """
 
     __tablename__ = "qe_upgrade_finder_sims"
@@ -1640,6 +1661,8 @@ class QeUpgradeFinderSim(Base):
     uf_settings: Mapped[dict] = mapped_column(JSON)
     # [{item_id, name, icon, item_level, perc_diff, slot, source, tier}, ...]
     results: Mapped[list] = mapped_column(JSON)
+    mythic_report_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    heroic_report_id: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     raider: Mapped["Raider"] = relationship()
 
