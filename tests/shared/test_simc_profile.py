@@ -46,7 +46,7 @@ def test_build_simc_text_includes_talent_string_when_present() -> None:
     assert "level=80" in text
     assert "race=night_elf" in text
     assert "region=eu" in text
-    assert "server=argent-dawn" in text
+    assert "server=argent_dawn" in text
     assert "head=,id=12345,enchant_id=99,gem_id=3,bonus_id=1/2" in text
     assert text.endswith(simc_addon_checksum(text.rsplit("# Checksum:", 1)[0]))
 
@@ -62,6 +62,21 @@ def test_build_simc_text_falls_back_when_no_talent_preset() -> None:
     assert "talents=" not in text.split("# talents=")[0]
     assert "# talents=" in text
     assert "No talent preset configured" in text
+
+
+def test_build_simc_text_uses_unseparated_class_token_for_compound_class_names() -> (
+    None
+):
+    # Confirmed against a real in-game SimC-addon export: SimC's own class identifier has no
+    # separator at all ("demonhunter"), unlike simc_slug()'s general underscore convention.
+    profile = {
+        "name": "Magrao",
+        "class_name": "Demon Hunter",
+        "level": 80,
+        "race_name": "Void Elf",
+    }
+    text = build_simc_text(profile, [], "shattered-hand", "eu", "Havoc", None)
+    assert 'demonhunter="Magrao"' in text
 
 
 def test_build_simc_text_omits_optional_item_fields_when_absent() -> None:
