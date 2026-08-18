@@ -114,6 +114,8 @@
     {{ toggle_row("Logs: Import report form", "Shows/hides /logs/'s manual \"Import report\" form. Raid-night auto-ingestion is unaffected either way.", "logs_import_enabled", logs_import_enabled) }}
     {{ toggle_row("Raid: Add a Droptimizer sim form", "Shows/hides the manual paste form on /raid/'s BIS tab. Automated Droptimizer runs are unaffected either way.", "raid_bis_ingest_enabled", raid_bis_ingest_enabled) }}
     {{ toggle_row("Survey: Accept responses", "Off rejects a click on the posted season survey's \"Fill in survey\" button with an ephemeral message, instead of opening the form.", "survey_responses_enabled", survey_responses_enabled) }}
+    {{ toggle_row("Sims: Scheduled Mon/Wed/Thu runs", "Pauses the unattended Droptimizer + QE Live sim runs. Manual \"Run now\" buttons still work while off.", "sim_automation_enabled", sim_automation_enabled) }}
+    {{ toggle_row("Sims: Auto-upload to wowaudit", "Pauses the automatic wowaudit wishlist push after a scheduled sim run. The manual \"Upload to wowaudit\" button still works while off.", "wowaudit_auto_upload_enabled", wowaudit_auto_upload_enabled) }}
   </div>
 </div>
 
