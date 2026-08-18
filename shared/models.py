@@ -679,6 +679,25 @@ class AppSetting(Base):
     own more-recent manual upload rather than something stale to just overwrite. Editable in
     /admin/ rather than a code constant since officers may want to loosen or tighten it once they
     see how it behaves in practice.
+
+    `wowaudit_auto_upload_enabled` gates whether the scheduled Droptimizer/QE Live sim runs
+    (`bot/cogs/sync_droptimizer_sims.py`/`sync_qe_upgrade_finder.py`) also push to wowaudit
+    afterward (`web/routers/admin.py:run_wowaudit_wishlist_upload`), independently of
+    `sim_automation_enabled` below (which gates the sims themselves): lets an officer turn off
+    unattended wowaudit writes without also disabling the sim automation itself. The manual
+    "Upload to wowaudit" button is unaffected either way, same rationale as `raid_bis_ingest_enabled`
+    leaving the automated ingest path alone.
+
+    `sim_automation_enabled` gates whether the scheduled Mon/Wed/Thu Droptimizer *and* QE Live sim
+    runs happen at all (checked by both `bot/cogs/sync_droptimizer_sims.py:run_scheduled_sims` and
+    `sync_qe_upgrade_finder.py:run_scheduled_qe_sims`): one combined runtime toggle for both,
+    rather than two, since officers think of "the sims" as one thing to pause, not two independent
+    automations. Distinct from the env-var kill switches `DROPTIMIZER_AUTOMATION_ENABLED`/
+    `QE_AUTOMATION_ENABLED`, which additionally hide/404 each button and dropdown on /admin/ itself
+    (a redeploy-requiring "does this experimental feature exist at all" switch) -- this only pauses
+    the *unattended* schedule, so the manual "Run Droptimizer now"/"Run QE Live upgrade finder now"
+    buttons keep working even while this is off, for an ad-hoc run without turning the whole
+    schedule back on.
     """
 
     __tablename__ = "app_settings"
@@ -688,6 +707,8 @@ class AppSetting(Base):
     raid_bis_ingest_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     survey_responses_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     wowaudit_wishlist_preserve_days: Mapped[int] = mapped_column(Integer, default=7)
+    wowaudit_auto_upload_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    sim_automation_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     checks_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     vault_toggles_reset_season_id: Mapped[int | None] = mapped_column(
         ForeignKey("seasons.id"), nullable=True

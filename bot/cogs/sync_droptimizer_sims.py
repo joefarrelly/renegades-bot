@@ -15,6 +15,13 @@ re-running the whole roster from scratch.
 Scheduled for 5am UTC, a few hours after the 1am UTC nightly sync (bot/cogs/sync_kills.py)
 finishes refreshing RaiderCurrentGear from Blizzard's armory, so it always runs against that
 same night's freshly-synced gear.
+
+Once the batch finishes, also pushes the roster's updated reports to wowaudit
+(web/routers/admin.py:run_wowaudit_wishlist_upload, same as /admin/'s "Upload to wowaudit"
+button), gated by its own AppSetting.wowaudit_auto_upload_enabled toggle independent of
+AppSetting.sim_automation_enabled above: an officer can pause the automatic wowaudit push without
+also pausing the sims themselves. See run_wowaudit_wishlist_upload's docstring for the
+preserve-a-raider's-own-upload logic this goes through.
 """
 
 import datetime
@@ -23,8 +30,10 @@ import logging
 from discord.ext import commands, tasks
 
 from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
+from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
 from web.config import settings
+from web.routers.admin import run_wowaudit_wishlist_upload
 
 log = logging.getLogger(__name__)
 
@@ -35,12 +44,18 @@ SIM_DAYS = {0, 2, 3}
 
 async def run_scheduled_sims() -> None:
     """Starts the full all-raiders Droptimizer batch, doing nothing if the automation kill
-    switch is off or a run (scheduled or button-triggered) is already in progress.
+    switch is off, AppSetting.sim_automation_enabled is off, or a run (scheduled or
+    button-triggered) is already in progress. Pushes to wowaudit afterward, see module docstring.
     """
     if not settings.droptimizer_automation_enabled:
         return
 
     async with AsyncSessionLocal() as session:
+        app_settings = await get_app_settings(session)
+        if not app_settings.sim_automation_enabled:
+            log.info("Skipping scheduled Droptimizer run: sim automation is paused.")
+            return
+
         run = await reserve_raidbots_run(session)
         if run is None:
             log.info("Skipping scheduled Droptimizer run: one is already in progress.")
@@ -49,6 +64,13 @@ async def run_scheduled_sims() -> None:
 
     log.info("Starting scheduled Droptimizer run %d...", run_id)
     await spawn_raidbots_sim_subprocess(run_id)
+
+    async with AsyncSessionLocal() as session:
+        app_settings = await get_app_settings(session)
+        if not app_settings.wowaudit_auto_upload_enabled:
+            return
+        result = await run_wowaudit_wishlist_upload(session)
+        log.info("Post-sim wowaudit upload: %s", result)
 
 
 class SyncDroptimizerSims(commands.Cog):
