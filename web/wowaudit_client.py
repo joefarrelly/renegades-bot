@@ -54,6 +54,24 @@ async def fetch_characters(client: httpx.AsyncClient) -> list[dict[str, Any]]:
     return resp.json()
 
 
+async def fetch_wishlists(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    """Return every character's current wowaudit wishlist state (GET /v1/wishlists) in one call:
+    unlike /characters, this endpoint takes no per-character filter, so a caller wanting one
+    character's state (see /admin/'s "Upload to wowaudit" preserve-recent-upload check) still
+    fetches the whole team and looks its own character up locally.
+
+    Each character's `wishlists` is a list of named configurations (the same string this app's
+    own `upload_wishlist_report` sends as `configuration_name`, e.g. "Mythic"/"Heroic"), each with
+    `instances[].difficulties[].wishlist.wishlist.report_id`/`report_uploaded_at` keyed by spec
+    display name (e.g. "Shadow"), confirmed real against wowaudit's own example response --
+    not modeled any further here since only that nested `report_id`/`report_uploaded_at` pair is
+    actually read.
+    """
+    resp = await client.get(f"{BASE_URL}/wishlists", headers=_headers())
+    resp.raise_for_status()
+    return resp.json()["characters"]
+
+
 class WishlistUploadRejectedError(Exception):
     """Raised by upload_wishlist_report when wowaudit responds 200 OK but `created` is False:
     confirmed live (2026-08-18) that wowaudit validates the *report's own* embedded character
