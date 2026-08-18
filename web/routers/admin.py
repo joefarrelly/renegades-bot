@@ -1068,10 +1068,12 @@ async def _wowaudit_upload_decision(
     """Returns "upload" or "preserve" for `raider`'s wowaudit push -- see
     WowauditWishlistUpload's docstring for the full rationale, and why this covers a raider's
     Mythic and Heroic reports together rather than independently. "upload" whenever wowaudit's
-    live report_id for this character+spec either matches what this app last pushed, or there's
-    nothing there, or nothing recorded of our own to compare against, or the raider has no
-    `sim_spec` to look this up by at all. "preserve" only when wowaudit's live report_id differs
-    from what we last pushed *and* that other report was simmed within `preserve_days`.
+    live report_id for this character+spec matches *either* of what this app last pushed
+    (`heroic_report_id`/`mythic_report_id`, not just whichever was pushed most recently -- see the
+    docstring for why matching either is what makes this order-independent), or there's nothing
+    there, or nothing recorded of our own to compare against, or the raider has no `sim_spec` to
+    look this up by at all. "preserve" only when wowaudit's live report_id matches neither *and*
+    that other report was simmed within `preserve_days`.
     """
     if not raider.sim_spec:
         return "upload"
@@ -1087,7 +1089,10 @@ async def _wowaudit_upload_decision(
             WowauditWishlistUpload.raider_id == raider.id
         )
     )
-    if last_pushed is not None and live["report_id"] == last_pushed.report_id:
+    if last_pushed is not None and live["report_id"] in (
+        last_pushed.heroic_report_id,
+        last_pushed.mythic_report_id,
+    ):
         return "upload"
 
     uploaded_at = live["report_uploaded_at"]
@@ -1204,18 +1209,13 @@ async def _upload_raider_wishlists(
             )
         )
         if existing is None:
-            session.add(
-                WowauditWishlistUpload(
-                    raider_id=raider.id,
-                    difficulty=config_name.lower(),
-                    report_id=report_id,
-                    uploaded_at=now,
-                )
-            )
+            existing = WowauditWishlistUpload(raider_id=raider.id, uploaded_at=now)
+            session.add(existing)
+        if config_name == "Heroic":
+            existing.heroic_report_id = report_id
         else:
-            existing.difficulty = config_name.lower()
-            existing.report_id = report_id
-            existing.uploaded_at = now
+            existing.mythic_report_id = report_id
+        existing.uploaded_at = now
         await session.commit()
         results.append({"config": config_name, "status": "uploaded", "error": None})
     return results
