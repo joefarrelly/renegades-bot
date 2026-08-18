@@ -673,12 +673,12 @@ class AppSetting(Base):
 
     `wowaudit_wishlist_preserve_days` is the officer-editable freshness window /admin/'s "Upload
     to wowaudit" button checks before overwriting a character's wowaudit wishlist (see
-    `WowauditWishlistUpload`'s docstring for the full comparison this gates): a wowaudit-side
-    report that differs from what this app last pushed is left untouched as long as it was
-    uploaded within this many days, on the assumption it's a raider's own more-recent manual
-    upload rather than something stale to just overwrite. Editable in /admin/ rather than a code
-    constant since officers may want to loosen or tighten it once they see how it behaves in
-    practice.
+    `WowauditWishlistUpload`'s docstring for the full comparison this gates and what "freshness"
+    actually measures here): a wowaudit-side report that differs from what this app last pushed is
+    left untouched as long as it's within this many days old, on the assumption it's a raider's
+    own more-recent manual upload rather than something stale to just overwrite. Editable in
+    /admin/ rather than a code constant since officers may want to loosen or tighten it once they
+    see how it behaves in practice.
     """
 
     __tablename__ = "app_settings"
@@ -1150,10 +1150,18 @@ class WowauditWishlistUpload(Base):
     this character/spec against `report_id` here. A match means nothing has changed wowaudit-side
     since our last push, so it's safe to overwrite. A mismatch means *something* uploaded a
     different report since -- almost certainly the raider themselves, since nothing else in this
-    codebase writes to wowaudit -- so it's preserved rather than clobbered, but only while
-    wowaudit's own `report_uploaded_at` for it is within `AppSetting.wowaudit_wishlist_preserve_days`:
-    past that window it's treated as stale enough to overwrite regardless of source, same as if
-    nothing were there at all.
+    codebase writes to wowaudit -- so it's preserved rather than clobbered, but only while that
+    other report is within `AppSetting.wowaudit_wishlist_preserve_days`: past that window it's
+    treated as stale enough to overwrite regardless of source, same as if nothing were there at
+    all. That freshness check reads wowaudit's `report_uploaded_at`, which despite the name is
+    NOT when it was posted to wowaudit -- confirmed live (2026-08-18) it's the underlying Raidbots/
+    QE Live report's own creation/job-submission timestamp, carried through from the report data
+    itself. Still the right signal for this check in practice: a manually-uploaded report is
+    almost always freshly simmed right before being uploaded, so "how recently was this actually
+    simmed" and "how recently was this actually uploaded" track each other closely for real
+    officer/raider behavior, and arguably the former is the more honest freshness signal of the
+    two anyway (an old report someone re-uploads today shouldn't count as "fresh" just because the
+    upload itself is recent).
 
     Deliberately one row per raider, not per (raider, difficulty): confirmed live (2026-08-18)
     that wowaudit's `report_id`/`report_uploaded_at` fields are shared across every
