@@ -125,7 +125,10 @@ def _channel_member_candidates(
 ) -> list[dict[str, Any]]:
     """Return the non-bot, non-officer Discord members with explicit view access to a single
     Feedbacks channel, resolved entirely from the pre-fetched `members_by_id` (see
-    _all_guild_members): no further API calls.
+    _all_guild_members): no further API calls. Each candidate carries the channel's own id
+    (`channel_id`) so callers can stamp it onto `Raider.feedback_channel_id` at link time,
+    rather than re-deriving the channel by name (which breaks for a channel named after an
+    alt/nickname) on every future notification.
     """
     member_ids = [
         overwrite["id"]
@@ -144,7 +147,13 @@ def _channel_member_candidates(
             continue
         if officer_role_ids.intersection(int(r) for r in member["roles"]):
             continue
-        candidates.append({"id": user_id, "tag": _user_tag(member["user"])})
+        candidates.append(
+            {
+                "id": user_id,
+                "tag": _user_tag(member["user"]),
+                "channel_id": channel["id"],
+            }
+        )
 
     return candidates
 

@@ -22,7 +22,6 @@ formatted with str.format() against the placeholders documented on AppSetting it
 
 import datetime
 import logging
-import unicodedata
 
 import discord
 from discord.ext import commands, tasks
@@ -48,25 +47,26 @@ REMINDER_WEEKDAY = 1  # Tuesday
 REMINDER_TIME = datetime.time(hour=8, minute=0, tzinfo=LONDON)
 
 
-def _ascii_lower(name: str) -> str:
-    return unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode().lower()
-
-
 def _target_channel(
     guild: discord.Guild,
-    channel_by_name: dict[str, discord.TextChannel],
     raider: Raider,
 ) -> tuple[discord.TextChannel | None, str]:
     """Resolves where a vault reminder for this raider should go: same fallback as
     bot/cogs/boes.py:_target_channel: DISCORD_BOE_FALLBACK_CHANNEL_ID when they have no personal
-    Feedbacks channel, true for some officers whose characters were never set up with one.
+    Feedbacks channel on record, true for some officers whose characters were never set up with
+    one. Uses `Raider.feedback_channel_id`, stamped at link time, rather than matching channel
+    name against character_name, which breaks for a channel named after an alt/nickname.
 
     The raider is @mentioned either way, not just in the shared fallback channel: even in their
     own Feedbacks channel, an unmentioned message is easy to miss among older messages and won't
     trigger a push notification the way a real mention does.
     """
     mention = f"<@{raider.discord_id}> " if raider.discord_id else ""
-    channel = channel_by_name.get(_ascii_lower(raider.character_name))
+    channel = (
+        guild.get_channel(int(raider.feedback_channel_id))
+        if raider.feedback_channel_id
+        else None
+    )
     if channel is not None:
         return channel, mention
     fallback = (
@@ -134,12 +134,6 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
         )
         return
 
-    channel_by_name = {
-        _ascii_lower(ch.name): ch
-        for ch in guild.text_channels
-        if ch.category and ch.category.name == settings.discord_raider_category
-    }
-
     week_start = current_week_start()
     async with AsyncSessionLocal() as session:
         app_settings = await get_app_settings(session)
@@ -167,7 +161,7 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
             if message is None:
                 continue
 
-            channel, mention = _target_channel(guild, channel_by_name, raider)
+            channel, mention = _target_channel(guild, raider)
             if channel is None:
                 log.warning(
                     "No feedback or fallback channel found for %s, skipping vault reminder",
