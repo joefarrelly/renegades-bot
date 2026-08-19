@@ -880,8 +880,11 @@ async def raidbots_sim_status(
 def _qe_run_subjects(run: QeUpgradeFinderRun) -> list[dict]:
     """One row per raider the run has touched so far: mirrors _sim_run_subjects, simpler since
     there's only one "job" per raider here (not a job-key matrix), so each raider contributes at
-    most one entry to `run.results` rather than one per job.
+    most one entry to `run.results` rather than one per job. `gear_ok` mirrors
+    _sim_run_subjects' own field (True/False/None, None meaning this raider never reached the
+    pre-run live gear refresh at all: see scripts/run_qe_upgrade_finder.py:_refresh_raider_gear).
     """
+    gear_ok_by_raider = {entry["raider"]: entry["ok"] for entry in run.gear_refresh}
     subjects = []
     for item in run.results:
         if item["ok"]:
@@ -891,7 +894,12 @@ def _qe_run_subjects(run: QeUpgradeFinderRun) -> list[dict]:
         else:
             status = "failed"
         subjects.append(
-            {"name": item["raider"], "status": status, "error": item.get("error")}
+            {
+                "name": item["raider"],
+                "status": status,
+                "error": item.get("error"),
+                "gear_ok": gear_ok_by_raider.get(item["raider"]),
+            }
         )
     return subjects
 
