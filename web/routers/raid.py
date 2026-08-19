@@ -1888,23 +1888,35 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
     return msg
 
 
+async def run_wowaudit_sync(session: AsyncSession) -> tuple[str, str]:
+    """Runs `_sync_raids`/`_sync_roster` in one request against one shared `httpx.AsyncClient`,
+    same as `/raid/sync-all` below. Also called nightly (`bot/cogs/sync_kills.py:
+    run_nightly_sync`), since raiders' `wowaudit_id` needs to stay current for the post-sim
+    wowaudit wishlist upload (`sync_droptimizer_sims.py`/`sync_qe_upgrade_finder.py`) to have
+    anything to match against -- previously that only ever got refreshed by an officer clicking
+    the manual Sync button. Raises `httpx.HTTPError` on failure, same as `_sync_raids`/
+    `_sync_roster`; does not commit, callers should do so once the caller-side error branches are
+    clear.
+    """
+    async with httpx.AsyncClient(timeout=15) as client:
+        raids_msg = await _sync_raids(session, client)
+        roster_msg = await _sync_roster(session, client)
+    return raids_msg, roster_msg
+
+
 @router.post("/sync-all", response_model=None)
 async def sync_all(
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
-    async with httpx.AsyncClient(timeout=15) as client:
-        try:
-            raids_msg = await _sync_raids(session, client)
-            roster_msg = await _sync_roster(session, client)
-        except httpx.HTTPStatusError as exc:
-            error = (
-                f"wowaudit API error: {exc.response.status_code} {exc.response.text}"
-            )
-            return RedirectResponse(_err("/raid/", error), status_code=303)
-        except httpx.HTTPError as exc:
-            return RedirectResponse(
-                _err("/raid/", f"Could not reach wowaudit: {exc}"), status_code=303
-            )
+    try:
+        raids_msg, roster_msg = await run_wowaudit_sync(session)
+    except httpx.HTTPStatusError as exc:
+        error = f"wowaudit API error: {exc.response.status_code} {exc.response.text}"
+        return RedirectResponse(_err("/raid/", error), status_code=303)
+    except httpx.HTTPError as exc:
+        return RedirectResponse(
+            _err("/raid/", f"Could not reach wowaudit: {exc}"), status_code=303
+        )
 
     await session.commit()
     return RedirectResponse(_ok("/raid/", f"{raids_msg} {roster_msg}"), status_code=303)
