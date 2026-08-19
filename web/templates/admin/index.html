@@ -427,14 +427,17 @@
       const select = form.querySelector('select');
       if (btn && btn.disabled) return;
       const originalText = btn ? btn.textContent : null;
+      // Captured before disabling controls below: a disabled <select> is dropped from
+      // FormData entirely, which silently omitted raider_id from every "Test raider"
+      // submission (a real 422 on /admin/run-raidbots-sims-test, confirmed live 2026-08-19).
+      const body = new URLSearchParams(new FormData(form));
+      body.set('fragment', '1');
       if (btn) {
         btn.disabled = true;
         if (btn.dataset.loading) btn.textContent = btn.dataset.loading;
       }
       if (select) select.disabled = true;
       try {
-        const body = new URLSearchParams(new FormData(form));
-        body.set('fragment', '1');
         const res = await fetch(form.action, {
           method: 'POST',
           body,
@@ -696,14 +699,18 @@
       const select = form.querySelector('select');
       if (btn && btn.disabled) return;
       const originalText = btn ? btn.textContent : null;
+      // Captured before disabling controls below: a disabled <select> is dropped from
+      // FormData entirely, which silently omitted raider_id from every "Test raider"
+      // submission (a real 422 on /admin/run-qe-upgrade-finder-test, same bug as the
+      // Droptimizer card's own handler above, confirmed live 2026-08-19).
+      const body = new URLSearchParams(new FormData(form));
+      body.set('fragment', '1');
       if (btn) {
         btn.disabled = true;
         if (btn.dataset.loading) btn.textContent = btn.dataset.loading;
       }
       if (select) select.disabled = true;
       try {
-        const body = new URLSearchParams(new FormData(form));
-        body.set('fragment', '1');
         const res = await fetch(form.action, {
           method: 'POST',
           body,
