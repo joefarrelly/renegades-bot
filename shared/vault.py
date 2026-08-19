@@ -37,7 +37,15 @@ def ranked_mplus_row(mplus_runs: list[dict], dungeon_clears: list[dict]) -> list
     "keystone_level"}` or `{"kind": "dungeon", "dungeon_name", "difficulty"}`, used by both the
     1st/4th/8th-highest slot-filling logic below and /checks/'s Vault tab display
     (web/routers/checks.py:_mplus_slot_cells).
+
+    Confirmed real (guild-wide, 2026-08-19) that Blizzard's dungeon-encounters endpoint also logs
+    a plain MYTHIC-difficulty completion for any dungeon entered via keystone this week, alongside
+    the real keystone run itself -- so a `dungeon_clears` entry sharing a `dungeon_name` with an
+    `mplus_runs` entry is that same run's residual encounter record, not a separate non-keystone
+    clear, and is dropped here rather than inflating the row with a second, phantom slot for one
+    dungeon actually run once.
     """
+    keystoned_dungeons = {r["dungeon_name"] for r in mplus_runs}
     entries = [
         {
             "kind": "keystone",
@@ -56,6 +64,7 @@ def ranked_mplus_row(mplus_runs: list[dict], dungeon_clears: list[dict]) -> list
         # bot/cogs/sync_vault.py:_dungeon_clears_this_week started filtering to the 3 known
         # non-keystone difficulties): silently excluded rather than crashing the whole row.
         if d["difficulty"] in DUNGEON_DIFFICULTY_RANK
+        and d["dungeon_name"] not in keystoned_dungeons
     ]
 
     def _rank(entry: dict) -> tuple[int, int]:

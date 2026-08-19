@@ -72,3 +72,23 @@ async def reserve_qe_run(session: AsyncSession) -> QeUpgradeFinderRun | None:
     session.add(run)
     await session.commit()
     return run
+
+
+async def reap_orphaned_runs(session: AsyncSession) -> None:
+    """Marks any QeUpgradeFinderRun still `status="running"` as failed. Called once at web
+    process startup (see web/main.py's lifespan) -- same rationale as
+    bot.raidbots_run_control.reap_orphaned_runs: spawn_qe_sim_subprocess's subprocess is a child
+    of this process, so a restart always orphans an in-flight run's row.
+    """
+    stale_runs = await session.scalars(
+        select(QeUpgradeFinderRun).where(QeUpgradeFinderRun.status == "running")
+    )
+    now = datetime.now(timezone.utc)
+    reaped = 0
+    for run in stale_runs:
+        run.status = "failed"
+        run.finished_at = now
+        reaped += 1
+    if reaped:
+        await session.commit()
+        log.warning("Reaped %d orphaned QE Live run(s) at startup", reaped)
