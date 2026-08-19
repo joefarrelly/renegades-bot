@@ -19,8 +19,10 @@ def _runs(*levels: int) -> list[dict]:
     return [{"dungeon_name": "Test Dungeon", "keystone_level": lvl} for lvl in levels]
 
 
-def _dungeon_clears(*difficulties: str) -> list[dict]:
-    return [{"dungeon_name": "Test Dungeon", "difficulty": d} for d in difficulties]
+def _dungeon_clears(
+    *difficulties: str, dungeon_name: str = "Other Dungeon"
+) -> list[dict]:
+    return [{"dungeon_name": dungeon_name, "difficulty": d} for d in difficulties]
 
 
 def test_meets_mplus_requirement_needs_at_least_8_runs() -> None:
@@ -60,6 +62,24 @@ def test_ranked_mplus_row_keystones_always_outrank_dungeon_clears() -> None:
     # Even a +2 keystone outranks a Mythic-0 clear, regardless of list order.
     ranked = ranked_mplus_row(_runs(2), _dungeon_clears("MYTHIC"))
     assert [entry["kind"] for entry in ranked] == ["keystone", "dungeon"]
+
+
+def test_ranked_mplus_row_excludes_dungeon_clear_for_a_keystoned_dungeon() -> None:
+    # Blizzard's dungeon-encounters endpoint logs a residual MYTHIC-difficulty completion for a
+    # dungeon entered via keystone this week, alongside the real keystone run itself -- must not
+    # count as a second, separate M+ row entry for the same dungeon.
+    ranked = ranked_mplus_row(
+        _runs(8), _dungeon_clears("MYTHIC", dungeon_name="Test Dungeon")
+    )
+    assert len(ranked) == 1
+    assert ranked[0]["kind"] == "keystone"
+
+
+def test_ranked_mplus_row_keeps_dungeon_clear_for_a_different_dungeon() -> None:
+    ranked = ranked_mplus_row(
+        _runs(8), _dungeon_clears("MYTHIC", dungeon_name="Other Dungeon")
+    )
+    assert len(ranked) == 2
 
 
 def test_ranked_mplus_row_orders_dungeon_clears_by_difficulty() -> None:
