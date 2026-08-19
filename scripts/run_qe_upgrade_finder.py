@@ -32,7 +32,13 @@ Every submission pastes an already-built SimC profile string into QE Live's Impo
 built the same way Raidbots automation builds one: _raider_simc_text/_gear_signature are
 imported straight from scripts/run_raidbots_sims.py rather than duplicated, since the logic is
 identical (RaiderCurrentGear/Raider.race/Raider.level via shared/simc_profile.py); this script
-always calls it with talent_string=None since QE Live doesn't use talents.
+always calls it with talent_string=None since QE Live doesn't use talents. Like Raidbots
+automation, this script also does its own live Blizzard armory re-fetch right before each
+raider's run (_refresh_raider_gear, mirrors scripts/run_raidbots_sims.py's own version but
+writes to QeUpgradeFinderRun.gear_refresh instead of DroptimizerSimRun's), so a submission never
+runs against gear that's gone stale since the last nightly sync (bot/cogs/sync_kills.py): a
+failed live refresh just falls back to the last-synced data rather than aborting the raider's
+run.
 
 Usage (from inside the bot/web container, or standalone: no FastAPI request needed):
     python scripts/run_qe_upgrade_finder.py <run_id> [mode] [target]
@@ -82,6 +88,7 @@ from sqlalchemy import select  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from bot.blizzard import get_token  # noqa: E402
+from bot.cogs.sync_kills import sync_raider_gear_and_profile  # noqa: E402
 from bot.qe_automation import (  # noqa: E402
     HEALER_SPEC_TILES,
     RAID_DIFFICULTIES,
@@ -231,6 +238,63 @@ async def _set_status(run_id: int, current_raider_name: str) -> None:
         await session.commit()
 
 
+async def _record_gear_refresh(
+    run_id: int, raider_name: str, ok: bool, error: str | None
+) -> None:
+    """Mirrors Raidbots automation's _record_gear_refresh: records whether
+    _refresh_raider_gear's live Blizzard armory re-fetch succeeded for one raider, so /admin/
+    can show it alongside that raider's result, same as DroptimizerSimRun.gear_refresh.
+    """
+    async with AsyncSessionLocal() as session:
+        run = await session.get(QeUpgradeFinderRun, run_id)
+        run.gear_refresh = [
+            *run.gear_refresh,
+            {"raider": raider_name, "ok": ok, "error": error},
+        ]
+        await session.commit()
+
+
+async def _refresh_raider_gear(
+    run_id: int,
+    raider: Raider,
+    gear_by_raider: dict[int, list[RaiderCurrentGear]],
+    token: str,
+) -> None:
+    """Mirrors Raidbots automation's _refresh_raider_gear: re-fetches `raider`'s
+    currently-equipped gear and race/level from the Blizzard armory right before their run
+    submits, rather than trusting whatever the last nightly sync captured -- gear can change
+    between the nightly sync and whenever this run happens, and a submitted-to-QE-Live profile
+    should reflect what's actually equipped right now, not a stale snapshot (a stale off_hand
+    row surviving a weapon swap was confirmed live to produce an invalid gear combination QE
+    Live's own Import Gear then rejected outright, timing out every later step of the run).
+
+    Mutates `raider` in place and updates `gear_by_raider[raider.id]` in place. A failed refresh
+    is logged, recorded via _record_gear_refresh, and swallowed rather than aborting this
+    raider's run: falls back to whatever gear was already loaded from the last nightly sync.
+    """
+    try:
+        async with (
+            httpx.AsyncClient(timeout=15) as client,
+            AsyncSessionLocal() as session,
+        ):
+            fresh_raider = await session.get(Raider, raider.id)
+            await sync_raider_gear_and_profile(client, token, session, fresh_raider)
+            await session.commit()
+            raider.race = fresh_raider.race
+            raider.level = fresh_raider.level
+            gear_by_raider[raider.id] = list(
+                await session.scalars(
+                    select(RaiderCurrentGear).where(
+                        RaiderCurrentGear.raider_id == raider.id
+                    )
+                )
+            )
+    except httpx.HTTPError as exc:
+        await _record_gear_refresh(run_id, raider.character_name, False, str(exc))
+        return
+    await _record_gear_refresh(run_id, raider.character_name, True, None)
+
+
 async def _ingest_qe_result(
     session: AsyncSession,
     raider: Raider,
@@ -358,8 +422,9 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
         item_token = await get_token()
     except httpx.HTTPError as exc:
         log.warning(
-            "Could not get a Blizzard token for tier resolution: results will show no tier "
-            "badges: %s",
+            "Could not get a Blizzard token: results will show no tier badges, and gear "
+            "won't be refreshed before each raider's run (last-synced gear will be used "
+            "instead): %s",
             exc,
         )
         item_token = None
@@ -372,9 +437,14 @@ async def main(run_id: int, mode: str | None = None, target: str | None = None) 
             httpx.AsyncClient(timeout=15) as item_client,
         ):
             for raider in eligible:
-                gear_rows = gear_by_raider.get(raider.id, [])
                 existing_signature = gear_snapshot_by_raider.get(raider.id)
                 await _set_status(run_id, f"Submitting {raider.character_name}")
+
+                if item_token is not None:
+                    await _refresh_raider_gear(
+                        run_id, raider, gear_by_raider, item_token
+                    )
+                gear_rows = gear_by_raider.get(raider.id, [])
 
                 try:
                     _raider_precheck(raider, gear_rows)

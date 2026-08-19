@@ -523,7 +523,15 @@
     <div id="qe-subjects" class="divide-y divide-gray-800/60">
       {% for subject in qe_run_subjects %}
       <div class="flex items-center justify-between gap-2 py-1.5 text-xs">
-        <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
+        <span class="flex items-center gap-2">
+          <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
+          {% if subject.gear_ok is not none %}
+          <span class="{{ 'text-green-400' if subject.gear_ok else 'text-red-400' }}"
+            title="{{ 'Gear refreshed from the armory before this run' if subject.gear_ok else 'Live gear refresh failed: used the last nightly-synced gear instead' }}">
+            {{ 'Gear synced' if subject.gear_ok else 'Gear stale' }}
+          </span>
+          {% endif %}
+        </span>
         <span class="{{ qe_status_colors[subject.status] }}">{{ subject.status }}{% if subject.error %}: {{ subject.error }}{% endif %}</span>
       </div>
       {% endfor %}
@@ -632,14 +640,26 @@
         for (const subject of data.subjects) {
           const row = document.createElement('div');
           row.className = 'flex items-center justify-between gap-2 py-1.5 text-xs';
+          const left = document.createElement('span');
+          left.className = 'flex items-center gap-2';
           const nameEl = document.createElement('span');
           nameEl.className = 'font-medium';
           nameEl.style.color = CLASS_COLORS[raiderClasses[subject.name]] || '#e5e7eb';
           nameEl.textContent = subject.name;
+          left.appendChild(nameEl);
+          if (subject.gear_ok !== null && subject.gear_ok !== undefined) {
+            const gearEl = document.createElement('span');
+            gearEl.className = subject.gear_ok ? 'text-green-400' : 'text-red-400';
+            gearEl.title = subject.gear_ok
+              ? 'Gear refreshed from the armory before this run'
+              : 'Live gear refresh failed: used the last nightly-synced gear instead';
+            gearEl.textContent = subject.gear_ok ? 'Gear synced' : 'Gear stale';
+            left.appendChild(gearEl);
+          }
           const statusEl = document.createElement('span');
           statusEl.className = STATUS_COLORS[subject.status] || 'text-gray-400';
           statusEl.textContent = subject.error ? `${subject.status}: ${subject.error}` : subject.status;
-          row.appendChild(nameEl);
+          row.appendChild(left);
           row.appendChild(statusEl);
           wrap.appendChild(row);
         }
