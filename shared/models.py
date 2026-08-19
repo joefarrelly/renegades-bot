@@ -1771,6 +1771,11 @@ class QeUpgradeFinderRun(Base):
     submit_and_capture_result), not a queued multi-minute sim polled later, so there's no
     submitted-but-not-yet-finished window worth tracking. Kept as a field anyway for structural
     parity with DroptimizerSimRun and in case a future change needs it.
+
+    `gear_refresh` mirrors DroptimizerSimRun.gear_refresh: a JSON list of `{raider, ok, error}`,
+    one entry per raider, recording whether `scripts/run_qe_upgrade_finder.py:
+    _refresh_raider_gear`'s live Blizzard armory re-fetch succeeded right before that raider's
+    run was submitted.
     """
 
     __tablename__ = "qe_upgrade_finder_runs"
@@ -1788,6 +1793,7 @@ class QeUpgradeFinderRun(Base):
     skipped: Mapped[int] = mapped_column(Integer, default=0)
     results: Mapped[list] = mapped_column(JSON, default=list)
     pending: Mapped[list] = mapped_column(JSON, default=list)
+    gear_refresh: Mapped[list] = mapped_column(JSON, default=list)
 
     def __repr__(self) -> str:
         return f"<QeUpgradeFinderRun {self.status} {self.completed}/{self.total}>"
