@@ -117,6 +117,13 @@ DIFFICULTY_NAMES = {1: "LFR", 3: "Normal", 4: "Heroic", 5: "Mythic"}
 
 LIVE_REPORT_STALE_AFTER = timedelta(minutes=20)
 
+# A real raid night never produces anywhere near this many pulls in one report. Guards against
+# WCL merging two people's simultaneous live-logging into one report with an inflated/duplicated
+# fight list (confirmed against a live incident: one such report reached 459 fights and blew
+# ingestion's memory usage up to ~2.6GB, repeatedly OOM-killing the bot). Reports over this size
+# are marked ignored instead of processed.
+MAX_REPORT_FIGHTS = 60
+
 # Adaptive polling cadence for Logs._poll (see below): fast only while a report is actually
 # live, slow before one's been seen and for a quiet period right after a pull lands, since a
 # next pull finishing within a minute of the last is very unlikely.
@@ -169,6 +176,28 @@ def _group_by_fight(events: list[dict]) -> dict[int, list[dict]]:
     return grouped
 
 
+def _dedupe_real_fights(fights: list[dict]) -> list[dict]:
+    """Collapse WCL's own real-pull duplicates: two clients live-logging to the same combat
+    log file (see the double-account incident this was added for) makes WCL replay every past
+    real pull as an extra "wipe" entry each time a new one lands, always with the same
+    encounterID and a startTime/endTime within a couple ms of the original (the two clients'
+    clock/network jitter on the same real pull) -- genuinely separate attempts on the same
+    boss are always at least tens of seconds apart, so bucketing to the nearest second is a
+    safe way to tell the two apart. Within a duplicate group, the true kill/wipe outcome is
+    whichever copy has kill=True if any does (the replay copies are always kill=False even for
+    a pull that was actually a kill), otherwise the earliest-seen (lowest id) copy.
+    """
+    groups: dict[tuple[int, int, int], list[dict]] = defaultdict(list)
+    for f in fights:
+        key = (f["encounterID"], f["startTime"] // 1000, f["endTime"] // 1000)
+        groups[key].append(f)
+    deduped = []
+    for group in groups.values():
+        kills = [f for f in group if f.get("kill")]
+        deduped.append(kills[0] if kills else min(group, key=lambda f: f["id"]))
+    return deduped
+
+
 def _annotate_ability_names(
     events: list[dict], ability_lookup: dict[int, dict[str, str | None]]
 ) -> list[dict]:
@@ -202,6 +231,15 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
 
     Returns whether any new fights were actually ingested, so the poller can slow down right
     after a pull lands (see `Logs._poll`).
+
+    Split into three phases so a slow/heavy report doesn't sit inside one long-held DB
+    transaction: phase 1 (below) does only the DB reads/writes needed to know what's new and
+    commits immediately; the report-wide event fetches (the highest-volume, multi-page WCL
+    calls, and the ones a bloated report inflates most) run with no session open at all; phase
+    3 reopens a session for the per-fight processing and writes. Confirmed against a live
+    incident where the previous single-session version sat "idle in transaction" for minutes
+    while paginating events, blocking unrelated queries (e.g. the admin UI marking a report
+    ignored) on the same row.
     """
     async with AsyncSessionLocal() as session:
         if await session.scalar(
@@ -225,11 +263,14 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
     }
     report_end_dt = datetime.fromtimestamp(report["endTime"] / 1000, tz=timezone.utc)
 
+    # Phase 1: figure out what's new, and persist report metadata/stale-fight cleanup
+    # immediately rather than only at the very end of a (potentially aborted) ingest.
     async with AsyncSessionLocal() as session:
         db_report = await session.scalar(
             select(WarcraftLogsReport).where(WarcraftLogsReport.report_code == code)
         )
-        if db_report is None:
+        is_new_report = db_report is None
+        if is_new_report:
             db_report = WarcraftLogsReport(
                 report_code=code,
                 title=report["title"],
@@ -249,6 +290,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 # rather than duplicating its work or crashing with a raw 500.
                 await session.rollback()
                 return False
+            existing_fights: list[Fight] = []
             existing_fight_ids: set[int] = set()
         else:
             db_report.end_time = report_end_dt
@@ -259,7 +301,31 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     .order_by(Fight.pull_number)
                 )
             )
+            existing_fight_ids = {f.wcl_fight_id for f in existing_fights}
 
+        # A live report has no zone yet on the poll that first discovers it; WCL only
+        # classifies title/zone once logging is underway, so re-check on every poll rather
+        # than only capturing these at creation.
+        db_report.title = report["title"]
+        db_report.zone_name = report["zone"]["name"] if report.get("zone") else None
+        db_report.owner_name = report["owner"]["name"] if report.get("owner") else None
+
+        deduped_real_fights = _dedupe_real_fights(
+            [f for f in report["fights"] if f.get("encounterID")]
+        )
+        if len(deduped_real_fights) > MAX_REPORT_FIGHTS:
+            db_report.ignored = True
+            await session.commit()
+            log.warning(
+                "Ignoring report %s: %d real fights (after dedup) exceeds "
+                "MAX_REPORT_FIGHTS=%d",
+                code,
+                len(deduped_real_fights),
+                MAX_REPORT_FIGHTS,
+            )
+            return False
+
+        if not is_new_report:
             # A live pull can carry a real (non-zero) encounterID at the moment we first poll
             # it, then get reclassified as filler by WCL once the report is finalized — this is
             # the boss-reset case, where a pull starts and is instantly reset. Re-check
@@ -281,30 +347,130 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 for i, f in enumerate(existing_fights, start=1):
                     f.pull_number = i
                 await session.flush()
-
-            existing_fight_ids = {f.wcl_fight_id for f in existing_fights}
-
-        # A live report has no zone yet on the poll that first discovers it; WCL only
-        # classifies title/zone once logging is underway, so re-check on every poll rather
-        # than only capturing these at creation.
-        db_report.title = report["title"]
-        db_report.zone_name = report["zone"]["name"] if report.get("zone") else None
-        db_report.owner_name = report["owner"]["name"] if report.get("owner") else None
+                existing_fight_ids = {f.wcl_fight_id for f in existing_fights}
 
         # encounterID == 0 marks filler/trash segments (travel, non-boss pulls between
-        # encounters) rather than an actual boss pull — never store those as fights.
+        # encounters) rather than an actual boss pull — never store those, and deduped_real_fights
+        # has already collapsed any WCL replay duplicates (see _dedupe_real_fights) out of the
+        # real ones.
         new_fights = [
-            f
-            for f in report["fights"]
-            if f["id"] not in existing_fight_ids and f.get("encounterID")
+            f for f in deduped_real_fights if f["id"] not in existing_fight_ids
         ]
-        if not new_fights:
-            await session.commit()
-            return False
+        tracked_abilities = [
+            {
+                "name": r.name,
+                "wow_class": r.wow_class,
+                "kind": r.kind,
+                "cooldown_seconds": r.cooldown_seconds,
+                "ability_id": r.ability_id,
+                "icon": r.icon,
+            }
+            for r in await session.scalars(select(TrackedAbility))
+        ]
+        pull_number_start = len(existing_fight_ids) + 1
+        await session.commit()
 
-        # Only fetch events covering the newly finished fights, not the whole report again —
-        # matters a lot on raid night, where this runs every 15 minutes for hours.
-        events_start = min(f["startTime"] for f in new_fights)
+    if not new_fights:
+        return False
+
+    # Phase 2: the report-wide event fetches, with no DB session open — these are the
+    # highest-volume, multi-page WCL calls (a report with an inflated fight list inflates
+    # these proportionally), and the ones most worth keeping out of an open transaction.
+    # Only fetch events covering the newly finished fights, not the whole report again —
+    # matters a lot on raid night, where this runs every 15 minutes for hours.
+    events_start = min(f["startTime"] for f in new_fights)
+    try:
+        deaths_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client, token, code, "Deaths", events_start, report["endTime"]
+            )
+        )
+        damage_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client,
+                token,
+                code,
+                "DamageTaken",
+                events_start,
+                report["endTime"],
+                include_resources=True,
+            )
+        )
+        casts_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client, token, code, "Casts", events_start, report["endTime"]
+            )
+        )
+        buffs_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client,
+                token,
+                code,
+                "Buffs",
+                events_start,
+                report["endTime"],
+                filter_expression=defensive_buffs_filter_expression(tracked_abilities),
+            )
+        )
+        # hostilityType="Friendlies" scopes to debuffs applied to players (rather than
+        # players' own debuffs on the boss): confirmed ~10k events/report against the
+        # live API, small enough to fetch unfiltered by ability name (unlike Buffs, there's
+        # no fixed small vocabulary to filter by here). Further filtered below to
+        # NPC-sourced entries only, dropping self-inflicted player debuffs (e.g. talent
+        # procs) that aren't boss mechanics.
+        debuffs_raw = await fetch_report_events(
+            client,
+            token,
+            code,
+            "Debuffs",
+            events_start,
+            report["endTime"],
+            hostility_type="Friendlies",
+        )
+        # Midnight Falls' Dawn Crystal holder marker: empty for every other boss, cheap
+        # (filtered by ability name) to always fetch rather than gating by boss name.
+        # Self-sourced (the holder applies it to themself), so unlike debuffs_raw below this
+        # is NOT restricted to NPC-sourced entries. See FightRawEvents.dawn_crystal_debuffs
+        # for what this feeds.
+        dawn_crystal_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client,
+                token,
+                code,
+                "Debuffs",
+                events_start,
+                report["endTime"],
+                filter_expression='ability.name = "Glimmering"',
+                hostility_type="Friendlies",
+            )
+        )
+    except ReportArchivedError:
+        log.warning(
+            "Skipping archived report %s (needs subscriber /user API access)", code
+        )
+        return False
+
+    talent_node_names = await load_talent_node_names()
+    talent_gated_names = set(talent_node_names.values())
+    actor_name_by_id = {a["id"]: a["name"] for a in actors}
+    # WCL actor type "Pet" covers player-owned pets/totems/summons: only "NPC" is an
+    # actual boss/add, confirmed against the live API (a naive `!= "Player"` filter
+    # incorrectly let pet-attributed self-debuffs like Bloodlust's Temporal Displacement
+    # through as if they were boss mechanics).
+    npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
+    debuffs_by_fight = _group_by_fight(
+        [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
+    )
+
+    # Phase 3: per-fight processing and writes. Each fight still makes its own lighter,
+    # non-paginated WCL calls (player details, scoped healing, buff tables, position capture)
+    # interleaved with the DB writes below, since position capture needs each Fight's real id
+    # — unlike phase 2's report-wide fetches, these are bounded by real per-fight event volume,
+    # not by how bloated the report's fight list is.
+    async with AsyncSessionLocal() as session:
+        db_report = await session.scalar(
+            select(WarcraftLogsReport).where(WarcraftLogsReport.report_code == code)
+        )
         tracked_ability_rows = list(await session.scalars(select(TrackedAbility)))
         tracked_abilities = [
             {
@@ -323,90 +489,6 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
             for g in await session.scalars(select(RequiredBuffGroup))
         ]
-        try:
-            deaths_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client, token, code, "Deaths", events_start, report["endTime"]
-                )
-            )
-            damage_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client,
-                    token,
-                    code,
-                    "DamageTaken",
-                    events_start,
-                    report["endTime"],
-                    include_resources=True,
-                )
-            )
-            casts_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client, token, code, "Casts", events_start, report["endTime"]
-                )
-            )
-            buffs_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client,
-                    token,
-                    code,
-                    "Buffs",
-                    events_start,
-                    report["endTime"],
-                    filter_expression=defensive_buffs_filter_expression(
-                        tracked_abilities
-                    ),
-                )
-            )
-            # hostilityType="Friendlies" scopes to debuffs applied to players (rather than
-            # players' own debuffs on the boss): confirmed ~10k events/report against the
-            # live API, small enough to fetch unfiltered by ability name (unlike Buffs, there's
-            # no fixed small vocabulary to filter by here). Further filtered below to
-            # NPC-sourced entries only, dropping self-inflicted player debuffs (e.g. talent
-            # procs) that aren't boss mechanics.
-            debuffs_raw = await fetch_report_events(
-                client,
-                token,
-                code,
-                "Debuffs",
-                events_start,
-                report["endTime"],
-                hostility_type="Friendlies",
-            )
-            # Midnight Falls' Dawn Crystal holder marker: empty for every other boss, cheap
-            # (filtered by ability name) to always fetch rather than gating by boss name.
-            # Self-sourced (the holder applies it to themself), so unlike debuffs_raw below this
-            # is NOT restricted to NPC-sourced entries. See FightRawEvents.dawn_crystal_debuffs
-            # for what this feeds.
-            dawn_crystal_by_fight = _group_by_fight(
-                await fetch_report_events(
-                    client,
-                    token,
-                    code,
-                    "Debuffs",
-                    events_start,
-                    report["endTime"],
-                    filter_expression='ability.name = "Glimmering"',
-                    hostility_type="Friendlies",
-                )
-            )
-        except ReportArchivedError:
-            log.warning(
-                "Skipping archived report %s (needs subscriber /user API access)", code
-            )
-            return False
-
-        talent_node_names = await load_talent_node_names()
-        talent_gated_names = set(talent_node_names.values())
-        actor_name_by_id = {a["id"]: a["name"] for a in actors}
-        # WCL actor type "Pet" covers player-owned pets/totems/summons: only "NPC" is an
-        # actual boss/add, confirmed against the live API (a naive `!= "Player"` filter
-        # incorrectly let pet-attributed self-debuffs like Bloodlust's Temporal Displacement
-        # through as if they were boss mechanics).
-        npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
-        debuffs_by_fight = _group_by_fight(
-            [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
-        )
 
         boss_cache: dict[str, Boss | None] = {}
 
@@ -426,7 +508,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             boss = await _boss_for(boss_name)
             return boss.position_windows if boss else []
 
-        pull_number = len(existing_fight_ids) + 1
+        pull_number = pull_number_start
         for fight in new_fights:
             fight_start = fight["startTime"]
             fight_end = fight["endTime"]
