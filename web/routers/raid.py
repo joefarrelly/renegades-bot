@@ -1880,6 +1880,7 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
             raider.is_active = False
             raider.discord_id = None
             raider.discord_tag = None
+            raider.feedback_channel_id = None
             deactivated += 1
 
     msg = f"Synced {len(characters)} raiders from wowaudit."
@@ -1981,6 +1982,7 @@ async def unlink_raider(
         raise HTTPException(status_code=404, detail="Raider not found")
     raider.discord_id = None
     raider.discord_tag = None
+    raider.feedback_channel_id = None
     await session.commit()
     return RedirectResponse("/raid/", status_code=303)
 
@@ -2065,6 +2067,7 @@ async def link_discord(
 
     raider.discord_id = discord_id
     raider.discord_tag = candidates[0]["tag"]
+    raider.feedback_channel_id = candidates[0]["channel_id"]
     await session.commit()
     return _discord_cell_fragment(
         raider,
@@ -2106,6 +2109,7 @@ async def link_discord_pick(
 
     raider.discord_id = match["id"]
     raider.discord_tag = match["tag"]
+    raider.feedback_channel_id = match["channel_id"]
     await session.commit()
     return _discord_cell_fragment(
         raider,

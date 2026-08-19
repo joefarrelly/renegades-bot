@@ -1,7 +1,6 @@
 """BoE item tracking: log drops via /boe_looted, notify raiders when sold."""
 
 import logging
-import unicodedata
 from datetime import datetime, timezone
 
 import discord
@@ -37,10 +36,6 @@ SLOTS = [
 ]
 
 
-def _ascii_lower(name: str) -> str:
-    return unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode().lower()
-
-
 class Boes(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -49,28 +44,25 @@ class Boes(commands.Cog):
     def cog_unload(self) -> None:
         self.notify_loop.cancel()
 
-    def _feedback_channels(
-        self, guild: discord.Guild
-    ) -> dict[str, discord.TextChannel]:
-        return {
-            _ascii_lower(ch.name): ch
-            for ch in guild.text_channels
-            if ch.category and ch.category.name == settings.discord_raider_category
-        }
-
     def _target_channel(
         self,
         guild: discord.Guild,
-        channel_by_name: dict[str, discord.TextChannel],
         raider: Raider,
     ) -> tuple[discord.TextChannel | None, str]:
         """Resolves where a BoE notification for this raider should go.
 
-        Falls back to DISCORD_BOE_FALLBACK_CHANNEL_ID (with the raider @mentioned in the
-        message, since that channel isn't theirs alone) when they have no personal Feedbacks
-        channel: true for some officers, whose characters were never set up with one.
+        Uses the channel id stamped onto `Raider.feedback_channel_id` at link time (rather than
+        matching channel name against character_name, which breaks for a channel named after an
+        alt/nickname). Falls back to DISCORD_BOE_FALLBACK_CHANNEL_ID (with the raider @mentioned
+        in the message, since that channel isn't theirs alone) when they have no personal
+        Feedbacks channel on record: true for some officers, whose characters were never set up
+        with one.
         """
-        channel = channel_by_name.get(_ascii_lower(raider.character_name))
+        channel = (
+            guild.get_channel(int(raider.feedback_channel_id))
+            if raider.feedback_channel_id
+            else None
+        )
         if channel is not None:
             return channel, ""
         fallback = (
@@ -138,9 +130,7 @@ class Boes(commands.Cog):
 
         guild = interaction.guild
         if guild is not None:
-            channel, mention = self._target_channel(
-                guild, self._feedback_channels(guild), raider
-            )
+            channel, mention = self._target_channel(guild, raider)
             if channel is not None:
                 try:
                     await channel.send(
@@ -188,7 +178,6 @@ class Boes(commands.Cog):
             if guild is None:
                 return
 
-            channel_by_name = self._feedback_channels(guild)
             fallback_channel = (
                 guild.get_channel(settings.discord_boe_fallback_channel_id)
                 if settings.discord_boe_fallback_channel_id
@@ -196,9 +185,7 @@ class Boes(commands.Cog):
             )
 
             for boe in pending:
-                channel, mention = self._target_channel(
-                    guild, channel_by_name, boe.raider
-                )
+                channel, mention = self._target_channel(guild, boe.raider)
 
                 if boe.sold_at and not boe.notification_sent:
                     if channel is not None:
