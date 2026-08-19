@@ -169,6 +169,7 @@ from shared.models import (
     WeeklyVault,
 )
 from shared.vault import (
+    MPLUS_REQUIREMENT_LEVEL,
     MPLUS_SLOT_THRESHOLDS,
     OPTIONS_TARGET,
     RAID_SLOT_THRESHOLDS,
@@ -334,16 +335,25 @@ def _mplus_slot_cell_text(entry: dict) -> str:
 
 def _mplus_slot_cells(mplus_runs: list[dict], dungeon_clears: list[dict]) -> list[dict]:
     ranked = ranked_mplus_row(mplus_runs, dungeon_clears)
-    return [
-        _slot_cell(
+    cells = []
+    for threshold in _MPLUS_SLOT_THRESHOLDS:
+        filled_entry = ranked[threshold - 1] if len(ranked) >= threshold else None
+        cell = _slot_cell(
             len(ranked),
             threshold,
-            _mplus_slot_cell_text(ranked[threshold - 1])
-            if len(ranked) >= threshold
-            else "",
+            _mplus_slot_cell_text(filled_entry) if filled_entry else "",
         )
-        for threshold in _MPLUS_SLOT_THRESHOLDS
-    ]
+        # Green rather than the usual plain-white "filled" text once the slot's actual run is a
+        # real +10-or-above keystone, i.e. it clears MPLUS_REQUIREMENT_LEVEL, the same bar
+        # meets_mplus_requirement checks against -- a non-keystone dungeon clear or a keystone
+        # below +10 fills the slot count-wise but never earns this highlight.
+        cell["meets_level"] = bool(
+            filled_entry
+            and filled_entry["kind"] == "keystone"
+            and filled_entry["keystone_level"] >= MPLUS_REQUIREMENT_LEVEL
+        )
+        cells.append(cell)
+    return cells
 
 
 # Thresholds/counting logic live in shared/vault.py, shared with the reminder cog.

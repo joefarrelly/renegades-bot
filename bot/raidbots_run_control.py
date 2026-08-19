@@ -69,3 +69,25 @@ async def reserve_raidbots_run(session: AsyncSession) -> DroptimizerSimRun | Non
     session.add(run)
     await session.commit()
     return run
+
+
+async def reap_orphaned_runs(session: AsyncSession) -> None:
+    """Marks any DroptimizerSimRun still `status="running"` as failed. Called once at web
+    process startup (see web/main.py's lifespan): spawn_raidbots_sim_subprocess's subprocess is a
+    child of this very process, so a restart (deploy, crash, manual) always kills it mid-run,
+    leaving its row stuck at "running" forever with nothing else to mark it failed -- which then
+    permanently blocks reserve_raidbots_run's one-run-at-a-time guard. A "running" row seen at
+    startup is therefore guaranteed orphaned, never a run genuinely still in progress elsewhere.
+    """
+    stale_runs = await session.scalars(
+        select(DroptimizerSimRun).where(DroptimizerSimRun.status == "running")
+    )
+    now = datetime.now(timezone.utc)
+    reaped = 0
+    for run in stale_runs:
+        run.status = "failed"
+        run.finished_at = now
+        reaped += 1
+    if reaped:
+        await session.commit()
+        log.warning("Reaped %d orphaned Raidbots sim run(s) at startup", reaped)

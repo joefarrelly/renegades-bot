@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -5,6 +8,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
+from bot.qe_run_control import reap_orphaned_runs as reap_qe_runs
+from bot.raidbots_run_control import reap_orphaned_runs as reap_raidbots_runs
+from shared.database import AsyncSessionLocal
 from web.config import settings
 from web.deps import get_effective_user
 from web.routers import (
@@ -18,7 +24,22 @@ from web.routers import (
 )
 from web.routers import settings as settings_router
 
-app = FastAPI(title="RenegadesBot Admin", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Reaps any Raidbots/QE Live automation run left `status="running"` from before this
+    process started -- see bot.raidbots_run_control.reap_orphaned_runs's docstring for why such a
+    row is guaranteed orphaned rather than genuinely still in progress.
+    """
+    async with AsyncSessionLocal() as session:
+        await reap_raidbots_runs(session)
+        await reap_qe_runs(session)
+    yield
+
+
+app = FastAPI(
+    title="RenegadesBot Admin", docs_url=None, redoc_url=None, lifespan=lifespan
+)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 
 app.include_router(auth.router)
