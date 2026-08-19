@@ -532,6 +532,14 @@ class Raider(Base):
     # linked raiders) or an extra bulk API call on every page load for something that's
     # already cheaply available from the bot's own gateway member cache.
     discord_tag: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # The raider's personal Feedbacks-category channel id, stamped at link time (Roster tab's
+    # "Link via feedback channel" and its unclaimed-members picker, web/routers/raid.py:
+    # link_discord/link_discord_pick) rather than re-derived by matching channel name against
+    # character_name on every notification: a channel is sometimes named after an alt/nickname
+    # that doesn't match character_name exactly (e.g. a channel named "tiu" for a raider whose
+    # character_name is "Vetiurinary"), which used to silently fall through to the BoE/vault
+    # fallback channel. Cleared alongside discord_id whenever a raider is unlinked or deactivated.
+    feedback_channel_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     role: Mapped[str] = mapped_column(String(10), default="melee")
     # Set once per raider in /raid/'s Roster tab (shared/class_data.py:CLASS_SPECS), separate
