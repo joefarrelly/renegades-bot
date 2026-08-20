@@ -401,7 +401,11 @@
         } else {
           // data-ability-id (not shown, just carried through to the create form on click) is
           // what makes two same-named results distinguishable server-side: see the note above
-          // the create form. Hovering either result's Wowhead link still shows its real spell id.
+          // the create form. When the same name appears more than once (two different spell ids
+          // sharing a display name), each result also shows its ability id so they're
+          // distinguishable in the list itself, not just on hover.
+          const nameCounts = {};
+          results.forEach(r => { nameCounts[r.name] = (nameCounts[r.name] || 0) + 1; });
           resultsEl.innerHTML = results.map(r =>
             // ability_id 1/3 are WCL's reserved ids for a killing blow that isn't a real spell
             // (melee auto-attack / fall damage) -- wowhead.com/spell=1 and /spell=3 are unrelated
@@ -411,6 +415,7 @@
               class="flagged-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
               ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
               <span class="text-white">${r.name}</span>
+              ${nameCounts[r.name] > 1 ? `<span class="text-gray-400 text-xs">#${r.ability_id}</span>` : ''}
               ${r.death_only ? '<span class="text-amber-400 text-xs" title="Never seen as a DamageTaken event -- only ever an outright kill in the Deaths log">Deaths only</span>' : ''}
             </a>`
           ).join('');
@@ -469,6 +474,11 @@
         if (results.length === 0) {
           resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities with a known spell ID found in this boss\'s ingested logs.</p>';
         } else {
+          // When the same name appears more than once (two different spell ids sharing a
+          // display name), each result also shows its ability id so they're distinguishable in
+          // the list itself, not just on hover.
+          const nameCounts = {};
+          results.forEach(r => { nameCounts[r.name] = (nameCounts[r.name] || 0) + 1; });
           resultsEl.innerHTML = results.map(r =>
             // ability_id 1/3 are WCL's reserved ids for a killing blow that isn't a real spell
             // (melee auto-attack / fall damage) -- wowhead.com/spell=1 and /spell=3 are unrelated
@@ -478,6 +488,7 @@
               class="displayname-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
               ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
               <span class="text-white">${r.name}</span>
+              ${nameCounts[r.name] > 1 ? `<span class="text-gray-400 text-xs">#${r.ability_id}</span>` : ''}
               ${r.death_only ? '<span class="text-amber-400 text-xs" title="Never seen as a DamageTaken event -- only ever an outright kill in the Deaths log">Deaths only</span>' : ''}
             </a>`
           ).join('');

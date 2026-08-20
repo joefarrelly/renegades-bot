@@ -11,6 +11,7 @@ from bot.wcl_analysis import (
     distinct_ability_names,
     distinct_death_only_ability_names,
     fight_ability_usage,
+    mephitic_thrash_violations,
     spaced_class_name,
     ulatek_egg_violations,
 )
@@ -466,6 +467,65 @@ def test_ulatek_egg_violations_splits_cluster_beyond_window() -> None:
     debuffs = _egg_debuff(1, applied=0, removed=10000)
     violations = ulatek_egg_violations(hits, debuffs, [], actor_lookup)
     assert len(violations) == 2
+
+
+def _thrash_hit(target_id: int, ts: int) -> dict:
+    return {
+        "targetID": target_id,
+        "abilityGameID": 1296301,
+        "ability_name": "Mephitic Thrash",
+        "ability_icon": "icon.jpg",
+        "timestamp": ts,
+    }
+
+
+def _thrash_debuff(target_id: int, applied: int, removed: int | None) -> list[dict]:
+    events = [
+        {
+            "targetID": target_id,
+            "abilityGameID": 1296301,
+            "type": "applydebuff",
+            "timestamp": applied,
+        }
+    ]
+    if removed is not None:
+        events.append(
+            {
+                "targetID": target_id,
+                "abilityGameID": 1296301,
+                "type": "removedebuff",
+                "timestamp": removed,
+            }
+        )
+    return events
+
+
+def test_mephitic_thrash_violations_flags_double_hit_within_window() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # The slam lands ~1ms after the normal DoT tick it coincides with -- confirmed on a real pull.
+    hits = [_thrash_hit(1, 5000), _thrash_hit(1, 5001)]
+    debuffs = _thrash_debuff(1, applied=0, removed=10000)
+    violations = mephitic_thrash_violations(hits, debuffs, actor_lookup)
+    assert len(violations) == 1
+    assert violations[0]["player"] == "Alice"
+    assert violations[0]["ability"] == "Mephitic Thrash"
+    assert violations[0]["ability_id"] == 1296301
+    assert violations[0]["timestamp_ms"] == 5000
+
+
+def test_mephitic_thrash_violations_ignores_normal_tick_cadence() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # Everyone takes the raid-wide DoT tick roughly every 2s -- not a violation on its own.
+    hits = [_thrash_hit(1, 1000), _thrash_hit(1, 3000), _thrash_hit(1, 5000)]
+    debuffs = _thrash_debuff(1, applied=0, removed=10000)
+    assert mephitic_thrash_violations(hits, debuffs, actor_lookup) == []
+
+
+def test_mephitic_thrash_violations_empty_with_no_debuff_data() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    hits = [_thrash_hit(1, 5000), _thrash_hit(1, 5001)]
+    # No debuff data at all (any boss but Ula'tek) -> no violation.
+    assert mephitic_thrash_violations(hits, [], actor_lookup) == []
 
 
 def test_death_usage_entries_shape() -> None:
