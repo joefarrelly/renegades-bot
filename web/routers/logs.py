@@ -38,10 +38,10 @@ Details' avoidable-damage hits use, since damage amount/hp% aren't relevant here
 violations" section (also hidden if empty) follows the same format for `ulatek_egg_violations()`
 ("<player> hit by/died to <ability> while holding an egg"): reads `FightRawEvents.debuffs`/
 `damage_taken`/`deaths` directly, no dedicated ingestion column needed since everything involved
-is already boss-sourced. A "Mephitic Thrash violations" section follows the same format again for
-`mephitic_thrash_violations()` ("<player> hit by Mephitic Thrash while standing in it"): identifies
-the melee-range slam by its tell-tale double damage_taken event rather than a distinct ability id,
-since it shares an id with the raid-wide DoT tick.
+is already boss-sourced. A "Tail Slam violations" section follows the same format again for
+`mephitic_thrash_violations()` ("<player> hit by the slam circle that applies <ability>"):
+identifies the melee-range slam by its tell-tale double damage_taken event rather than a distinct
+ability id, since it shares an id with the raid-wide DoT tick.
 
 Details tab
 -----------

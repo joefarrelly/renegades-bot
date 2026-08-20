@@ -1111,6 +1111,12 @@ MEPHITIC_THRASH_ABILITY_ID = 1296301
 # taking the normal tick has exactly one event at that moment. Started at 50ms: comfortably above
 # the observed ~1ms gap, comfortably below the ~2000ms normal tick cadence.
 MEPHITIC_THRASH_CLUSTER_WINDOW_MS = 50
+# The slam always lands on the debuff's very first application (the cast that knocks a
+# too-close player back also applies the DoT to everyone): confirmed on that same real pull, all
+# three violations' earlier damage event landed 1-2ms *before* WCL logged the applydebuff for that
+# span, not after it -- the same log-ordering quirk ULATEK_EGG_REMOVAL_GRACE_MS works around.
+# Without this grace window the span-active check below would reject every real violation.
+MEPHITIC_THRASH_APPLY_GRACE_MS = 50
 
 
 def mephitic_thrash_violations(
@@ -1122,8 +1128,9 @@ def mephitic_thrash_violations(
     double damage_taken event (see MEPHITIC_THRASH_CLUSTER_WINDOW_MS) rather than a distinct
     ability id, since the slam shares its id with the raid-wide DoT tick. Empty for every boss
     but Ula'tek, since MEPHITIC_THRASH_ABILITY_ID never appears elsewhere. Shown on the Summary
-    tab as "<player> hit by Mephitic Thrash while standing in it": damage amount/hp% aren't
-    relevant to that framing, same reasoning as dawn_crystal_violations/ulatek_egg_violations.
+    tab's "Tail Slam violations" section as "<player> hit by the slam circle that applies
+    <ability>": damage amount/hp% aren't relevant to that framing, same reasoning as
+    dawn_crystal_violations/ulatek_egg_violations.
     """
     if not debuffs:
         return []
@@ -1149,7 +1156,8 @@ def mephitic_thrash_violations(
             if later["timestamp"] - earlier_ts > MEPHITIC_THRASH_CLUSTER_WINDOW_MS:
                 continue
             if not any(
-                start <= earlier_ts and (end is None or earlier_ts <= end)
+                start - MEPHITIC_THRASH_APPLY_GRACE_MS <= earlier_ts
+                and (end is None or earlier_ts <= end)
                 for start, end in spans
             ):
                 continue

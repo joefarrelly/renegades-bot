@@ -521,6 +521,18 @@ def test_mephitic_thrash_violations_ignores_normal_tick_cadence() -> None:
     assert mephitic_thrash_violations(hits, debuffs, actor_lookup) == []
 
 
+def test_mephitic_thrash_violations_flags_hit_just_before_logged_apply() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # Confirmed on a real pull (report 54 / pull 15): the slam's double hit lands 1-2ms *before*
+    # WCL logs the applydebuff for that span, not after it -- MEPHITIC_THRASH_APPLY_GRACE_MS
+    # exists to still count this as "while standing in it".
+    hits = [_thrash_hit(1, 39095), _thrash_hit(1, 39096)]
+    debuffs = _thrash_debuff(1, applied=39097, removed=49089)
+    violations = mephitic_thrash_violations(hits, debuffs, actor_lookup)
+    assert len(violations) == 1
+    assert violations[0]["timestamp_ms"] == 39095
+
+
 def test_mephitic_thrash_violations_empty_with_no_debuff_data() -> None:
     actor_lookup = build_actor_lookup(ACTORS)
     hits = [_thrash_hit(1, 5000), _thrash_hit(1, 5001)]
