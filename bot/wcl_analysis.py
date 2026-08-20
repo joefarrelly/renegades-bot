@@ -12,6 +12,13 @@ from collections import defaultdict
 from typing import Any
 
 DEATH_WINDOW_MS = 10_000
+# Spells that damage their own caster but WCL doesn't attribute to that caster's own actor id
+# (sourceID == targetID, the usual self-inflicted signal -- see distinct_ability_names): instead
+# these come through as sourceID -1 ("Environment"), the same bucket real unattributed boss
+# ground-effect mechanics (pools, wells, fumes, ...) also use, so source alone can't tell them
+# apart. A short, stable, hand-verified list rather than a source-based rule for exactly that
+# reason -- confirmed against this guild's own ingested logs (see the PR that added this).
+SELF_INFLICTED_ABILITY_IDS = {32409}  # Shadow Word: Death recoil
 # How close a resource sample (from damage/healing events) has to be to a consumable cast to
 # be trusted as "the HP they used it at": consumable casts don't carry their own resource
 # snapshot, so this is always an approximation from the nearest sampled event.
@@ -903,7 +910,9 @@ def dawn_crystal_violations(
     return hits
 
 
-def distinct_ability_names(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def distinct_ability_names(
+    events: list[dict[str, Any]], exclude_self_sourced: bool = False
+) -> list[dict[str, Any]]:
     """Distinct {name, ability_id, icon} seen in an event list, stored on
     FightRawEvents.damage_ability_names/debuff_ability_names at ingest time.
 
@@ -911,9 +920,22 @@ def distinct_ability_names(events: list[dict[str, Any]]) -> list[dict[str, Any]]
     browsing BossFlaggedAbility candidates by unnesting that directly for every officer
     keystroke is prohibitively slow (confirmed: 13s+ for a boss with 234 ingested pulls). This
     is the small (dozens of entries) cached index search uses instead.
+
+    `exclude_self_sourced=True` (used for damage_taken, which -- unlike debuffs -- isn't already
+    restricted to NPC-sourced entries upstream) drops events where `sourceID == targetID`: a
+    player damaging themselves (e.g. Burning Rush) rather than a boss mechanic, so it shouldn't
+    show up as an avoidable-damage/heal-absorb/display-name candidate. Same "source == target
+    means self-inflicted" convention already used for FightRawEvents.dawn_crystal_debuffs.
+    Also drops SELF_INFLICTED_ABILITY_IDS regardless of source, for spells WCL doesn't attribute
+    to their own caster this way (see that constant's own comment).
     """
     seen: dict[str, dict[str, Any]] = {}
     for event in events:
+        if exclude_self_sourced and (
+            event.get("sourceID") == event.get("targetID")
+            or event.get("abilityGameID") in SELF_INFLICTED_ABILITY_IDS
+        ):
+            continue
         name = _ability_name(event)
         if name not in seen:
             seen[name] = {
@@ -921,4 +943,37 @@ def distinct_ability_names(events: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "ability_id": event.get("abilityGameID"),
                 "icon": event.get("ability_icon"),
             }
+    return sorted(seen.values(), key=lambda a: a["name"])
+
+
+def distinct_death_only_ability_names(
+    deaths: list[dict[str, Any]], damage_taken: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Distinct {name, ability_id, icon} of killing abilities (Deaths' killing_ability_name/
+    killingAbilityGameID/killing_ability_icon) that never appear anywhere in this fight's own
+    damage_taken -- an outright kill with no corresponding DamageTaken event (e.g. an
+    instant-kill mechanic), so it would never surface via damage_ability_names' avoidable-
+    damage/display-name search. Stored on FightRawEvents.death_only_ability_names, unioned into
+    that search alongside damage_ability_names (see
+    web/routers/settings.py:_search_boss_ability_names).
+
+    Checked against every damage_taken name, not just distinct_ability_names'
+    exclude_self_sourced=True cache: a self-inflicted killing blow (e.g. Shadow Word: Death)
+    still generated a real DamageTaken event, so it's correctly excluded here even though it's
+    also filtered out of the avoidable-damage candidate list for being self-sourced.
+    """
+    damage_names = {_ability_name(e) for e in damage_taken}
+    seen: dict[str, dict[str, Any]] = {}
+    for death in deaths:
+        ability_id = death.get("killingAbilityGameID")
+        if ability_id is None:
+            continue
+        name = death.get("killing_ability_name") or "Unknown Ability"
+        if name in damage_names or name in seen:
+            continue
+        seen[name] = {
+            "name": name,
+            "ability_id": ability_id,
+            "icon": death.get("killing_ability_icon"),
+        }
     return sorted(seen.values(), key=lambda a: a["name"])

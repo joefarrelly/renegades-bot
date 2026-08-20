@@ -76,7 +76,12 @@ from sqlalchemy.orm import selectinload
 
 from bot.config import settings
 from bot.tracked_abilities import defensive_buffs_filter_expression
-from bot.wcl_analysis import DEATH_WINDOW_MS, analyze_fight, distinct_ability_names
+from bot.wcl_analysis import (
+    DEATH_WINDOW_MS,
+    analyze_fight,
+    distinct_ability_names,
+    distinct_death_only_ability_names,
+)
 from bot.wcl_client import (
     ReportArchivedError,
     fetch_player_details,
@@ -668,8 +673,13 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     buffs=buffs,
                     healing=healing,
                     player_details=player_details,
-                    damage_ability_names=distinct_ability_names(damage_taken),
+                    damage_ability_names=distinct_ability_names(
+                        damage_taken, exclude_self_sourced=True
+                    ),
                     debuff_ability_names=distinct_ability_names(debuffs),
+                    death_only_ability_names=distinct_death_only_ability_names(
+                        deaths, damage_taken
+                    ),
                     debuffs=debuffs,
                     dawn_crystal_debuffs=dawn_crystal_debuffs,
                     buff_tables=buff_tables,
