@@ -787,22 +787,52 @@ def fight_ability_usage(
 
 def avoidable_damage_hits(
     damage_taken: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
     actor_lookup: dict[int, dict[str, Any]],
     avoidable_ids: set[int],
 ) -> list[dict[str, Any]]:
     """Every hit on an officer-flagged avoidable ability, whole fight, any target. Matched by
     ability_id, not name: see BossFlaggedAbility's docstring for why.
+
+    Some avoidable abilities are a single instant hit (e.g. Heaven's Glaives, Dark Quasar) -- each
+    DamageTaken event is its own mistake. Others are a standing-in-it ground effect that also
+    applies a same-id debuff (e.g. Caustic Waves) and ticks repeatedly while the target remains
+    inside: without collapsing those, one continuous stand-in-it would wrongly show as several
+    separate violations, one per tick. So for any ability_id that has debuff apply/remove events
+    of its own (via build_debuff_intervals_by_id), every DamageTaken event falling inside one
+    continuous applydebuff-to-removedebuff span is merged into a single hit -- amount summed
+    across the whole span, hp_pct_after from the span's last tick, timestamp from its first --
+    and only leaving the effect and re-entering (a new apply after a remove) counts as a new
+    violation. Abilities with no matching debuff data (the instant-hit case) keep the old
+    one-event-one-hit behavior, since there's no span to collapse into.
     """
     if not avoidable_ids:
         return []
-    hits = []
-    for event in damage_taken:
-        if event.get("abilityGameID") not in avoidable_ids:
+    intervals = build_debuff_intervals_by_id(debuffs)
+    groups: dict[tuple, dict[str, Any]] = {}
+    order: list[tuple] = []
+    for index, event in enumerate(damage_taken):
+        ability_id = event.get("abilityGameID")
+        if ability_id not in avoidable_ids:
             continue
-        name = _ability_name(event)
-        target = actor_lookup.get(event["targetID"])
+        target_id = event["targetID"]
+        target = actor_lookup.get(target_id)
         if target is None:
             continue
+        ts = event["timestamp"]
+        span_start = next(
+            (
+                start
+                for start, end in intervals.get((target_id, ability_id), [])
+                if start <= ts and (end is None or ts <= end)
+            ),
+            None,
+        )
+        group_key = (
+            (target_id, ability_id, span_start)
+            if span_start is not None
+            else (target_id, ability_id, "single", index)
+        )
         hit_points = event.get("hitPoints")
         max_hit_points = event.get("maxHitPoints")
         hp_pct_after = (
@@ -810,18 +840,22 @@ def avoidable_damage_hits(
             if hit_points is not None and max_hit_points
             else None
         )
-        hits.append(
-            {
+        if group_key not in groups:
+            order.append(group_key)
+            groups[group_key] = {
                 "player": target["name"],
                 "class": target.get("class"),
-                "ability": name,
-                "ability_id": event.get("abilityGameID"),
+                "ability": _ability_name(event),
+                "ability_id": ability_id,
                 "icon": event.get("ability_icon"),
-                "timestamp_ms": event["timestamp"],
-                "amount": event.get("amount", 0),
+                "timestamp_ms": ts,
+                "amount": 0,
                 "hp_pct_after": hp_pct_after,
             }
-        )
+        groups[group_key]["amount"] += event.get("amount", 0)
+        groups[group_key]["hp_pct_after"] = hp_pct_after
+
+    hits = [groups[key] for key in order]
     hits.sort(key=lambda e: e["timestamp_ms"])
     return hits
 

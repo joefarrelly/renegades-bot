@@ -169,7 +169,7 @@ def test_avoidable_damage_hits_filters_by_ability_id() -> None:
             "timestamp": 2000,
         },
     ]
-    hits = avoidable_damage_hits(damage_taken, actor_lookup, {100})
+    hits = avoidable_damage_hits(damage_taken, [], actor_lookup, {100})
     assert len(hits) == 1
     assert hits[0]["ability"] == "Bad Puddle"
     assert hits[0]["player"] == "Alice"
@@ -179,7 +179,87 @@ def test_avoidable_damage_hits_filters_by_ability_id() -> None:
 def test_avoidable_damage_hits_empty_when_no_avoidable_ids() -> None:
     actor_lookup = build_actor_lookup(ACTORS)
     damage_taken = [{"targetID": 1, "abilityGameID": 100, "timestamp": 1000}]
-    assert avoidable_damage_hits(damage_taken, actor_lookup, set()) == []
+    assert avoidable_damage_hits(damage_taken, [], actor_lookup, set()) == []
+
+
+def test_avoidable_damage_hits_collapses_ticks_within_one_debuff_span() -> None:
+    """A standing-in-it ground effect (same ability_id as damage and debuff) that ticks
+    repeatedly while held should show as one hit, not one per tick."""
+    actor_lookup = build_actor_lookup(ACTORS)
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "ability_name": "Caustic Waves",
+            "ability_icon": "waves.jpg",
+            "amount": 1000,
+            "hitPoints": 9000,
+            "maxHitPoints": 10000,
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "ability_name": "Caustic Waves",
+            "ability_icon": "waves.jpg",
+            "amount": 1000,
+            "hitPoints": 8000,
+            "maxHitPoints": 10000,
+            "timestamp": 3000,
+        },
+    ]
+    debuffs = [
+        {"targetID": 1, "abilityGameID": 100, "type": "applydebuff", "timestamp": 900},
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "type": "removedebuff",
+            "timestamp": 4000,
+        },
+    ]
+    hits = avoidable_damage_hits(damage_taken, debuffs, actor_lookup, {100})
+    assert len(hits) == 1
+    assert hits[0]["amount"] == 2000
+    assert hits[0]["timestamp_ms"] == 1000
+    assert hits[0]["hp_pct_after"] == 80
+
+
+def test_avoidable_damage_hits_reapplied_debuff_is_a_new_hit() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "ability_name": "Caustic Waves",
+            "amount": 1000,
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "ability_name": "Caustic Waves",
+            "amount": 1000,
+            "timestamp": 5000,
+        },
+    ]
+    debuffs = [
+        {"targetID": 1, "abilityGameID": 100, "type": "applydebuff", "timestamp": 900},
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "type": "removedebuff",
+            "timestamp": 2000,
+        },
+        {"targetID": 1, "abilityGameID": 100, "type": "applydebuff", "timestamp": 4900},
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "type": "removedebuff",
+            "timestamp": 6000,
+        },
+    ]
+    hits = avoidable_damage_hits(damage_taken, debuffs, actor_lookup, {100})
+    assert len(hits) == 2
 
 
 def _crystal_hit(target_id: int, ts: int, ability: str = "Heaven's Glaives") -> dict:
