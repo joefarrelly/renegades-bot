@@ -12,6 +12,7 @@ from bot.wcl_analysis import (
     distinct_death_only_ability_names,
     fight_ability_usage,
     spaced_class_name,
+    ulatek_egg_violations,
 )
 
 ACTORS = [
@@ -248,6 +249,142 @@ def test_dawn_crystal_violations_splits_cluster_beyond_window() -> None:
     ]  # 4s apart, over the 2s window
     debuffs = _crystal_debuff(1, applied=0, removed=None)
     violations = dawn_crystal_violations(hits, debuffs, actor_lookup)
+    assert len(violations) == 2
+
+
+def _egg_hit(target_id: int, ts: int, ability: str = "Caustic Waves") -> dict:
+    return {
+        "targetID": target_id,
+        "abilityGameID": 2,
+        "ability_name": ability,
+        "timestamp": ts,
+    }
+
+
+def _egg_debuff(target_id: int, applied: int, removed: int | None) -> list[dict]:
+    events = [
+        {
+            "targetID": target_id,
+            "type": "applydebuff",
+            "ability_name": "Malignant Shell",
+            "timestamp": applied,
+        }
+    ]
+    if removed is not None:
+        events.append(
+            {
+                "targetID": target_id,
+                "type": "removedebuff",
+                "ability_name": "Malignant Shell",
+                "timestamp": removed,
+            }
+        )
+    return events
+
+
+def _egg_death(target_id: int, ts: int, ability: str = "Melee") -> dict:
+    return {
+        "targetID": target_id,
+        "timestamp": ts,
+        "killingAbilityGameID": 1,
+        "killing_ability_name": ability,
+        "killing_ability_icon": "icon.jpg",
+    }
+
+
+def _egg_tick(target_id: int, ts: int) -> dict:
+    # Malignant Shell also deals its own periodic self-damage while held: the signal
+    # ulatek_egg_violations uses to corroborate an open (unclosed) interval, see
+    # ULATEK_EGG_TICK_CORROBORATION_WINDOW_MS.
+    return {
+        "targetID": target_id,
+        "abilityGameID": 3,
+        "ability_name": "Malignant Shell",
+        "timestamp": ts,
+    }
+
+
+def test_ulatek_egg_violations_requires_debuff_active() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    hits = [_egg_hit(1, 5000)]
+    # No debuff at all -> not holding an egg -> no violation.
+    assert ulatek_egg_violations(hits, [], [], actor_lookup) == []
+
+    debuffs = _egg_debuff(1, applied=6000, removed=None)  # applied after the hit
+    assert ulatek_egg_violations(hits, debuffs, [], actor_lookup) == []
+
+
+def test_ulatek_egg_violations_flags_hit_while_holding_egg() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    hits = [_egg_hit(1, 5000)]
+    debuffs = _egg_debuff(1, applied=1000, removed=10000)
+    violations = ulatek_egg_violations(hits, debuffs, [], actor_lookup)
+    assert len(violations) == 1
+    assert violations[0]["player"] == "Alice"
+    assert violations[0]["ability"] == "Caustic Waves"
+    assert violations[0]["died"] is False
+
+
+def test_ulatek_egg_violations_flags_hit_that_triggers_removal() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # The hit itself pops the egg: WCL can log the removedebuff a few ms before the triggering
+    # damage event, not strictly after it.
+    hits = [_egg_hit(1, 5024)]
+    debuffs = _egg_debuff(1, applied=1000, removed=5000)
+    violations = ulatek_egg_violations(hits, debuffs, [], actor_lookup)
+    assert len(violations) == 1
+    assert violations[0]["timestamp_ms"] == 5024
+
+
+def test_ulatek_egg_violations_flags_death_while_holding_egg() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    debuffs = _egg_debuff(1, applied=1000, removed=None)
+    # A real holder's last self-damage tick lands within about a tick cadence of their death.
+    damage_taken = [_egg_tick(1, 4000), _egg_tick(1, 4900)]
+    deaths = [_egg_death(1, 5031)]
+    violations = ulatek_egg_violations(damage_taken, debuffs, deaths, actor_lookup)
+    assert len(violations) == 1
+    assert violations[0]["player"] == "Alice"
+    assert violations[0]["ability"] == "Melee"
+    assert violations[0]["died"] is True
+
+
+def test_ulatek_egg_violations_ignores_death_with_no_ticks() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    debuffs = _egg_debuff(1, applied=1000, removed=None)
+    deaths = [_egg_death(1, 5000)]
+    # Never actually ticked (e.g. died before the debuff was ever a real hold) -> no violation.
+    assert ulatek_egg_violations([], debuffs, deaths, actor_lookup) == []
+
+
+def test_ulatek_egg_violations_ignores_death_long_after_last_tick() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    debuffs = _egg_debuff(1, applied=1000, removed=None)
+    # Ticks stop well before death (e.g. the egg was deposited, but WCL never logged the
+    # removedebuff before a wipe ended the pull) -> not a violation, see
+    # ULATEK_EGG_TICK_CORROBORATION_WINDOW_MS's own comment for the real wipe this mirrors.
+    damage_taken = [_egg_tick(1, 4000), _egg_tick(1, 5000)]
+    deaths = [_egg_death(1, 30000)]
+    assert ulatek_egg_violations(damage_taken, debuffs, deaths, actor_lookup) == []
+
+
+def test_ulatek_egg_violations_merges_cluster_within_window() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    hits = [_egg_hit(1, 1000), _egg_hit(1, 1500), _egg_hit(1, 2000)]
+    debuffs = _egg_debuff(1, applied=0, removed=10000)
+    violations = ulatek_egg_violations(hits, debuffs, [], actor_lookup)
+    assert len(violations) == 1
+    assert violations[0]["timestamp_ms"] == 1000
+
+
+def test_ulatek_egg_violations_splits_cluster_beyond_window() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    hits = [
+        _egg_hit(1, 1000),
+        _egg_hit(1, 5000),
+    ]  # 4s apart, over the 2s window
+    debuffs = _egg_debuff(1, applied=0, removed=10000)
+    violations = ulatek_egg_violations(hits, debuffs, [], actor_lookup)
     assert len(violations) == 2
 
 

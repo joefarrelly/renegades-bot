@@ -246,6 +246,22 @@
   </div>
 </section>
 {% endif %}
+{% if ulatek_egg_violations %}
+<section class="mt-6">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Ula'tek egg violations</h2>
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+    {% for hit in ulatek_egg_violations %}
+    <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+      <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+      <span>{{ 'died to' if hit.died else 'hit by' }}</span>
+      {{ ability_link(hit.icon, hit.ability_id, ability_display_names.get(hit.ability_id, hit.ability)) }}
+      <span>while holding an egg</span>
+      <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 </div>
 
 <div id="panel-details" class="fight-panel hidden">

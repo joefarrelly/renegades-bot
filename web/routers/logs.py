@@ -28,7 +28,11 @@ exists for it -- Details/Player/boss-consistency views intentionally keep showin
 and the time of death. Below that, a "Dawn Crystal violations" section (hidden if empty) lists
 every hit matched by `dawn_crystal_violations()` (see `FightRawEvents.dawn_crystal_debuffs`) as
 "<player> hit by <ability> while holding crystal (mm:ss)": its own row format, not the chip macro
-Details' avoidable-damage hits use, since damage amount/hp% aren't relevant here.
+Details' avoidable-damage hits use, since damage amount/hp% aren't relevant here. A "Ula'tek egg
+violations" section (also hidden if empty) follows the same format for `ulatek_egg_violations()`
+("<player> hit by/died to <ability> while holding an egg"): reads `FightRawEvents.debuffs`/
+`damage_taken`/`deaths` directly, no dedicated ingestion column needed since everything involved
+is already boss-sourced.
 
 Details tab
 -----------
@@ -215,6 +219,7 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     character_ability_timeline,
     dawn_crystal_violations,
+    ulatek_egg_violations,
 )
 from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_client import fetch_fight_phase_data, get_token
@@ -692,6 +697,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "roster": [],
             "avoidable_hits": [],
             "dawn_crystal_violations": [],
+            "ulatek_egg_violations": [],
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
@@ -724,6 +730,9 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     )
     crystal_violations = dawn_crystal_violations(
         raw.damage_taken, raw.dawn_crystal_debuffs or [], actor_lookup
+    )
+    egg_violations = ulatek_egg_violations(
+        raw.damage_taken, raw.debuffs, raw.deaths, actor_lookup
     )
 
     deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
@@ -770,6 +779,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "roster": roster,
         "avoidable_hits": avoidable_hits,
         "dawn_crystal_violations": crystal_violations,
+        "ulatek_egg_violations": egg_violations,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
