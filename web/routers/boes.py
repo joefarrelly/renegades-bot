@@ -14,6 +14,12 @@ no @mention, since it's officer bookkeeping about the guild's cut rather than so
 the raider. When a raider has no Feedbacks channel (true for some officers), all raider-facing BoE
 notifications fall back to that same channel with the raider `@mentioned` instead
 (`bot/cogs/boes.py:_target_channel`).
+
+`BoeItem.notes` (POST /boes/{id}/notes) is editable inline from this table, super-admin only
+(`require_super_admin`, not the page's own `require_officer`): it's normally set once via
+`/boe_looted`'s optional `notes` param, but this lets the item's original looter go back and
+add/correct it later (e.g. an entry logged before this field existed, or a typo), without needing
+a DB shell. Any other officer sees the same cell as plain read-only text.
 """
 
 from datetime import datetime, timezone
@@ -26,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from shared.models import BoeItem
-from web.deps import get_session, require_officer
+from web.deps import get_session, require_officer, require_super_admin
 from web.season import resolve_season
 
 router = APIRouter(prefix="/boes", dependencies=[Depends(require_officer)])
@@ -96,6 +102,24 @@ async def mark_deposited(
     if boe and boe.sold_at is not None and not boe.guild_cut_deposited:
         boe.guild_cut_deposited = True
         boe.guild_cut_deposited_at = datetime.now(timezone.utc)
+        await session.commit()
+    return RedirectResponse(url="/boes/", status_code=303)
+
+
+@router.post("/{boe_id}/notes")
+async def update_notes(
+    boe_id: int,
+    notes: str = Form(""),
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_super_admin),
+) -> RedirectResponse:
+    """Super-admin-only inline edit of BoeItem.notes: see module docstring for why this isn't
+    open to every officer the rest of /boes/ is.
+    """
+    boe = await session.get(BoeItem, boe_id)
+    if boe:
+        stripped = notes.strip()
+        boe.notes = stripped[:200] if stripped else None
         await session.commit()
     return RedirectResponse(url="/boes/", status_code=303)
 

@@ -781,6 +781,14 @@ class BoeItem(Base):
     armour_type: Mapped[str] = mapped_column(String(20))
     slot: Mapped[str] = mapped_column(String(20))
     difficulty: Mapped[str] = mapped_column(String(10))
+    # Officer-entered at /boe_looted time (optional): BoEs can roll random secondary stats and an
+    # occasional tertiary (leech/avoidance/speed), neither of which this model tracks as its own
+    # column since they're free-form and don't need to be queried/filtered on, just read by an
+    # officer deciding which listing is which once several of the same slot are up for sale.
+    # Deliberately left out of the Discord messages bot/cogs/boes.py sends (looted/sold/payout
+    # notifications): those are for the raider, this is officer-only bookkeeping, shown on
+    # /boes/'s table.
+    notes: Mapped[str | None] = mapped_column(String(200), nullable=True)
     looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Same FK-to-Season dimension as SeasonSurvey.season_id: see that field's comment. Stamped
     # automatically at /boe_looted time (bot/cogs/boes.py) from current_season().
