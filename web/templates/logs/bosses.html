@@ -19,17 +19,39 @@
 {% else %}
 <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
   {% for boss in bosses %}
-  <a href="/logs/bosses/{{ boss.boss_slug }}/{{ boss.difficulty_slug }}"
+  {% if boss.difficulties | length == 1 %}
+  {% set d = boss.difficulties[0] %}
+  <a href="/logs/bosses/{{ boss.boss_slug }}/{{ d.difficulty_slug }}"
     class="flex items-center justify-between px-4 py-3 hover:bg-gray-800">
     <span class="flex-1">
       <span class="font-medium text-white text-sm">{{ boss.boss_name }}</span>
-      <span class="text-xs text-gray-400 ml-2">{{ boss.difficulty }}</span>
+      <span class="text-xs text-gray-400 ml-2">{{ d.difficulty }}</span>
     </span>
     <div class="flex items-center gap-3">
-      <span class="text-xs text-gray-400">{{ boss.pull_count }} pull{{ 's' if boss.pull_count != 1 else '' }}</span>
-      <span class="text-xs text-gray-400">last {{ boss.last_seen.strftime('%d %b %Y') }}</span>
+      <span class="text-xs text-gray-400">{{ d.pull_count }} pull{{ 's' if d.pull_count != 1 else '' }}</span>
+      <span class="text-xs text-gray-400">last {{ d.last_seen.strftime('%d %b %Y') }}</span>
     </div>
   </a>
+  {% else %}
+  <details {% if loop.first %}open{% endif %}>
+    <summary class="flex items-center justify-between px-4 py-3 hover:bg-gray-800 cursor-pointer list-none">
+      <span class="font-medium text-white text-sm">{{ boss.boss_name }}</span>
+      <span class="text-xs text-gray-400">{{ boss.difficulties | length }} difficulties</span>
+    </summary>
+    <div class="divide-y divide-gray-800 border-t border-gray-800 bg-gray-950/40">
+      {% for d in boss.difficulties %}
+      <a href="/logs/bosses/{{ boss.boss_slug }}/{{ d.difficulty_slug }}"
+        class="flex items-center justify-between pl-8 pr-4 py-2.5 hover:bg-gray-800">
+        <span class="text-sm text-gray-300">{{ d.difficulty }}</span>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-gray-400">{{ d.pull_count }} pull{{ 's' if d.pull_count != 1 else '' }}</span>
+          <span class="text-xs text-gray-400">last {{ d.last_seen.strftime('%d %b %Y') }}</span>
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
   {% endfor %}
 </div>
 {% endif %}
