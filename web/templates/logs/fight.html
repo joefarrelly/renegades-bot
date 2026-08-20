@@ -8,10 +8,12 @@
 {% if icon %}
 <img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon }}" class="w-4 h-4 rounded shrink-0" alt="">
 {% endif %}
-{% if ability_id == 1 %}
-{# WCL's reserved id for a plain melee auto-attack, not a real spell -- wowhead.com/spell=1 is
-   an unrelated spell ("Word of Recall"), so this would otherwise show a misleading tooltip. #}
-<span class="{{ text_color }}" title="Melee auto-attack (no associated spell)">{{ name }}</span>
+{% set reserved_pseudo_ability_ids = {1: 'Melee auto-attack', 3: 'Fall damage'} %}
+{% if ability_id in reserved_pseudo_ability_ids %}
+{# WCL's reserved ids for a killing blow that isn't a real spell (auto-attack, fall damage,
+   ...) collide with unrelated real Wowhead spell pages (1 -> "Word of Recall", 3 -> "Word of
+   Mass Recall (old)"), so linking them would show a misleading tooltip. #}
+<span class="{{ text_color }}" title="{{ reserved_pseudo_ability_ids[ability_id] }} (no associated spell)">{{ name }}</span>
 {% elif ability_id %}
 <a href="https://www.wowhead.com/spell={{ ability_id }}" target="_blank" rel="noopener" class="hover:underline {{ text_color }}">{{ name }}</a>
 {% else %}
@@ -205,6 +207,7 @@
   <button type="button" data-tab="summary" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">Summary</button>
   <button type="button" data-tab="details" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Details</button>
   <button type="button" data-tab="player" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Player</button>
+  <button type="button" data-tab="avoidable" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Avoidable</button>
   <button type="button" data-tab="buffs" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Buffs</button>
   {% if position_windows %}
   <button type="button" data-tab="positions" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Positions</button>
@@ -432,6 +435,33 @@
     {% endif %}
   </div>
   {% endfor %}
+  {% endif %}
+</div>
+
+<div id="panel-avoidable" class="fight-panel hidden">
+  {% if not avoidable_by_player and not clean_players %}
+  <p class="text-gray-400 text-sm">No roster data for this pull.</p>
+  {% else %}
+  {% if not avoidable_by_player %}
+  <p class="text-gray-400 text-sm">No avoidable-ability hits this pull.</p>
+  {% else %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-6">
+    {% for group in avoidable_by_player %}
+    <div class="px-3 py-2">
+      <div class="flex items-center gap-2 mb-1.5">
+        <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+        <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }}</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {% for hit in group.hits %}
+        {{ avoidable_hit_chip(hit) }}
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ no_use_line('No avoidable-ability hits', clean_players) }}
   {% endif %}
 </div>
 

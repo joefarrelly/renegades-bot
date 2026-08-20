@@ -57,6 +57,14 @@ cooldowns/potions/interrupts/dispels, not just around a death), their avoidable-
 their death card if they died. All computed live per request from `FightRawEvents`, not stored on
 `Fight.analysis` (see `_fight_view_context`).
 
+Avoidable tab
+-------------
+Every roster member who took at least one avoidable-damage hit this pull, grouped by player and
+sorted most-hit-first (`avoidable_by_player`), so repeat offenders surface without clicking through
+the Player tab one raider at a time. Players with zero hits are listed separately (`clean_players`)
+so the tab still confirms the whole roster was checked, not just who got flagged. Same underlying
+`avoidable_hits` list the Details/Player tabs use, just grouped differently.
+
 Buffs tab
 ---------
 Replaces the old `/check_buffs` Discord command: for each officer-configured `RequiredBuffGroup`,
@@ -696,6 +704,8 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         return {
             "roster": [],
             "avoidable_hits": [],
+            "avoidable_by_player": [],
+            "clean_players": [],
             "dawn_crystal_violations": [],
             "ulatek_egg_violations": [],
             "character_data": {},
@@ -726,7 +736,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         if a.kind == "heal_absorb"
     ]
     avoidable_hits = avoidable_damage_hits(
-        raw.damage_taken, actor_lookup, avoidable_ids
+        raw.damage_taken, raw.debuffs, actor_lookup, avoidable_ids
     )
     crystal_violations = dawn_crystal_violations(
         raw.damage_taken, raw.dawn_crystal_debuffs or [], actor_lookup
@@ -775,9 +785,29 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "death": deaths_by_player.get(info["name"]),
         }
 
+    # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
+    # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
+    # list rather than an alphabetical roster dump. Players with zero hits are listed separately
+    # (clean_players) so the tab still confirms everyone was checked, not just who was flagged.
+    hits_by_player: dict[str, list[dict]] = defaultdict(list)
+    for hit in avoidable_hits:
+        hits_by_player[hit["player"]].append(hit)
+    avoidable_by_player = [
+        {
+            "player": player,
+            "class": hits[0]["class"],
+            "hits": sorted(hits, key=lambda h: h["timestamp_ms"]),
+        }
+        for player, hits in hits_by_player.items()
+    ]
+    avoidable_by_player.sort(key=lambda g: (-len(g["hits"]), g["player"]))
+    clean_players = [r for r in roster if r["name"] not in hits_by_player]
+
     return {
         "roster": roster,
         "avoidable_hits": avoidable_hits,
+        "avoidable_by_player": avoidable_by_player,
+        "clean_players": clean_players,
         "dawn_crystal_violations": crystal_violations,
         "ulatek_egg_violations": egg_violations,
         "character_data": character_data,
