@@ -182,7 +182,7 @@ bar; editing pastes/replaces the raw note text via
 `POST /logs/bosses/<boss-slug>/<difficulty-slug>/assignment-note` (`/assignment-note/delete` to
 remove), both `require_officer`.
 
-The whole tabs/legend/timeline/stats block stays hidden behind a spinner until the page's init
+The whole tabs/legend/timeline block stays hidden behind a spinner until the page's init
 script has finished computing every group's "x of y selected" count and binding chip listeners,
 swapped in in one go, so officers never see the legend render with blank counts and then jump. The
 "All"/"None" per-group toggles use the same bordered row-action chrome as other buttons in the app
@@ -191,7 +191,6 @@ swapped in in one go, so officers never see the legend render with blank counts 
 
 import json
 import re
-import statistics
 from collections import defaultdict
 from datetime import datetime, timezone
 from urllib.parse import quote
@@ -382,52 +381,6 @@ def _consistency_gridlines(max_duration_ms: int) -> list[float]:
         round(100 * i * _GRIDLINE_STEP_MS / max_duration_ms, 2)
         for i in range(1, steps + 1)
     ]
-
-
-def _consistency_stats(pulls: list[dict], abilities: list[dict]) -> list[dict]:
-    """Per (player, ability): pulls attended, uses recorded, median use time, and the 25th-75th
-    percentile ("middle half") window: a compact numeric complement to the chart above it,
-    computed from every recorded use (not just first-per-pull) so it describes exactly what the
-    chart plots. Attendance (was this raider even in the pull, regardless of whether they used
-    the ability) comes from each pull's `attendees` roster, not from the presence of a use --
-    zero uses is a real, distinct outcome from not having attended at all.
-    """
-    ability_by_name = {a["name"]: a for a in abilities}
-    class_by_player: dict[str, str | None] = {}
-    attended: dict[tuple[str, str], int] = defaultdict(int)
-    timestamps: dict[tuple[str, str], list[int]] = defaultdict(list)
-    for pull in pulls:
-        for player, wow_class in pull["attendees"].items():
-            class_by_player.setdefault(player, wow_class)
-            for ability in abilities:
-                if ability["wow_class"] is None or ability["wow_class"] == wow_class:
-                    attended[(player, ability["name"])] += 1
-        for use in pull["uses"]:
-            timestamps[(use["player"], use["ability"])].append(use["timestamp_ms"])
-
-    stats = []
-    for (player, ability), ts_list in timestamps.items():
-        if ability not in ability_by_name:
-            continue
-        ts_list.sort()
-        median_ms = round(statistics.median(ts_list))
-        if len(ts_list) >= 4:
-            q1, _, q3 = statistics.quantiles(ts_list, n=4)
-        else:
-            q1, q3 = ts_list[0], ts_list[-1]
-        stats.append(
-            {
-                "player": player,
-                "class": class_by_player.get(player),
-                "ability": ability,
-                "uses": len(ts_list),
-                "pulls_attended": attended[(player, ability)],
-                "median": _mmss(median_ms),
-                "window": f"{_mmss(round(q1))}-{_mmss(round(q3))}",
-            }
-        )
-    stats.sort(key=lambda s: (s["player"], s["ability"]))
-    return stats
 
 
 async def _get_boss_by_name(session: AsyncSession, boss_name: str) -> Boss | None:
@@ -671,7 +624,6 @@ async def _boss_consistency_context(
         # ticked (see rebuildTimelineForTab() in boss_consistency.html), so idle DOM size tracks
         # what's plotted, not the boss's total history.
         "pulls_uses_json": json.dumps([pull["uses"] for pull in pulls]),
-        "stats": _consistency_stats(pulls, abilities),
     }
 
 
