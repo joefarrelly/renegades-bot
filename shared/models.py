@@ -781,6 +781,14 @@ class BoeItem(Base):
     armour_type: Mapped[str] = mapped_column(String(20))
     slot: Mapped[str] = mapped_column(String(20))
     difficulty: Mapped[str] = mapped_column(String(10))
+    # Officer-entered at /boe_looted time (optional): BoEs can roll random secondary stats and an
+    # occasional tertiary (leech/avoidance/speed), neither of which this model tracks as its own
+    # column since they're free-form and don't need to be queried/filtered on, just read by an
+    # officer deciding which listing is which once several of the same slot are up for sale.
+    # Deliberately left out of the Discord messages bot/cogs/boes.py sends (looted/sold/payout
+    # notifications): those are for the raider, this is officer-only bookkeeping, shown on
+    # /boes/'s table.
+    notes: Mapped[str | None] = mapped_column(String(200), nullable=True)
     looted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Same FK-to-Season dimension as SeasonSurvey.season_id: see that field's comment. Stamped
     # automatically at /boe_looted time (bot/cogs/boes.py) from current_season().
@@ -1222,6 +1230,53 @@ class WowauditWishlistUpload(Base):
         return (
             f"<WowauditWishlistUpload raider={self.raider_id} "
             f"heroic={self.heroic_report_id} mythic={self.mythic_report_id}>"
+        )
+
+
+class WowauditUploadRun(Base):
+    """One row, overwritten on each invocation of the wowaudit wishlist upload
+    (`web/routers/admin.py:run_wowaudit_wishlist_upload`, shared by the manual "Upload to
+    wowaudit" button and the post-sim-run automatic push from
+    `bot/cogs/sync_droptimizer_sims.py`/`sync_qe_upgrade_finder.py`).
+
+    Unlike `DroptimizerSimRun`/`QeUpgradeFinderRun` this is a plain synchronous request (a
+    handful of small HTTP POSTs, no headless browser, no subprocess), so the whole run's detail
+    is written in one commit at the end rather than updated in place as it progresses -- no
+    `status`/`current_raider_name` columns are needed for that reason.
+
+    `results` is a JSON list of `{raider, config, status, error, report_id}`, one entry per
+    raider considered: `config`/`report_id` are `None` for a raider skipped before any upload was
+    attempted (`status="skipped"`, `error` explaining why: no `wowaudit_id` linked, or no raid
+    report on file), otherwise one entry per (Heroic/Mythic) `config` actually pushed or
+    preserved. This is the source of the detailed per-raider log /admin/'s wowaudit Upload tab
+    shows: `run_wowaudit_wishlist_upload`'s own return value only ever gave aggregate counts
+    before this model existed, with no way to tell which raider/config a "failed" or "preserved"
+    outcome belonged to after the fact.
+
+    `trigger` is `"manual"` (the admin button) or `"scheduled"` (the automatic post-sim push),
+    shown on the log tab so an officer can tell "someone clicked the button" apart from "this
+    happened automatically after last night's sim run."
+    """
+
+    __tablename__ = "wowaudit_upload_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    trigger: Mapped[str] = mapped_column(String(20))
+    uploaded: Mapped[int] = mapped_column(Integer, default=0)
+    preserved: Mapped[int] = mapped_column(Integer, default=0)
+    failed: Mapped[int] = mapped_column(Integer, default=0)
+    skipped: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+
+    def __repr__(self) -> str:
+        return (
+            f"<WowauditUploadRun {self.trigger} uploaded={self.uploaded} "
+            f"failed={self.failed}>"
         )
 
 

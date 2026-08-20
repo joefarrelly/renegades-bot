@@ -17,6 +17,18 @@
 {% block content %}
 <h1 class="text-2xl font-bold text-yellow-400 mb-6">Admin</h1>
 
+<div class="flex gap-1 border-b border-gray-800 mb-6" id="admin-tabs">
+  <button type="button" data-tab="general" class="admin-tab px-4 py-2 text-sm font-medium border-b-2 border-yellow-400 text-white">General</button>
+  {% if droptimizer_automation_enabled %}
+  <button type="button" data-tab="droptimizer" class="admin-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Droptimizer</button>
+  {% endif %}
+  {% if qe_automation_enabled %}
+  <button type="button" data-tab="qe" class="admin-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">QE Live</button>
+  {% endif %}
+  <button type="button" data-tab="wowaudit" class="admin-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">wowaudit Upload</button>
+</div>
+
+<div id="panel-general" class="admin-panel">
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
 
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
@@ -119,8 +131,12 @@
   </div>
 </div>
 
+</div>
+</div>
+
 {% if droptimizer_automation_enabled %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 lg:col-span-2">
+<div id="panel-droptimizer" class="admin-panel hidden">
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
   <h2 class="text-lg font-semibold text-white mb-1">Raidbots Droptimizer <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
   <p class="text-sm text-gray-500 mb-4">
     Runs every job type (raid Mythic, raid Heroic, Epic Profession Items, all 8 dungeons'
@@ -496,10 +512,12 @@
     if (runningBtn && runningBtn.disabled) pollDroptimizerStatus();
   })();
 </script>
+</div>
 {% endif %}
 
 {% if qe_automation_enabled %}
-<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 lg:col-span-2">
+<div id="panel-qe" class="admin-panel hidden">
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
   <h2 class="text-lg font-semibold text-white mb-1">QE Live Upgrade Finder (Healers) <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
   <p class="text-sm text-gray-500 mb-4">
     Runs questionablyepic.com/live's Upgrade Finder for every active, Discord-linked healer
@@ -784,8 +802,10 @@
     if (runningBtn && runningBtn.disabled) pollQeStatus();
   })();
 </script>
+</div>
 {% endif %}
 
+<div id="panel-wowaudit" class="admin-panel hidden">
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5">
   <h2 class="text-lg font-semibold text-white mb-1">wowaudit Wishlist Upload <span class="text-xs text-yellow-500 font-normal">Experimental</span></h2>
   <p class="text-sm text-gray-500 mb-4">
@@ -838,5 +858,86 @@
   </div>
 </div>
 
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mt-6">
+  <h2 class="text-lg font-semibold text-white mb-1">Upload Log</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Per-raider detail of the most recent wowaudit push: what was uploaded, what was preserved
+    (a raider's own more-recent wowaudit upload left alone), what failed, and what was skipped
+    and why. "Test raider" uploads above aren't logged here: they're a one-off verification
+    action, not a real roster push.
+  </p>
+
+  {% if not latest_wowaudit_run %}
+  <p class="text-gray-600 text-sm">No wowaudit upload has run yet.</p>
+  {% else %}
+  {% set run = latest_wowaudit_run %}
+  <div class="mb-4 bg-gray-800 rounded px-3 py-2 text-sm text-gray-300">
+    <p>
+      {{ "Manual" if run.trigger == "manual" else "Scheduled" }} run finished
+      {{ run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if run.finished_at else "" }}:
+      <span class="text-green-400">{{ run.uploaded }} uploaded</span>,
+      <span class="text-blue-400">{{ run.preserved }} preserved</span>,
+      <span class="text-red-400">{{ run.failed }} failed</span>,
+      <span class="text-gray-400">{{ run.skipped }} skipped</span>.
+    </p>
+  </div>
+
+  {% set entry_status_colors = {"uploaded": "text-green-400", "preserved": "text-blue-400", "failed": "text-red-400", "skipped": "text-gray-500"} %}
+  <div class="divide-y divide-gray-800/60">
+    {% for subject in wowaudit_run_subjects %}
+    <details class="py-1.5 group">
+      <summary class="flex items-center justify-between gap-2 cursor-pointer list-none">
+        <span class="flex items-center gap-2 text-xs">
+          <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
+        </span>
+        <span class="flex items-center gap-2 text-xs">
+          {% if subject.uploaded %}<span class="text-green-400">{{ subject.uploaded }} uploaded</span>{% endif %}
+          {% if subject.preserved %}<span class="text-blue-400">{{ subject.preserved }} preserved</span>{% endif %}
+          {% if subject.failed %}<span class="text-red-400">{{ subject.failed }} failed</span>{% endif %}
+          {% if subject.skipped %}<span class="text-gray-400">{{ subject.skipped }} skipped</span>{% endif %}
+        </span>
+      </summary>
+      <ul class="ml-4 mt-1 mb-1 space-y-0.5">
+        {% for entry in subject.entries %}
+        <li class="flex items-center justify-between gap-2 text-xs">
+          <span class="text-gray-500">{{ entry.config or "Not attempted" }}{% if entry.report_id %} ({{ entry.report_id }}){% endif %}</span>
+          <span class="{{ entry_status_colors[entry.status] }}">{{ entry.status }}{% if entry.error %}: {{ entry.error }}{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>
+
+</div>
+
+<script>
+  function selectAdminTab(tab) {
+    const btn = document.querySelector(`.admin-tab[data-tab="${tab}"]`);
+    if (!btn) return;
+    document.querySelectorAll('.admin-tab').forEach(b => {
+      b.classList.remove('border-yellow-400', 'text-white');
+      b.classList.add('border-transparent', 'text-gray-400');
+    });
+    btn.classList.remove('border-transparent', 'text-gray-400');
+    btn.classList.add('border-yellow-400', 'text-white');
+    document.querySelectorAll('.admin-panel').forEach(p => p.classList.add('hidden'));
+    document.getElementById('panel-' + tab).classList.remove('hidden');
+  }
+
+  document.querySelectorAll('.admin-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      history.replaceState(null, '', '#' + btn.dataset.tab);
+      selectAdminTab(btn.dataset.tab);
+    });
+  });
+
+  // Placed at the end of the page, not gated behind DOMContentLoaded: mirrors
+  // settings/index.html's own tab script, since this re-runs after an ajax data-fetch swap (see
+  // base.html) and DOMContentLoaded only ever fires once for the whole document.
+  selectAdminTab(location.hash.slice(1) || 'general');
+</script>
 {% endblock %}
