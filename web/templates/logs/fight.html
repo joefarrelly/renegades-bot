@@ -8,10 +8,12 @@
 {% if icon %}
 <img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon }}" class="w-4 h-4 rounded shrink-0" alt="">
 {% endif %}
-{% if ability_id == 1 %}
-{# WCL's reserved id for a plain melee auto-attack, not a real spell -- wowhead.com/spell=1 is
-   an unrelated spell ("Word of Recall"), so this would otherwise show a misleading tooltip. #}
-<span class="{{ text_color }}" title="Melee auto-attack (no associated spell)">{{ name }}</span>
+{% set reserved_pseudo_ability_ids = {1: 'Melee auto-attack', 3: 'Fall damage'} %}
+{% if ability_id in reserved_pseudo_ability_ids %}
+{# WCL's reserved ids for a killing blow that isn't a real spell (auto-attack, fall damage,
+   ...) collide with unrelated real Wowhead spell pages (1 -> "Word of Recall", 3 -> "Word of
+   Mass Recall (old)"), so linking them would show a misleading tooltip. #}
+<span class="{{ text_color }}" title="{{ reserved_pseudo_ability_ids[ability_id] }} (no associated spell)">{{ name }}</span>
 {% elif ability_id %}
 <a href="https://www.wowhead.com/spell={{ ability_id }}" target="_blank" rel="noopener" class="hover:underline {{ text_color }}">{{ name }}</a>
 {% else %}
