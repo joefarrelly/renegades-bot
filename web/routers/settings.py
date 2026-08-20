@@ -1656,14 +1656,14 @@ async def create_buff_group(
     background_tasks: BackgroundTasks,
     label: str = Form(...),
     ability_ids: str = Form(...),
-    boss_id: int | None = Form(None),
+    boss_id: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     session.add(
         RequiredBuffGroup(
             label=label,
             ability_ids=_parse_ability_ids(ability_ids),
-            boss_id=boss_id,
+            boss_id=int(boss_id) if boss_id else None,
         )
     )
     await session.commit()
@@ -1680,14 +1680,14 @@ async def update_buff_group(
     group_id: int,
     label: str = Form(...),
     ability_ids: str = Form(...),
-    boss_id: int | None = Form(None),
+    boss_id: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     group = await session.get(RequiredBuffGroup, group_id)
     if group:
         group.label = label
         group.ability_ids = _parse_ability_ids(ability_ids)
-        group.boss_id = boss_id
+        group.boss_id = int(boss_id) if boss_id else None
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess, current_season_only=True)
     return RedirectResponse(url="/settings/", status_code=303)
