@@ -910,6 +910,160 @@ def dawn_crystal_violations(
     return hits
 
 
+# Ula'tek-specific: getting hit by Caustic Waves while marked with the boss-applied "Malignant
+# Shell" debuff (carrying an egg) spawns an add: a mistake regardless of BossFlaggedAbility
+# config, so this is hardcoded rather than officer-configurable, same reasoning as Midnight
+# Falls' Dawn Crystal (dawn_crystal_violations). Unlike that mechanic, both Malignant Shell and
+# Caustic Waves are boss-sourced, so they're already present in FightRawEvents.debuffs/
+# damage_taken -- no separate ingestion column needed.
+ULATEK_EGG_DEBUFF_NAME = "Malignant Shell"
+ULATEK_EGG_DANGEROUS_ABILITY = "Caustic Waves"
+# Caustic Waves ticks roughly once a second while a target stands in it: confirmed against real
+# pulls. Consecutive same-player hits closer together than this are one continuous exposure, not
+# several separate mistakes -- same reasoning as DAWN_CRYSTAL_CLUSTER_WINDOW_MS.
+ULATEK_EGG_CLUSTER_WINDOW_MS = 2000
+# The hit that triggers the violation is also what pops the egg: confirmed against a real kill
+# pull, WCL logs Malignant Shell's removedebuff within ~25ms of (sometimes a few ms *before*) the
+# Caustic Waves damage event that caused it, rather than strictly after it. A hit landing this
+# soon after the debuff's interval end still counts as "while holding the egg" rather than being
+# excluded by a strict end-of-interval check. Kept tight (comfortably above the observed ~25ms,
+# far below the ~1s gap to the next Caustic Waves tick) so it can't accidentally swallow a real
+# post-removal hit.
+ULATEK_EGG_REMOVAL_GRACE_MS = 50
+# Malignant Shell has no expiration of its own -- it only ever falls off via the trigger event
+# itself (a Caustic Waves hit or a death) -- but WCL doesn't reliably log that removedebuff before
+# a wipe ends the pull, leaving the interval wrongly open through the rest of it: confirmed
+# against a real wipe where two players' last Malignant Shell self-damage tick (same name,
+# ~1s cadence, dealt while it's actively held) landed 27s and 230s before their later, unrelated
+# death, which an open-interval-trusts-forever check wrongly flagged as egg violations. So an
+# *open* interval (no removedebuff logged at all) additionally requires a tick within this long
+# before the trigger to corroborate the hold; a *closed* interval (removedebuff logged, see
+# ULATEK_EGG_REMOVAL_GRACE_MS) is trusted on its own -- confirmed real against all four true
+# violations found (two hits, two deaths), which all had a removedebuff logged within
+# ULATEK_EGG_REMOVAL_GRACE_MS of the trigger. Comfortably above the observed real-trigger gaps
+# to their last tick (~300-900ms), comfortably below a deposit-then-later-trigger gap.
+ULATEK_EGG_TICK_CORROBORATION_WINDOW_MS = 1500
+
+
+def ulatek_egg_violations(
+    damage_taken: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    deaths: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every hit on Caustic Waves, or death, while the target was marked with Malignant Shell
+    (holding an egg) -- either spawns an add. Empty for every boss but Ula'tek, since none of
+    these signals exist elsewhere. Shown on the Summary tab as "<player> hit by Caustic Waves
+    while holding an egg" or "<player> died while holding an egg" (`died=True`): mirrors
+    dawn_crystal_violations()'s framing and clustering, but reads directly from the fight's
+    already-ingested debuffs/damage_taken/deaths rather than a boss-specific ingestion column.
+
+    A trigger up to ULATEK_EGG_REMOVAL_GRACE_MS after the debuff's logged removal still counts:
+    see that constant's own comment for why the removedebuff event can be logged at or just
+    before the triggering hit/death rather than strictly after it. Confirmed against a real kill
+    pull for both triggers (a Caustic Waves hit and, separately, a death to an unrelated melee
+    swing while still marked).
+
+    An interval left open (no removedebuff logged at all, see ULATEK_EGG_TICK_CORROBORATION_WINDOW_MS)
+    additionally requires a nearby Malignant Shell self-damage tick to corroborate the hold,
+    rather than trusting the open interval alone: see that constant's own comment for the false
+    positives that produced on a real wipe.
+    """
+    if not debuffs:
+        return []
+    intervals = build_debuff_intervals(debuffs)
+    tick_times_by_target: dict[int, list[int]] = defaultdict(list)
+    for event in damage_taken:
+        if _ability_name(event) == ULATEK_EGG_DEBUFF_NAME:
+            tick_times_by_target[event["targetID"]].append(event["timestamp"])
+
+    def _held_egg_at(target_id: int, ts: int) -> bool:
+        spans = intervals.get((target_id, ULATEK_EGG_DEBUFF_NAME), [])
+        for start, end in spans:
+            if start > ts:
+                continue
+            if end is not None:
+                if ts <= end + ULATEK_EGG_REMOVAL_GRACE_MS:
+                    return True
+                continue
+            prior_ticks = [
+                t for t in tick_times_by_target.get(target_id, []) if t <= ts
+            ]
+            if (
+                prior_ticks
+                and ts - max(prior_ticks) <= ULATEK_EGG_TICK_CORROBORATION_WINDOW_MS
+            ):
+                return True
+        return False
+
+    raw_hits = []
+    for event in damage_taken:
+        name = _ability_name(event)
+        if name != ULATEK_EGG_DANGEROUS_ABILITY:
+            continue
+        target_id = event["targetID"]
+        ts = event["timestamp"]
+        if not _held_egg_at(target_id, ts):
+            continue
+        target = actor_lookup.get(target_id)
+        if target is None:
+            continue
+        raw_hits.append(
+            {
+                "player": target["name"],
+                "class": target.get("class"),
+                "ability": name,
+                "ability_id": event.get("abilityGameID"),
+                "icon": event.get("ability_icon"),
+                "timestamp_ms": ts,
+                "died": False,
+            }
+        )
+    for death in deaths:
+        target_id = death["targetID"]
+        ts = death["timestamp"]
+        if not _held_egg_at(target_id, ts):
+            continue
+        target = actor_lookup.get(target_id)
+        if target is None:
+            continue
+        raw_hits.append(
+            {
+                "player": target["name"],
+                "class": target.get("class"),
+                "ability": death.get("killing_ability_name") or "Unknown Ability",
+                "ability_id": death.get("killingAbilityGameID"),
+                "icon": death.get("killing_ability_icon"),
+                "timestamp_ms": ts,
+                "died": True,
+            }
+        )
+    raw_hits.sort(key=lambda e: (e["player"], e["ability"], e["timestamp_ms"]))
+
+    hits = []
+    cluster = None
+    last_ts = None
+    for hit in raw_hits:
+        if (
+            cluster is not None
+            and cluster["player"] == hit["player"]
+            and cluster["ability"] == hit["ability"]
+            and cluster["died"] == hit["died"]
+            and hit["timestamp_ms"] - last_ts <= ULATEK_EGG_CLUSTER_WINDOW_MS
+        ):
+            pass
+        else:
+            if cluster is not None:
+                hits.append(cluster)
+            cluster = dict(hit)
+        last_ts = hit["timestamp_ms"]
+    if cluster is not None:
+        hits.append(cluster)
+
+    hits.sort(key=lambda e: e["timestamp_ms"])
+    return hits
+
+
 def distinct_ability_names(
     events: list[dict[str, Any]], exclude_self_sourced: bool = False
 ) -> list[dict[str, Any]]:
