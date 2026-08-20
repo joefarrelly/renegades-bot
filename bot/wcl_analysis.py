@@ -1098,6 +1098,76 @@ def ulatek_egg_violations(
     return hits
 
 
+# Ula'tek-specific: Mephitic Thrash (ability id 1296301) is a raid-wide DoT -- everyone gets
+# applydebuff and takes a periodic tick from it, roughly every 2s, all under this one ability id.
+# Separately, a player standing in melee range when it's cast also gets knocked back and takes an
+# extra "slam" hit at (almost) the same instant as one of the normal ticks -- same ability id
+# again, so it can't be told apart by amount or by matching a separate spell id like the egg
+# mechanic can. A mistake regardless of BossFlaggedAbility config, so hardcoded rather than
+# officer-configurable, same reasoning as Dawn Crystal/Ula'tek egg.
+MEPHITIC_THRASH_ABILITY_ID = 1296301
+# Confirmed against a real pull (report 54 / pull 15, Ula'tek Normal): a player hit by the slam
+# has two Mephitic Thrash damage_taken events within ~1ms of each other, while everyone just
+# taking the normal tick has exactly one event at that moment. Started at 50ms: comfortably above
+# the observed ~1ms gap, comfortably below the ~2000ms normal tick cadence.
+MEPHITIC_THRASH_CLUSTER_WINDOW_MS = 50
+
+
+def mephitic_thrash_violations(
+    damage_taken: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every player caught by Mephitic Thrash's melee-range slam, identified by the tell-tale
+    double damage_taken event (see MEPHITIC_THRASH_CLUSTER_WINDOW_MS) rather than a distinct
+    ability id, since the slam shares its id with the raid-wide DoT tick. Empty for every boss
+    but Ula'tek, since MEPHITIC_THRASH_ABILITY_ID never appears elsewhere. Shown on the Summary
+    tab as "<player> hit by Mephitic Thrash while standing in it": damage amount/hp% aren't
+    relevant to that framing, same reasoning as dawn_crystal_violations/ulatek_egg_violations.
+    """
+    if not debuffs:
+        return []
+    intervals = build_debuff_intervals_by_id(debuffs)
+    events_by_target: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for event in damage_taken:
+        if event.get("abilityGameID") == MEPHITIC_THRASH_ABILITY_ID:
+            events_by_target[event["targetID"]].append(event)
+    if not events_by_target:
+        return []
+
+    hits = []
+    for target_id, events in events_by_target.items():
+        spans = intervals.get((target_id, MEPHITIC_THRASH_ABILITY_ID), [])
+        if not spans:
+            continue
+        events = sorted(events, key=lambda e: e["timestamp"])
+        target = actor_lookup.get(target_id)
+        if target is None:
+            continue
+        for earlier, later in zip(events, events[1:]):
+            earlier_ts = earlier["timestamp"]
+            if later["timestamp"] - earlier_ts > MEPHITIC_THRASH_CLUSTER_WINDOW_MS:
+                continue
+            if not any(
+                start <= earlier_ts and (end is None or earlier_ts <= end)
+                for start, end in spans
+            ):
+                continue
+            hits.append(
+                {
+                    "player": target["name"],
+                    "class": target.get("class"),
+                    "ability": "Mephitic Thrash",
+                    "ability_id": MEPHITIC_THRASH_ABILITY_ID,
+                    "icon": earlier.get("ability_icon"),
+                    "timestamp_ms": earlier_ts,
+                }
+            )
+
+    hits.sort(key=lambda e: e["timestamp_ms"])
+    return hits
+
+
 def distinct_ability_names(
     events: list[dict[str, Any]], exclude_self_sourced: bool = False
 ) -> list[dict[str, Any]]:

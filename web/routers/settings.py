@@ -805,7 +805,9 @@ async def _search_boss_ability_names(
     `exclude_ids` drops ability ids already added for this boss (in whichever table the caller's
     context cares about) from the results, since matching keys off `ability_id` not `name` (see
     BossFlaggedAbility): filtered in Python rather than SQL since the result set is already
-    capped at 50 rows.
+    capped at 50 rows. Deduped by `(name, ability_id)`, not name alone: two different spell ids
+    can share the same display name (e.g. The Twin Fangs' three "Stone Breaker" ids), and each
+    must surface as its own selectable result rather than collapsing into one.
 
     `include_death_only=True` (used by the avoidable-damage/display-name search, not
     heal-absorb) additionally unions in FightRawEvents.death_only_ability_names: killing
@@ -835,19 +837,20 @@ async def _search_boss_ability_names(
             WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
         """
     result = await session.execute(text(query), {"boss_name": boss_name, "q": f"%{q}%"})
-    merged: dict[str, dict] = {}
+    merged: dict[tuple[str, str], dict] = {}
     for row in result:
         if row.ability_id is None or int(row.ability_id) in exclude_ids:
             continue
-        existing = merged.get(row.name)
+        key = (row.name, row.ability_id)
+        existing = merged.get(key)
         if existing is None or (existing["death_only"] and not row.death_only):
-            merged[row.name] = {
+            merged[key] = {
                 "name": row.name,
                 "ability_id": row.ability_id,
                 "icon": row.icon,
                 "death_only": row.death_only,
             }
-    return sorted(merged.values(), key=lambda a: a["name"])[:50]
+    return sorted(merged.values(), key=lambda a: (a["name"], int(a["ability_id"])))[:50]
 
 
 async def _lookup_boss_ability(
