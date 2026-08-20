@@ -502,7 +502,12 @@ async def _select_source_and_configure(
         if job.dungeon_label:
             await _click_tile(page.get_by_text(job.dungeon_label, exact=False))
         if job.tile_label:
-            await _click_tile(page.get_by_text(job.tile_label, exact=True))
+            # `.first`, same reasoning as the level tile below: confirmed real (Heroic raid job,
+            # run right after the Mythic job on the same page/context) that Raidbots' page can
+            # carry a second exact-text "Heroic" element alongside the real tile once a prior
+            # job has already rendered on this page -- a strict-mode "resolved to 2 elements"
+            # error, not a timeout. The real tile still renders first in DOM order.
+            await _click_tile(page.get_by_text(job.tile_label, exact=True).first)
         await _verify_sim_defaults(page)
         if job.level_label:
             await _click_tile(page.get_by_text(job.level_label, exact=False).first)
