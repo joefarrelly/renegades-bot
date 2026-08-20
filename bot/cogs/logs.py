@@ -486,7 +486,12 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         tracked_by_name = {a["name"]: a for a in tracked_abilities}
         tracked_rows_by_name = {r.name: r for r in tracked_ability_rows}
         buff_groups = [
-            {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
+            {
+                "label": g.label,
+                "ability_ids": g.ability_ids,
+                "boss_id": g.boss_id,
+                "tier_id": g.tier_id,
+            }
             for g in await session.scalars(select(RequiredBuffGroup))
         ]
 
@@ -630,7 +635,11 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 client, token, code, fight["id"], player_details
             )
             buff_check = missing_buffs_for_fight(
-                boss.id if boss else None, buff_tables, player_details, buff_groups
+                boss.id if boss else None,
+                boss.tier_id if boss else None,
+                buff_tables,
+                player_details,
+                buff_groups,
             )
             new_fight = Fight(
                 report_id=db_report.id,

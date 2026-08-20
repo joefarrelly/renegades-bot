@@ -274,40 +274,6 @@
   </div>
 </div>
 
-<section>
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Consistency by raider</h2>
-  {% if not stats %}
-  <p class="text-gray-400 text-sm">No recorded uses in this window.</p>
-  {% else %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-hidden">
-    <table class="w-full text-sm">
-      <thead>
-        <tr class="text-xs text-gray-400 uppercase tracking-wide border-b border-gray-800">
-          <th class="text-left px-3 py-2">Raider</th>
-          <th class="text-left px-3 py-2">Ability</th>
-          <th class="text-right px-3 py-2">Pulls attended</th>
-          <th class="text-right px-3 py-2">Uses</th>
-          <th class="text-right px-3 py-2">Median</th>
-          <th class="text-right px-3 py-2">Middle 50% window</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-800">
-        {% for row in stats %}
-        <tr>
-          <td class="px-3 py-1.5 font-medium" style="color: {{ class_colors.get(row.class, '#ffffff') }}">{{ row.player }}</td>
-          <td class="px-3 py-1.5 text-gray-300">{{ row.ability }}</td>
-          <td class="px-3 py-1.5 text-right text-gray-400 font-mono">{{ row.pulls_attended }}</td>
-          <td class="px-3 py-1.5 text-right text-gray-400 font-mono">{{ row.uses }}</td>
-          <td class="px-3 py-1.5 text-right font-mono text-gray-300">{{ row.median }}</td>
-          <td class="px-3 py-1.5 text-right font-mono text-gray-300">{{ row.window }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% endif %}
-</section>
-
 </fieldset>
 </div>
 

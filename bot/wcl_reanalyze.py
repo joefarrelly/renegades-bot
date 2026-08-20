@@ -125,12 +125,19 @@ async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, 
             }
             for r in tracked_rows
         ]
-        boss_id_by_name = {
-            name.lower(): boss_id
-            for boss_id, name in await session.execute(select(Boss.id, Boss.name))
+        boss_by_name = {
+            name.lower(): (boss_id, tier_id)
+            for boss_id, name, tier_id in await session.execute(
+                select(Boss.id, Boss.name, Boss.tier_id)
+            )
         }
         buff_groups = [
-            {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
+            {
+                "label": g.label,
+                "ability_ids": g.ability_ids,
+                "boss_id": g.boss_id,
+                "tier_id": g.tier_id,
+            }
             for g in await session.scalars(select(RequiredBuffGroup))
         ]
         await session.commit()
@@ -194,10 +201,13 @@ async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, 
                 # everything else in this function -- see web/routers/logs.py's fallback capture
                 # for how those eventually get backfilled, on demand rather than in bulk here.
                 if fight.raw_events.buff_tables:
-                    boss_id = boss_id_by_name.get(fight.boss_name.lower())
+                    boss_id, tier_id = boss_by_name.get(
+                        fight.boss_name.lower(), (None, None)
+                    )
                     fight.buff_check = {
                         "groups": missing_buffs_for_fight(
                             boss_id,
+                            tier_id,
                             fight.raw_events.buff_tables,
                             fight.raw_events.player_details,
                             buff_groups,

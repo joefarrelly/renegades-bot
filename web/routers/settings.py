@@ -322,37 +322,48 @@ async def setup_index(
             .options(
                 selectinload(RequiredBuffGroup.boss)
                 .selectinload(Boss.tier)
-                .selectinload(Tier.season)
+                .selectinload(Tier.season),
+                selectinload(RequiredBuffGroup.tier).selectinload(Tier.season),
             )
             .order_by(RequiredBuffGroup.label)
         )
     )
-    # Split into "every boss" groups (boss_id is null) and boss-scoped groups bucketed by raid,
-    # so the settings page doesn't dump both kinds into one flat, unordered grid once there are
-    # enough boss-scoped groups to make that hard to scan. Boss-scoped groups are sorted newest
-    # season first (most relevant to an officer right now), then the raid's own display order
-    # (Tier.order) and boss order ascending within it: Tier.order alone is only unique *within*
-    # a season (drag-reorder resets per season), so sorting by it alone would interleave unrelated
+    # Split into "every boss" groups (boss_id/tier_id both null) and raid-scoped groups bucketed
+    # by raid, so the settings page doesn't dump every kind into one flat, unordered grid once
+    # there are enough scoped groups to make that hard to scan. A raid-scoped group is either
+    # boss_id set (one boss, e.g. a Vantus Rune) or tier_id set (every boss in that raid, e.g. a
+    # raid-wide buff only one raid in a multi-raid tier grants). Sorted newest season first (most
+    # relevant to an officer right now), then the raid's own display order (Tier.order) and boss
+    # order ascending within it -- a tier-scoped group has no boss order of its own, so it sorts
+    # ahead of that raid's boss-scoped ones (-1). Tier.order alone is only unique *within* a
+    # season (drag-reorder resets per season), so sorting by it alone would interleave unrelated
     # raids from different seasons that happen to share the same order value. Negating the date's
     # ordinal (rather than a bare `reverse=True` sort) flips only the season ordering while
     # leaving tier/boss order ascending within a season. Bucketed into a dict keyed by tier name
     # -- dict insertion order matches the sort since a tier's groups are contiguous after sorting.
-    buff_groups_every_boss = [g for g in buff_groups if g.boss_id is None]
-    boss_scoped_buff_groups = sorted(
-        (g for g in buff_groups if g.boss_id is not None),
+    buff_groups_every_boss = [
+        g for g in buff_groups if g.boss_id is None and g.tier_id is None
+    ]
+
+    def _raid_tier(g: RequiredBuffGroup) -> Tier:
+        return g.boss.tier if g.boss_id is not None else g.tier
+
+    raid_scoped_buff_groups = sorted(
+        (g for g in buff_groups if g.boss_id is not None or g.tier_id is not None),
         key=lambda g: (
-            -g.boss.tier.season.preseason_start_date.toordinal(),
-            g.boss.tier.order,
-            g.boss.order,
+            -_raid_tier(g).season.preseason_start_date.toordinal(),
+            _raid_tier(g).order,
+            g.boss.order if g.boss_id is not None else -1,
             g.label,
         ),
     )
     buff_groups_by_tier: dict[str, list[RequiredBuffGroup]] = {}
-    for g in boss_scoped_buff_groups:
-        buff_groups_by_tier.setdefault(g.boss.tier.name, []).append(g)
-    # For the Buff Group form's boss scope dropdown: RequiredBuffGroup.boss_id is nullable
-    # (null = applies to every boss, e.g. a flask/food group), set (scoped to one boss, e.g. a
-    # Vantus Rune, whose spell id differs per boss).
+    for g in raid_scoped_buff_groups:
+        buff_groups_by_tier.setdefault(_raid_tier(g).name, []).append(g)
+    # For the Buff Group form's scope dropdown: RequiredBuffGroup.boss_id/tier_id are both
+    # nullable and mutually exclusive (both null = applies to every boss, e.g. a flask/food
+    # group; boss_id set = scoped to one boss, e.g. a Vantus Rune, whose spell id differs per
+    # boss; tier_id set = scoped to every boss in that raid).
     # Tier.order is only unique *within* a season (drag-reorder resets per season, see Tier's
     # docstring), so ordering by it alone interleaves unrelated raids from different seasons that
     # happen to share the same order value. Join Season too and sort by its start date descending
@@ -365,6 +376,13 @@ async def setup_index(
             .join(Season)
             .options(selectinload(Boss.tier))
             .order_by(Season.preseason_start_date.desc(), Tier.order, Boss.order)
+        )
+    )
+    all_tiers = list(
+        await session.scalars(
+            select(Tier)
+            .join(Season)
+            .order_by(Season.preseason_start_date.desc(), Tier.order)
         )
     )
     required_enchants = list(
@@ -442,6 +460,7 @@ async def setup_index(
             "required_enchants": required_enchants,
             "enchant_slot_labels": ENCHANT_SLOT_LABELS,
             "all_bosses": all_bosses,
+            "all_tiers": all_tiers,
             "droptimizer_consumable_options": droptimizer_consumable_options,
             "droptimizer_consumable_presets": droptimizer_consumable_presets,
             "simc_talent_presets": simc_talent_presets,
@@ -1651,19 +1670,37 @@ async def delete_ability_display_name(
 # ── Required Buff Groups (checked by /logs/'s Buffs tab) ───────────────────────
 
 
+def _parse_buff_group_scope(scope: str) -> tuple[int | None, int | None]:
+    """Parses the Buff Group form's single scope dropdown into (boss_id, tier_id). The dropdown
+    mixes individual bosses (value `boss:<id>`) and whole raids (value `tier:<id>`) in one list
+    per the user's own suggestion, rather than a separate boss/raid picker, since an officer
+    thinks of the choice as "which boss or raid" rather than two different kinds of scope.
+    """
+    if not scope:
+        return None, None
+    kind, _, raw_id = scope.partition(":")
+    if kind == "boss":
+        return int(raw_id), None
+    if kind == "tier":
+        return None, int(raw_id)
+    return None, None
+
+
 @router.post("/buff-groups")
 async def create_buff_group(
     background_tasks: BackgroundTasks,
     label: str = Form(...),
     ability_ids: str = Form(...),
-    boss_id: str = Form(""),
+    scope: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
+    boss_id, tier_id = _parse_buff_group_scope(scope)
     session.add(
         RequiredBuffGroup(
             label=label,
             ability_ids=_parse_ability_ids(ability_ids),
-            boss_id=int(boss_id) if boss_id else None,
+            boss_id=boss_id,
+            tier_id=tier_id,
         )
     )
     await session.commit()
@@ -1680,14 +1717,16 @@ async def update_buff_group(
     group_id: int,
     label: str = Form(...),
     ability_ids: str = Form(...),
-    boss_id: str = Form(""),
+    scope: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     group = await session.get(RequiredBuffGroup, group_id)
     if group:
+        boss_id, tier_id = _parse_buff_group_scope(scope)
         group.label = label
         group.ability_ids = _parse_ability_ids(ability_ids)
-        group.boss_id = int(boss_id) if boss_id else None
+        group.boss_id = boss_id
+        group.tier_id = tier_id
         await session.commit()
         background_tasks.add_task(spawn_reanalyze_subprocess, current_season_only=True)
     return RedirectResponse(url="/settings/", status_code=303)
