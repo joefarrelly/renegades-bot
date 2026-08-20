@@ -1713,6 +1713,25 @@ async def create_ability_display_name(
 
 
 @router.post(
+    "/display-names/{entry_id}/edit",
+    dependencies=[Depends(require_officer)],
+)
+async def edit_ability_display_name(
+    entry_id: int,
+    display_name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    entry = await session.get(AbilityDisplayName, entry_id)
+    if entry is None:
+        return RedirectResponse(url="/settings/", status_code=303)
+    entry.display_name = display_name
+    await session.commit()
+    return RedirectResponse(
+        url=f"/settings/bosses/{entry.boss_id}/edit", status_code=303
+    )
+
+
+@router.post(
     "/display-names/{entry_id}/delete",
     dependencies=[Depends(require_officer)],
 )
