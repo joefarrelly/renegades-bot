@@ -5,6 +5,7 @@
 {% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
 {% macro last_used(seconds) %}{% if seconds is none %}never used{% elif seconds >= 60 %}used {{ (seconds // 60) | int }}m {{ (seconds % 60) | round | int }}s ago{% else %}used {{ seconds }}s ago{% endif %}{% endmacro %}
 {% macro ability_link(icon, ability_id, name, text_color='') %}
+{% set name = ability_display_names.get(ability_id, name) %}
 {% if icon %}
 <img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon }}" class="w-4 h-4 rounded shrink-0" alt="">
 {% endif %}
@@ -226,7 +227,7 @@
     <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
       <span style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
       <span>died to</span>
-      {{ ability_link(death.killing_ability_icon, death.killing_ability_id, ability_display_names.get(death.killing_ability_id, death.killing_ability)) }}
+      {{ ability_link(death.killing_ability_icon, death.killing_ability_id, death.killing_ability) }}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}
@@ -241,7 +242,7 @@
     <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
       <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
       <span>hit by</span>
-      {{ ability_link(hit.icon, hit.ability_id, ability_display_names.get(hit.ability_id, hit.ability)) }}
+      {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
       <span>while holding crystal</span>
       <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
     </div>
@@ -257,7 +258,7 @@
     <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
       <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
       <span>{{ 'died to' if hit.died else 'hit by' }}</span>
-      {{ ability_link(hit.icon, hit.ability_id, ability_display_names.get(hit.ability_id, hit.ability)) }}
+      {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
       <span>while holding an egg</span>
       <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
     </div>
