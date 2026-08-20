@@ -938,6 +938,25 @@
   {% if bosses %}</optgroup>{% endif %}
 {% endmacro %}
 
+{# Buff Group scope dropdown: mixes whole raids (value tier:<id>, applies to every boss in that
+   raid) with individual bosses (value boss:<id>) in one list, grouped by raid, so an officer
+   picks "every boss in Venomous Abyss" the same way they'd pick a single boss -- rather than a
+   separate raid/boss picker. #}
+{% macro render_buff_group_scope_options(tiers, bosses, selected_boss_id=None, selected_tier_id=None) %}
+  {% set bosses_by_tier_id = {} %}
+  {% for boss in bosses %}
+  {% set _ = bosses_by_tier_id.setdefault(boss.tier_id, []).append(boss) %}
+  {% endfor %}
+  {% for tier in tiers %}
+  <optgroup label="{{ tier.name }}">
+    <option value="tier:{{ tier.id }}" {{ 'selected' if tier.id == selected_tier_id }}>Every boss in {{ tier.name }}</option>
+    {% for boss in bosses_by_tier_id.get(tier.id, []) %}
+    <option value="boss:{{ boss.id }}" {{ 'selected' if boss.id == selected_boss_id }}>{{ boss.name }}</option>
+    {% endfor %}
+  </optgroup>
+  {% endfor %}
+{% endmacro %}
+
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-4">
   <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Add Buff Group</h3>
   <form method="post" action="/settings/buff-groups" class="flex flex-wrap gap-3 items-end" data-fetch>
@@ -952,11 +971,11 @@
         class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
     </div>
     <div>
-      <label class="block text-xs text-gray-400 mb-1">Boss (optional)</label>
-      <select name="boss_id"
-        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
+      <label class="block text-xs text-gray-400 mb-1">Scope (optional)</label>
+      <select name="scope"
+        class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
         <option value="">Every boss</option>
-        {{ render_boss_options(all_bosses) }}
+        {{ render_buff_group_scope_options(all_tiers, all_bosses) }}
       </select>
     </div>
     <button type="submit"
@@ -970,7 +989,7 @@
       <div class="min-w-0">
         <span class="font-semibold text-white text-sm truncate">{{ group.label }}</span>
         <span class="text-gray-500 text-xs shrink-0">{{ group.ability_ids | join(', ') }}</span>
-        <span class="text-gray-500 text-xs shrink-0">&middot; {{ group.boss.name if group.boss else 'Every boss' }}</span>
+        <span class="text-gray-500 text-xs shrink-0">&middot; {{ group.boss.name if group.boss else (group.tier.name ~ ' (every boss)' if group.tier else 'Every boss') }}</span>
       </div>
       <div class="flex items-center gap-2 shrink-0">
         <button type="button" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors" onclick="toggleEdit('buff-group-row-{{ group.id }}')">Edit</button>
@@ -992,11 +1011,11 @@
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-64">
       </div>
       <div>
-        <label class="block text-xs text-gray-400 mb-1">Boss (optional)</label>
-        <select name="boss_id"
-          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-48">
-          <option value="" {{ 'selected' if not group.boss_id }}>Every boss</option>
-          {{ render_boss_options(all_bosses, group.boss_id) }}
+        <label class="block text-xs text-gray-400 mb-1">Scope (optional)</label>
+        <select name="scope"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white w-56">
+          <option value="" {{ 'selected' if not group.boss_id and not group.tier_id }}>Every boss</option>
+          {{ render_buff_group_scope_options(all_tiers, all_bosses, group.boss_id, group.tier_id) }}
         </select>
       </div>
       <button type="submit"

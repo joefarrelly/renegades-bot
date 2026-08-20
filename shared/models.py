@@ -2066,13 +2066,16 @@ class RequiredBuffGroup(Base):
     /settings/: read fresh from the database on every tab load, so editing it never requires a
     bot restart.
 
-    `boss_id` is nullable: null means the group applies to every pull regardless of boss (e.g. a
-    world-buff/flask/food group, whose ability id is the same everywhere), while a set `boss_id`
-    scopes it to only that boss's pulls (e.g. a Vantus Rune, which WoW gives a distinct spell id
-    per raid tier/boss rather than one shared id, so checking it against an unrelated boss's pull
-    would always report it as wrongly missing). `bot/wcl_buffs.py:missing_buffs_for_fight`
-    filters rows to `boss_id is None` or the pull's own boss (resolved from `Fight.boss_name` the
-    same case-insensitive way `_fight_view_context` does) before checking them.
+    `boss_id` and `tier_id` are both nullable and mutually exclusive, giving three scopes: both
+    null means the group applies to every pull regardless of boss (e.g. a world-buff/flask/food
+    group, whose ability id is the same everywhere); `boss_id` set scopes it to only that boss's
+    pulls (e.g. a Vantus Rune, which WoW gives a distinct spell id per raid tier/boss rather than
+    one shared id, so checking it against an unrelated boss's pull would always report it as
+    wrongly missing); `tier_id` set scopes it to every boss in that raid (e.g. a raid-wide buff
+    that only one of a tier's raids grants, not the other). `bot/wcl_buffs.py:missing_buffs_for_fight`
+    filters rows to `boss_id`/`tier_id` both None, or matching the pull's own boss/tier (resolved
+    from `Fight.boss_name` the same case-insensitive way `_fight_view_context` does) before
+    checking them.
 
     Adding/editing/deleting a group triggers the same background reanalyze as a TrackedAbility
     change (`POST /settings/buff-groups*`), which recomputes `Fight.buff_check` for already-
@@ -2085,8 +2088,10 @@ class RequiredBuffGroup(Base):
     label: Mapped[str] = mapped_column(String(50))
     ability_ids: Mapped[list] = mapped_column(JSON)
     boss_id: Mapped[int | None] = mapped_column(ForeignKey("bosses.id"), nullable=True)
+    tier_id: Mapped[int | None] = mapped_column(ForeignKey("tiers.id"), nullable=True)
 
     boss: Mapped["Boss | None"] = relationship()
+    tier: Mapped["Tier | None"] = relationship()
 
     def __repr__(self) -> str:
         return f"<RequiredBuffGroup {self.label}>"
