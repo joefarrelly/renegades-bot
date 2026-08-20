@@ -303,6 +303,9 @@ def _err(url: str, msg: str) -> str:
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 
+# Difficulty display order on /logs/bosses/ (highest first), independent of ingestion order.
+_DIFFICULTY_RANK = {"Mythic": 0, "Heroic": 1, "Normal": 2}
+
 
 def _slugify(value: str) -> str:
     """ "Midnight Falls" -> "midnight-falls" for readable /logs/bosses/<slug>/<difficulty> URLs
@@ -966,37 +969,57 @@ async def bosses_index(
     # seasons, so this is unambiguous.
     all_seasons, season = await resolve_season(session, expansion, season)
 
+    # Boss/Tier are outer-joined (rather than the inner join a season filter alone would need)
+    # so a boss whose name no longer matches any current Boss row (renamed/removed in /settings/)
+    # still shows up, just sorted after every boss with a known raid position.
     query = (
         select(
             Fight.boss_name,
             Fight.difficulty,
             func.count(Fight.id),
             func.max(WarcraftLogsReport.start_time),
+            Boss.order,
+            Tier.order,
         )
         .join(WarcraftLogsReport, Fight.report_id == WarcraftLogsReport.id)
+        .outerjoin(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
+        .outerjoin(Tier, Boss.tier_id == Tier.id)
         .where(WarcraftLogsReport.ignored.is_(False))
     )
     if season is not None:
-        query = (
-            query.join(Boss, func.lower(Boss.name) == func.lower(Fight.boss_name))
-            .join(Tier, Boss.tier_id == Tier.id)
-            .where(Tier.season_id == season.id)
-        )
-    query = query.group_by(Fight.boss_name, Fight.difficulty).order_by(
-        func.max(WarcraftLogsReport.start_time).desc()
-    )
+        query = query.where(Tier.season_id == season.id)
+    query = query.group_by(Fight.boss_name, Fight.difficulty, Boss.order, Tier.order)
     rows = await session.execute(query)
-    bosses = [
-        {
-            "boss_name": r[0],
-            "difficulty": r[1],
-            "boss_slug": _slugify(r[0]),
-            "difficulty_slug": r[1].lower(),
-            "pull_count": r[2],
-            "last_seen": r[3],
-        }
-        for r in rows
-    ]
+
+    by_boss: dict[str, dict] = {}
+    for boss_name, difficulty, pull_count, last_seen, boss_order, tier_order in rows:
+        group = by_boss.setdefault(
+            boss_name,
+            {
+                "boss_name": boss_name,
+                "boss_slug": _slugify(boss_name),
+                "sort_key": (
+                    tier_order if tier_order is not None else float("inf"),
+                    boss_order if boss_order is not None else float("inf"),
+                    boss_name,
+                ),
+                "difficulties": [],
+            },
+        )
+        group["difficulties"].append(
+            {
+                "difficulty": difficulty,
+                "difficulty_slug": difficulty.lower(),
+                "pull_count": pull_count,
+                "last_seen": last_seen,
+            }
+        )
+    for group in by_boss.values():
+        group["difficulties"].sort(
+            key=lambda d: _DIFFICULTY_RANK.get(d["difficulty"], 99)
+        )
+    bosses = sorted(by_boss.values(), key=lambda b: b["sort_key"])
+
     return templates.TemplateResponse(
         "logs/bosses.html",
         {
