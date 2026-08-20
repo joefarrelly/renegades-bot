@@ -21,6 +21,7 @@
         <th class="pb-2 pr-4 font-medium">Raider</th>
         <th class="pb-2 pr-4 font-medium">Difficulty</th>
         <th class="pb-2 pr-4 font-medium">Item</th>
+        <th class="pb-2 pr-4 font-medium">Notes</th>
         <th class="pb-2 pr-4 font-medium">Looted</th>
         <th class="pb-2 pr-4 font-medium">Sale</th>
         <th class="pb-2 pr-4 font-medium">Cut (20%)</th>
@@ -43,6 +44,21 @@
           {% endif %}
         </td>
         <td class="py-3 pr-4 text-gray-300 capitalize">{{ boe.armour_type if boe.armour_type != 'misc' else '' }} {{ boe.slot }}</td>
+        <td class="py-3 pr-4 text-gray-400 max-w-xs">
+          {% if user.is_super_admin %}
+          <form method="post" action="/boes/{{ boe.id }}/notes" class="flex items-center gap-1" data-fetch>
+            <input type="text" name="notes" value="{{ boe.notes or '' }}" maxlength="200"
+              placeholder="Add note&hellip;"
+              class="w-40 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:outline-none focus:border-yellow-600">
+            <button type="submit" data-loading="&hellip;"
+              class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded text-xs transition-colors">
+              Save
+            </button>
+          </form>
+          {% else %}
+          {{ boe.notes or '' }}
+          {% endif %}
+        </td>
         <td class="py-3 pr-4 text-gray-400 whitespace-nowrap">
           {{ boe.looted_at.strftime('%d %b %Y') }}
         </td>

@@ -81,6 +81,7 @@ class Boes(commands.Cog):
         difficulty="Raid difficulty",
         armour_type="Item armour type",
         slot="Item slot",
+        notes="Optional: rolled stats/tertiary, for officer bookkeeping only (never posted to Discord)",
     )
     @app_commands.choices(
         difficulty=[app_commands.Choice(name=d, value=d) for d in DIFFICULTIES],
@@ -97,6 +98,7 @@ class Boes(commands.Cog):
         difficulty: str,
         armour_type: str,
         slot: str,
+        notes: str | None = None,
     ) -> None:
         async with AsyncSessionLocal() as session:
             raider = await session.scalar(
@@ -116,6 +118,7 @@ class Boes(commands.Cog):
                 armour_type=armour_type,
                 slot=slot,
                 difficulty=difficulty,
+                notes=notes.strip()[:200] if notes and notes.strip() else None,
                 looted_at=datetime.now(timezone.utc),
                 season_id=season.id if season else None,
             )
