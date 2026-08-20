@@ -795,6 +795,7 @@ async def _search_boss_ability_names(
     column: str,
     q: str,
     exclude_ids: set[int] = frozenset(),
+    include_death_only: bool = False,
 ) -> list[dict]:
     """Search names in this boss's own ingested `column` cache (dozens of entries), rather
     than requiring officers to type/guess the exact WCL spelling or unnesting the raw event
@@ -805,27 +806,48 @@ async def _search_boss_ability_names(
     context cares about) from the results, since matching keys off `ability_id` not `name` (see
     BossFlaggedAbility): filtered in Python rather than SQL since the result set is already
     capped at 50 rows.
+
+    `include_death_only=True` (used by the avoidable-damage/display-name search, not
+    heal-absorb) additionally unions in FightRawEvents.death_only_ability_names: killing
+    abilities that never generated a DamageTaken event at all (see
+    bot/wcl_analysis.py:distinct_death_only_ability_names), so an outright-kill mechanic with no
+    damage log entry is still findable here instead of requiring the officer to already know its
+    spell id. Each result is tagged `death_only` so the UI can label it differently; if the same
+    name shows up from both sources (a real damage hit in one pull, a death-only kill in
+    another), the "real damage" copy wins.
     """
-    result = await session.execute(
-        text(
-            f"""
-            SELECT DISTINCT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
-                   elem->>'icon' AS icon
+    query = f"""
+        SELECT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
+               elem->>'icon' AS icon, false AS death_only
+        FROM fight_raw_events fre
+        JOIN fights f ON f.id = fre.fight_id
+        CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+        WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
+    """
+    if include_death_only:
+        query += """
+            UNION ALL
+            SELECT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
+                   elem->>'icon' AS icon, true AS death_only
             FROM fight_raw_events fre
             JOIN fights f ON f.id = fre.fight_id
-            CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+            CROSS JOIN LATERAL jsonb_array_elements(fre.death_only_ability_names::jsonb) AS elem
             WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
-            ORDER BY name
-            LIMIT 50
-            """
-        ),
-        {"boss_name": boss_name, "q": f"%{q}%"},
-    )
-    return [
-        {"name": row.name, "ability_id": row.ability_id, "icon": row.icon}
-        for row in result
-        if row.ability_id is None or int(row.ability_id) not in exclude_ids
-    ]
+        """
+    result = await session.execute(text(query), {"boss_name": boss_name, "q": f"%{q}%"})
+    merged: dict[str, dict] = {}
+    for row in result:
+        if row.ability_id is None or int(row.ability_id) in exclude_ids:
+            continue
+        existing = merged.get(row.name)
+        if existing is None or (existing["death_only"] and not row.death_only):
+            merged[row.name] = {
+                "name": row.name,
+                "ability_id": row.ability_id,
+                "icon": row.icon,
+                "death_only": row.death_only,
+            }
+    return sorted(merged.values(), key=lambda a: a["name"])[:50]
 
 
 async def _lookup_boss_ability(
@@ -853,11 +875,19 @@ async def _lookup_boss_ability(
 
 
 async def _lookup_boss_ability_icon_by_id(
-    session: AsyncSession, boss_name: str, column: str, ability_id: int
+    session: AsyncSession,
+    boss_name: str,
+    column: str,
+    ability_id: int,
+    also_check_death_only: bool = False,
 ) -> str | None:
     """Icon for a known ability_id from this boss's own ingested `column` cache: used when the
     id is already known (a search-result click, see flagged_section's JS) rather than resolved
     by name, since two different spells can share a display name (see BossFlaggedAbility).
+
+    `also_check_death_only=True` falls back to FightRawEvents.death_only_ability_names when not
+    found in `column`, for an ability that only ever showed up as a killing blow with no
+    DamageTaken event (see _search_boss_ability_names's own death_only union).
     """
     row = (
         await session.execute(
@@ -867,6 +897,26 @@ async def _lookup_boss_ability_icon_by_id(
                 FROM fight_raw_events fre
                 JOIN fights f ON f.id = fre.fight_id
                 CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
+                WHERE lower(f.boss_name) = lower(:boss_name)
+                  AND (elem->>'ability_id')::int = :ability_id
+                LIMIT 1
+                """
+            ),
+            {"boss_name": boss_name, "ability_id": ability_id},
+        )
+    ).first()
+    if row is not None:
+        return row.icon
+    if not also_check_death_only:
+        return None
+    row = (
+        await session.execute(
+            text(
+                """
+                SELECT elem->>'icon' AS icon
+                FROM fight_raw_events fre
+                JOIN fights f ON f.id = fre.fight_id
+                CROSS JOIN LATERAL jsonb_array_elements(fre.death_only_ability_names::jsonb) AS elem
                 WHERE lower(f.boss_name) = lower(:boss_name)
                   AND (elem->>'ability_id')::int = :ability_id
                 LIMIT 1
@@ -897,7 +947,11 @@ async def _create_flagged_ability(
     icon = None
     if ability_id is not None:
         icon = await _lookup_boss_ability_icon_by_id(
-            session, boss.name, column, ability_id
+            session,
+            boss.name,
+            column,
+            ability_id,
+            also_check_death_only=(column == "damage_ability_names"),
         )
     else:
         ability_id, icon = await _lookup_boss_ability(session, boss.name, column, name)
@@ -975,7 +1029,12 @@ async def search_avoidable_abilities(
         )
     return JSONResponse(
         await _search_boss_ability_names(
-            session, boss.name, "damage_ability_names", q, exclude_ids
+            session,
+            boss.name,
+            "damage_ability_names",
+            q,
+            exclude_ids,
+            include_death_only=True,
         )
     )
 

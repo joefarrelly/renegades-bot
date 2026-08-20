@@ -942,6 +942,14 @@ class FightRawEvents(Base):
     debuff_ability_names: Mapped[list] = mapped_column(
         JSON, default=list, server_default="[]"
     )
+    # Distinct {name, ability_id, icon} of killing abilities (from `deaths`) that never appear
+    # in this fight's own `damage_taken` -- an outright kill with no DamageTaken event at all
+    # (see bot/wcl_analysis.py:distinct_death_only_ability_names). Unioned into
+    # damage_ability_names' avoidable-damage/display-name search so those abilities are
+    # findable too, not just ones that generated real damage.
+    death_only_ability_names: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
     # Boss-applied (NPC-sourced) debuffs on players, fight-wide (WCL Debuffs dataType,
     # hostilityType=Friendlies): used to check whether an officer-flagged heal-absorb debuff
     # (BossFlaggedAbility kind="heal_absorb") was active when a raider used a healthstone/
