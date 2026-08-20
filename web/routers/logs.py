@@ -20,12 +20,18 @@ WCL (`_fight_phase_transitions`, using `bot.wcl_client.fetch_fight_phase_data`) 
 cached, since phase reach is only useful for the specific pull being viewed -- same rationale as
 `BossPositionWindow`'s live phase resolution.
 
+Any ability name shown anywhere on this page (Summary/Details/Player/Avoidable) is overridden by
+`AbilityDisplayName` when one exists for that spell id on this boss: applied once, inside the
+`ability_link` macro itself (keyed by ability id, which is a real Wowhead spell id, so it can't
+collide with an unrelated ability elsewhere on the page), so every call site gets it for free. The
+Wowhead-linked icon/name still points at the real spell page, so hovering shows WCL's actual name
+via the Wowhead tooltip widget regardless of the display override. boss-consistency's ability names
+come from `TrackedAbility`, a different model entirely, and aren't affected.
+
 Summary tab
 -----------
 The first 6 deaths this pull, in order, each showing the class-colored player name, the killing
-ability (Wowhead-linked, overridden by `ability_display_names.get(...)` if an `AbilityDisplayName`
-exists for it -- Details/Player/boss-consistency views intentionally keep showing WCL's raw name)
-and the time of death. Below that, a "Dawn Crystal violations" section (hidden if empty) lists
+ability and the time of death. Below that, a "Dawn Crystal violations" section (hidden if empty) lists
 every hit matched by `dawn_crystal_violations()` (see `FightRawEvents.dawn_crystal_debuffs`) as
 "<player> hit by <ability> while holding crystal (mm:ss)": its own row format, not the chip macro
 Details' avoidable-damage hits use, since damage amount/hp% aren't relevant here. A "Ula'tek egg
