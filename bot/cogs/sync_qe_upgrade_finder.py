@@ -67,7 +67,7 @@ async def run_scheduled_qe_sims() -> None:
         app_settings = await get_app_settings(session)
         if not app_settings.wowaudit_auto_upload_enabled:
             return
-        result = await run_wowaudit_wishlist_upload(session)
+        result = await run_wowaudit_wishlist_upload(session, trigger="scheduled")
         log.info("Post-sim wowaudit upload: %s", result)
 
 

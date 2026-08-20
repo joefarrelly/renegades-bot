@@ -94,6 +94,7 @@ QeUpgradeFinderSim (one row per healer raider, overwritten on each ingest except
 QeUpgradeFinderRun (one row per /admin/ QE Live-automation run, all-healers or single-raider test; progress/status, experimental)
 QeGearSnapshot (per raider, last confirmed-run gear signature; lets an unchanged healer's run be skipped)
 WowauditWishlistUpload (per raider, last Heroic/Mythic report_ids /admin/'s wowaudit upload pushed; lets a raider's own more-recent upload be preserved)
+WowauditUploadRun (one row per /admin/ wowaudit upload run, manual or scheduled; per-raider uploaded/preserved/failed/skipped detail, experimental)
 WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists)
 RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightly for a future gearing-trend graph)
 ```
@@ -111,6 +112,7 @@ RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightl
 - `RequiredBuffGroup`: officer-configured buff requirement checked by `/logs/`'s Buffs tab.
 - `RequiredEnchant`: officer-configured per-slot enchant requirement checked by `/logs/`'s Buffs tab.
 - `WowAuditRaid`: one upcoming raid night pulled from wowaudit, with an officer boss-order override.
+- `WowauditWishlistUpload` / `WowauditUploadRun`: last-pushed report ids per raider, and per-run per-raider upload detail (uploaded/preserved/failed/skipped + why).
 - `DroptimizerSim` / `QeUpgradeFinderSim`: ingested Raidbots (DPS) and QE Live (healer) upgrade reports.
 - `DroptimizerSimRun` / `QeUpgradeFinderRun`: progress/status of one automation run.
 - `DroptimizerJobGearSnapshot` / `QeGearSnapshot`: last confirmed-simmed gear signature, to skip unchanged raiders.
@@ -146,7 +148,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.
 - `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows).
 - `/logs/`: any officer, except report import/delete which are super-admin. Warcraft Logs pull review, plus the per-boss ability-usage consistency view at `/logs/bosses/`.
-- `/admin/`: super-admin only (checked against the real identity, not an impersonation). Officer emails, View As, feature toggles, manual sync buttons, the Droptimizer/QE Live automation runs, and a button to upload raiders' latest raid sims to wowaudit's own wishlist.
+- `/admin/`: super-admin only (checked against the real identity, not an impersonation), hash-based tabs (General / Droptimizer / QE Live / wowaudit Upload, same pattern as `/settings/`). Officer emails, View As, feature toggles, manual sync buttons, the Droptimizer/QE Live automation runs, and a wowaudit wishlist upload button with a per-raider log (`WowauditUploadRun`) of what was uploaded, preserved, failed, or skipped and why.
 
 Each page's detailed behavior, route-level rationale and UI gotchas live in the module docstring of
 its router in `web/routers/`. Keep new detail there, not here.
