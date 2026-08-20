@@ -1128,8 +1128,9 @@ def mephitic_thrash_violations(
     double damage_taken event (see MEPHITIC_THRASH_CLUSTER_WINDOW_MS) rather than a distinct
     ability id, since the slam shares its id with the raid-wide DoT tick. Empty for every boss
     but Ula'tek, since MEPHITIC_THRASH_ABILITY_ID never appears elsewhere. Shown on the Summary
-    tab as "<player> hit by Mephitic Thrash while standing in it": damage amount/hp% aren't
-    relevant to that framing, same reasoning as dawn_crystal_violations/ulatek_egg_violations.
+    tab's "Tail Slam violations" section as "<player> hit by the slam circle that applies
+    <ability>": damage amount/hp% aren't relevant to that framing, same reasoning as
+    dawn_crystal_violations/ulatek_egg_violations.
     """
     if not debuffs:
         return []
