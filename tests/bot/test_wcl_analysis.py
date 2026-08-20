@@ -9,6 +9,7 @@ from bot.wcl_analysis import (
     dawn_crystal_violations,
     death_usage_entries,
     distinct_ability_names,
+    distinct_death_only_ability_names,
     fight_ability_usage,
     spaced_class_name,
 )
@@ -56,6 +57,95 @@ def test_distinct_ability_names_dedupes_and_sorts() -> None:
     ]
     result = distinct_ability_names(events)
     assert [a["name"] for a in result] == ["Ammo", "Zap"]
+
+
+def test_distinct_ability_names_excludes_self_sourced_when_requested() -> None:
+    events = [
+        {
+            "ability_name": "Burning Rush",
+            "abilityGameID": 1,
+            "sourceID": 1,
+            "targetID": 1,
+        },
+        {
+            "ability_name": "Bad Puddle",
+            "abilityGameID": 2,
+            "sourceID": 99,
+            "targetID": 1,
+        },
+    ]
+    result = distinct_ability_names(events, exclude_self_sourced=True)
+    assert [a["name"] for a in result] == ["Bad Puddle"]
+    # Without the flag, self-sourced abilities are still included (e.g. debuffs, already
+    # restricted to NPC-sourced entries upstream so this doesn't matter there).
+    assert [a["name"] for a in distinct_ability_names(events)] == [
+        "Bad Puddle",
+        "Burning Rush",
+    ]
+
+
+def test_distinct_ability_names_excludes_hardcoded_self_inflicted_ids() -> None:
+    events = [
+        {
+            "ability_name": "Shadow Word: Death",
+            "abilityGameID": 32409,
+            "sourceID": -1,
+            "targetID": 1,
+        },
+        {
+            # A real, unattributed boss ground-effect mechanic also comes through as
+            # sourceID -1: source alone can't distinguish it from self-inflicted damage, so it
+            # must stay unless its own ability id is hardcoded, which it isn't here.
+            "ability_name": "Abyssal Pool",
+            "abilityGameID": 3,
+            "sourceID": -1,
+            "targetID": 1,
+        },
+    ]
+    result = distinct_ability_names(events, exclude_self_sourced=True)
+    assert [a["name"] for a in result] == ["Abyssal Pool"]
+
+
+def test_distinct_death_only_ability_names_excludes_names_seen_as_damage() -> None:
+    deaths = [
+        {
+            "killing_ability_name": "Instant Kill Beam",
+            "killingAbilityGameID": 300,
+            "killing_ability_icon": "beam.jpg",
+        },
+        {
+            "killing_ability_name": "Bad Puddle",
+            "killingAbilityGameID": 100,
+            "killing_ability_icon": "puddle.jpg",
+        },
+        {"killing_ability_name": None, "killingAbilityGameID": None},
+    ]
+    damage_taken = [{"ability_name": "Bad Puddle", "abilityGameID": 100}]
+    result = distinct_death_only_ability_names(deaths, damage_taken)
+    assert [a["name"] for a in result] == ["Instant Kill Beam"]
+    assert result[0]["ability_id"] == 300
+    assert result[0]["icon"] == "beam.jpg"
+
+
+def test_death_only_ability_names_keeps_self_sourced_damage_excluded() -> None:
+    # Shadow Word: Death still generated a real (self-sourced) DamageTaken event, so it isn't
+    # "death-only" even though it's filtered out of the avoidable-damage candidate list.
+    deaths = [
+        {
+            "killing_ability_name": "Shadow Word: Death",
+            "killingAbilityGameID": 400,
+            "killing_ability_icon": "swd.jpg",
+        }
+    ]
+    damage_taken = [
+        {
+            "ability_name": "Shadow Word: Death",
+            "abilityGameID": 400,
+            "sourceID": 1,
+            "targetID": 1,
+        }
+    ]
+    assert distinct_death_only_ability_names(deaths, damage_taken) == []
 
 
 def test_avoidable_damage_hits_filters_by_ability_id() -> None:

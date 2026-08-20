@@ -39,8 +39,12 @@
       {% else %}
       <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
       {% endif %}
+      {% if ability.ability_id == 1 %}
+      <span class="text-white text-sm" title="Melee auto-attack (no associated spell)">{{ ability.name }}</span>
+      {% else %}
       <a href="https://www.wowhead.com/spell={{ ability.ability_id }}" target="_blank" rel="noopener"
         class="text-white text-sm hover:underline">{{ ability.name }}</a>
+      {% endif %}
       <form method="post" action="/settings/flagged-abilities/{{ ability.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Stop flagging {{ ability.name }}?', () => this.closest('form').requestSubmit())"
@@ -75,8 +79,8 @@
   </div>
   <div id="displayname-search-results" class="mb-4 flex flex-wrap gap-2 hidden"></div>
   <p class="text-xs text-gray-500 mb-3">
-    Search only finds abilities that dealt damage: a no-damage kill (e.g. a debuff that just
-    kills outright) won't show up. Type its spell ID directly below instead.
+    Search also finds a no-damage outright kill (tagged "Deaths only"), as long as it's killed
+    at least one raider before. If it never has, type its spell ID directly below instead.
   </p>
 
   <form id="displayname-add-form" method="post" action="/settings/bosses/{{ boss.id }}/display-names"
@@ -105,8 +109,12 @@
       {% else %}
       <span class="w-1.5 h-1.5 rounded-full bg-gray-600 shrink-0" title="No icon found in logs yet"></span>
       {% endif %}
+      {% if entry.ability_id == 1 %}
+      <span class="text-white text-sm" title="Melee auto-attack (no associated spell)">{{ entry.display_name }}</span>
+      {% else %}
       <a href="https://www.wowhead.com/spell={{ entry.ability_id }}" target="_blank" rel="noopener"
         class="text-white text-sm hover:underline">{{ entry.display_name }}</a>
+      {% endif %}
       <form method="post" action="/settings/display-names/{{ entry.id }}/delete" data-fetch>
         <button type="button"
           onclick="openConfirm('Remove the display name {{ entry.display_name }}?', () => this.closest('form').requestSubmit())"
@@ -393,11 +401,15 @@
           // what makes two same-named results distinguishable server-side: see the note above
           // the create form. Hovering either result's Wowhead link still shows its real spell id.
           resultsEl.innerHTML = results.map(r =>
-            `<a href="${r.ability_id ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener"
+            // ability_id 1 is WCL's reserved id for a plain melee auto-attack, not a real spell
+            // (wowhead.com/spell=1 is an unrelated spell) -- no link for it, same as fight.html's
+            // ability_link macro.
+            `<a href="${r.ability_id && r.ability_id != 1 ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener"
               data-name="${r.name}" data-ability-id="${r.ability_id || ''}"
               class="flagged-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
               ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
               <span class="text-white">${r.name}</span>
+              ${r.death_only ? '<span class="text-amber-400 text-xs" title="Never seen as a DamageTaken event -- only ever an outright kill in the Deaths log">Deaths only</span>' : ''}
             </a>`
           ).join('');
           resultsEl.querySelectorAll('.flagged-result').forEach(link => {
@@ -456,11 +468,15 @@
           resultsEl.innerHTML = '<p class="text-sm text-gray-500">No matching abilities with a known spell ID found in this boss\'s ingested logs.</p>';
         } else {
           resultsEl.innerHTML = results.map(r =>
-            `<a href="https://www.wowhead.com/spell=${r.ability_id}" target="_blank" rel="noopener"
+            // ability_id 1 is WCL's reserved id for a plain melee auto-attack, not a real spell
+            // (wowhead.com/spell=1 is an unrelated spell) -- no link for it, same as fight.html's
+            // ability_link macro.
+            `<a href="${r.ability_id != 1 ? `https://www.wowhead.com/spell=${r.ability_id}` : '#'}" target="_blank" rel="noopener"
               data-ability-id="${r.ability_id}" data-name="${r.name}"
               class="displayname-result inline-flex items-center gap-1.5 bg-gray-800 hover:bg-gray-700 border border-gray-700 hover:border-gray-500 rounded-full pl-2 pr-3 py-1 text-sm text-left transition-colors">
               ${r.icon ? `<img src="https://wow.zamimg.com/images/wow/icons/small/${r.icon}" class="w-4 h-4 rounded">` : ''}
               <span class="text-white">${r.name}</span>
+              ${r.death_only ? '<span class="text-amber-400 text-xs" title="Never seen as a DamageTaken event -- only ever an outright kill in the Deaths log">Deaths only</span>' : ''}
             </a>`
           ).join('');
           resultsEl.querySelectorAll('.displayname-result').forEach(link => {
