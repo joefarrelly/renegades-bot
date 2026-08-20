@@ -779,19 +779,29 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
 
 async def _buff_groups_for_boss(
     session: AsyncSession, boss_name: str
-) -> tuple[int | None, list[dict]]:
-    """Resolves Fight.boss_name to a Boss.id (case-insensitive, same best-effort match as
-    _fight_view_context above) and returns it alongside every RequiredBuffGroup as plain dicts
-    (bot.wcl_buffs.missing_buffs_for_fight's expected shape).
+) -> tuple[int | None, int | None, list[dict]]:
+    """Resolves Fight.boss_name to a Boss.id/Boss.tier_id (case-insensitive, same best-effort
+    match as _fight_view_context above) and returns them alongside every RequiredBuffGroup as
+    plain dicts (bot.wcl_buffs.missing_buffs_for_fight's expected shape).
     """
-    boss_id = await session.scalar(
-        select(Boss.id).where(func.lower(Boss.name) == boss_name.lower())
-    )
+    boss_row = (
+        await session.execute(
+            select(Boss.id, Boss.tier_id).where(
+                func.lower(Boss.name) == boss_name.lower()
+            )
+        )
+    ).first()
+    boss_id, tier_id = boss_row if boss_row else (None, None)
     buff_groups = [
-        {"label": g.label, "ability_ids": g.ability_ids, "boss_id": g.boss_id}
+        {
+            "label": g.label,
+            "ability_ids": g.ability_ids,
+            "boss_id": g.boss_id,
+            "tier_id": g.tier_id,
+        }
         for g in await session.scalars(select(RequiredBuffGroup))
     ]
-    return boss_id, buff_groups
+    return boss_id, tier_id, buff_groups
 
 
 async def _enchant_groups(session: AsyncSession) -> list[dict]:
@@ -1299,10 +1309,12 @@ async def fight_buffs(
         else:
             if not raw.buff_tables:
                 raw.buff_tables = await _capture_buff_tables(fight)
-            boss_id, buff_groups = await _buff_groups_for_boss(session, fight.boss_name)
+            boss_id, tier_id, buff_groups = await _buff_groups_for_boss(
+                session, fight.boss_name
+            )
             fight.buff_check = {
                 "groups": missing_buffs_for_fight(
-                    boss_id, raw.buff_tables, raw.player_details, buff_groups
+                    boss_id, tier_id, raw.buff_tables, raw.player_details, buff_groups
                 )
             }
         await session.commit()
