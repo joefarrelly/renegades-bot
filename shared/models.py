@@ -1941,7 +1941,10 @@ class WeeklyVault(Base):
     currently live, and `.../season/{id}` only has the season's single best run per dungeon, not
     per-week history: once a period rolls over at reset, that week's detail is unrecoverable
     unless it was captured before then, which is why this needs a periodic sync rather than being
-    computed live like the Raid row could be.
+    computed live like the Raid row could be. `mplus_runs` is also, separately, merged with
+    raider.io's weekly runs at sync time (`bot/cogs/sync_vault.py:_merge_mplus_runs`): confirmed
+    live (2026-08-21) that Blizzard's own endpoint is itself missing real completions, in a way
+    raider.io's data (sourced primarily from its own in-game addon) can fill in, and vice versa.
 
     `raid_kills`/`mplus_runs` store raw per-item data (which boss/dungeon, at what
     difficulty/keystone level) rather than pre-bucketed slot counts, so the reward-tier -> display
