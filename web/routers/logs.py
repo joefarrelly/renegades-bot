@@ -46,7 +46,15 @@ if empty) shows every occurrence of Twin Fangs' three-wave soak from `group_soak
 grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
 when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
-waves' class-colored player lists.
+waves' class-colored player lists. An "Eternal Venom violations" section (also hidden if empty)
+groups every flagged stack gain from `eternal_venom_violations()` by player, same grouped/
+sorted-by-hit-count shape as the Avoidable tab's `avoidable_by_player` below, with each hit shown
+as a `venom_hit_chip` (timestamp + a short label that varies by `kind`: "orb exploded" /
+"untargeted <ability>" / "<ability>" for a beam hit / "Wave" -- see that function's docstring for
+how each is distinguished), followed by a "Not hit" line listing every roster member with zero
+flagged hits (`eternal_venom_clean_players`). Both are gated on the Eternal Venom debuff actually
+being present in this fight's `FightRawEvents.debuffs` (data-driven, not a boss-name string
+match), so the whole section is absent on any boss but Twin Fangs.
 
 Details tab
 -----------
@@ -233,6 +241,7 @@ from bot.assignment_notes import parse_assignment_note
 from bot.cogs.logs import ingest_report
 from bot.tracked_abilities import CONSISTENCY_KINDS, load_tracked_abilities
 from bot.wcl_analysis import (
+    ETERNAL_VENOM_ABILITY_ID,
     active_debuffs_at,
     actors_from_player_details,
     avoidable_damage_hits,
@@ -241,6 +250,7 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     character_ability_timeline,
     dawn_crystal_violations,
+    eternal_venom_violations,
     group_soak_sequences,
     mephitic_thrash_violations,
     ulatek_egg_violations,
@@ -726,6 +736,8 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "ulatek_egg_violations": [],
             "mephitic_thrash_violations": [],
             "group_soak_sequences": [],
+            "eternal_venom_violations": [],
+            "eternal_venom_clean_players": [],
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
@@ -769,6 +781,14 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
     soak_sequences = group_soak_sequences(
         raw.damage_taken, deaths_by_player, actor_lookup, roster
+    )
+    venom_violations = eternal_venom_violations(
+        raw.debuffs,
+        raw.damage_taken,
+        raw.corrosive_spit_casts or [],
+        deaths_by_player,
+        actor_lookup,
+        roster,
     )
     hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
     debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
@@ -827,6 +847,29 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     avoidable_by_player.sort(key=lambda g: (-len(g["hits"]), g["player"]))
     clean_players = [r for r in roster if r["name"] not in hits_by_player]
 
+    # Same grouped-by-player, most-hit-first shape as avoidable_by_player above, so repeat
+    # offenders across pulls are easy to spot at a glance.
+    venom_hits_by_player: dict[str, list[dict]] = defaultdict(list)
+    for hit in venom_violations:
+        venom_hits_by_player[hit["player"]].append(hit)
+    venom_violations_by_player = [
+        {
+            "player": player,
+            "class": hits[0]["class"],
+            "hits": sorted(hits, key=lambda h: h["timestamp_ms"]),
+        }
+        for player, hits in venom_hits_by_player.items()
+    ]
+    venom_violations_by_player.sort(key=lambda g: (-len(g["hits"]), g["player"]))
+    # Only meaningful on Twin Fangs (identified by the debuff actually being present, same
+    # data-driven gating as the section's own visibility -- not a boss-name string match):
+    # empty on every other boss, so the "not hit" line never shows where it's not relevant.
+    venom_clean_players = (
+        [r for r in roster if r["name"] not in venom_hits_by_player]
+        if any(e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID for e in raw.debuffs)
+        else []
+    )
+
     return {
         "roster": roster,
         "avoidable_hits": avoidable_hits,
@@ -836,6 +879,8 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "ulatek_egg_violations": egg_violations,
         "mephitic_thrash_violations": thrash_violations,
         "group_soak_sequences": soak_sequences,
+        "eternal_venom_violations": venom_violations_by_player,
+        "eternal_venom_clean_players": venom_clean_players,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
