@@ -1,7 +1,10 @@
 """Syncs each active raider's weekly Great Vault progress (Raid + Mythic+ + World rows) from the
 Blizzard API, running every 2 hours on the clock (00:00, 02:00, ... 22:00 UTC). See
 shared/models.py:WeeklyVault for why this needs a periodic sync rather than being computed live
-like the Kills tracker.
+like the Kills tracker. The Mythic+ row additionally merges in raider.io's weekly runs
+(bot/raiderio_client.py, no auth needed) via `_merge_mplus_runs` below: Blizzard's own API is
+confirmed live to under-report a character's completed keystone runs some weeks, in a way
+raider.io's data can fill in (and vice versa -- neither source alone is complete).
 
 The same 2-hour loop also drives sync_kills()/sync_mounts() (see run_checks_sync() below) --
 those used to only run as part of the nightly 1am UTC loop in bot/cogs/sync_kills.py, but
@@ -27,6 +30,7 @@ from bot.blizzard import (
 )
 from bot.cogs.mounts import sync_mounts
 from bot.cogs.sync_kills import sync_kills
+from bot.raiderio_client import fetch_character_mplus_weekly_runs
 from shared.app_settings import (
     reset_vault_toggles_if_new_season,
     touch_checks_synced_at,
@@ -359,6 +363,27 @@ def _dungeon_clears_this_week(
     ]
 
 
+def _merge_mplus_runs(
+    blizzard_runs: list[dict], raiderio_runs: list[dict]
+) -> list[dict]:
+    """Unions this week's keystone runs from Blizzard's own API and raider.io, deduped by
+    (dungeon_name, completed_timestamp) -- confirmed live (2026-08-21) that neither source alone
+    is reliably complete: Blizzard's `current_period.best_runs` is missing real, confirmed
+    completions raider.io has, and raider.io (which depends on someone in the group having its
+    addon installed) is in turn missing at least one real completion Blizzard's own API has. Two
+    runs of the same dungeon completing in the same second is not realistically possible for one
+    character, so this key is safe without needing a fuzzy time window (contrast
+    bot/wcl_analysis.py's GROUP_SOAK_WAVE_WINDOW_MS-style matching, which needs one because WCL
+    events for a single moment can land a few ms apart across sources -- these two APIs each
+    report one second-precision timestamp per run, not multiple events to reconcile).
+    """
+    merged: dict[tuple[str, int], dict] = {}
+    for run in blizzard_runs + raiderio_runs:
+        key = (run["dungeon_name"], run["completed_timestamp"])
+        merged.setdefault(key, run)
+    return list(merged.values())
+
+
 def _world_clears_this_week(
     delve_stats: list[dict], baseline: list[dict]
 ) -> list[dict]:
@@ -447,9 +472,13 @@ async def sync_vault() -> tuple[int, int]:
                 raid_kills = _raid_kills_this_week(
                     encounters, season_boss_names, week_start
                 )
-                mplus_runs = await fetch_character_mplus_current_period(
+                blizzard_mplus_runs = await fetch_character_mplus_current_period(
                     client, token, raider.realm_slug, raider.character_name
                 )
+                raiderio_mplus_runs = await fetch_character_mplus_weekly_runs(
+                    client, raider.realm_slug, raider.character_name
+                )
+                mplus_runs = _merge_mplus_runs(blizzard_mplus_runs, raiderio_mplus_runs)
                 dungeon_encounters = await fetch_character_dungeon_encounters(
                     client, token, raider.realm_slug, raider.character_name
                 )

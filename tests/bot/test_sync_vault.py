@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 
-from bot.cogs.sync_vault import _dungeon_clears_this_week
+from bot.cogs.sync_vault import _dungeon_clears_this_week, _merge_mplus_runs
 
 _WEEK_START = date(2026, 8, 12)  # Wednesday
 _IN_WINDOW_MS = int(
@@ -65,3 +65,40 @@ def test_dungeon_clears_this_week_keeps_difficulties_separate() -> None:
         ("Murder Row", "HEROIC"),
         ("Murder Row", "MYTHIC"),
     }
+
+
+def _run(dungeon_name: str, level: int, timestamp_ms: int) -> dict:
+    return {
+        "dungeon_name": dungeon_name,
+        "keystone_level": level,
+        "completed_timestamp": timestamp_ms,
+    }
+
+
+def test_merge_mplus_runs_unions_runs_unique_to_each_source() -> None:
+    blizzard_runs = [_run("Murder Row", 10, 1000)]
+    raiderio_runs = [_run("Kings' Rest", 10, 2000)]
+    merged = _merge_mplus_runs(blizzard_runs, raiderio_runs)
+    assert {(r["dungeon_name"], r["completed_timestamp"]) for r in merged} == {
+        ("Murder Row", 1000),
+        ("Kings' Rest", 2000),
+    }
+
+
+def test_merge_mplus_runs_dedupes_same_run_seen_by_both_sources() -> None:
+    blizzard_runs = [_run("Murder Row", 10, 1000)]
+    raiderio_runs = [_run("Murder Row", 10, 1000)]
+    merged = _merge_mplus_runs(blizzard_runs, raiderio_runs)
+    assert len(merged) == 1
+
+
+def test_merge_mplus_runs_keeps_separate_completions_of_same_dungeon() -> None:
+    # Two real, separate completions of the same dungeon at the same level this week (confirmed
+    # possible live) -- distinguished only by completed_timestamp, so both must survive.
+    blizzard_runs = [_run("Kings' Rest", 10, 1000), _run("Kings' Rest", 10, 2000)]
+    merged = _merge_mplus_runs(blizzard_runs, [])
+    assert len(merged) == 2
+
+
+def test_merge_mplus_runs_empty_sources() -> None:
+    assert _merge_mplus_runs([], []) == []
