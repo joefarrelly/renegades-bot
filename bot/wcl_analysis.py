@@ -1201,9 +1201,11 @@ def group_soak_sequences(
 
     Damage events within GROUP_SOAK_WAVE_WINDOW_MS of each other are one wave; every three
     consecutive waves are one occurrence (a wipe mid-mechanic can leave a trailing occurrence
-    with fewer than three). For raiders not hit on a given wave, whether they were already dead
-    at that moment (via deaths_by_player, keyed by player name) is noted separately, so a wipe or
-    an earlier death doesn't read as a wrong-group assignment.
+    with fewer than three). Each occurrence carries, alongside its three waves, `missed_entirely`
+    (roster members hit by none of the three waves despite being alive when the occurrence began
+    -- a real assignment miss) and `dead` (roster members hit by none of the three waves because
+    they were already dead when it began, via deaths_by_player keyed by player name -- listed
+    separately so a wipe/earlier death doesn't read as a wrong-group assignment).
     """
     events = [
         e for e in damage_taken if e.get("abilityGameID") == GROUP_SOAK_ABILITY_ID
@@ -1237,33 +1239,46 @@ def group_soak_sequences(
             ),
             key=lambda p: p["player"],
         )
-        soaked_names = {p["player"] for p in soaked}
         timestamp_ms = wave_events[0]["timestamp"]
-        dead_not_soaked = sorted(
-            (
-                {"player": r["name"], "class": r["class"]}
-                for r in roster
-                if r["name"] not in soaked_names
-                and r["name"] in deaths_by_player
-                and deaths_by_player[r["name"]]["timestamp_ms"] <= timestamp_ms
-            ),
-            key=lambda p: p["player"],
-        )
-        wave_summaries.append(
-            {
-                "timestamp_ms": timestamp_ms,
-                "soaked": soaked,
-                "dead_not_soaked": dead_not_soaked,
-            }
-        )
+        wave_summaries.append({"timestamp_ms": timestamp_ms, "soaked": soaked})
 
     sequences = []
     for i in range(0, len(wave_summaries), 3):
         chunk = wave_summaries[i : i + 3]
         for wave_number, wave in enumerate(chunk, start=1):
             wave["wave_number"] = wave_number
+        first_ts = chunk[0]["timestamp_ms"]
+        soaked_anywhere = {p["player"] for wave in chunk for p in wave["soaked"]}
+        not_soaked = [r for r in roster if r["name"] not in soaked_anywhere]
+        # Dead if already dead before this occurrence's first wave; otherwise a real assignment
+        # miss, even for someone who dies mid-occurrence before their assigned wave comes up.
+        missed_entirely = sorted(
+            (
+                {"player": r["name"], "class": r["class"]}
+                for r in not_soaked
+                if not (
+                    r["name"] in deaths_by_player
+                    and deaths_by_player[r["name"]]["timestamp_ms"] <= first_ts
+                )
+            ),
+            key=lambda p: p["player"],
+        )
+        dead = sorted(
+            (
+                {"player": r["name"], "class": r["class"]}
+                for r in not_soaked
+                if r["name"] in deaths_by_player
+                and deaths_by_player[r["name"]]["timestamp_ms"] <= first_ts
+            ),
+            key=lambda p: p["player"],
+        )
         sequences.append(
-            {"start_timestamp_ms": chunk[0]["timestamp_ms"], "waves": chunk}
+            {
+                "start_timestamp_ms": first_ts,
+                "waves": chunk,
+                "missed_entirely": missed_entirely,
+                "dead": dead,
+            }
         )
     return sequences
 
