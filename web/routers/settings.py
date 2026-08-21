@@ -268,6 +268,13 @@ CLASS_COLORS = {
     "Evoker": "#33937F",
 }
 
+# Player-cast abilities that occasionally land in a boss's damage/debuff ability-name cache
+# (e.g. absorb/HoT-adjacent spells WCL attributes oddly) but are never something an officer would
+# want to flag as an avoidable boss mechanic. Hidden from the flagged-ability search rather than
+# exposed as an officer-managed setting, since this is a fixed, small correction to WCL noise, not
+# something expected to grow or need per-guild tuning.
+NOISE_ABILITY_NAMES = {"Blessing of Sacrifice", "Chi Wave"}
+
 KIND_LABELS_CD = {
     "defensive": "Defensive",
     "external": "External",
@@ -807,7 +814,9 @@ async def _search_boss_ability_names(
     BossFlaggedAbility): filtered in Python rather than SQL since the result set is already
     capped at 50 rows. Deduped by `(name, ability_id)`, not name alone: two different spell ids
     can share the same display name (e.g. The Twin Fangs' three "Stone Breaker" ids), and each
-    must surface as its own selectable result rather than collapsing into one.
+    must surface as its own selectable result rather than collapsing into one. Results are also
+    filtered against NOISE_ABILITY_NAMES, a small fixed list of player-cast spells that
+    occasionally end up in these caches but are never boss mechanics worth flagging.
 
     `include_death_only=True` (used by the avoidable-damage/display-name search, not
     heal-absorb) additionally unions in FightRawEvents.death_only_ability_names: killing
@@ -840,6 +849,8 @@ async def _search_boss_ability_names(
     merged: dict[tuple[str, str], dict] = {}
     for row in result:
         if row.ability_id is None or int(row.ability_id) in exclude_ids:
+            continue
+        if row.name in NOISE_ABILITY_NAMES:
             continue
         key = (row.name, row.ability_id)
         existing = merged.get(key)
