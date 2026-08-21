@@ -1283,6 +1283,194 @@ def group_soak_sequences(
     return sequences
 
 
+# Twin Fangs-specific: Eternal Venom (debuff ability id 1290336) stacks up from several
+# distinct causes, only some of which are mistakes. Every stack-gain event (applydebuff/
+# applydebuffstack) is matched against a nearby cause in priority order below; whatever's left
+# unmatched is a "wave" hit -- the mechanic has no dedicated log signature of its own, so it's
+# identified purely by elimination. Hardcoded rather than officer-configurable, same reasoning
+# as Dawn Crystal/Ula'tek egg/Mephitic Thrash/Group Soak.
+ETERNAL_VENOM_ABILITY_ID = 1290336
+# Caustic Globule: soaking an orb gives one stack, expected. If it isn't soaked in time it
+# explodes and stacks the whole (currently alive) raid at once instead -- a real mistake.
+CAUSTIC_GLOBULE_ABILITY_ID = 1289201
+# Venomous Emergence: a snake add spawning hits and stacks everyone at once, always expected.
+VENOMOUS_EMERGENCE_ABILITY_ID = 1308122
+# Corrosive Spit: a Spawn of Vexhul add's frontal, expected only for the player it was actually
+# cast at (FightRawEvents.corrosive_spit_casts) -- anyone else caught in the cone is a mistake.
+CORROSIVE_SPIT_DAMAGE_ABILITY_ID = 1293295
+# Vile Flood: an avoidable ground effect. Always a mistake to be hit by it -- checked directly
+# against damage_taken rather than via stack matching, since a capped stack count means a hit
+# doesn't always produce its own stack-gain event (confirmed against a live report: some Vile
+# Flood hits have no nearby stack-gain event at all).
+VILE_FLOOD_ABILITY_ID = 1294605
+# How close (in ms) a stack-gain event has to be to a damage/cast event to be considered caused
+# by it. Confirmed against a real ingested pull (fight 1359, "The Twin Fangs"): orb soak, snake
+# AoE, and Corrosive Spit hits all land their matching debuff event within 0-1ms.
+ETERNAL_VENOM_MATCH_WINDOW_MS = 100
+
+
+def eternal_venom_violations(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    corrosive_spit_casts: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Eternal Venom stack gain that shouldn't have happened, for Twin Fangs. Empty for
+    every other boss, since ETERNAL_VENOM_ABILITY_ID never appears elsewhere.
+
+    Each stack-gain event (applydebuff or applydebuffstack) is matched, in priority order, to
+    the nearest cause within ETERNAL_VENOM_MATCH_WINDOW_MS for the same player: an orb-explode
+    cluster, a solo orb soak, a snake-spawn AoE tick, or a Corrosive Spit hit (split into
+    correctly-targeted vs. not, using corrosive_spit_casts). Vile Flood hits are checked
+    directly rather than via matching (see VILE_FLOOD_ABILITY_ID) and always flagged. Whatever
+    stack-gain events remain unmatched after all of that are "wave" hits -- the wave mechanic
+    has no event signature of its own, so it's identified purely by elimination. Returns one
+    entry per flagged player-hit: {player, class, kind, ability, ability_id, icon,
+    timestamp_ms}, kind one of "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave".
+    """
+    stack_gains = sorted(
+        (
+            e
+            for e in debuffs
+            if e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID
+            and e.get("type") in ("applydebuff", "applydebuffstack")
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    if not stack_gains and not any(
+        e.get("abilityGameID")
+        in (
+            CAUSTIC_GLOBULE_ABILITY_ID,
+            VENOMOUS_EMERGENCE_ABILITY_ID,
+            CORROSIVE_SPIT_DAMAGE_ABILITY_ID,
+            VILE_FLOOD_ABILITY_ID,
+        )
+        for e in damage_taken
+    ):
+        return []
+
+    unmatched_by_target: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for gain in stack_gains:
+        unmatched_by_target[gain["targetID"]].append(gain)
+
+    def consume(target_id: int, timestamp_ms: int) -> dict[str, Any] | None:
+        pool = unmatched_by_target.get(target_id)
+        if not pool:
+            return None
+        candidate = min(pool, key=lambda e: abs(e["timestamp"] - timestamp_ms))
+        if abs(candidate["timestamp"] - timestamp_ms) > ETERNAL_VENOM_MATCH_WINDOW_MS:
+            return None
+        pool.remove(candidate)
+        return candidate
+
+    def entry(
+        kind: str, actor: dict[str, Any], cause: dict[str, Any], gain: dict | None
+    ):
+        return {
+            "player": actor["name"],
+            "class": actor.get("class"),
+            "kind": kind,
+            "ability": cause.get("ability_name"),
+            "ability_id": cause.get("abilityGameID"),
+            "icon": cause.get("ability_icon"),
+            "timestamp_ms": gain["timestamp"] if gain else cause["timestamp"],
+        }
+
+    violations: list[dict[str, Any]] = []
+
+    # Orb soaks: cluster by proximity (multiple orbs soaked close together, by different
+    # players, is normal -- only a cluster that hits every currently-alive roster member at
+    # once is an explosion).
+    orb_hits = sorted(
+        (
+            e
+            for e in damage_taken
+            if e.get("abilityGameID") == CAUSTIC_GLOBULE_ABILITY_ID
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    clusters: list[list[dict[str, Any]]] = []
+    for hit in orb_hits:
+        if (
+            clusters
+            and hit["timestamp"] - clusters[-1][-1]["timestamp"]
+            <= ETERNAL_VENOM_MATCH_WINDOW_MS
+        ):
+            clusters[-1].append(hit)
+        else:
+            clusters.append([hit])
+    for cluster in clusters:
+        cluster_start = cluster[0]["timestamp"]
+        alive_ids = {
+            r["id"]
+            for r in roster
+            if not (
+                r["name"] in deaths_by_player
+                and deaths_by_player[r["name"]]["timestamp_ms"] <= cluster_start
+            )
+        }
+        target_ids = {hit["targetID"] for hit in cluster}
+        exploded = bool(alive_ids) and target_ids == alive_ids
+        for hit in cluster:
+            gain = consume(hit["targetID"], hit["timestamp"])
+            actor = actor_lookup.get(hit["targetID"])
+            if actor and exploded:
+                violations.append(entry("orb_exploded", actor, hit, gain))
+
+    # Snake-spawn AoE: always expected, just consume the matching stack-gain event.
+    for hit in damage_taken:
+        if hit.get("abilityGameID") == VENOMOUS_EMERGENCE_ABILITY_ID:
+            consume(hit["targetID"], hit["timestamp"])
+
+    # Corrosive Spit: expected only if a same-(sourceID, sourceInstance) cast event actually
+    # targeted this player.
+    casts_by_instance: dict[tuple[Any, Any], list[dict[str, Any]]] = defaultdict(list)
+    for cast in corrosive_spit_casts:
+        if cast.get("type") == "cast":
+            casts_by_instance[
+                (cast.get("sourceID"), cast.get("sourceInstance"))
+            ].append(cast)
+    for hit in damage_taken:
+        if hit.get("abilityGameID") != CORROSIVE_SPIT_DAMAGE_ABILITY_ID:
+            continue
+        candidates = casts_by_instance.get(
+            (hit.get("sourceID"), hit.get("sourceInstance")), []
+        )
+        nearest = (
+            min(candidates, key=lambda c: abs(c["timestamp"] - hit["timestamp"]))
+            if candidates
+            else None
+        )
+        gain = consume(hit["targetID"], hit["timestamp"])
+        if nearest is not None and nearest["targetID"] == hit["targetID"]:
+            continue
+        actor = actor_lookup.get(hit["targetID"])
+        if actor:
+            violations.append(entry("untargeted_frontal", actor, hit, gain))
+
+    # Vile Flood: always a mistake, checked directly rather than via stack matching (a capped
+    # stack count means not every hit produces its own stack-gain event).
+    for hit in damage_taken:
+        if hit.get("abilityGameID") != VILE_FLOOD_ABILITY_ID:
+            continue
+        gain = consume(hit["targetID"], hit["timestamp"])
+        actor = actor_lookup.get(hit["targetID"])
+        if actor:
+            violations.append(entry("beam_hit", actor, hit, gain))
+
+    # Whatever's left over is a wave hit: no matching cause anywhere nearby.
+    for pool in unmatched_by_target.values():
+        for gain in pool:
+            actor = actor_lookup.get(gain["targetID"])
+            if actor:
+                violations.append(entry("wave", actor, gain, gain))
+
+    violations.sort(key=lambda v: v["timestamp_ms"])
+    return violations
+
+
 def distinct_ability_names(
     events: list[dict[str, Any]], exclude_self_sourced: bool = False
 ) -> list[dict[str, Any]]:

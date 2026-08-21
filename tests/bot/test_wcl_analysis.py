@@ -10,6 +10,7 @@ from bot.wcl_analysis import (
     death_usage_entries,
     distinct_ability_names,
     distinct_death_only_ability_names,
+    eternal_venom_violations,
     fight_ability_usage,
     mephitic_thrash_violations,
     spaced_class_name,
@@ -807,3 +808,232 @@ def test_analyze_fight_raid_cooldown_and_potion_usage() -> None:
     assert result["raid_cooldown_usage"][0]["player"] == "Carol"
     assert len(result["potion_usage"]) == 1
     assert result["potion_usage"][0]["kind"] == "healthstone"
+
+
+VENOM_ROSTER_ACTORS = [
+    {"id": 1, "name": "Alice", "subType": "DeathKnight"},
+    {"id": 2, "name": "Bob", "subType": "Priest"},
+    {"id": 3, "name": "Carol", "subType": "Mage"},
+]
+
+
+def _venom_roster():
+    lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    return [
+        {"id": actor_id, "name": info["name"], "class": info["class"]}
+        for actor_id, info in lookup.items()
+    ]
+
+
+def _venom_gain(target_id: int, timestamp: int, stack: int | None = None) -> dict:
+    event = {
+        "targetID": target_id,
+        "abilityGameID": 1290336,
+        "type": "applydebuffstack" if stack else "applydebuff",
+        "timestamp": timestamp,
+        "ability_name": "Eternal Venom",
+        "ability_icon": "spell_nature_nullifypoison.jpg",
+    }
+    if stack:
+        event["stack"] = stack
+    return event
+
+
+def test_eternal_venom_violations_ignores_solo_orb_soak() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    debuffs = [_venom_gain(1, 5000)]
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 5000, "sourceID": 99}
+    ]
+    assert (
+        eternal_venom_violations(debuffs, damage_taken, [], {}, actor_lookup, roster)
+        == []
+    )
+
+
+def test_eternal_venom_violations_flags_orb_explosion_hitting_everyone_alive() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    debuffs = [_venom_gain(1, 5000), _venom_gain(2, 5000), _venom_gain(3, 5000)]
+    damage_taken = [
+        {
+            "targetID": tid,
+            "abilityGameID": 1289201,
+            "timestamp": 5000,
+            "sourceID": 99,
+            "ability_name": "Caustic Globule",
+            "ability_icon": "orb.jpg",
+        }
+        for tid in (1, 2, 3)
+    ]
+    violations = eternal_venom_violations(
+        debuffs, damage_taken, [], {}, actor_lookup, roster
+    )
+    assert len(violations) == 3
+    assert {v["player"] for v in violations} == {"Alice", "Bob", "Carol"}
+    assert all(v["kind"] == "orb_exploded" for v in violations)
+
+
+def test_eternal_venom_violations_flags_orb_explosion_hitting_everyone_still_alive() -> (
+    None
+):
+    # Carol already dead before the orb hits: hitting only Alice and Bob is everyone
+    # *currently alive*, still an explosion even though it's short of the full roster.
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    deaths_by_player = {"Carol": {"timestamp_ms": 4000}}
+    debuffs = [_venom_gain(1, 5000), _venom_gain(2, 5000)]
+    damage_taken = [
+        {"targetID": tid, "abilityGameID": 1289201, "timestamp": 5000, "sourceID": 99}
+        for tid in (1, 2)
+    ]
+    violations = eternal_venom_violations(
+        debuffs, damage_taken, [], deaths_by_player, actor_lookup, roster
+    )
+    assert {v["player"] for v in violations} == {"Alice", "Bob"}
+    assert all(v["kind"] == "orb_exploded" for v in violations)
+
+
+def test_eternal_venom_violations_orb_hit_not_exploded_when_someone_already_dead() -> (
+    None
+):
+    # Carol already dead: only Alice's orb is soaked (Bob soaks nothing) -> a normal solo
+    # soak, not an explosion, even though Carol never got hit either.
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    deaths_by_player = {"Carol": {"timestamp_ms": 4000}}
+    debuffs = [_venom_gain(1, 5000)]
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 5000, "sourceID": 99}
+    ]
+    assert (
+        eternal_venom_violations(
+            debuffs, damage_taken, [], deaths_by_player, actor_lookup, roster
+        )
+        == []
+    )
+
+
+def test_eternal_venom_violations_ignores_snake_aoe() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    debuffs = [_venom_gain(1, 5000), _venom_gain(2, 5000)]
+    damage_taken = [
+        {"targetID": tid, "abilityGameID": 1308122, "timestamp": 5000, "sourceID": 99}
+        for tid in (1, 2)
+    ]
+    assert (
+        eternal_venom_violations(debuffs, damage_taken, [], {}, actor_lookup, roster)
+        == []
+    )
+
+
+def test_eternal_venom_violations_ignores_correctly_targeted_corrosive_spit() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    debuffs = [_venom_gain(1, 5000)]
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1293295,
+            "timestamp": 5000,
+            "sourceID": 50,
+            "sourceInstance": 1,
+        }
+    ]
+    corrosive_spit_casts = [
+        {
+            "type": "cast",
+            "sourceID": 50,
+            "sourceInstance": 1,
+            "targetID": 1,
+            "timestamp": 4970,
+        }
+    ]
+    assert (
+        eternal_venom_violations(
+            debuffs, damage_taken, corrosive_spit_casts, {}, actor_lookup, roster
+        )
+        == []
+    )
+
+
+def test_eternal_venom_violations_flags_untargeted_corrosive_spit() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    debuffs = [_venom_gain(1, 5001), _venom_gain(2, 5000)]
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1293295,
+            "timestamp": 5001,
+            "sourceID": 50,
+            "sourceInstance": 1,
+            "ability_name": "Corrosive Spit",
+            "ability_icon": "spit.jpg",
+        },
+        {
+            "targetID": 2,
+            "abilityGameID": 1293295,
+            "timestamp": 5000,
+            "sourceID": 50,
+            "sourceInstance": 1,
+        },
+    ]
+    # The cast only targeted Bob (2); Alice (1) was caught in the AoE without being targeted.
+    corrosive_spit_casts = [
+        {
+            "type": "cast",
+            "sourceID": 50,
+            "sourceInstance": 1,
+            "targetID": 2,
+            "timestamp": 4970,
+        }
+    ]
+    violations = eternal_venom_violations(
+        debuffs, damage_taken, corrosive_spit_casts, {}, actor_lookup, roster
+    )
+    assert len(violations) == 1
+    assert violations[0]["player"] == "Alice"
+    assert violations[0]["kind"] == "untargeted_frontal"
+
+
+def test_eternal_venom_violations_flags_beam_hit_even_without_stack_gain() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # No matching stack-gain event at all (e.g. already at max stacks) -- still flagged.
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1294605,
+            "timestamp": 5000,
+            "sourceID": 99,
+            "ability_name": "Vile Flood",
+            "ability_icon": "beam.jpg",
+        }
+    ]
+    violations = eternal_venom_violations(
+        [], damage_taken, [], {}, actor_lookup, roster
+    )
+    assert len(violations) == 1
+    assert violations[0]["player"] == "Alice"
+    assert violations[0]["kind"] == "beam_hit"
+    assert violations[0]["timestamp_ms"] == 5000
+
+
+def test_eternal_venom_violations_flags_unexplained_gain_as_wave() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    debuffs = [_venom_gain(1, 5000)]
+    violations = eternal_venom_violations(debuffs, [], [], {}, actor_lookup, roster)
+    assert len(violations) == 1
+    assert violations[0]["player"] == "Alice"
+    assert violations[0]["kind"] == "wave"
+
+
+def test_eternal_venom_violations_empty_with_no_debuff_data() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # No Eternal Venom debuff data at all (any boss but Twin Fangs) -> no violations.
+    assert eternal_venom_violations([], [], [], {}, actor_lookup, roster) == []
