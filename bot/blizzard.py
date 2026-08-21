@@ -257,12 +257,26 @@ async def fetch_character_dungeon_encounters(
 async def fetch_character_mplus_current_period(
     client: httpx.AsyncClient, token: str, realm: str, name: str
 ) -> list[dict]:
-    """Returns this character's best Mythic+ run per dungeon for whichever weekly period is
-    currently live, as {"dungeon_name", "keystone_level"}. `[]` if the character has no runs this
-    period. There is no way to retrieve this for a past period: Blizzard only exposes the
-    *current* period here, and the season-scoped endpoint only has the season's single best run
-    per dungeon, not per-week history: so a caller wanting weekly history must snapshot this
-    before the period rolls over at reset.
+    """Returns every one of this character's Mythic+ runs for whichever weekly period is
+    currently live, as {"dungeon_name", "keystone_level", "completed_timestamp"} (ms epoch). `[]`
+    if the character has no runs this period. Despite the field's name
+    (`current_period.best_runs`), this is NOT deduped to one entry per dungeon -- confirmed live
+    (2026-08-21) against a real character with two separate completions of the same dungeon at
+    the same level this period, distinguishable only by `completed_timestamp`/`duration`: unlike
+    the season-scoped endpoint's `best_runs`, which really is one best-per-dungeon for the whole
+    season, this one is every completed run in the period. That's actually what every caller here
+    wants (Great Vault's slot mechanic ranks by the Nth-highest run overall, not per dungeon --
+    see shared/vault.py:ranked_mplus_row), so no dedup is applied.
+
+    Confirmed live (2026-08-21) that this endpoint is ALSO itself incomplete -- missing real,
+    confirmed completions (cross-checked against raider.io, which sources primarily from its own
+    in-game addon rather than this API) with no reliable pattern to the gaps. `completed_timestamp`
+    exists specifically so the caller (bot/cogs/sync_vault.py:_merge_mplus_runs) can union this
+    with raider.io's weekly runs (bot/raiderio_client.py:fetch_character_mplus_weekly_runs) and
+    dedupe the overlap by (dungeon_name, completed_timestamp) rather than trusting either source
+    alone. There is no way to retrieve this for a past period: Blizzard only exposes the *current*
+    period here, so a caller wanting weekly history must snapshot this before the period rolls
+    over at reset.
     """
     url = _MPLUS_PROFILE_URL.format(
         region=settings.bnet_region,
@@ -281,6 +295,7 @@ async def fetch_character_mplus_current_period(
         {
             "dungeon_name": run["dungeon"]["name"],
             "keystone_level": run["keystone_level"],
+            "completed_timestamp": run["completed_timestamp"],
         }
         for run in best_runs
     ]
