@@ -43,9 +43,10 @@ is already boss-sourced. A "Tail Slam violations" section follows the same forma
 identifies the melee-range slam by its tell-tale double damage_taken event rather than a distinct
 ability id, since it shares an id with the raid-wide DoT tick. A "Group Soak" section (also hidden
 if empty) shows every occurrence of Twin Fangs' three-wave soak from `group_soak_sequences()`
-grouped by occurrence, each wave listing the class-colored players it hit; any roster member not
-hit who was already dead at that wave's timestamp is called out separately so a wipe/earlier death
-doesn't read as a wrong-group assignment.
+grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
+occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
+when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
+waves' class-colored player lists.
 
 Details tab
 -----------
