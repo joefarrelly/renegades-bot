@@ -281,6 +281,49 @@
   </div>
 </section>
 {% endif %}
+{% if group_soak_sequences %}
+<section class="mt-6">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Group Soak</h2>
+  <div class="space-y-3">
+    {% for seq in group_soak_sequences %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(seq.start_timestamp_ms) }}</div>
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div>
+          {% if seq.missed_entirely %}
+          <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Not in any soak</div>
+          <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+            {% for p in seq.missed_entirely %}
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="text-xs text-green-400 uppercase tracking-wide mb-1">Everyone soaked</div>
+          {% endif %}
+          {% if seq.dead %}
+          <div class="text-xs text-gray-300 mt-1">
+            Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+          </div>
+          {% endif %}
+        </div>
+        {% for wave in seq.waves %}
+        <div>
+          <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soak {{ wave.wave_number }}</div>
+          <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+            {% for p in wave.soaked %}
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            {% else %}
+            <span class="text-gray-600">none</span>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 </div>
 
 <div id="panel-details" class="fight-panel hidden">

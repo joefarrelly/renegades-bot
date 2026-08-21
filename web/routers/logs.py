@@ -41,7 +41,12 @@ violations" section (also hidden if empty) follows the same format for `ulatek_e
 is already boss-sourced. A "Tail Slam violations" section follows the same format again for
 `mephitic_thrash_violations()` ("<player> hit by the slam circle that applies <ability>"):
 identifies the melee-range slam by its tell-tale double damage_taken event rather than a distinct
-ability id, since it shares an id with the raid-wide DoT tick.
+ability id, since it shares an id with the raid-wide DoT tick. A "Group Soak" section (also hidden
+if empty) shows every occurrence of Twin Fangs' three-wave soak from `group_soak_sequences()`
+grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
+occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
+when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
+waves' class-colored player lists.
 
 Details tab
 -----------
@@ -236,6 +241,7 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     character_ability_timeline,
     dawn_crystal_violations,
+    group_soak_sequences,
     mephitic_thrash_violations,
     ulatek_egg_violations,
 )
@@ -719,6 +725,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "dawn_crystal_violations": [],
             "ulatek_egg_violations": [],
             "mephitic_thrash_violations": [],
+            "group_soak_sequences": [],
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
@@ -760,6 +767,9 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     )
 
     deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
+    soak_sequences = group_soak_sequences(
+        raw.damage_taken, deaths_by_player, actor_lookup, roster
+    )
     hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
     debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
 
@@ -825,6 +835,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "dawn_crystal_violations": crystal_violations,
         "ulatek_egg_violations": egg_violations,
         "mephitic_thrash_violations": thrash_violations,
+        "group_soak_sequences": soak_sequences,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
