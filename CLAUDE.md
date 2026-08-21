@@ -223,6 +223,12 @@ the whole history, so real WCL point cost can be checked on a small batch first:
 docker compose exec bot python scripts/backfill_position_captures.py
 ```
 
+One-off backfill of `FightRawEvents.corrosive_spit_casts` (Twin Fangs' Eternal Venom violations
+section) for pulls ingested before that column existed:
+```bash
+docker compose exec bot python scripts/backfill_corrosive_spit_casts.py
+```
+
 ## UI conventions
 
 - Any WoW ability/spell/item shown in the admin UI must include its icon (`https://wow.zamimg.com/images/wow/icons/small/{{ icon }}`) and a Wowhead link (`https://www.wowhead.com/spell={{ ability_id }}`) when those fields are available, falling back to plain text otherwise. This is the pattern already used for defensive cooldown status in `/logs/<report_id>` and applies to any future ability/item listing. Wowhead's tooltip widget (`https://wow.zamimg.com/widgets/power.js`, loaded once site-wide in `base.html` with `colorLinks`/`iconizeLinks`/`renameLinks` disabled since we render our own icon/text) auto-attaches a hover tooltip to any `<a href="https://www.wowhead.com/spell=...">` on the page, including ones inserted dynamically by JS after page load (confirmed working in `settings/boss_form.html`'s and `settings/index.html`'s search-as-you-type result lists): no manual refresh/re-scan call needed. When a search/browse result is meant to be clicked to *select* rather than navigate (e.g. filling a name field), keep it as a real `<a href="...wowhead.com/spell=...">` for the tooltip and either `e.preventDefault()` the click (single-select flows) or `e.stopPropagation()` it off the parent `<label>` (multi-select checkbox flows) rather than swapping it for a `<button>`/`<span>`, which would lose the tooltip.

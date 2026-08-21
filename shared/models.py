@@ -964,6 +964,20 @@ class FightRawEvents(Base):
     # matched by hardcoded ability names in bot/wcl_analysis.py:dawn_crystal_violations() rather
     # than an officer-configurable list.
     dawn_crystal_debuffs: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Twin Fangs-specific: real "cast" events (WCL Casts dataType, hostilityType=Enemies,
+    # filtered to ability.name="Corrosive Spit") from each Spawn of Vexhul add, carrying the
+    # `targetID` the add actually cast at -- empty for every other boss. Needed because the
+    # Corrosive Spit damage_taken hit itself doesn't say who was the intended target: it's an
+    # AoE frontal that can also land on a bystander who wasn't cast at (confirmed against a
+    # live report: two players hit 1ms apart from the same sourceInstance, only one of them
+    # matched by a same-sourceInstance cast event). See
+    # bot/wcl_analysis.py:eternal_venom_violations() for how this distinguishes an expected hit
+    # from a "stood in the frontal" violation. Only the `type == "cast"` events matter for
+    # matching (not the preceding "begincast"), but both are stored since the fetch is
+    # unfiltered by type, same as `debuffs` above.
+    corrosive_spit_casts: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
     # Every roster member's full, unfiltered buff-aura table for this pull (WCL `table` query,
     # `[{actor_id, auras: [{guid, bands}]}]`), captured once at ingestion for RequiredBuffGroup
     # checking (/logs/'s Buffs tab). Unfiltered by ability id -- confirmed against the live API

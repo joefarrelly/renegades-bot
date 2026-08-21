@@ -163,6 +163,21 @@
   {% endif %}
 </span>
 {% endmacro %}
+{% macro venom_hit_chip(hit) %}
+<span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-red-900 text-gray-300">
+  {{ mmss(hit.timestamp_ms) }}
+  {% if hit.kind == 'orb_exploded' %}
+  <span>orb exploded</span>
+  {% elif hit.kind == 'untargeted_frontal' %}
+  <span>untargeted</span>
+  {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+  {% elif hit.kind == 'beam_hit' %}
+  {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+  {% else %}
+  <span>Wave</span>
+  {% endif %}
+</span>
+{% endmacro %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
   <a href="/logs/" class="text-gray-400 hover:text-white">Logs</a>
@@ -322,6 +337,35 @@
     </div>
     {% endfor %}
   </div>
+</section>
+{% endif %}
+{% if eternal_venom_violations or eternal_venom_clean_players %}
+<section class="mt-6">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Eternal Venom violations</h2>
+  {% if eternal_venom_violations %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
+    {% for group in eternal_venom_violations %}
+    <div class="px-3 py-2">
+      <div class="flex items-center gap-2 mb-1.5">
+        <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+        <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }}</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {% for hit in group.hits %}
+        {{ venom_hit_chip(hit) }}
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if eternal_venom_clean_players %}
+  <p class="text-xs text-gray-400">Not hit:
+    {% for p in eternal_venom_clean_players %}
+    <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+    {% endfor %}
+  </p>
+  {% endif %}
 </section>
 {% endif %}
 </div>

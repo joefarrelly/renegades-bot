@@ -449,6 +449,22 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 hostility_type="Friendlies",
             )
         )
+        # Twin Fangs' Spawn of Vexhul adds casting Corrosive Spit: empty for every other boss.
+        # hostilityType="Enemies" (unlike every other fetch above) since the source here is the
+        # NPC casting, not a player -- see FightRawEvents.corrosive_spit_casts for why this is
+        # needed alongside the damage_taken hit itself.
+        corrosive_spit_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client,
+                token,
+                code,
+                "Casts",
+                events_start,
+                report["endTime"],
+                filter_expression='ability.name = "Corrosive Spit"',
+                hostility_type="Enemies",
+            )
+        )
     except ReportArchivedError:
         log.warning(
             "Skipping archived report %s (needs subscriber /user API access)", code
@@ -573,6 +589,14 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     dawn_crystal_by_fight.get(fight["id"], []), fight_start
                 )
             ]
+            # Already filtered to exactly "Corrosive Spit" by the query above, so annotated
+            # directly rather than via ability_lookup.
+            corrosive_spit_casts = [
+                {**e, "ability_name": "Corrosive Spit"}
+                for e in _relative_to_fight_start(
+                    corrosive_spit_by_fight.get(fight["id"], []), fight_start
+                )
+            ]
             # Fetched per-fight rather than batched with the other event types above: an
             # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
             # API), and even filtering by "everyone who died anywhere in the report" barely
@@ -682,6 +706,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     ),
                     debuffs=debuffs,
                     dawn_crystal_debuffs=dawn_crystal_debuffs,
+                    corrosive_spit_casts=corrosive_spit_casts,
                     buff_tables=buff_tables,
                 )
             )
