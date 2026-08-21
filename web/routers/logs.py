@@ -47,9 +47,12 @@ grouped by occurrence, as four columns: "Not in any soak" (roster members hit by
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
 when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
 waves' class-colored player lists. An "Eternal Venom violations" section (also hidden if empty)
-groups every flagged stack gain from `eternal_venom_violations()` by player, same grouped/
-sorted-by-hit-count shape as the Avoidable tab's `avoidable_by_player` below, with each hit shown
-as a `venom_hit_chip` (timestamp + a short label that varies by `kind`: "orb exploded" /
+leads with an "Orb explosions" callout (`caustic_globule_orb_explosions`, same raid-wide list the
+Eternal Venom tab uses -- an explosion is the raid collectively failing to soak an orb in time,
+not an individual mistake, so it's never attributed to any one player) followed by every other
+flagged stack gain from `eternal_venom_violations()` grouped by player (orb_exploded excluded),
+same grouped/sorted-by-hit-count shape as the Avoidable tab's `avoidable_by_player` below, with
+each hit shown as a `venom_hit_chip` (timestamp + a short label that varies by `kind`:
 "untargeted <ability>" / "<ability>" for a beam hit / "Wave" -- see that function's docstring for
 how each is distinguished), followed by a "Not hit" line listing every roster member with zero
 flagged hits (`eternal_venom_clean_players`). Both are gated on the Eternal Venom debuff actually
@@ -248,8 +251,11 @@ from bot.wcl_analysis import (
     build_actor_lookup,
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
+    caustic_globule_soak_waves,
     character_ability_timeline,
     dawn_crystal_violations,
+    eternal_venom_orb_explosions,
+    eternal_venom_participation,
     eternal_venom_violations,
     group_soak_sequences,
     mephitic_thrash_violations,
@@ -738,6 +744,12 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "group_soak_sequences": [],
             "eternal_venom_violations": [],
             "eternal_venom_clean_players": [],
+            "has_eternal_venom": False,
+            "caustic_globule_soak_waves": [],
+            "caustic_globule_soak_totals": [],
+            "caustic_globule_soak_zero_players": [],
+            "caustic_globule_soak_participation": [],
+            "caustic_globule_orb_explosions": [],
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
@@ -848,10 +860,15 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     clean_players = [r for r in roster if r["name"] not in hits_by_player]
 
     # Same grouped-by-player, most-hit-first shape as avoidable_by_player above, so repeat
-    # offenders across pulls are easy to spot at a glance.
+    # offenders across pulls are easy to spot at a glance. orb_exploded is excluded here (and
+    # from eternal_venom_clean_players below) the same way it's excluded from
+    # eternal_venom_participation's fails count: an explosion is a raid-wide failure to soak an
+    # orb in time, not an individual mistake, so it gets its own callout instead (see
+    # caustic_globule_orb_explosions below).
     venom_hits_by_player: dict[str, list[dict]] = defaultdict(list)
     for hit in venom_violations:
-        venom_hits_by_player[hit["player"]].append(hit)
+        if hit["kind"] != "orb_exploded":
+            venom_hits_by_player[hit["player"]].append(hit)
     venom_violations_by_player = [
         {
             "player": player,
@@ -864,11 +881,34 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     # Only meaningful on Twin Fangs (identified by the debuff actually being present, same
     # data-driven gating as the section's own visibility -- not a boss-name string match):
     # empty on every other boss, so the "not hit" line never shows where it's not relevant.
+    has_eternal_venom = any(
+        e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID for e in raw.debuffs
+    )
     venom_clean_players = (
         [r for r in roster if r["name"] not in venom_hits_by_player]
-        if any(e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID for e in raw.debuffs)
+        if has_eternal_venom
         else []
     )
+    orb_soak_waves = caustic_globule_soak_waves(
+        raw.damage_taken, raw.debuffs, deaths_by_player, actor_lookup, roster
+    )
+    orb_soak_totals_by_player: dict[str, dict] = {}
+    for wave in orb_soak_waves:
+        for s in wave["soaks"]:
+            total = orb_soak_totals_by_player.setdefault(
+                s["player"], {"player": s["player"], "class": s["class"], "count": 0}
+            )
+            total["count"] += s["count"]
+    orb_soak_totals = sorted(
+        orb_soak_totals_by_player.values(), key=lambda t: (-t["count"], t["player"])
+    )
+    orb_soak_zero_players = [
+        r for r in roster if r["name"] not in orb_soak_totals_by_player
+    ]
+    orb_soak_participation = eternal_venom_participation(
+        orb_soak_waves, raw.debuffs, venom_violations, deaths_by_player, roster
+    )
+    orb_explosions = eternal_venom_orb_explosions(venom_violations)
 
     return {
         "roster": roster,
@@ -881,6 +921,12 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "group_soak_sequences": soak_sequences,
         "eternal_venom_violations": venom_violations_by_player,
         "eternal_venom_clean_players": venom_clean_players,
+        "has_eternal_venom": has_eternal_venom,
+        "caustic_globule_soak_waves": orb_soak_waves,
+        "caustic_globule_soak_totals": orb_soak_totals,
+        "caustic_globule_soak_zero_players": orb_soak_zero_players,
+        "caustic_globule_soak_participation": orb_soak_participation,
+        "caustic_globule_orb_explosions": orb_explosions,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
