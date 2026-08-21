@@ -1176,6 +1176,98 @@ def mephitic_thrash_violations(
     return hits
 
 
+# Twin Fangs-specific: Group Soak (ability id 1290662, officer display name "Group soak" via
+# AbilityDisplayName) hits the raid three times in succession, a different subgroup each time --
+# soaking it a second time kills that raider, so who lands in which of the three waves is a raid
+# assignment worth checking, not an avoidable-damage mistake. Hardcoded rather than officer-
+# configurable via BossFlaggedAbility, same reasoning as Dawn Crystal/Ula'tek egg/Mephitic Thrash.
+GROUP_SOAK_ABILITY_ID = 1290662
+# Confirmed against a real ingested pull (fight 1359, "The Twin Fangs"): hits landing on the
+# same wave's subgroup are 0-12ms apart, the next wave of the same occurrence follows
+# 1497-2010ms later, and separate occurrences of the mechanic are 64000ms+ apart. Set comfortably
+# above the observed intra-wave gap, comfortably below the ~1.5s gap to the next wave.
+GROUP_SOAK_WAVE_WINDOW_MS = 100
+
+
+def group_soak_sequences(
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every occurrence of Twin Fangs' Group Soak, grouped into three-wave sequences (the
+    ability firing three times in succession, spreading the raid across three subgroups).
+    Empty for every boss but Twin Fangs, since GROUP_SOAK_ABILITY_ID never appears elsewhere.
+
+    Damage events within GROUP_SOAK_WAVE_WINDOW_MS of each other are one wave; every three
+    consecutive waves are one occurrence (a wipe mid-mechanic can leave a trailing occurrence
+    with fewer than three). For raiders not hit on a given wave, whether they were already dead
+    at that moment (via deaths_by_player, keyed by player name) is noted separately, so a wipe or
+    an earlier death doesn't read as a wrong-group assignment.
+    """
+    events = [
+        e for e in damage_taken if e.get("abilityGameID") == GROUP_SOAK_ABILITY_ID
+    ]
+    if not events:
+        return []
+    events = sorted(events, key=lambda e: e["timestamp"])
+
+    waves: list[list[dict[str, Any]]] = []
+    for event in events:
+        if (
+            waves
+            and event["timestamp"] - waves[-1][-1]["timestamp"]
+            <= GROUP_SOAK_WAVE_WINDOW_MS
+        ):
+            waves[-1].append(event)
+        else:
+            waves.append([event])
+
+    wave_summaries = []
+    for wave_events in waves:
+        soaked_ids = {e["targetID"] for e in wave_events}
+        soaked = sorted(
+            (
+                {
+                    "player": actor_lookup[tid]["name"],
+                    "class": actor_lookup[tid].get("class"),
+                }
+                for tid in soaked_ids
+                if tid in actor_lookup
+            ),
+            key=lambda p: p["player"],
+        )
+        soaked_names = {p["player"] for p in soaked}
+        timestamp_ms = wave_events[0]["timestamp"]
+        dead_not_soaked = sorted(
+            (
+                {"player": r["name"], "class": r["class"]}
+                for r in roster
+                if r["name"] not in soaked_names
+                and r["name"] in deaths_by_player
+                and deaths_by_player[r["name"]]["timestamp_ms"] <= timestamp_ms
+            ),
+            key=lambda p: p["player"],
+        )
+        wave_summaries.append(
+            {
+                "timestamp_ms": timestamp_ms,
+                "soaked": soaked,
+                "dead_not_soaked": dead_not_soaked,
+            }
+        )
+
+    sequences = []
+    for i in range(0, len(wave_summaries), 3):
+        chunk = wave_summaries[i : i + 3]
+        for wave_number, wave in enumerate(chunk, start=1):
+            wave["wave_number"] = wave_number
+        sequences.append(
+            {"start_timestamp_ms": chunk[0]["timestamp_ms"], "waves": chunk}
+        )
+    return sequences
+
+
 def distinct_ability_names(
     events: list[dict[str, Any]], exclude_self_sourced: bool = False
 ) -> list[dict[str, Any]]:
