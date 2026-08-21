@@ -9,7 +9,7 @@
 {% if icon %}
 <img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon }}" class="w-4 h-4 rounded shrink-0" alt="">
 {% endif %}
-{% set reserved_pseudo_ability_ids = {1: 'Melee auto-attack', 3: 'Fall damage'} %}
+{% set reserved_pseudo_ability_ids = {1: 'Melee auto-attack', 3: 'Fall damage', 1292348: 'Eternal Venom stack cap'} %}
 {% if ability_id in reserved_pseudo_ability_ids %}
 {# WCL's reserved ids for a killing blow that isn't a real spell (auto-attack, fall damage,
    ...) collide with unrelated real Wowhead spell pages (1 -> "Word of Recall", 3 -> "Word of
@@ -20,6 +20,19 @@
 {% else %}
 <span class="{{ text_color }}">{{ name }}</span>
 {% endif %}
+{% endmacro %}
+{# Two killing_ability_ids on Twin Fangs both carry WCL's plain "Eternal Venom" name (see
+   bot/wcl_analysis.py:ETERNAL_VENOM_TICK_KILL_ABILITY_ID/ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID)
+   -- venom_death_label relabels them so the death log distinguishes a regular tick from hitting
+   the stack cap. #}
+{% macro venom_death_label(death) -%}
+{%- if death.killing_ability_id == 1292348 -%}
+Eternal Venom (stack cap)
+{%- elif death.killing_ability_id == 1290480 -%}
+Eternal Venom (tick)
+{%- else -%}
+{{ death.killing_ability }}
+{%- endif -%}
 {% endmacro %}
 {% macro timeline_row(e, first) %}
 {% set row_bg = 'bg-red-950/30' if e.kind == 'damage' else ('bg-green-950/30' if e.kind == 'heal' else ('bg-purple-950/30' if e.kind == 'absorb' else 'bg-blue-950/30')) %}
@@ -52,7 +65,7 @@
 <span class="font-medium text-sm" style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
 <span class="flex items-center gap-1 text-xs text-gray-400">
   killed by
-  {{ ability_link(death.killing_ability_icon, death.killing_ability_id, death.killing_ability, 'text-gray-300') }}
+  {{ ability_link(death.killing_ability_icon, death.killing_ability_id, venom_death_label(death), 'text-gray-300') }}
   {% if death.killing_ability_overkill %}
   <span class="text-gray-400">({{ '{:,}'.format(death.killing_ability_overkill) }} overkill)</span>
   {% endif %}
@@ -166,9 +179,7 @@
 {% macro venom_hit_chip(hit) %}
 <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-red-900 text-gray-300">
   {{ mmss(hit.timestamp_ms) }}
-  {% if hit.kind == 'orb_exploded' %}
-  <span>orb exploded</span>
-  {% elif hit.kind == 'untargeted_frontal' %}
+  {% if hit.kind == 'untargeted_frontal' %}
   <span>untargeted</span>
   {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
   {% elif hit.kind == 'beam_hit' %}
@@ -205,13 +216,13 @@
   </div>
   <div class="flex items-center gap-2 shrink-0">
     {% if prev_pull_number %}
-    <a href="/logs/{{ fight.report_id }}/fights/{{ prev_pull_number }}"
+    <a href="/logs/{{ fight.report_id }}/fights/{{ prev_pull_number }}" id="prev-pull-link"
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors">&larr; Prev pull</a>
     {% else %}
     <span class="bg-gray-900 text-gray-600 text-sm px-3 py-1.5 rounded border border-gray-800 cursor-not-allowed">&larr; Prev pull</span>
     {% endif %}
     {% if next_pull_number %}
-    <a href="/logs/{{ fight.report_id }}/fights/{{ next_pull_number }}"
+    <a href="/logs/{{ fight.report_id }}/fights/{{ next_pull_number }}" id="next-pull-link"
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-3 py-1.5 rounded border border-gray-600 transition-colors">Next pull &rarr;</a>
     {% else %}
     <span class="bg-gray-900 text-gray-600 text-sm px-3 py-1.5 rounded border border-gray-800 cursor-not-allowed">Next pull &rarr;</span>
@@ -225,6 +236,9 @@
   <button type="button" data-tab="player" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Player</button>
   <button type="button" data-tab="avoidable" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Avoidable</button>
   <button type="button" data-tab="buffs" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Buffs</button>
+  {% if has_eternal_venom %}
+  <button type="button" data-tab="venom" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Eternal Venom</button>
+  {% endif %}
   {% if position_windows %}
   <button type="button" data-tab="positions" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Positions</button>
   {% endif %}
@@ -242,7 +256,7 @@
     <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
       <span style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
       <span>died to</span>
-      {{ ability_link(death.killing_ability_icon, death.killing_ability_id, death.killing_ability) }}
+      {{ ability_link(death.killing_ability_icon, death.killing_ability_id, venom_death_label(death)) }}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}
@@ -339,9 +353,23 @@
   </div>
 </section>
 {% endif %}
-{% if eternal_venom_violations or eternal_venom_clean_players %}
+{% if eternal_venom_violations or eternal_venom_clean_players or caustic_globule_orb_explosions %}
 <section class="mt-6">
   <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Eternal Venom violations</h2>
+  {% if caustic_globule_orb_explosions %}
+  <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-2">
+    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
+    {% for exp in caustic_globule_orb_explosions %}
+    <div class="text-sm {{ 'mb-1' if not loop.last }}">
+      <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
+      hit everyone alive ({{ exp.players | length }}):
+      {% for p in exp.players %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if eternal_venom_violations %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
     {% for group in eternal_venom_violations %}
@@ -574,6 +602,106 @@
   </div>
 </div>
 
+{% if has_eternal_venom %}
+<div id="panel-venom" class="fight-panel hidden">
+  <section>
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Caustic Globule soaks</h2>
+    {% if not caustic_globule_soak_waves %}
+    <p class="text-gray-400 text-sm">No orb spawns this pull.</p>
+    {% else %}
+    {% if caustic_globule_orb_explosions %}
+    <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4">
+      <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
+      {% for exp in caustic_globule_orb_explosions %}
+      <div class="text-sm {{ 'mb-1' if not loop.last }}">
+        <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
+        hit everyone alive ({{ exp.players | length }}):
+        {% for p in exp.players %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <p class="text-sm text-gray-500 mb-2">
+      Participation rate (waves soaked &divide; waves alive for), lowest first: the quickest
+      read on who's under-soaking. Total soaked shows volume, since two raiders soaking every
+      wave they're alive for can still be pulling very different weight. Fails is how many
+      stacks came from something avoidable on that player's own part (an untargeted Corrosive
+      Spit, a Vile Flood hit, or an unexplained wave) rather than a deliberate soak -- orb
+      explosions are excluded, since those are a raid-wide miss, not an individual one (see
+      above). Max stacks flags anyone who got close to the stack-cap death, regardless of how
+      they got there.
+    </p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-1.5 mb-4">
+      {% for p in caustic_globule_soak_participation %}
+      <div class="bg-gray-800/60 rounded px-2 py-1.5 text-sm">
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+        <div class="text-xs font-mono">
+          <span class="{{ 'text-red-400 font-medium' if p.participation_pct < 50 else 'text-gray-400' }}">{{ p.waves_soaked }}/{{ p.waves_alive }} waves</span>
+          <span class="text-gray-400">&middot; {{ p.total_soaked }} soaked &middot;</span>
+          <span class="{{ 'text-red-400 font-medium' if p.fails else 'text-gray-400' }}">fails {{ p.fails }}</span>
+          <span class="text-gray-400">&middot;</span>
+          <span class="{{ 'text-red-400 font-medium' if p.died_to_stack_cap else 'text-gray-400' }}">max {{ p.max_stacks }}{% if p.died_to_stack_cap %} (died){% endif %}</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3 mb-4">
+      <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Totals for the pull</div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 mb-2">
+        {% for t in caustic_globule_soak_totals %}
+        <div class="flex items-center justify-between bg-gray-800/60 rounded px-2 py-1 text-sm">
+          <span style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ t.player }}</span>
+          <span class="text-gray-300 font-mono text-xs">{{ t.count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% if caustic_globule_soak_zero_players %}
+      <div class="text-xs text-gray-400">
+        Never soaked:
+        {% for p in caustic_globule_soak_zero_players %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    <div class="space-y-3">
+      {% for wave in caustic_globule_soak_waves %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(wave.timestamp_ms) }}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 mb-2">
+          {% for s in wave.soaks %}
+          <div class="flex items-center justify-between gap-2 bg-gray-800/60 rounded px-2 py-1 text-sm">
+            <span style="color: {{ class_colors.get(s.class, '#ffffff') }}">{{ s.player }}</span>
+            <span class="text-gray-400 text-xs shrink-0">started {{ s.stacks_before }}, soaked {{ s.count }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% if wave.not_soaked %}
+        <div class="text-xs text-gray-400 {{ 'pt-2 mt-1 border-t border-gray-800' if not wave.dead }}">
+          Didn't soak (lowest stacks first):
+          {% for p in wave.not_soaked %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }} ({{ p.stacks_before }})</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if wave.dead %}
+        <div class="text-xs text-gray-600 pt-2 mt-1 border-t border-gray-800">
+          Dead:
+          {% for p in wave.dead %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+
 {% if position_windows %}
 <div id="panel-positions" class="fight-panel hidden">
   <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
@@ -617,6 +745,15 @@
   });
 
   selectFightTab(location.hash.slice(1) || 'summary');
+
+  // Prev/Next pull are plain page-to-page links, not the data-fetch pattern (a different
+  // fight/pull_number, not a fragment of this same page): append the current tab hash so
+  // stepping between pulls keeps whichever tab was open instead of always landing on Summary.
+  if (location.hash) {
+    [document.getElementById('prev-pull-link'), document.getElementById('next-pull-link')]
+      .filter(Boolean)
+      .forEach(link => link.setAttribute('href', link.getAttribute('href') + location.hash));
+  }
 
   const CLASS_COLORS = {
     {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}

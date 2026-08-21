@@ -6,10 +6,13 @@ from bot.wcl_analysis import (
     build_actor_lookup,
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
+    caustic_globule_soak_waves,
     dawn_crystal_violations,
     death_usage_entries,
     distinct_ability_names,
     distinct_death_only_ability_names,
+    eternal_venom_orb_explosions,
+    eternal_venom_participation,
     eternal_venom_violations,
     fight_ability_usage,
     mephitic_thrash_violations,
@@ -852,14 +855,18 @@ def test_eternal_venom_violations_ignores_solo_orb_soak() -> None:
     )
 
 
-def test_eternal_venom_violations_flags_orb_explosion_hitting_everyone_alive() -> None:
+def test_eternal_venom_violations_flags_every_orb_explosion_hit() -> None:
+    # CAUSTIC_GLOBULE_EXPLOSION_ABILITY_ID (1290338) is a distinct ability id from a deliberate
+    # soak (1289201, see test_eternal_venom_violations_ignores_solo_orb_soak): every hit from it
+    # is always flagged, regardless of how many players it caught -- confirmed against a real
+    # ingested pull where it hit 19 of 23 players at once, not the full roster.
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     roster = _venom_roster()
     debuffs = [_venom_gain(1, 5000), _venom_gain(2, 5000), _venom_gain(3, 5000)]
     damage_taken = [
         {
             "targetID": tid,
-            "abilityGameID": 1289201,
+            "abilityGameID": 1290338,
             "timestamp": 5000,
             "sourceID": 99,
             "ability_name": "Caustic Globule",
@@ -875,44 +882,23 @@ def test_eternal_venom_violations_flags_orb_explosion_hitting_everyone_alive() -
     assert all(v["kind"] == "orb_exploded" for v in violations)
 
 
-def test_eternal_venom_violations_flags_orb_explosion_hitting_everyone_still_alive() -> (
+def test_eternal_venom_violations_flags_orb_explosion_hitting_only_some_players() -> (
     None
 ):
-    # Carol already dead before the orb hits: hitting only Alice and Bob is everyone
-    # *currently alive*, still an explosion even though it's short of the full roster.
+    # Only Alice and Bob caught in the explosion, Carol untouched: still flagged for both --
+    # unlike the old cluster-based detection, this doesn't require hitting everyone alive.
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     roster = _venom_roster()
-    deaths_by_player = {"Carol": {"timestamp_ms": 4000}}
     debuffs = [_venom_gain(1, 5000), _venom_gain(2, 5000)]
     damage_taken = [
-        {"targetID": tid, "abilityGameID": 1289201, "timestamp": 5000, "sourceID": 99}
+        {"targetID": tid, "abilityGameID": 1290338, "timestamp": 5000, "sourceID": 99}
         for tid in (1, 2)
     ]
     violations = eternal_venom_violations(
-        debuffs, damage_taken, [], deaths_by_player, actor_lookup, roster
+        debuffs, damage_taken, [], {}, actor_lookup, roster
     )
     assert {v["player"] for v in violations} == {"Alice", "Bob"}
     assert all(v["kind"] == "orb_exploded" for v in violations)
-
-
-def test_eternal_venom_violations_orb_hit_not_exploded_when_someone_already_dead() -> (
-    None
-):
-    # Carol already dead: only Alice's orb is soaked (Bob soaks nothing) -> a normal solo
-    # soak, not an explosion, even though Carol never got hit either.
-    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
-    roster = _venom_roster()
-    deaths_by_player = {"Carol": {"timestamp_ms": 4000}}
-    debuffs = [_venom_gain(1, 5000)]
-    damage_taken = [
-        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 5000, "sourceID": 99}
-    ]
-    assert (
-        eternal_venom_violations(
-            debuffs, damage_taken, [], deaths_by_player, actor_lookup, roster
-        )
-        == []
-    )
 
 
 def test_eternal_venom_violations_ignores_snake_aoe() -> None:
@@ -1037,3 +1023,265 @@ def test_eternal_venom_violations_empty_with_no_debuff_data() -> None:
     roster = _venom_roster()
     # No Eternal Venom debuff data at all (any boss but Twin Fangs) -> no violations.
     assert eternal_venom_violations([], [], [], {}, actor_lookup, roster) == []
+
+
+def test_caustic_globule_soak_waves_groups_by_spawn_and_counts_per_player() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    # Wave 1 (13064-19258, matching a real ingested pull): Alice already carries 2 stacks going
+    # in and solo-soaks two orbs several seconds apart, Bob soaks one from 0 stacks -- still one
+    # wave, since orbs are soaked one at a time over several seconds, not all at once. Wave 2
+    # (80948, well past ORB_WAVE_GAP_MS later): Carol soaks one, already at 1 stack.
+    debuffs = [
+        _venom_gain(1, 5000),
+        _venom_gain(1, 8000, stack=2),
+        _venom_gain(1, 13064, stack=3),  # Alice's orb soak #1
+        _venom_gain(1, 19258, stack=4),  # Alice's orb soak #2
+        _venom_gain(2, 14471),  # Bob's orb soak
+        _venom_gain(3, 79000),
+        _venom_gain(3, 80948, stack=2),  # Carol's orb soak
+    ]
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 13064},
+        {"targetID": 2, "abilityGameID": 1289201, "timestamp": 14471},
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 19258},
+        {"targetID": 3, "abilityGameID": 1289201, "timestamp": 80948},
+    ]
+    roster = _venom_roster()
+    waves = caustic_globule_soak_waves(damage_taken, debuffs, {}, actor_lookup, roster)
+    assert len(waves) == 2
+    assert waves[0]["timestamp_ms"] == 13064
+    assert waves[0]["soaks"] == [
+        {"player": "Alice", "class": "Death Knight", "count": 2, "stacks_before": 2},
+        {"player": "Bob", "class": "Priest", "count": 1, "stacks_before": 0},
+    ]
+    assert waves[0]["not_soaked"] == [
+        {"player": "Carol", "class": "Mage", "stacks_before": 0}
+    ]
+    assert waves[0]["dead"] == []
+    assert waves[1]["timestamp_ms"] == 80948
+    assert waves[1]["soaks"] == [
+        {"player": "Carol", "class": "Mage", "count": 1, "stacks_before": 1}
+    ]
+    # Bob (1 stack) sorts ahead of Alice (4 stacks) despite alphabetical order -- lowest
+    # stacks first, since the point is spotting who could have soaked instead.
+    assert waves[1]["not_soaked"] == [
+        {"player": "Bob", "class": "Priest", "stacks_before": 1},
+        {"player": "Alice", "class": "Death Knight", "stacks_before": 4},
+    ]
+    assert waves[1]["dead"] == []
+
+
+def test_caustic_globule_soak_waves_splits_dead_from_not_soaked() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Carol died before this wave started -- her not soaking isn't a miss, so she belongs in
+    # "dead", not "not_soaked".
+    deaths_by_player = {"Carol": {"timestamp_ms": 10000}}
+    damage_taken = [{"targetID": 1, "abilityGameID": 1289201, "timestamp": 13064}]
+    waves = caustic_globule_soak_waves(
+        damage_taken, [], deaths_by_player, actor_lookup, roster
+    )
+    assert waves[0]["not_soaked"] == [
+        {"player": "Bob", "class": "Priest", "stacks_before": 0}
+    ]
+    assert waves[0]["dead"] == [{"player": "Carol", "class": "Mage"}]
+
+
+def test_caustic_globule_soak_waves_empty_with_no_orb_hits() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    assert caustic_globule_soak_waves([], [], {}, actor_lookup, _venom_roster()) == []
+
+
+def test_eternal_venom_participation_rates_and_sort_order() -> None:
+    roster = _venom_roster()
+    # Wave 1: Alice soaks, Bob and Carol don't. Wave 2: Alice and Bob soak, Carol already dead.
+    soak_waves = [
+        {
+            "timestamp_ms": 1000,
+            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
+            "not_soaked": [
+                {"player": "Bob", "class": "Priest"},
+                {"player": "Carol", "class": "Mage"},
+            ],
+            "dead": [],
+        },
+        {
+            "timestamp_ms": 2000,
+            "soaks": [
+                {"player": "Alice", "class": "Death Knight", "count": 1},
+                {"player": "Bob", "class": "Priest", "count": 1},
+            ],
+            "not_soaked": [],
+            "dead": [{"player": "Carol", "class": "Mage"}],
+        },
+    ]
+    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    by_player = {s["player"]: s for s in summary}
+    assert by_player["Alice"]["waves_alive"] == 2
+    assert by_player["Alice"]["waves_soaked"] == 2
+    assert by_player["Alice"]["participation_pct"] == 100
+    assert by_player["Alice"]["total_soaked"] == 2
+    assert by_player["Bob"]["waves_alive"] == 2
+    assert by_player["Bob"]["waves_soaked"] == 1
+    assert by_player["Bob"]["participation_pct"] == 50
+    assert by_player["Bob"]["total_soaked"] == 1
+    assert by_player["Carol"]["waves_alive"] == 1
+    assert by_player["Carol"]["waves_soaked"] == 0
+    assert by_player["Carol"]["participation_pct"] == 0
+    assert by_player["Carol"]["total_soaked"] == 0
+    # Lowest participation first.
+    assert [s["player"] for s in summary] == ["Carol", "Bob", "Alice"]
+
+
+def test_eternal_venom_orb_explosions_groups_nearby_hits_into_one_occurrence() -> None:
+    violations = [
+        {
+            "player": "Alice",
+            "class": "Death Knight",
+            "kind": "orb_exploded",
+            "timestamp_ms": 5000,
+        },
+        {
+            "player": "Bob",
+            "class": "Priest",
+            "kind": "orb_exploded",
+            "timestamp_ms": 5010,
+        },
+        {
+            "player": "Carol",
+            "class": "Mage",
+            "kind": "orb_exploded",
+            "timestamp_ms": 9000,
+        },
+        # Not an explosion -- should be ignored entirely.
+        {
+            "player": "Alice",
+            "class": "Death Knight",
+            "kind": "wave",
+            "timestamp_ms": 5005,
+        },
+    ]
+    explosions = eternal_venom_orb_explosions(violations)
+    assert len(explosions) == 2
+    assert explosions[0]["timestamp_ms"] == 5000
+    assert explosions[0]["players"] == [
+        {"player": "Alice", "class": "Death Knight"},
+        {"player": "Bob", "class": "Priest"},
+    ]
+    assert explosions[1]["timestamp_ms"] == 9000
+    assert explosions[1]["players"] == [{"player": "Carol", "class": "Mage"}]
+
+
+def test_eternal_venom_orb_explosions_empty_with_no_explosions() -> None:
+    assert eternal_venom_orb_explosions([]) == []
+    assert (
+        eternal_venom_orb_explosions(
+            [
+                {
+                    "player": "Alice",
+                    "class": "Death Knight",
+                    "kind": "wave",
+                    "timestamp_ms": 1,
+                }
+            ]
+        )
+        == []
+    )
+
+
+def test_eternal_venom_participation_counts_fails_from_violations() -> None:
+    roster = _venom_roster()
+    soak_waves = [
+        {
+            "timestamp_ms": 1000,
+            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
+            "not_soaked": [
+                {"player": "Bob", "class": "Priest"},
+                {"player": "Carol", "class": "Mage"},
+            ],
+            "dead": [],
+        }
+    ]
+    violations = [
+        {"player": "Alice", "class": "Death Knight", "kind": "wave"},
+        {"player": "Alice", "class": "Death Knight", "kind": "beam_hit"},
+        # orb_exploded is a raid-wide failure, not an individual one -- excluded from fails.
+        {"player": "Alice", "class": "Death Knight", "kind": "orb_exploded"},
+        {"player": "Bob", "class": "Priest", "kind": "wave"},
+    ]
+    summary = eternal_venom_participation(soak_waves, [], violations, {}, roster)
+    by_player = {s["player"]: s for s in summary}
+    assert by_player["Alice"]["fails"] == 2
+    assert by_player["Bob"]["fails"] == 1
+    assert by_player["Carol"]["fails"] == 0
+
+
+def test_eternal_venom_participation_total_soaked_reflects_volume_not_just_presence() -> (
+    None
+):
+    """Two players with identical participation_pct (soaked every wave they were alive for)
+    can still differ wildly in how much of the raid's soaking they actually carried -- Alice
+    solo-double-soaks every wave, Bob only ever grabs one. total_soaked is what distinguishes
+    them; participation_pct alone would make them look identical."""
+    roster = _venom_roster()
+    soak_waves = [
+        {
+            "timestamp_ms": 1000,
+            "soaks": [
+                {"player": "Alice", "class": "Death Knight", "count": 2},
+                {"player": "Bob", "class": "Priest", "count": 1},
+            ],
+            "not_soaked": [],
+            "dead": [],
+        }
+    ]
+    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    by_player = {s["player"]: s for s in summary}
+    assert by_player["Alice"]["participation_pct"] == 100
+    assert by_player["Bob"]["participation_pct"] == 100
+    assert by_player["Alice"]["total_soaked"] == 2
+    assert by_player["Bob"]["total_soaked"] == 1
+
+
+def test_eternal_venom_participation_max_stacks_and_death_flag() -> None:
+    roster = _venom_roster()
+    soak_waves = [
+        {
+            "timestamp_ms": 1000,
+            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
+            "not_soaked": [],
+            "dead": [],
+        }
+    ]
+    debuffs = [
+        _venom_gain(1, 1000),
+        _venom_gain(1, 2000, stack=2),
+        _venom_gain(1, 3000, stack=3),
+    ]
+    deaths_by_player = {"Alice": {"killing_ability_id": 1292348}}
+    summary = eternal_venom_participation(
+        soak_waves, debuffs, [], deaths_by_player, roster
+    )
+    alice = next(s for s in summary if s["player"] == "Alice")
+    # The real reconstructed peak (3) plus one: the stack that actually kills a player is
+    # never logged as its own applydebuffstack, so the reconstructed value always undercounts
+    # a stack-cap death's true cap by exactly one.
+    assert alice["max_stacks"] == 4
+    assert alice["died_to_stack_cap"] is True
+
+
+def test_eternal_venom_participation_omits_players_never_alive_for_a_wave() -> None:
+    roster = _venom_roster()
+    soak_waves = [
+        {
+            "timestamp_ms": 1000,
+            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
+            "not_soaked": [],
+            "dead": [
+                {"player": "Bob", "class": "Priest"},
+                {"player": "Carol", "class": "Mage"},
+            ],
+        }
+    ]
+    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    assert [s["player"] for s in summary] == ["Alice"]
