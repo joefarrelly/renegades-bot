@@ -1739,7 +1739,6 @@ def _eternal_venom_max_stack(debuffs: list[dict[str, Any]], target_id: int) -> i
 def eternal_venom_participation(
     soak_waves: list[dict[str, Any]],
     debuffs: list[dict[str, Any]],
-    violations: list[dict[str, Any]],
     deaths_by_player: dict[str, dict[str, Any]],
     roster: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -1754,13 +1753,10 @@ def eternal_venom_participation(
     (round(waves_soaked / waves_alive * 100)), total_soaked (every orb they soaked all pull,
     summed across waves -- participation_pct alone can't distinguish someone who solo-soaks
     multiple orbs every wave from someone who only ever grabs one, so this carries the volume
-    side of the story), fails (their count in `violations`, i.e. eternal_venom_violations'
-    output -- a stack picked up the avoidable way: an untargeted Corrosive Spit, a Vile Flood
-    hit, or an unexplained wave), max_stacks, and died_to_stack_cap. "orb_exploded" violations
-    are deliberately excluded from fails: an explosion means the raid collectively failed to
-    soak an orb in time and hits everyone alive at once, so it isn't any one player's personal
-    mistake the way the others are -- see eternal_venom_orb_explosions for that, surfaced as its
-    own raid-wide section instead of inflating every player it hit.
+    side of the story), max_stacks, and died_to_stack_cap. Deliberately doesn't carry a fails
+    count of its own -- that's eternal_venom_violations' job (grouped/broken-down by kind in
+    web/routers/logs.py's venom_violations_by_player), shown right alongside this in the
+    Mechanics tab, so this stays scoped to soak participation rather than duplicating it.
 
     max_stacks is _eternal_venom_max_stack's real reconstructed peak (every stack source, not
     just orb soaks) plus one when died_to_stack_cap is True: the stack that actually kills a
@@ -1787,11 +1783,6 @@ def eternal_venom_participation(
             waves_soaked[s["player"]] += 1
             total_soaked[s["player"]] += s["count"]
 
-    fails: dict[str, int] = defaultdict(int)
-    for v in violations:
-        if v["kind"] != "orb_exploded":
-            fails[v["player"]] += 1
-
     summary = []
     for r in roster:
         alive = waves_alive.get(r["name"], 0)
@@ -1813,7 +1804,6 @@ def eternal_venom_participation(
                 "waves_soaked": soaked,
                 "participation_pct": round(soaked / alive * 100),
                 "total_soaked": total_soaked.get(r["name"], 0),
-                "fails": fails.get(r["name"], 0),
                 "max_stacks": max_stacks + 1 if died_to_stack_cap else max_stacks,
                 "died_to_stack_cap": died_to_stack_cap,
             }
@@ -1831,7 +1821,7 @@ def eternal_venom_orb_explosions(
     one entry per explosion rather than one per player it hit: an explosion hits every
     currently-alive raider at once (see CAUSTIC_GLOBULE_ABILITY_ID's comment), a raid-wide
     failure to soak an orb in time, not any one player's individual mistake -- kept separate
-    from eternal_venom_participation's per-player fails count for that reason.
+    from eternal_venom_violations' per-player fails count for that reason.
 
     Entries are grouped within ETERNAL_VENOM_MATCH_WINDOW_MS of each other: each violation's
     timestamp_ms is that player's own debuff-gain event, which can differ by a few ms from the
@@ -1893,7 +1883,7 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "Flags anyone hit by Heaven's Glaives, Dark Quasar, Starsplinter, or "
                 'Criticality while holding a Dawn Crystal (the self-applied "Glimmering" '
                 "debuff) -- getting hit while holding one spawns a soak orb, a mistake "
-                "regardless of who it lands on. Shown on the Summary tab."
+                "regardless of who it lands on. Shown on the Mechanics tab."
             ),
         },
     ],
@@ -1903,7 +1893,7 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
             "description": (
                 "Flags anyone hit by Caustic Waves while marked with the boss-applied "
                 '"Malignant Shell" debuff (carrying an egg): the hit both pops the egg and '
-                "spawns an add. Shown on the Summary tab."
+                "spawns an add. Shown on the Mechanics tab."
             ),
         },
         {
@@ -1912,7 +1902,7 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "Mephitic Thrash is a raid-wide DoT that ticks everyone roughly every 2s, but "
                 "standing in melee range when it's cast also knocks the target back and lands "
                 "an extra hit under the same ability id -- detected by the tell-tale double "
-                "damage event rather than a separate spell id. Shown on the Summary tab as "
+                "damage event rather than a separate spell id. Shown on the Mechanics tab as "
                 '"Tail Slam violations".'
             ),
         },
@@ -1924,9 +1914,10 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "Group Soak hits the raid three times in quick succession, a different "
                 "subgroup each wave -- soaking it twice kills that raider. Waves are grouped "
                 "into three-wave occurrences showing who soaked which wave, who missed all "
-                "three (a real assignment miss), and who was already dead. A death actually "
-                "caused by Group Soak additionally shows which wave killed them and who else "
-                "soaked it alongside them."
+                "three (a real assignment miss), and who was already dead. Shown on the "
+                "Mechanics tab. A death actually caused by Group Soak additionally shows, "
+                "wherever that death is shown (Summary/Details/Player), which wave killed "
+                "them and who else soaked it alongside them."
             ),
         },
         {
@@ -1941,7 +1932,10 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "rather than assumed by elimination alone. Orb soaks and the snake AoE are "
                 "always expected and never flagged; everything else is a mistake. Staying "
                 'inside a wave through more than one push without the debuff falling off ("riding" '
-                'it) is flagged as "(rode it)" on the second and any later stack from the same push.'
+                'it) is flagged as "(rode it)" on the second and any later stack from the same '
+                "push. Grouped per player, most-hits-first, each player's total additionally "
+                'broken down by kind ("wave" / "add line" for an untargeted Corrosive Spit / '
+                '"intermission beam" for a Vile Flood hit). Shown on the Mechanics tab.'
             ),
         },
         {
@@ -1950,7 +1944,7 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "A non-mistake-only breakdown of every orb-spawn wave: who soaked how many "
                 "orbs and what Eternal Venom stack count they were already carrying going in, "
                 "plus a per-player participation rate (soaked waves / waves alive) and peak "
-                "stack count. Shown on the Eternal Venom tab."
+                "stack count. Shown on the Mechanics tab."
             ),
         },
         {

@@ -249,8 +249,8 @@ Eternal Venom (tick)
   <button type="button" data-tab="player" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Player</button>
   <button type="button" data-tab="avoidable" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Avoidable</button>
   <button type="button" data-tab="buffs" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Buffs</button>
-  {% if has_eternal_venom %}
-  <button type="button" data-tab="venom" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Eternal Venom</button>
+  {% if has_mechanics %}
+  <button type="button" data-tab="mechanics" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Mechanics</button>
   {% endif %}
   {% if position_windows %}
   <button type="button" data-tab="positions" class="fight-tab px-4 py-2 text-sm font-medium border-b-2 border-transparent text-gray-400 hover:text-white">Positions</button>
@@ -277,139 +277,6 @@ Eternal Venom (tick)
   </div>
   {% endif %}
 </section>
-{% if dawn_crystal_violations %}
-<section class="mt-6">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Dawn Crystal violations</h2>
-  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
-    {% for hit in dawn_crystal_violations %}
-    <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
-      <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
-      <span>hit by</span>
-      {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
-      <span>while holding crystal</span>
-      <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
-    </div>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-{% if ulatek_egg_violations %}
-<section class="mt-6">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Ula'tek egg violations</h2>
-  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
-    {% for hit in ulatek_egg_violations %}
-    <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
-      <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
-      <span>{{ 'died to' if hit.died else 'hit by' }}</span>
-      {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
-      <span>while holding an egg</span>
-      <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
-    </div>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-{% if mephitic_thrash_violations %}
-<section class="mt-6">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Tail Slam violations</h2>
-  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
-    {% for hit in mephitic_thrash_violations %}
-    <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
-      <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
-      <span>hit by the slam circle that applies</span>
-      {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
-      <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
-    </div>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-{% if group_soak_sequences %}
-<section class="mt-6">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Group Soak</h2>
-  <div class="space-y-3">
-    {% for seq in group_soak_sequences %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(seq.start_timestamp_ms) }}</div>
-      <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-        <div>
-          {% if seq.missed_entirely %}
-          <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Not in any soak</div>
-          <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
-            {% for p in seq.missed_entirely %}
-            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
-            {% endfor %}
-          </div>
-          {% else %}
-          <div class="text-xs text-green-400 uppercase tracking-wide mb-1">Everyone soaked</div>
-          {% endif %}
-          {% if seq.dead %}
-          <div class="text-xs text-gray-300 mt-1">
-            Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
-          </div>
-          {% endif %}
-        </div>
-        {% for wave in seq.waves %}
-        <div>
-          <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soak {{ wave.wave_number }}</div>
-          <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
-            {% for p in wave.soaked %}
-            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
-            {% else %}
-            <span class="text-gray-600">none</span>
-            {% endfor %}
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-</section>
-{% endif %}
-{% if eternal_venom_violations or eternal_venom_clean_players or caustic_globule_orb_explosions %}
-<section class="mt-6">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Eternal Venom violations</h2>
-  {% if caustic_globule_orb_explosions %}
-  <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-2">
-    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
-    {% for exp in caustic_globule_orb_explosions %}
-    <div class="text-sm {{ 'mb-1' if not loop.last }}">
-      <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
-      hit everyone alive ({{ exp.players | length }}), stacks before the hit, lowest first:
-      {% for p in exp.players %}
-      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span> ({{ p.stacks_before }}){% if not loop.last %}, {% endif %}
-      {% endfor %}
-    </div>
-    {% endfor %}
-  </div>
-  {% endif %}
-  {% if eternal_venom_violations %}
-  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
-    {% for group in eternal_venom_violations %}
-    <div class="px-3 py-2">
-      <div class="flex items-center gap-2 mb-1.5">
-        <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
-        <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }}</span>
-      </div>
-      <div class="flex flex-wrap gap-1.5">
-        {% for hit in group.hits %}
-        {{ venom_hit_chip(hit) }}
-        {% endfor %}
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-  {% endif %}
-  {% if eternal_venom_clean_players %}
-  <p class="text-xs text-gray-400">Not hit:
-    {% for p in eternal_venom_clean_players %}
-    <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
-    {% endfor %}
-  </p>
-  {% endif %}
-</section>
-{% endif %}
 </div>
 
 <div id="panel-details" class="fight-panel hidden">
@@ -616,13 +483,101 @@ Eternal Venom (tick)
   </div>
 </div>
 
-{% if has_eternal_venom %}
-<div id="panel-venom" class="fight-panel hidden">
+{% if has_mechanics %}
+<div id="panel-mechanics" class="fight-panel hidden">
+  {% if dawn_crystal_violations %}
+  <section class="mb-6">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Dawn Crystal violations</h2>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for hit in dawn_crystal_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+        <span>hit by</span>
+        {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+        <span>while holding crystal</span>
+        <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if ulatek_egg_violations %}
+  <section class="mb-6">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Ula'tek egg violations</h2>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for hit in ulatek_egg_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+        <span>{{ 'died to' if hit.died else 'hit by' }}</span>
+        {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+        <span>while holding an egg</span>
+        <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if mephitic_thrash_violations %}
+  <section class="mb-6">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Tail Slam violations</h2>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for hit in mephitic_thrash_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+        <span>hit by the slam circle that applies</span>
+        {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+        <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if group_soak_sequences %}
+  <section class="mb-6">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Group Soak</h2>
+    <div class="space-y-3">
+      {% for seq in group_soak_sequences %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(seq.start_timestamp_ms) }}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div>
+            {% if seq.missed_entirely %}
+            <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Not in any soak</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in seq.missed_entirely %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <div class="text-xs text-green-400 uppercase tracking-wide mb-1">Everyone soaked</div>
+            {% endif %}
+            {% if seq.dead %}
+            <div class="text-xs text-gray-300 mt-1">
+              Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          {% for wave in seq.waves %}
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soak {{ wave.wave_number }}</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in wave.soaked %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if has_eternal_venom %}
   <section>
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Caustic Globule soaks</h2>
-    {% if not caustic_globule_soak_waves %}
-    <p class="text-gray-400 text-sm">No orb spawns this pull.</p>
-    {% else %}
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Eternal Venom</h2>
     {% if caustic_globule_orb_explosions %}
     <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4">
       <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
@@ -637,15 +592,16 @@ Eternal Venom (tick)
       {% endfor %}
     </div>
     {% endif %}
+    {% if not caustic_globule_soak_waves %}
+    <p class="text-gray-400 text-sm mb-4">No orb spawns this pull.</p>
+    {% else %}
     <p class="text-sm text-gray-500 mb-2">
       Participation rate (waves soaked &divide; waves alive for), lowest first: the quickest
       read on who's under-soaking. Total soaked shows volume, since two raiders soaking every
-      wave they're alive for can still be pulling very different weight. Fails is how many
-      stacks came from something avoidable on that player's own part (an untargeted Corrosive
-      Spit, a Vile Flood hit, or an unexplained wave) rather than a deliberate soak -- orb
-      explosions are excluded, since those are a raid-wide miss, not an individual one (see
-      above). Max stacks flags anyone who got close to the stack-cap death, regardless of how
-      they got there.
+      wave they're alive for can still be pulling very different weight. Max stacks flags anyone
+      who got close to the stack-cap death, regardless of how they got there. Fails (an untargeted
+      Corrosive Spit, a Vile Flood hit, or an unexplained wave) are broken down below rather than
+      shown here.
     </p>
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-1.5 mb-4">
       {% for p in caustic_globule_soak_participation %}
@@ -654,8 +610,6 @@ Eternal Venom (tick)
         <div class="text-xs font-mono">
           <span class="{{ 'text-red-400 font-medium' if p.participation_pct < 50 else 'text-gray-400' }}">{{ p.waves_soaked }}/{{ p.waves_alive }} waves</span>
           <span class="text-gray-400">&middot; {{ p.total_soaked }} soaked &middot;</span>
-          <span class="{{ 'text-red-400 font-medium' if p.fails else 'text-gray-400' }}">fails {{ p.fails }}</span>
-          <span class="text-gray-400">&middot;</span>
           <span class="{{ 'text-red-400 font-medium' if p.died_to_stack_cap else 'text-gray-400' }}">max {{ p.max_stacks }}{% if p.died_to_stack_cap %} (died){% endif %}</span>
         </div>
       </div>
@@ -680,7 +634,7 @@ Eternal Venom (tick)
       </div>
       {% endif %}
     </div>
-    <div class="space-y-3">
+    <div class="space-y-3 mb-4">
       {% for wave in caustic_globule_soak_waves %}
       <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(wave.timestamp_ms) }}</div>
@@ -712,7 +666,37 @@ Eternal Venom (tick)
       {% endfor %}
     </div>
     {% endif %}
+    {% if eternal_venom_violations %}
+    <h3 class="text-sm font-semibold text-gray-300 mb-2 uppercase tracking-wide">Fails by player</h3>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
+      {% for group in eternal_venom_violations %}
+      {% set breakdown = [] %}
+      {% for kind, label in [('wave', 'wave'), ('untargeted_frontal', 'add line'), ('beam_hit', 'intermission beam')] %}
+      {% if group.kind_counts.get(kind) %}{{ breakdown.append(group.kind_counts[kind] ~ ' ' ~ label) or '' }}{% endif %}
+      {% endfor %}
+      <div class="px-3 py-2">
+        <div class="flex items-center gap-2 mb-1.5">
+          <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+          <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }} ({{ breakdown | join(', ') }})</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          {% for hit in group.hits %}
+          {{ venom_hit_chip(hit) }}
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if eternal_venom_clean_players %}
+    <p class="text-xs text-gray-400">Not hit:
+      {% for p in eternal_venom_clean_players %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+      {% endfor %}
+    </p>
+    {% endif %}
   </section>
+  {% endif %}
 </div>
 {% endif %}
 
