@@ -60,6 +60,15 @@ Eternal Venom (tick)
   {% endif %}
 </div>
 {% endmacro %}
+{% macro group_soak_death_note(death) %}
+{% set soak = group_soak_death_context.get(death.player) %}
+{% if soak %}
+<span class="text-xs text-gray-400">
+  (Soak {{ soak.wave_number }}, soaked with
+  {% for p in soak.co_soakers %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% else %}no one else{% endfor %})
+</span>
+{% endif %}
+{% endmacro %}
 {% macro death_summary(death) %}
 <span class="text-gray-400 text-xs font-mono w-12 shrink-0">{{ mmss(death.timestamp_ms) }}</span>
 <span class="font-medium text-sm" style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
@@ -69,6 +78,7 @@ Eternal Venom (tick)
   {% if death.killing_ability_overkill %}
   <span class="text-gray-400">({{ '{:,}'.format(death.killing_ability_overkill) }} overkill)</span>
   {% endif %}
+  {{ group_soak_death_note(death) }}
 </span>
 {% set unused = death.cooldown_status | selectattr('available') | list %}
 {% if unused %}
@@ -186,6 +196,9 @@ Eternal Venom (tick)
   {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
   {% else %}
   <span>Wave</span>
+  {% if hit.rode_wave %}
+  <span class="text-orange-400" title="Stayed in the wave through more than one push instead of moving out after the first">(rode it)</span>
+  {% endif %}
   {% endif %}
 </span>
 {% endmacro %}
@@ -257,6 +270,7 @@ Eternal Venom (tick)
       <span style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
       <span>died to</span>
       {{ ability_link(death.killing_ability_icon, death.killing_ability_id, venom_death_label(death)) }}
+      {{ group_soak_death_note(death) }}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}
@@ -362,9 +376,9 @@ Eternal Venom (tick)
     {% for exp in caustic_globule_orb_explosions %}
     <div class="text-sm {{ 'mb-1' if not loop.last }}">
       <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
-      hit everyone alive ({{ exp.players | length }}):
+      hit everyone alive ({{ exp.players | length }}), stacks before the hit, lowest first:
       {% for p in exp.players %}
-      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span> ({{ p.stacks_before }}){% if not loop.last %}, {% endif %}
       {% endfor %}
     </div>
     {% endfor %}
@@ -615,9 +629,9 @@ Eternal Venom (tick)
       {% for exp in caustic_globule_orb_explosions %}
       <div class="text-sm {{ 'mb-1' if not loop.last }}">
         <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
-        hit everyone alive ({{ exp.players | length }}):
+        hit everyone alive ({{ exp.players | length }}), stacks before the hit, lowest first:
         {% for p in exp.players %}
-        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span> ({{ p.stacks_before }}){% if not loop.last %}, {% endif %}
         {% endfor %}
       </div>
       {% endfor %}
