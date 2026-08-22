@@ -359,6 +359,24 @@
   <span class="text-white font-semibold text-base">{{ boss.name }}</span>
 </div>
 
+{% if custom_logic %}
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
+  <h2 class="text-lg font-semibold text-gray-200 mb-2">Custom Logic</h2>
+  <p class="text-sm text-gray-500 mb-4">
+    Boss-specific mechanics detected in code rather than through the flagged-ability config
+    below. Read-only: change these in <code class="text-gray-400">bot/wcl_analysis.py</code>.
+  </p>
+  <div class="space-y-3">
+    {% for entry in custom_logic %}
+    <div class="border border-gray-800 rounded-lg p-3">
+      <p class="text-sm font-medium text-white mb-1">{{ entry.title }}</p>
+      <p class="text-sm text-gray-400">{{ entry.description }}</p>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
 <div class="bg-gray-900 border border-gray-800 rounded-lg p-5 mb-6">
   <form method="post" action="/settings/bosses/{{ boss.id }}/edit" class="flex flex-wrap gap-4 items-end">
     <div class="flex-1 min-w-[12rem]">

@@ -46,7 +46,10 @@ if empty) shows every occurrence of Twin Fangs' three-wave soak from `group_soak
 grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
 when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
-waves' class-colored player lists. An "Eternal Venom violations" section (also hidden if empty)
+waves' class-colored player lists. A death actually caused by Group Soak (a second hit) additionally
+carries which wave killed them and who else soaked that wave alongside them, from
+`group_soak_death_context()`, surfaced next to that player's death entry wherever deaths are shown
+(Summary/Details/Player tabs). An "Eternal Venom violations" section (also hidden if empty)
 leads with an "Orb explosions" callout (`caustic_globule_orb_explosions`, same raid-wide list the
 Eternal Venom tab uses -- an explosion is the raid collectively failing to soak an orb in time,
 not an individual mistake, so it's never attributed to any one player) followed by every other
@@ -257,6 +260,7 @@ from bot.wcl_analysis import (
     eternal_venom_orb_explosions,
     eternal_venom_participation,
     eternal_venom_violations,
+    group_soak_death_context,
     group_soak_sequences,
     mephitic_thrash_violations,
     ulatek_egg_violations,
@@ -742,6 +746,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "ulatek_egg_violations": [],
             "mephitic_thrash_violations": [],
             "group_soak_sequences": [],
+            "group_soak_death_context": {},
             "eternal_venom_violations": [],
             "eternal_venom_clean_players": [],
             "has_eternal_venom": False,
@@ -794,6 +799,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     soak_sequences = group_soak_sequences(
         raw.damage_taken, deaths_by_player, actor_lookup, roster
     )
+    soak_death_context = group_soak_death_context(soak_sequences, deaths_by_player)
     venom_violations = eternal_venom_violations(
         raw.debuffs,
         raw.damage_taken,
@@ -908,7 +914,9 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     orb_soak_participation = eternal_venom_participation(
         orb_soak_waves, raw.debuffs, venom_violations, deaths_by_player, roster
     )
-    orb_explosions = eternal_venom_orb_explosions(venom_violations)
+    orb_explosions = eternal_venom_orb_explosions(
+        venom_violations, raw.debuffs, name_to_id
+    )
 
     return {
         "roster": roster,
@@ -919,6 +927,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "ulatek_egg_violations": egg_violations,
         "mephitic_thrash_violations": thrash_violations,
         "group_soak_sequences": soak_sequences,
+        "group_soak_death_context": soak_death_context,
         "eternal_venom_violations": venom_violations_by_player,
         "eternal_venom_clean_players": venom_clean_players,
         "has_eternal_venom": has_eternal_venom,
