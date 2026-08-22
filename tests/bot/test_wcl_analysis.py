@@ -1167,7 +1167,7 @@ def test_eternal_venom_participation_rates_and_sort_order() -> None:
             "dead": [{"player": "Carol", "class": "Mage"}],
         },
     ]
-    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    summary = eternal_venom_participation(soak_waves, [], {}, roster)
     by_player = {s["player"]: s for s in summary}
     assert by_player["Alice"]["waves_alive"] == 2
     assert by_player["Alice"]["waves_soaked"] == 2
@@ -1255,33 +1255,6 @@ def test_eternal_venom_orb_explosions_empty_with_no_explosions() -> None:
     )
 
 
-def test_eternal_venom_participation_counts_fails_from_violations() -> None:
-    roster = _venom_roster()
-    soak_waves = [
-        {
-            "timestamp_ms": 1000,
-            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
-            "not_soaked": [
-                {"player": "Bob", "class": "Priest"},
-                {"player": "Carol", "class": "Mage"},
-            ],
-            "dead": [],
-        }
-    ]
-    violations = [
-        {"player": "Alice", "class": "Death Knight", "kind": "wave"},
-        {"player": "Alice", "class": "Death Knight", "kind": "beam_hit"},
-        # orb_exploded is a raid-wide failure, not an individual one -- excluded from fails.
-        {"player": "Alice", "class": "Death Knight", "kind": "orb_exploded"},
-        {"player": "Bob", "class": "Priest", "kind": "wave"},
-    ]
-    summary = eternal_venom_participation(soak_waves, [], violations, {}, roster)
-    by_player = {s["player"]: s for s in summary}
-    assert by_player["Alice"]["fails"] == 2
-    assert by_player["Bob"]["fails"] == 1
-    assert by_player["Carol"]["fails"] == 0
-
-
 def test_eternal_venom_participation_total_soaked_reflects_volume_not_just_presence() -> (
     None
 ):
@@ -1301,7 +1274,7 @@ def test_eternal_venom_participation_total_soaked_reflects_volume_not_just_prese
             "dead": [],
         }
     ]
-    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    summary = eternal_venom_participation(soak_waves, [], {}, roster)
     by_player = {s["player"]: s for s in summary}
     assert by_player["Alice"]["participation_pct"] == 100
     assert by_player["Bob"]["participation_pct"] == 100
@@ -1325,9 +1298,7 @@ def test_eternal_venom_participation_max_stacks_and_death_flag() -> None:
         _venom_gain(1, 3000, stack=3),
     ]
     deaths_by_player = {"Alice": {"killing_ability_id": 1292348}}
-    summary = eternal_venom_participation(
-        soak_waves, debuffs, [], deaths_by_player, roster
-    )
+    summary = eternal_venom_participation(soak_waves, debuffs, deaths_by_player, roster)
     alice = next(s for s in summary if s["player"] == "Alice")
     # The real reconstructed peak (3) plus one: the stack that actually kills a player is
     # never logged as its own applydebuffstack, so the reconstructed value always undercounts
@@ -1349,7 +1320,7 @@ def test_eternal_venom_participation_omits_players_never_alive_for_a_wave() -> N
             ],
         }
     ]
-    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    summary = eternal_venom_participation(soak_waves, [], {}, roster)
     assert [s["player"] for s in summary] == ["Alice"]
 
 

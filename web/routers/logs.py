@@ -31,36 +31,13 @@ come from `TrackedAbility`, a different model entirely, and aren't affected.
 Summary tab
 -----------
 The first 6 deaths this pull, in order, each showing the class-colored player name, the killing
-ability and the time of death. Below that, a "Dawn Crystal violations" section (hidden if empty) lists
-every hit matched by `dawn_crystal_violations()` (see `FightRawEvents.dawn_crystal_debuffs`) as
-"<player> hit by <ability> while holding crystal (mm:ss)": its own row format, not the chip macro
-Details' avoidable-damage hits use, since damage amount/hp% aren't relevant here. A "Ula'tek egg
-violations" section (also hidden if empty) follows the same format for `ulatek_egg_violations()`
-("<player> hit by/died to <ability> while holding an egg"): reads `FightRawEvents.debuffs`/
-`damage_taken`/`deaths` directly, no dedicated ingestion column needed since everything involved
-is already boss-sourced. A "Tail Slam violations" section follows the same format again for
-`mephitic_thrash_violations()` ("<player> hit by the slam circle that applies <ability>"):
-identifies the melee-range slam by its tell-tale double damage_taken event rather than a distinct
-ability id, since it shares an id with the raid-wide DoT tick. A "Group Soak" section (also hidden
-if empty) shows every occurrence of Twin Fangs' three-wave soak from `group_soak_sequences()`
-grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
-occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
-when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
-waves' class-colored player lists. A death actually caused by Group Soak (a second hit) additionally
-carries which wave killed them and who else soaked that wave alongside them, from
+ability and the time of death. A death actually caused by Twin Fangs' Group Soak (a second hit)
+additionally carries which wave killed them and who else soaked that wave alongside them, from
 `group_soak_death_context()`, surfaced next to that player's death entry wherever deaths are shown
-(Summary/Details/Player tabs). An "Eternal Venom violations" section (also hidden if empty)
-leads with an "Orb explosions" callout (`caustic_globule_orb_explosions`, same raid-wide list the
-Eternal Venom tab uses -- an explosion is the raid collectively failing to soak an orb in time,
-not an individual mistake, so it's never attributed to any one player) followed by every other
-flagged stack gain from `eternal_venom_violations()` grouped by player (orb_exploded excluded),
-same grouped/sorted-by-hit-count shape as the Avoidable tab's `avoidable_by_player` below, with
-each hit shown as a `venom_hit_chip` (timestamp + a short label that varies by `kind`:
-"untargeted <ability>" / "<ability>" for a beam hit / "Wave" -- see that function's docstring for
-how each is distinguished), followed by a "Not hit" line listing every roster member with zero
-flagged hits (`eternal_venom_clean_players`). Both are gated on the Eternal Venom debuff actually
-being present in this fight's `FightRawEvents.debuffs` (data-driven, not a boss-name string
-match), so the whole section is absent on any boss but Twin Fangs.
+(Summary/Details/Player tabs) -- kept here rather than moved to the Mechanics tab below, since it's
+about how that specific death happened, not the mechanic itself. Eternal Venom tick/stack-cap
+deaths are similarly relabeled in place via `venom_death_label()` for the same reason. Every other
+boss-specific mechanic check lives on the Mechanics tab instead.
 
 Details tab
 -----------
@@ -114,6 +91,46 @@ member's equipped-gear enchants. Unlike the buff-aura check above, this needs no
 step -- `permanentEnchant` is already present on the per-pull `FightRawEvents.player_details` gear
 data captured for every pull -- so it's computed live on every tab open, and a `RequiredEnchant`
 edit takes effect immediately with no background reanalyze needed.
+
+Mechanics tab
+-------------
+Only shown when this pull has anything to show on it (`has_mechanics`): every hardcoded,
+non-`BossFlaggedAbility`-configurable mechanic check for the boss this pull is on, one section per
+mechanic, each hidden individually if empty the same way they used to be on the Summary tab.
+A "Dawn Crystal violations" section lists every hit matched by `dawn_crystal_violations()` (see
+`FightRawEvents.dawn_crystal_debuffs`) as "<player> hit by <ability> while holding crystal
+(mm:ss)": its own row format, not the chip macro Details' avoidable-damage hits use, since damage
+amount/hp% aren't relevant here. A "Ula'tek egg violations" section follows the same format for
+`ulatek_egg_violations()` ("<player> hit by/died to <ability> while holding an egg"): reads
+`FightRawEvents.debuffs`/`damage_taken`/`deaths` directly, no dedicated ingestion column needed
+since everything involved is already boss-sourced. A "Tail Slam violations" section follows the
+same format again for `mephitic_thrash_violations()` ("<player> hit by the slam circle that
+applies <ability>"): identifies the melee-range slam by its tell-tale double damage_taken event
+rather than a distinct ability id, since it shares an id with the raid-wide DoT tick. A "Group
+Soak" section shows every occurrence of Twin Fangs' three-wave soak from `group_soak_sequences()`
+grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
+occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
+when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
+waves' class-colored player lists.
+
+An "Eternal Venom" section (gated on the debuff actually being present in this fight's
+`FightRawEvents.debuffs` -- data-driven, not a boss-name string match, so it's absent on any boss
+but Twin Fangs) leads with an "Orb explosions" callout (`caustic_globule_orb_explosions` -- an
+explosion is the raid collectively failing to soak an orb in time, not an individual mistake, so
+it's never attributed to any one player), followed by the soak-participation view
+(`caustic_globule_soak_participation`: per-player waves-soaked/waves-alive rate, total orbs
+soaked, and peak stack count, lowest participation first) and the raw per-wave breakdown
+(`caustic_globule_soak_waves`). Below that, every flagged stack gain from
+`eternal_venom_violations()` grouped by player (orb_exploded excluded), same grouped/sorted-by-
+hit-count shape as the Avoidable tab's `avoidable_by_player`, each group additionally carrying
+`kind_counts` (a `Counter` of that player's hits by `kind`, rendered as "wave"/"add line"
+(untargeted_frontal)/"intermission beam" (beam_hit) counts next to the hit total) so a repeat
+offender's failure pattern is visible without opening every chip, with each hit shown as a
+`venom_hit_chip` (timestamp + a short label that varies by `kind` -- see that function's
+docstring for how each is distinguished), followed by a "Not hit" line listing every roster
+member with zero flagged hits (`eternal_venom_clean_players`). This is deliberately the only place
+Eternal Venom fails are counted: `eternal_venom_participation()` itself carries no fails field, to
+avoid showing the same count two different ways on the same tab.
 
 Positions tab
 -------------
@@ -231,7 +248,7 @@ swapped in in one go, so officers never see the legend render with blank counts 
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -880,6 +897,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "player": player,
             "class": hits[0]["class"],
             "hits": sorted(hits, key=lambda h: h["timestamp_ms"]),
+            "kind_counts": Counter(h["kind"] for h in hits),
         }
         for player, hits in venom_hits_by_player.items()
     ]
@@ -912,10 +930,21 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         r for r in roster if r["name"] not in orb_soak_totals_by_player
     ]
     orb_soak_participation = eternal_venom_participation(
-        orb_soak_waves, raw.debuffs, venom_violations, deaths_by_player, roster
+        orb_soak_waves, raw.debuffs, deaths_by_player, roster
     )
     orb_explosions = eternal_venom_orb_explosions(
         venom_violations, raw.debuffs, name_to_id
+    )
+    # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
+    # output to show, whether or not this particular pull had any violations (has_eternal_venom
+    # is data-driven -- the debuff being present -- rather than a violation count, since the
+    # tab's Caustic Globule/participation sections are worth showing even with zero fails).
+    has_mechanics = bool(
+        crystal_violations
+        or egg_violations
+        or thrash_violations
+        or soak_sequences
+        or has_eternal_venom
     )
 
     return {
@@ -936,6 +965,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "caustic_globule_soak_zero_players": orb_soak_zero_players,
         "caustic_globule_soak_participation": orb_soak_participation,
         "caustic_globule_orb_explosions": orb_explosions,
+        "has_mechanics": has_mechanics,
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
