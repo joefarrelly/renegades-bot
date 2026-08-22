@@ -214,6 +214,7 @@ from bot.tracked_abilities import (
     parse_cooldown_export,
     store_cooldown_export,
 )
+from bot.wcl_analysis import custom_boss_logic
 from bot.wcl_enchants import ENCHANT_SLOT_LABELS
 from bot.wcl_reanalyze import lookup_ability, spawn_reanalyze_subprocess
 from shared.app_settings import get_app_settings
@@ -742,6 +743,7 @@ async def edit_boss_form(
             "request": request,
             "user": user,
             "boss": boss,
+            "custom_logic": custom_boss_logic(boss.name) if boss else [],
         },
     )
 

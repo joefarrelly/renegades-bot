@@ -15,6 +15,7 @@ from bot.wcl_analysis import (
     eternal_venom_participation,
     eternal_venom_violations,
     fight_ability_usage,
+    group_soak_death_context,
     mephitic_thrash_violations,
     spaced_class_name,
     ulatek_egg_violations,
@@ -842,6 +843,17 @@ def _venom_gain(target_id: int, timestamp: int, stack: int | None = None) -> dic
     return event
 
 
+def _stir_event(target_id: int, timestamp: int, event_type: str) -> dict:
+    return {
+        "targetID": target_id,
+        "abilityGameID": 1292807,
+        "type": event_type,
+        "timestamp": timestamp,
+        "ability_name": "Stir the Depths",
+        "ability_icon": "inv_ability_poison_wave.jpg",
+    }
+
+
 def test_eternal_venom_violations_ignores_solo_orb_soak() -> None:
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     roster = _venom_roster()
@@ -1016,6 +1028,46 @@ def test_eternal_venom_violations_flags_unexplained_gain_as_wave() -> None:
     assert len(violations) == 1
     assert violations[0]["player"] == "Alice"
     assert violations[0]["kind"] == "wave"
+    assert violations[0]["rode_wave"] is False
+
+
+def test_eternal_venom_violations_single_push_is_not_rode_wave() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # One Stir the Depths span containing exactly one stack gain -- a normal single push.
+    debuffs = [
+        _stir_event(1, 5000, "applydebuff"),
+        _venom_gain(1, 5025),
+        _stir_event(1, 5300, "removedebuff"),
+    ]
+    violations = eternal_venom_violations(debuffs, [], [], {}, actor_lookup, roster)
+    assert len(violations) == 1
+    assert violations[0]["kind"] == "wave"
+    assert violations[0]["rode_wave"] is False
+
+
+def test_eternal_venom_violations_flags_riding_a_wave_for_two_stacks() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Alice stays in the wave through a second push before the debuff ever falls off -- one
+    # long Stir the Depths span carrying two stack gains, matching a real observed ride.
+    debuffs = [
+        _stir_event(1, 243252, "applydebuff"),
+        _venom_gain(1, 243280),
+        _venom_gain(1, 247200, stack=2),
+        _stir_event(1, 248178, "removedebuff"),
+        # Bob, elsewhere, takes one push -- unaffected by Alice's ride.
+        _stir_event(2, 5000, "applydebuff"),
+        _venom_gain(2, 5020),
+        _stir_event(2, 5300, "removedebuff"),
+    ]
+    violations = eternal_venom_violations(debuffs, [], [], {}, actor_lookup, roster)
+    alice_hits = [v for v in violations if v["player"] == "Alice"]
+    bob_hits = [v for v in violations if v["player"] == "Bob"]
+    assert len(alice_hits) == 2
+    assert all(v["rode_wave"] is True for v in alice_hits)
+    assert len(bob_hits) == 1
+    assert bob_hits[0]["rode_wave"] is False
 
 
 def test_eternal_venom_violations_empty_with_no_debuff_data() -> None:
@@ -1134,6 +1186,15 @@ def test_eternal_venom_participation_rates_and_sort_order() -> None:
 
 
 def test_eternal_venom_orb_explosions_groups_nearby_hits_into_one_occurrence() -> None:
+    name_to_id = {"Alice": 1, "Bob": 2, "Carol": 3}
+    # Alice carries 3 stacks going into the explosion, Bob 1 -- lowest stacks first regardless
+    # of the order violations came in.
+    debuffs = [
+        _venom_gain(1, 1000),
+        _venom_gain(1, 2000, stack=2),
+        _venom_gain(1, 3000, stack=3),
+        _venom_gain(2, 4000),
+    ]
     violations = [
         {
             "player": "Alice",
@@ -1161,19 +1222,22 @@ def test_eternal_venom_orb_explosions_groups_nearby_hits_into_one_occurrence() -
             "timestamp_ms": 5005,
         },
     ]
-    explosions = eternal_venom_orb_explosions(violations)
+    explosions = eternal_venom_orb_explosions(violations, debuffs, name_to_id)
     assert len(explosions) == 2
     assert explosions[0]["timestamp_ms"] == 5000
     assert explosions[0]["players"] == [
-        {"player": "Alice", "class": "Death Knight"},
-        {"player": "Bob", "class": "Priest"},
+        {"player": "Bob", "class": "Priest", "stacks_before": 1},
+        {"player": "Alice", "class": "Death Knight", "stacks_before": 3},
     ]
     assert explosions[1]["timestamp_ms"] == 9000
-    assert explosions[1]["players"] == [{"player": "Carol", "class": "Mage"}]
+    assert explosions[1]["players"] == [
+        {"player": "Carol", "class": "Mage", "stacks_before": 0}
+    ]
 
 
 def test_eternal_venom_orb_explosions_empty_with_no_explosions() -> None:
-    assert eternal_venom_orb_explosions([]) == []
+    name_to_id = {"Alice": 1}
+    assert eternal_venom_orb_explosions([], [], name_to_id) == []
     assert (
         eternal_venom_orb_explosions(
             [
@@ -1183,7 +1247,9 @@ def test_eternal_venom_orb_explosions_empty_with_no_explosions() -> None:
                     "kind": "wave",
                     "timestamp_ms": 1,
                 }
-            ]
+            ],
+            [],
+            name_to_id,
         )
         == []
     )
@@ -1285,3 +1351,69 @@ def test_eternal_venom_participation_omits_players_never_alive_for_a_wave() -> N
     ]
     summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
     assert [s["player"] for s in summary] == ["Alice"]
+
+
+def test_group_soak_death_context_matches_fatal_wave_and_lists_co_soakers() -> None:
+    # Alice soaks wave 1 (survivable, 5000) and is hit again on wave 2 (85300) alongside Bob --
+    # the second hit is what kills her, at 85310, ten ms after the wave itself lands.
+    soak_sequences = [
+        {
+            "start_timestamp_ms": 5000,
+            "waves": [
+                {
+                    "timestamp_ms": 5000,
+                    "wave_number": 1,
+                    "soaked": [{"player": "Alice", "class": "Death Knight"}],
+                },
+                {
+                    "timestamp_ms": 85300,
+                    "wave_number": 2,
+                    "soaked": [
+                        {"player": "Alice", "class": "Death Knight"},
+                        {"player": "Bob", "class": "Priest"},
+                    ],
+                },
+                {
+                    "timestamp_ms": 85305,
+                    "wave_number": 3,
+                    "soaked": [{"player": "Carol", "class": "Mage"}],
+                },
+            ],
+            "missed_entirely": [],
+            "dead": [],
+        }
+    ]
+    deaths_by_player = {
+        "Alice": {"killing_ability_id": 1290662, "timestamp_ms": 85310},
+    }
+    context = group_soak_death_context(soak_sequences, deaths_by_player)
+    assert context == {
+        "Alice": {
+            "wave_number": 2,
+            "co_soakers": [{"player": "Bob", "class": "Priest"}],
+        }
+    }
+
+
+def test_group_soak_death_context_ignores_deaths_from_other_abilities() -> None:
+    soak_sequences = [
+        {
+            "start_timestamp_ms": 5000,
+            "waves": [
+                {
+                    "timestamp_ms": 5000,
+                    "wave_number": 1,
+                    "soaked": [{"player": "Alice", "class": "Death Knight"}],
+                }
+            ],
+            "missed_entirely": [],
+            "dead": [],
+        }
+    ]
+    deaths_by_player = {"Alice": {"killing_ability_id": 1290336, "timestamp_ms": 5010}}
+    assert group_soak_death_context(soak_sequences, deaths_by_player) == {}
+
+
+def test_group_soak_death_context_omits_unmatched_group_soak_death() -> None:
+    deaths_by_player = {"Alice": {"killing_ability_id": 1290662, "timestamp_ms": 5010}}
+    assert group_soak_death_context([], deaths_by_player) == {}

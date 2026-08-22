@@ -8,7 +8,7 @@ Events only carry `abilityGameID`/`killingAbilityGameID`, not a resolved name, s
 
 import re
 from bisect import bisect_left
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 DEATH_WINDOW_MS = 10_000
@@ -1283,6 +1283,51 @@ def group_soak_sequences(
     return sequences
 
 
+def group_soak_death_context(
+    soak_sequences: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """For every roster member killed by Group Soak itself (killing_ability_id ==
+    GROUP_SOAK_ABILITY_ID -- always their second hit, since a first soak is a normal
+    assignment and only a second one kills), which of the three waves in that occurrence
+    killed them and who else soaked that same wave alongside them.
+
+    Matched by finding, across every sequence's waves, the one the player appears in whose
+    timestamp_ms is closest to their death's own timestamp_ms: a player who dies to Group Soak
+    appears in two different waves' soaked lists (their survivable first hit and their fatal
+    second one), so proximity to the death -- not mere membership -- is what picks out the
+    fatal one.
+
+    Returns {player: {wave_number, co_soakers: [{player, class}, ...]}}, co_soakers excluding
+    the dead player and sorted by name. Empty for every boss but Twin Fangs, and omits any
+    Group Soak death that can't be matched to a wave (shouldn't happen on a real pull).
+    """
+    context: dict[str, dict[str, Any]] = {}
+    for player, death in deaths_by_player.items():
+        if death.get("killing_ability_id") != GROUP_SOAK_ABILITY_ID:
+            continue
+        best_wave = None
+        best_gap = None
+        for seq in soak_sequences:
+            for wave in seq["waves"]:
+                if not any(p["player"] == player for p in wave["soaked"]):
+                    continue
+                gap = abs(wave["timestamp_ms"] - death["timestamp_ms"])
+                if best_gap is None or gap < best_gap:
+                    best_gap = gap
+                    best_wave = wave
+        if best_wave is None:
+            continue
+        context[player] = {
+            "wave_number": best_wave["wave_number"],
+            "co_soakers": sorted(
+                (p for p in best_wave["soaked"] if p["player"] != player),
+                key=lambda p: p["player"],
+            ),
+        }
+    return context
+
+
 # Twin Fangs-specific: Eternal Venom (debuff ability id 1290336) stacks up from several
 # distinct causes, only some of which are mistakes. Every stack-gain event (applydebuff/
 # applydebuffstack) is matched against a nearby cause in priority order below; whatever's left
@@ -1308,6 +1353,19 @@ CORROSIVE_SPIT_DAMAGE_ABILITY_ID = 1293295
 # doesn't always produce its own stack-gain event (confirmed against a live report: some Vile
 # Flood hits have no nearby stack-gain event at all).
 VILE_FLOOD_ABILITY_ID = 1294605
+# Stir the Depths: the debuff a player carries while actively being pushed by a wave (damage id
+# 1292806, debuff id below -- same "one display name, two ids" pattern as CAUSTIC_GLOBULE_ABILITY_ID/
+# CAUSTIC_GLOBULE_EXPLOSION_ABILITY_ID). Used to confirm a leftover unmatched stack gain is really
+# a wave hit rather than assuming it by elimination alone, and to detect "riding" a wave (staying
+# in it through a second push without the debuff ever falling off -- confirmed real: a healer's
+# Tranquility cast carried them through two pushes in one span) by checking for more than one
+# stack gain inside the same apply/remove span. Confirmed against every ingested Twin Fangs pull
+# (report 56 + report WC9ncPAHavyfGq3Q): 288 of 294 real spans had a matching Eternal Venom stack
+# gain within ETERNAL_VENOM_MATCH_WINDOW_MS of the span; the remaining 6 are all a stack-cap kill
+# (ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID) landing at that same moment -- a stack-cap death's
+# final stack is never logged as its own applydebuffstack (see that id's comment), so there's
+# simply no leftover gain event left to match for those, not a detection gap.
+STIR_THE_DEPTHS_DEBUFF_ABILITY_ID = 1292807
 # How close (in ms) a stack-gain event has to be to a damage/cast event to be considered caused
 # by it. Confirmed against a real ingested pull (fight 1359, "The Twin Fangs"): orb soak, snake
 # AoE, and Corrosive Spit hits all land their matching debuff event within 0-1ms.
@@ -1338,6 +1396,21 @@ ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID = 1292348
 ORB_WAVE_GAP_MS = 8_000
 
 
+def _stir_the_depths_span(
+    spans: list[tuple[int, int | None]], timestamp_ms: int
+) -> tuple[int, int | None] | None:
+    """The Stir the Depths apply/remove span (from build_debuff_intervals_by_id) covering
+    timestamp_ms, padded by ETERNAL_VENOM_MATCH_WINDOW_MS on both ends for the same log-ordering
+    slack every other match in this module allows. None if timestamp_ms falls in no span.
+    """
+    for start, end in spans:
+        if start - ETERNAL_VENOM_MATCH_WINDOW_MS <= timestamp_ms and (
+            end is None or timestamp_ms <= end + ETERNAL_VENOM_MATCH_WINDOW_MS
+        ):
+            return (start, end)
+    return None
+
+
 def eternal_venom_violations(
     debuffs: list[dict[str, Any]],
     damage_taken: list[dict[str, Any]],
@@ -1354,10 +1427,13 @@ def eternal_venom_violations(
     cluster, a solo orb soak, a snake-spawn AoE tick, or a Corrosive Spit hit (split into
     correctly-targeted vs. not, using corrosive_spit_casts). Vile Flood hits are checked
     directly rather than via matching (see VILE_FLOOD_ABILITY_ID) and always flagged. Whatever
-    stack-gain events remain unmatched after all of that are "wave" hits -- the wave mechanic
-    has no event signature of its own, so it's identified purely by elimination. Returns one
-    entry per flagged player-hit: {player, class, kind, ability, ability_id, icon,
-    timestamp_ms}, kind one of "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave".
+    stack-gain events remain unmatched after all of that are "wave" hits, confirmed against an
+    active Stir the Depths debuff span (see STIR_THE_DEPTHS_DEBUFF_ABILITY_ID) rather than by
+    elimination alone. Returns one entry per flagged player-hit: {player, class, kind, ability,
+    ability_id, icon, timestamp_ms, rode_wave}, kind one of
+    "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave". rode_wave is only ever True for a
+    "wave" hit that shares its Stir the Depths span with another stack gain -- i.e. the player
+    stayed inside a wave through more than one push instead of moving out after the first.
     """
     stack_gains = sorted(
         (
@@ -1468,12 +1544,24 @@ def eternal_venom_violations(
         if actor:
             violations.append(entry("beam_hit", actor, hit, gain))
 
-    # Whatever's left over is a wave hit: no matching cause anywhere nearby.
-    for pool in unmatched_by_target.values():
-        for gain in pool:
-            actor = actor_lookup.get(gain["targetID"])
-            if actor:
-                violations.append(entry("wave", actor, gain, gain))
+    # Whatever's left over is a wave hit: confirmed against an active Stir the Depths span (see
+    # STIR_THE_DEPTHS_DEBUFF_ABILITY_ID's comment) rather than assumed by elimination alone.
+    # rode_wave flags a stack gain that shares its span with another one, i.e. more than one
+    # stack came from a single continuous push.
+    stir_intervals = build_debuff_intervals_by_id(debuffs)
+    for target_id, pool in unmatched_by_target.items():
+        actor = actor_lookup.get(target_id)
+        if not actor:
+            continue
+        spans = stir_intervals.get((target_id, STIR_THE_DEPTHS_DEBUFF_ABILITY_ID), [])
+        matched_spans = [
+            _stir_the_depths_span(spans, gain["timestamp"]) for gain in pool
+        ]
+        span_counts = Counter(s for s in matched_spans if s is not None)
+        for gain, span in zip(pool, matched_spans):
+            v = entry("wave", actor, gain, gain)
+            v["rode_wave"] = span is not None and span_counts[span] > 1
+            violations.append(v)
 
     violations.sort(key=lambda v: v["timestamp_ms"])
     return violations
@@ -1736,6 +1824,8 @@ def eternal_venom_participation(
 
 def eternal_venom_orb_explosions(
     violations: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    name_to_id: dict[str, int],
 ) -> list[dict[str, Any]]:
     """Every orb-explosion occurrence from eternal_venom_violations' output, collapsed back into
     one entry per explosion rather than one per player it hit: an explosion hits every
@@ -1746,8 +1836,12 @@ def eternal_venom_orb_explosions(
     Entries are grouped within ETERNAL_VENOM_MATCH_WINDOW_MS of each other: each violation's
     timestamp_ms is that player's own debuff-gain event, which can differ by a few ms from the
     explosion's actual hit instant and from other affected players' own gain events. Returns
-    [{timestamp_ms, players: [{player, class}, ...]}, ...] sorted by time, players sorted by
-    name within each occurrence.
+    [{timestamp_ms, players: [{player, class, stacks_before}, ...]}, ...] sorted by time.
+    stacks_before is each player's Eternal Venom stack count going into the explosion, from
+    _eternal_venom_stack_count_before at their own violation timestamp -- strictly before,
+    so it excludes the stack the explosion itself just added. players sorted by stacks_before
+    ascending then name, the same "who could least afford this" ordering as
+    caustic_globule_soak_waves' not_soaked list.
     """
     exploded = sorted(
         (v for v in violations if v["kind"] == "orb_exploded"),
@@ -1767,12 +1861,117 @@ def eternal_venom_orb_explosions(
         {
             "timestamp_ms": occurrence[0]["timestamp_ms"],
             "players": sorted(
-                ({"player": v["player"], "class": v["class"]} for v in occurrence),
-                key=lambda p: p["player"],
+                (
+                    {
+                        "player": v["player"],
+                        "class": v["class"],
+                        "stacks_before": _eternal_venom_stack_count_before(
+                            debuffs, name_to_id[v["player"]], v["timestamp_ms"]
+                        ),
+                    }
+                    for v in occurrence
+                    if v["player"] in name_to_id
+                ),
+                key=lambda p: (p["stacks_before"], p["player"]),
             ),
         }
         for occurrence in occurrences
     ]
+
+
+# Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
+# mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
+# Boss.name -- same matching convention as _fight_view_context's boss lookup in
+# web/routers/logs.py. Surfaced read-only on that boss's /settings/ edit page so officers can see
+# what's being auto-detected for a boss without reading this module. Kept next to the logic it
+# describes so the two can't drift apart.
+CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
+    "midnight falls": [
+        {
+            "title": "Dawn Crystal violations",
+            "description": (
+                "Flags anyone hit by Heaven's Glaives, Dark Quasar, Starsplinter, or "
+                'Criticality while holding a Dawn Crystal (the self-applied "Glimmering" '
+                "debuff) -- getting hit while holding one spawns a soak orb, a mistake "
+                "regardless of who it lands on. Shown on the Summary tab."
+            ),
+        },
+    ],
+    "ula'tek": [
+        {
+            "title": "Ula'tek egg violations",
+            "description": (
+                "Flags anyone hit by Caustic Waves while marked with the boss-applied "
+                '"Malignant Shell" debuff (carrying an egg): the hit both pops the egg and '
+                "spawns an add. Shown on the Summary tab."
+            ),
+        },
+        {
+            "title": "Tail Slam violations",
+            "description": (
+                "Mephitic Thrash is a raid-wide DoT that ticks everyone roughly every 2s, but "
+                "standing in melee range when it's cast also knocks the target back and lands "
+                "an extra hit under the same ability id -- detected by the tell-tale double "
+                "damage event rather than a separate spell id. Shown on the Summary tab as "
+                '"Tail Slam violations".'
+            ),
+        },
+    ],
+    "the twin fangs": [
+        {
+            "title": "Group Soak",
+            "description": (
+                "Group Soak hits the raid three times in quick succession, a different "
+                "subgroup each wave -- soaking it twice kills that raider. Waves are grouped "
+                "into three-wave occurrences showing who soaked which wave, who missed all "
+                "three (a real assignment miss), and who was already dead. A death actually "
+                "caused by Group Soak additionally shows which wave killed them and who else "
+                "soaked it alongside them."
+            ),
+        },
+        {
+            "title": "Eternal Venom violations",
+            "description": (
+                "The Eternal Venom stack-up debuff has no dedicated hit signature of its own "
+                "-- every stack gain is matched against a nearby cause (an orb soak, an "
+                "unsoaked orb exploding onto everyone alive, the snake-spawn AoE, an "
+                "untargeted Corrosive Spit, a Vile Flood hit) and whatever's left over is "
+                'classed as a "wave" hit, confirmed against an active Stir the Depths debuff '
+                "span (the marker a player carries while being actively pushed by a wave) "
+                "rather than assumed by elimination alone. Orb soaks and the snake AoE are "
+                "always expected and never flagged; everything else is a mistake. Staying "
+                'inside a wave through more than one push without the debuff falling off ("riding" '
+                'it) is flagged as "(rode it)" on the second and any later stack from the same push.'
+            ),
+        },
+        {
+            "title": "Caustic Globule soak waves",
+            "description": (
+                "A non-mistake-only breakdown of every orb-spawn wave: who soaked how many "
+                "orbs and what Eternal Venom stack count they were already carrying going in, "
+                "plus a per-player participation rate (soaked waves / waves alive) and peak "
+                "stack count. Shown on the Eternal Venom tab."
+            ),
+        },
+        {
+            "title": "Eternal Venom death labels",
+            "description": (
+                "Two different killing-blow ability ids both carry Warcraft Logs' plain "
+                '"Eternal Venom" name -- a regular periodic tick death and an instant '
+                'stack-cap death -- relabeled as "Eternal Venom (tick)" / "Eternal Venom '
+                '(stack cap)" wherever a death is shown.'
+            ),
+        },
+    ],
+}
+
+
+def custom_boss_logic(boss_name: str) -> list[dict[str, str]]:
+    """CUSTOM_BOSS_LOGIC entries for boss_name, matched case-insensitively (same convention as
+    Fight.boss_name/Boss.name matching elsewhere). Empty for any boss with no hardcoded,
+    non-BossFlaggedAbility-configurable mechanics.
+    """
+    return CUSTOM_BOSS_LOGIC.get(boss_name.lower(), [])
 
 
 def distinct_ability_names(

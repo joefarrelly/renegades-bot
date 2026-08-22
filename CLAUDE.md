@@ -146,7 +146,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/boes/`: any officer. BoE sale/payout lifecycle for drops logged from Discord via `/boe_looted`.
 - `/raid/`: any officer. Upcoming Raids, Roster, BIS and Boss Loot: wowaudit sync, Discord linking, and the Droptimizer/QE-Live-backed loot council view.
 - `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.
-- `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows).
+- `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows, and a read-only Custom Logic section listing that boss's hardcoded mechanics from `bot.wcl_analysis.custom_boss_logic`).
 - `/logs/`: any officer, except report import/delete which are super-admin. Warcraft Logs pull review, plus the per-boss ability-usage consistency view at `/logs/bosses/`.
 - `/admin/`: super-admin only (checked against the real identity, not an impersonation), hash-based tabs (General / Droptimizer / QE Live / wowaudit Upload, same pattern as `/settings/`). Officer emails, View As, feature toggles, manual sync buttons, the Droptimizer/QE Live automation runs, and a wowaudit wishlist upload button with a per-raider log (`WowauditUploadRun`) of what was uploaded, preserved, failed, or skipped and why.
 
