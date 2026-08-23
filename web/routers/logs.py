@@ -25,8 +25,15 @@ Any ability name shown anywhere on this page (Summary/Details/Player/Avoidable) 
 `ability_link` macro itself (keyed by ability id, which is a real Wowhead spell id, so it can't
 collide with an unrelated ability elsewhere on the page), so every call site gets it for free. The
 Wowhead-linked icon/name still points at the real spell page, so hovering shows WCL's actual name
-via the Wowhead tooltip widget regardless of the display override. boss-consistency's ability names
-come from `TrackedAbility`, a different model entirely, and aren't affected.
+via the Wowhead tooltip widget regardless of the display override.
+
+`/logs/bosses/<slug>/<difficulty>` (`_boss_consistency_context`/`boss_consistency.html`)'s ability
+chips and plotted-timeline tooltips come from `TrackedAbility`, a different model/id-space entirely
+(player-cast cooldowns/potions, not a boss's own damage/debuff mechanics), so a display-name lookup
+there is a no-op today -- kept in place anyway so a future "boss casts/abilities" group added to
+that page picks up a configured rename automatically. Unlike `ability_link`, only the *visible*
+label is resolved there: the client-side matching key tying a plotted use back to its ability-chip
+toggle (`data-ability-chip`/`ability` in `pulls_uses_json`) deliberately stays the raw WCL name.
 
 Summary tab
 -----------
@@ -290,6 +297,7 @@ from bot.wcl_enchants import missing_enchants_for_fight
 from bot.wcl_positions import capture_position_window
 from shared.app_settings import get_app_settings
 from shared.models import (
+    AbilityDisplayName,
     Boss,
     BossAssignmentNote,
     BossPositionWindow,
@@ -595,6 +603,26 @@ async def _boss_consistency_context(
 
     max_duration_ms = max(row[2] for row in fight_rows)
 
+    # ability_display_names is only ever populated for a boss's own damage/debuff mechanics
+    # today (see AbilityDisplayName), so this is a no-op against the player cooldowns/potions
+    # tracked here -- kept anyway so boss casts/abilities, once added to this page's own ability
+    # groups, pick up a configured rename automatically rather than needing this plumbed in
+    # again later.
+    boss = await _get_boss_by_name(session, boss_name)
+    ability_display_names = (
+        dict(
+            (
+                await session.execute(
+                    select(
+                        AbilityDisplayName.ability_id, AbilityDisplayName.display_name
+                    ).where(AbilityDisplayName.boss_id == boss.id)
+                )
+            ).all()
+        )
+        if boss
+        else {}
+    )
+
     pulls = []
     previous_report_id = None
     for row in fight_rows:
@@ -620,7 +648,15 @@ async def _boss_consistency_context(
                     {
                         "player": entry["player"],
                         "class": entry["class"],
+                        # "ability" stays the raw name -- it's the matching key the client uses
+                        # to tie a plotted use back to its ability-chip toggle (see
+                        # boss_consistency.html's data-ability-chip/data-ability). Only
+                        # "ability_display" (the tooltip's visible text) is ever resolved to a
+                        # configured AbilityDisplayName.
                         "ability": entry["name"],
+                        "ability_display": ability_display_names.get(
+                            entry["ability_id"], entry["name"]
+                        ),
                         "icon": entry["icon"],
                         "ability_id": entry["ability_id"],
                         "timestamp_ms": entry["timestamp_ms"],
@@ -639,7 +675,10 @@ async def _boss_consistency_context(
     tracked_abilities = await load_tracked_abilities(session)
     abilities = sorted(
         (
-            a
+            {
+                **a,
+                "display_name": ability_display_names.get(a["ability_id"], a["name"]),
+            }
             for a in [*tracked_abilities, DEATH_PSEUDO_ABILITY]
             if a["kind"] in CONSISTENCY_KINDS
         ),
