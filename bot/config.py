@@ -18,6 +18,9 @@ class BotSettings(BaseSettings):
     # Fallback channel for BoE notifications when the looting raider has no personal Feedbacks
     # channel (e.g. an officer whose character was never set up with one): see bot/cogs/boes.py.
     discord_boe_fallback_channel_id: int | None = None
+    # User DM'd nightly with any sold BoEs still owing a player payout or guild bank deposit: see
+    # bot/cogs/boes.py's outstanding_loop.
+    discord_boe_outstanding_reminder_user_id: int | None = None
 
     warcraftlogs_client_id: str
     warcraftlogs_client_secret: str
