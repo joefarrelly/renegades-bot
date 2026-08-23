@@ -13,6 +13,7 @@ from bot.wcl_analysis import (
     distinct_death_only_ability_names,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
+    eternal_venom_stack_cap_deaths_context,
     eternal_venom_violations,
     fight_ability_usage,
     group_soak_death_context,
@@ -1167,7 +1168,7 @@ def test_eternal_venom_participation_rates_and_sort_order() -> None:
             "dead": [{"player": "Carol", "class": "Mage"}],
         },
     ]
-    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    summary = eternal_venom_participation(soak_waves, [], {}, roster)
     by_player = {s["player"]: s for s in summary}
     assert by_player["Alice"]["waves_alive"] == 2
     assert by_player["Alice"]["waves_soaked"] == 2
@@ -1255,33 +1256,6 @@ def test_eternal_venom_orb_explosions_empty_with_no_explosions() -> None:
     )
 
 
-def test_eternal_venom_participation_counts_fails_from_violations() -> None:
-    roster = _venom_roster()
-    soak_waves = [
-        {
-            "timestamp_ms": 1000,
-            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
-            "not_soaked": [
-                {"player": "Bob", "class": "Priest"},
-                {"player": "Carol", "class": "Mage"},
-            ],
-            "dead": [],
-        }
-    ]
-    violations = [
-        {"player": "Alice", "class": "Death Knight", "kind": "wave"},
-        {"player": "Alice", "class": "Death Knight", "kind": "beam_hit"},
-        # orb_exploded is a raid-wide failure, not an individual one -- excluded from fails.
-        {"player": "Alice", "class": "Death Knight", "kind": "orb_exploded"},
-        {"player": "Bob", "class": "Priest", "kind": "wave"},
-    ]
-    summary = eternal_venom_participation(soak_waves, [], violations, {}, roster)
-    by_player = {s["player"]: s for s in summary}
-    assert by_player["Alice"]["fails"] == 2
-    assert by_player["Bob"]["fails"] == 1
-    assert by_player["Carol"]["fails"] == 0
-
-
 def test_eternal_venom_participation_total_soaked_reflects_volume_not_just_presence() -> (
     None
 ):
@@ -1301,7 +1275,7 @@ def test_eternal_venom_participation_total_soaked_reflects_volume_not_just_prese
             "dead": [],
         }
     ]
-    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    summary = eternal_venom_participation(soak_waves, [], {}, roster)
     by_player = {s["player"]: s for s in summary}
     assert by_player["Alice"]["participation_pct"] == 100
     assert by_player["Bob"]["participation_pct"] == 100
@@ -1325,9 +1299,7 @@ def test_eternal_venom_participation_max_stacks_and_death_flag() -> None:
         _venom_gain(1, 3000, stack=3),
     ]
     deaths_by_player = {"Alice": {"killing_ability_id": 1292348}}
-    summary = eternal_venom_participation(
-        soak_waves, debuffs, [], deaths_by_player, roster
-    )
+    summary = eternal_venom_participation(soak_waves, debuffs, deaths_by_player, roster)
     alice = next(s for s in summary if s["player"] == "Alice")
     # The real reconstructed peak (3) plus one: the stack that actually kills a player is
     # never logged as its own applydebuffstack, so the reconstructed value always undercounts
@@ -1349,8 +1321,68 @@ def test_eternal_venom_participation_omits_players_never_alive_for_a_wave() -> N
             ],
         }
     ]
-    summary = eternal_venom_participation(soak_waves, [], [], {}, roster)
+    summary = eternal_venom_participation(soak_waves, [], {}, roster)
     assert [s["player"] for s in summary] == ["Alice"]
+
+
+def test_eternal_venom_stack_cap_deaths_context_counts_fails_explosions_and_missed_soaks() -> (
+    None
+):
+    deaths = [
+        {"player": "Alice", "timestamp_ms": 10_000, "killing_ability_id": 1292348}
+    ]
+    violations = [
+        {"player": "Alice", "kind": "wave", "timestamp_ms": 1000},
+        {"player": "Alice", "kind": "beam_hit", "timestamp_ms": 2000},
+        # A raid-wide orb explosion isn't Alice's own mistake, but still a stack she took.
+        {"player": "Alice", "kind": "orb_exploded", "timestamp_ms": 3000},
+        # A fail after the death shouldn't count toward it.
+        {"player": "Alice", "kind": "wave", "timestamp_ms": 11_000},
+    ]
+    group_soak_sequences = [
+        {
+            "start_timestamp_ms": 4000,
+            "missed_entirely": [{"player": "Alice", "class": "Death Knight"}],
+        },
+        # Outside the window -- shouldn't count.
+        {
+            "start_timestamp_ms": 20_000,
+            "missed_entirely": [{"player": "Alice", "class": "Death Knight"}],
+        },
+    ]
+    context = eternal_venom_stack_cap_deaths_context(
+        deaths, violations, group_soak_sequences
+    )
+    assert context[10_000]["fails_by_kind"] == {"wave": 1, "beam_hit": 1}
+    assert context[10_000]["orb_explosions"] == 1
+    assert context[10_000]["missed_soaks"] == 1
+
+
+def test_eternal_venom_stack_cap_deaths_context_scopes_to_since_previous_death() -> (
+    None
+):
+    """Stacks reset on death, so a second stack-cap death for the same player (via battle rez)
+    should only count what happened after their first death, not the whole pull."""
+    deaths = [
+        {"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": 1292348},
+        {"player": "Alice", "timestamp_ms": 15_000, "killing_ability_id": 1292348},
+    ]
+    violations = [
+        {"player": "Alice", "kind": "wave", "timestamp_ms": 1000},
+        {"player": "Alice", "kind": "wave", "timestamp_ms": 4000},
+        {"player": "Alice", "kind": "wave", "timestamp_ms": 12_000},
+    ]
+    context = eternal_venom_stack_cap_deaths_context(deaths, violations, [])
+    assert context[5000]["fails_by_kind"] == {"wave": 2}
+    assert context[5000]["orb_explosions"] == 0
+    assert context[5000]["missed_soaks"] == 0
+    assert context[15_000]["fails_by_kind"] == {"wave": 1}
+
+
+def test_eternal_venom_stack_cap_deaths_context_ignores_tick_deaths() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": 1290480}]
+    violations = [{"player": "Alice", "kind": "wave", "timestamp_ms": 1000}]
+    assert eternal_venom_stack_cap_deaths_context(deaths, violations, []) == {}
 
 
 def test_group_soak_death_context_matches_fatal_wave_and_lists_co_soakers() -> None:
