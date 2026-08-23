@@ -72,7 +72,7 @@
     {% if not group.avoidable_totals %}
     <p class="text-gray-400 text-sm">No avoidable-ability hits across these pulls.</p>
     {% else %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3 mb-4">
       {{ venom_fails.totals_grid(group.avoidable_totals, class_colors) }}
       {% if group.avoidable_clean_players %}
       <div class="text-xs text-gray-400 mt-2 pt-2 border-t border-gray-800">
@@ -83,6 +83,9 @@
       </div>
       {% endif %}
     </div>
+
+    <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Avoidable hits, and what each was</div>
+    {{ venom_fails.avoidable_cards(group.avoidable_by_player, class_colors, report_id=report.id) }}
     {% endif %}
   </section>
 

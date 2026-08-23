@@ -1102,6 +1102,7 @@ def _aggregate_boss_summary(
     fights: list[Fight],
     mechanics_list: list[dict],
     boss_pull_numbers: dict[int, int],
+    ability_display_names: dict[int, str] | None = None,
 ) -> dict:
     """Aggregates one boss's _fight_mechanics_context output across every pull of it in a
     report, for the report-level per-boss summary page (/logs/{report_id}/summary) -- a raid
@@ -1109,13 +1110,16 @@ def _aggregate_boss_summary(
     mechanics_list are the same length and index-aligned (one _fight_mechanics_context call per
     fight); boss_pull_numbers is _boss_pull_numbers(all_fights) from the caller (keyed by
     Fight.id across the whole report, not just this boss), used to label individual stack-cap
-    deaths with the same boss-relative pull number shown elsewhere on this page.
+    deaths/avoidable hits with the same boss-relative pull number shown elsewhere on this page.
+    ability_display_names (ability_id -> officer-given name, see AbilityDisplayName) resolves
+    each avoidable hit's name the same way fight.html's ability_link macro does for one pull.
 
     Every per-player total below is a plain running count across pulls, grouped and sorted
     most-first the same way each single-pull section already is (avoidable_by_player,
     venom_violations_by_player, etc. in _fight_mechanics_context) -- this only adds the
     across-pulls summation, not a new sort/grouping convention.
     """
+    ability_display_names = ability_display_names or {}
     roster_by_name: dict[str, dict] = {}
     for m in mechanics_list:
         for r in m["roster"]:
@@ -1141,6 +1145,38 @@ def _aggregate_boss_summary(
         for r in roster_by_name.values()
         if r["name"] not in {t["player"] for t in avoidable_totals}
     ]
+
+    # Each avoidable hit kept individually (not summed into avoidable_totals above) -- grouped
+    # by player so the template can render one expandable section per player listing every hit
+    # by name (its officer-given AbilityDisplayName if one's configured, else the raw WCL name),
+    # same "what led to each" pattern as eternal_venom_stack_cap_players below.
+    avoidable_by_player_detail: dict[str, dict] = {}
+    for fight, m in zip(fights, mechanics_list):
+        for hit in m["avoidable_hits"]:
+            e = avoidable_by_player_detail.setdefault(
+                hit["player"],
+                {"player": hit["player"], "class": hit["class"], "hits": []},
+            )
+            e["hits"].append(
+                {
+                    "pull_number": fight.pull_number,
+                    "boss_pull_number": boss_pull_numbers.get(
+                        fight.id, fight.pull_number
+                    ),
+                    "timestamp_ms": hit["timestamp_ms"],
+                    "ability": ability_display_names.get(
+                        hit["ability_id"], hit["ability"]
+                    ),
+                    "ability_id": hit["ability_id"],
+                    "icon": hit["icon"],
+                }
+            )
+    for e in avoidable_by_player_detail.values():
+        e["hits"].sort(key=lambda h: (h["pull_number"], h["timestamp_ms"]))
+    avoidable_by_player = sorted(
+        avoidable_by_player_detail.values(),
+        key=lambda e: (-len(e["hits"]), e["player"]),
+    )
 
     # Fails: a boss-wide "at a glance" set of cards, not scoped to one mechanic's own section
     # below -- Wave hits, Untargeted add line, and Intermission beam are Eternal Venom's three
@@ -1302,6 +1338,7 @@ def _aggregate_boss_summary(
         "kill_count": kill_count,
         "wipe_count": len(fights) - kill_count,
         "avoidable_totals": avoidable_totals,
+        "avoidable_by_player": avoidable_by_player,
         "avoidable_clean_players": avoidable_clean_players,
         "dawn_crystal_totals": dawn_crystal_totals,
         "ulatek_egg_totals": ulatek_egg_totals,
@@ -1386,8 +1423,15 @@ async def report_boss_summary(
         boss = await session.scalar(
             select(Boss)
             .where(func.lower(Boss.name) == lower_name)
-            .options(selectinload(Boss.flagged_abilities))
+            .options(
+                selectinload(Boss.flagged_abilities),
+                selectinload(Boss.ability_display_names),
+            )
         )
+        ability_display_names = {
+            entry.ability_id: entry.display_name
+            for entry in (boss.ability_display_names if boss else [])
+        }
         mechanics_list = [
             await _fight_mechanics_context(f, session, max_deaths=max_deaths, boss=boss)
             for f in group_fights
@@ -1403,7 +1447,10 @@ async def report_boss_summary(
                 "fights": group_fights,
                 "boss_pull_numbers": boss_pull_numbers,
                 **_aggregate_boss_summary(
-                    group_fights, mechanics_list, boss_pull_numbers
+                    group_fights,
+                    mechanics_list,
+                    boss_pull_numbers,
+                    ability_display_names,
                 ),
             }
         )
