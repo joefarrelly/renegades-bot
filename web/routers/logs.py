@@ -276,6 +276,7 @@ from bot.wcl_analysis import (
     dawn_crystal_violations,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
+    eternal_venom_stack_cap_deaths_context,
     eternal_venom_violations,
     group_soak_death_context,
     group_soak_sequences,
@@ -935,6 +936,9 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     orb_explosions = eternal_venom_orb_explosions(
         venom_violations, raw.debuffs, name_to_id
     )
+    venom_stack_cap_context = eternal_venom_stack_cap_deaths_context(
+        fight.analysis.get("deaths", []), venom_violations, soak_sequences
+    )
     # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
     # output to show, whether or not this particular pull had any violations (has_eternal_venom
     # is data-driven -- the debuff being present -- rather than a violation count, since the
@@ -965,6 +969,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "caustic_globule_soak_zero_players": orb_soak_zero_players,
         "caustic_globule_soak_participation": orb_soak_participation,
         "caustic_globule_orb_explosions": orb_explosions,
+        "eternal_venom_stack_cap_context": venom_stack_cap_context,
         "has_mechanics": has_mechanics,
         "character_data": character_data,
         "potion_usage": potion_usage,

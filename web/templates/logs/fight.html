@@ -69,6 +69,21 @@ Eternal Venom (tick)
 </span>
 {% endif %}
 {% endmacro %}
+{% macro venom_stack_cap_death_note(death) %}
+{% set ctx = eternal_venom_stack_cap_context.get(death.timestamp_ms) %}
+{% if ctx %}
+{% set parts = [] %}
+{% for kind, singular, plural in [('wave', 'wave', 'waves'), ('untargeted_frontal', 'untargeted add line', 'untargeted add lines'), ('beam_hit', 'intermission beam', 'intermission beams')] %}
+{% set count = ctx.fails_by_kind.get(kind) %}
+{% if count %}{{ parts.append(count ~ ' ' ~ (singular if count == 1 else plural)) or '' }}{% endif %}
+{% endfor %}
+{% if ctx.orb_explosions %}{{ parts.append(ctx.orb_explosions ~ ' orb explosion' ~ ('s' if ctx.orb_explosions != 1 else '')) or '' }}{% endif %}
+{% if ctx.missed_soaks %}{{ parts.append(ctx.missed_soaks ~ ' soak' ~ ('s' if ctx.missed_soaks != 1 else '') ~ ' missed') or '' }}{% endif %}
+{% if parts %}
+<span class="text-xs text-gray-400">({{ parts | join(', ') }})</span>
+{% endif %}
+{% endif %}
+{% endmacro %}
 {% macro death_summary(death) %}
 <span class="text-gray-400 text-xs font-mono w-12 shrink-0">{{ mmss(death.timestamp_ms) }}</span>
 <span class="font-medium text-sm" style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
@@ -79,6 +94,7 @@ Eternal Venom (tick)
   <span class="text-gray-400">({{ '{:,}'.format(death.killing_ability_overkill) }} overkill)</span>
   {% endif %}
   {{ group_soak_death_note(death) }}
+  {{ venom_stack_cap_death_note(death) }}
 </span>
 {% set unused = death.cooldown_status | selectattr('available') | list %}
 {% if unused %}
@@ -271,6 +287,7 @@ Eternal Venom (tick)
       <span>died to</span>
       {{ ability_link(death.killing_ability_icon, death.killing_ability_id, venom_death_label(death)) }}
       {{ group_soak_death_note(death) }}
+      {{ venom_stack_cap_death_note(death) }}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}

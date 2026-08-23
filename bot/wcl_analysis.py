@@ -1869,6 +1869,74 @@ def eternal_venom_orb_explosions(
     ]
 
 
+def eternal_venom_stack_cap_deaths_context(
+    deaths: list[dict[str, Any]],
+    violations: list[dict[str, Any]],
+    group_soak_sequences: list[dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    """For every Twin Fangs death actually caused by hitting the Eternal Venom stack cap
+    (killing_ability_id == ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID), how the player got there --
+    the "how did they get to the cap" context shown wherever a death is shown (Summary/Details),
+    alongside group_soak_death_note's equivalent for Group Soak deaths.
+
+    Scoped to since that player's *previous* death this pull (or the pull start, if this is
+    their first): Eternal Venom stacks reset to 0 on death (confirmed by the debuff's
+    removedebuff event on every death in build_debuff_intervals_by_id), so anything before a
+    prior death didn't contribute to this one. A player can die to the stack cap more than once
+    in one pull via battle rez, and each such death gets its own independently-scoped count.
+
+    fails_by_kind is a Counter of eternal_venom_violations entries for that player in the
+    window, excluding "orb_exploded" -- same "raid-wide miss, not an individual one" exclusion
+    venom_violations_by_player applies in web/routers/logs.py, and the same per-kind breakdown
+    it shows (kind one of "wave"/"untargeted_frontal"/"beam_hit"), so the death note can read
+    e.g. "5 waves, 1 untargeted add line" instead of a single opaque total. orb_explosions
+    counts the excluded "orb_exploded" entries separately: each one is still a stack that landed
+    on this player on the way to the cap, just not their own individual mistake (an unsoaked orb
+    hits everyone alive), so it's worth surfacing as its own count rather than folded into
+    fails_by_kind or dropped. missed_soaks is unrelated to orb soaking -- it's Group Soak (WCL's
+    real ability name "Ravenous Feast", officer-relabeled "Group soak" via AbilityDisplayName,
+    see GROUP_SOAK_ABILITY_ID's comment) assignment misses: group_soak_sequences occurrences in
+    the window where the player appears in that occurrence's missed_entirely list.
+
+    Returns {death.timestamp_ms: {"fails_by_kind": Counter, "orb_explosions": int,
+    "missed_soaks": int}}, one entry per stack-cap death -- timestamp_ms is unique per death
+    since only one player can die at a given instant.
+    """
+    deaths_sorted = sorted(deaths, key=lambda d: d["timestamp_ms"])
+    last_death_ts_by_player: dict[str, int] = {}
+    context: dict[int, dict[str, Any]] = {}
+    for death in deaths_sorted:
+        player = death["player"]
+        window_start = last_death_ts_by_player.get(player, 0)
+        window_end = death["timestamp_ms"]
+        if death.get("killing_ability_id") == ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID:
+            player_violations = [
+                v
+                for v in violations
+                if v["player"] == player
+                and window_start <= v["timestamp_ms"] <= window_end
+            ]
+            fails_by_kind = Counter(
+                v["kind"] for v in player_violations if v["kind"] != "orb_exploded"
+            )
+            orb_explosions = sum(
+                1 for v in player_violations if v["kind"] == "orb_exploded"
+            )
+            missed_soaks = sum(
+                1
+                for seq in group_soak_sequences
+                if window_start <= seq["start_timestamp_ms"] <= window_end
+                and any(p["player"] == player for p in seq["missed_entirely"])
+            )
+            context[window_end] = {
+                "fails_by_kind": fails_by_kind,
+                "orb_explosions": orb_explosions,
+                "missed_soaks": missed_soaks,
+            }
+        last_death_ts_by_player[player] = window_end
+    return context
+
+
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
 # mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
 # Boss.name -- same matching convention as _fight_view_context's boss lookup in
@@ -1953,7 +2021,10 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "Two different killing-blow ability ids both carry Warcraft Logs' plain "
                 '"Eternal Venom" name -- a regular periodic tick death and an instant '
                 'stack-cap death -- relabeled as "Eternal Venom (tick)" / "Eternal Venom '
-                '(stack cap)" wherever a death is shown.'
+                '(stack cap)" wherever a death is shown. A stack-cap death additionally shows '
+                "how many individual fails, orb explosions, and missed Group Soak assignments "
+                "that player racked up since their previous death this pull (stacks reset on "
+                "death), since that's what actually drove them to the cap."
             ),
         },
     ],
