@@ -1,7 +1,7 @@
 """BoE item tracking: log drops via /boe_looted, notify raiders when sold."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 
 import discord
 from discord import app_commands
@@ -14,8 +14,13 @@ from bot.config import settings
 from shared.database import AsyncSessionLocal
 from shared.models import BoeItem, Raider
 from shared.season_resolution import current_season
+from shared.vault import LONDON
 
 log = logging.getLogger(__name__)
+
+# 19:30 UK, the same evening raiders are normally in voice for raid, so an outstanding payout is
+# fresh in mind rather than surfacing days later.
+OUTSTANDING_REMINDER_TIME = time(hour=19, minute=30, tzinfo=LONDON)
 
 ARMOUR_TYPES = ["cloth", "leather", "mail", "plate", "misc"]
 DIFFICULTIES = ["Normal", "Heroic", "Mythic"]
@@ -40,9 +45,11 @@ class Boes(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
         self.notify_loop.start()
+        self.outstanding_loop.start()
 
     def cog_unload(self) -> None:
         self.notify_loop.cancel()
+        self.outstanding_loop.cancel()
 
     def _target_channel(
         self,
@@ -249,6 +256,60 @@ class Boes(commands.Cog):
 
     @notify_loop.before_loop
     async def before_notify(self) -> None:
+        await self.bot.wait_until_ready()
+
+    @tasks.loop(time=OUTSTANDING_REMINDER_TIME)
+    async def outstanding_loop(self) -> None:
+        if not settings.discord_boe_outstanding_reminder_user_id:
+            return
+
+        async with AsyncSessionLocal() as session:
+            outstanding = list(
+                await session.scalars(
+                    select(BoeItem)
+                    .where(
+                        BoeItem.sold_at.is_not(None),
+                        or_(
+                            BoeItem.gold_traded == False,  # noqa: E712
+                            BoeItem.guild_cut_deposited == False,  # noqa: E712
+                        ),
+                    )
+                    .options(joinedload(BoeItem.raider))
+                    .order_by(BoeItem.sold_at)
+                )
+            )
+
+        if not outstanding:
+            return
+
+        blocks = []
+        for boe in outstanding:
+            owing = []
+            if not boe.gold_traded:
+                owing.append(f"pay {boe.raider.character_name} {boe.player_cut():,}g")
+            if not boe.guild_cut_deposited:
+                owing.append(f"deposit {boe.guild_cut():,}g to gbank")
+            owing_lines = "\n".join(f"  🔸 {o}" for o in owing)
+            blocks.append(
+                f"**{boe.raider.character_name}**: {boe.item_label()} "
+                f"(sold **{boe.sale_amount:,}g**)\n{owing_lines}"
+            )
+
+        try:
+            user = await self.bot.fetch_user(
+                settings.discord_boe_outstanding_reminder_user_id
+            )
+            await user.send(
+                # A zero-width space keeps Discord from stripping the leading blank line, so the
+                # heading lands on its own line under the bot's username instead of beside it.
+                f"​\n**\U0001fa99 Outstanding BoE payouts ({len(outstanding)})**\n\n"
+                + "\n\n".join(blocks)
+            )
+        except discord.HTTPException as exc:
+            log.warning("Failed to DM outstanding BoE reminder: %s", exc)
+
+    @outstanding_loop.before_loop
+    async def before_outstanding(self) -> None:
         await self.bot.wait_until_ready()
 
 
