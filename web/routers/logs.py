@@ -1136,20 +1136,15 @@ def _aggregate_boss_summary(
                 entry["count"] += 1
         return sorted(counts.values(), key=lambda e: (-e["count"], e["player"]))
 
-    avoidable_totals = _totals("avoidable_hits")
     dawn_crystal_totals = _totals("dawn_crystal_violations")
     ulatek_egg_totals = _totals("ulatek_egg_violations")
     mephitic_thrash_totals = _totals("mephitic_thrash_violations")
-    avoidable_clean_players = [
-        r
-        for r in roster_by_name.values()
-        if r["name"] not in {t["player"] for t in avoidable_totals}
-    ]
 
-    # Each avoidable hit kept individually (not summed into avoidable_totals above) -- grouped
-    # by player so the template can render one expandable section per player listing every hit
-    # by name (its officer-given AbilityDisplayName if one's configured, else the raw WCL name),
-    # same "what led to each" pattern as eternal_venom_stack_cap_players below.
+    # Each avoidable hit kept individually rather than just summed into a count -- grouped by
+    # player so the template can render one expandable chip per player listing every hit by name
+    # (its officer-given AbilityDisplayName if one's configured, else the raw WCL name), same
+    # "what led to each" pattern as eternal_venom_stack_cap_players below. This is the Avoidable
+    # damage section's only per-player breakdown (no separate summed-totals grid alongside it).
     avoidable_by_player_detail: dict[str, dict] = {}
     for fight, m in zip(fights, mechanics_list):
         for hit in m["avoidable_hits"]:
@@ -1177,6 +1172,11 @@ def _aggregate_boss_summary(
         avoidable_by_player_detail.values(),
         key=lambda e: (-len(e["hits"]), e["player"]),
     )
+    avoidable_clean_players = [
+        r
+        for r in roster_by_name.values()
+        if r["name"] not in avoidable_by_player_detail
+    ]
 
     # Fails: a boss-wide "at a glance" set of cards, not scoped to one mechanic's own section
     # below -- Wave hits, Untargeted add line, and Intermission beam are Eternal Venom's three
@@ -1337,7 +1337,6 @@ def _aggregate_boss_summary(
         "pull_count": len(fights),
         "kill_count": kill_count,
         "wipe_count": len(fights) - kill_count,
-        "avoidable_totals": avoidable_totals,
         "avoidable_by_player": avoidable_by_player,
         "avoidable_clean_players": avoidable_clean_players,
         "dawn_crystal_totals": dawn_crystal_totals,
