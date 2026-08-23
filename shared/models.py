@@ -1321,12 +1321,24 @@ class AbilityDisplayName(Base):
     one specific boss (an ability's own kill-causing spell is boss-specific, so this is managed
     from the boss edit page in /settings/, the same as `BossFlaggedAbility`).
 
-    Only consulted by the Summary tab's first-deaths list in /logs/<report_id>/fights/<pull> --
-    every other view (Details, Player, boss consistency) intentionally keeps showing WCL's own
-    name, since those already pair it with the ability's icon and a Wowhead tooltip. `ability_id`
-    (the WoW spellID) and `icon` are resolved from the boss's own ingested `damage_ability_names`
-    cache at creation time via `_lookup_boss_ability`, the same search-as-you-type pattern used by
-    `BossFlaggedAbility`.
+    Consulted every place an ability tied to this boss is named: every tab of a single pull's
+    view in /logs/<report_id>/fights/<pull> (Summary/Details/Player/Avoidable/Mechanics, all via
+    that page's `ability_link` macro), the report-level summary's Avoidable damage section (see
+    `web/routers/logs.py:_aggregate_boss_summary`), and the boss edit page's Avoidable Abilities/
+    Heal Absorb Debuffs sections (both their flagged-pill labels and search results, see
+    `web/routers/settings.py:_apply_display_names`) -- so a renamed ability reads consistently
+    everywhere its id is matched. The one exception is `/logs/bosses/<slug>/<difficulty>` (boss
+    consistency): its ability chips come from `TrackedAbility`, a different model/id-space
+    entirely (player-cast cooldowns/potions), so a lookup there is currently a no-op even though
+    it's wired in for when a future "boss casts" group is added to that page. Not limited to
+    damage-causing/killing
+    abilities: a debuff with no DamageTaken event of its own (e.g. one only ever flaggable as
+    `BossFlaggedAbility.heal_absorb`) can be named too, since the search backing this section
+    unions in `debuff_ability_names` (see `web/routers/settings.py:_search_boss_ability_names`'s
+    `include_debuffs`). `ability_id` (the WoW spellID) and `icon` are resolved from the boss's
+    own ingested `damage_ability_names` cache at creation time, falling back to
+    `debuff_ability_names` for a debuff-only ability (see `create_ability_display_name`), the
+    same search-as-you-type pattern used by `BossFlaggedAbility`.
     """
 
     __tablename__ = "ability_display_names"

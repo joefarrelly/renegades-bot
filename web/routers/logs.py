@@ -25,8 +25,15 @@ Any ability name shown anywhere on this page (Summary/Details/Player/Avoidable) 
 `ability_link` macro itself (keyed by ability id, which is a real Wowhead spell id, so it can't
 collide with an unrelated ability elsewhere on the page), so every call site gets it for free. The
 Wowhead-linked icon/name still points at the real spell page, so hovering shows WCL's actual name
-via the Wowhead tooltip widget regardless of the display override. boss-consistency's ability names
-come from `TrackedAbility`, a different model entirely, and aren't affected.
+via the Wowhead tooltip widget regardless of the display override.
+
+`/logs/bosses/<slug>/<difficulty>` (`_boss_consistency_context`/`boss_consistency.html`)'s ability
+chips and plotted-timeline tooltips come from `TrackedAbility`, a different model/id-space entirely
+(player-cast cooldowns/potions, not a boss's own damage/debuff mechanics), so a display-name lookup
+there is a no-op today -- kept in place anyway so a future "boss casts/abilities" group added to
+that page picks up a configured rename automatically. Unlike `ability_link`, only the *visible*
+label is resolved there: the client-side matching key tying a plotted use back to its ability-chip
+toggle (`data-ability-chip`/`ability` in `pulls_uses_json`) deliberately stays the raw WCL name.
 
 Summary tab
 -----------
@@ -290,6 +297,7 @@ from bot.wcl_enchants import missing_enchants_for_fight
 from bot.wcl_positions import capture_position_window
 from shared.app_settings import get_app_settings
 from shared.models import (
+    AbilityDisplayName,
     Boss,
     BossAssignmentNote,
     BossPositionWindow,
@@ -595,6 +603,26 @@ async def _boss_consistency_context(
 
     max_duration_ms = max(row[2] for row in fight_rows)
 
+    # ability_display_names is only ever populated for a boss's own damage/debuff mechanics
+    # today (see AbilityDisplayName), so this is a no-op against the player cooldowns/potions
+    # tracked here -- kept anyway so boss casts/abilities, once added to this page's own ability
+    # groups, pick up a configured rename automatically rather than needing this plumbed in
+    # again later.
+    boss = await _get_boss_by_name(session, boss_name)
+    ability_display_names = (
+        dict(
+            (
+                await session.execute(
+                    select(
+                        AbilityDisplayName.ability_id, AbilityDisplayName.display_name
+                    ).where(AbilityDisplayName.boss_id == boss.id)
+                )
+            ).all()
+        )
+        if boss
+        else {}
+    )
+
     pulls = []
     previous_report_id = None
     for row in fight_rows:
@@ -620,7 +648,15 @@ async def _boss_consistency_context(
                     {
                         "player": entry["player"],
                         "class": entry["class"],
+                        # "ability" stays the raw name -- it's the matching key the client uses
+                        # to tie a plotted use back to its ability-chip toggle (see
+                        # boss_consistency.html's data-ability-chip/data-ability). Only
+                        # "ability_display" (the tooltip's visible text) is ever resolved to a
+                        # configured AbilityDisplayName.
                         "ability": entry["name"],
+                        "ability_display": ability_display_names.get(
+                            entry["ability_id"], entry["name"]
+                        ),
                         "icon": entry["icon"],
                         "ability_id": entry["ability_id"],
                         "timestamp_ms": entry["timestamp_ms"],
@@ -639,7 +675,10 @@ async def _boss_consistency_context(
     tracked_abilities = await load_tracked_abilities(session)
     abilities = sorted(
         (
-            a
+            {
+                **a,
+                "display_name": ability_display_names.get(a["ability_id"], a["name"]),
+            }
             for a in [*tracked_abilities, DEATH_PSEUDO_ABILITY]
             if a["kind"] in CONSISTENCY_KINDS
         ),
@@ -1102,6 +1141,7 @@ def _aggregate_boss_summary(
     fights: list[Fight],
     mechanics_list: list[dict],
     boss_pull_numbers: dict[int, int],
+    ability_display_names: dict[int, str] | None = None,
 ) -> dict:
     """Aggregates one boss's _fight_mechanics_context output across every pull of it in a
     report, for the report-level per-boss summary page (/logs/{report_id}/summary) -- a raid
@@ -1109,13 +1149,16 @@ def _aggregate_boss_summary(
     mechanics_list are the same length and index-aligned (one _fight_mechanics_context call per
     fight); boss_pull_numbers is _boss_pull_numbers(all_fights) from the caller (keyed by
     Fight.id across the whole report, not just this boss), used to label individual stack-cap
-    deaths with the same boss-relative pull number shown elsewhere on this page.
+    deaths/avoidable hits with the same boss-relative pull number shown elsewhere on this page.
+    ability_display_names (ability_id -> officer-given name, see AbilityDisplayName) resolves
+    each avoidable hit's name the same way fight.html's ability_link macro does for one pull.
 
     Every per-player total below is a plain running count across pulls, grouped and sorted
     most-first the same way each single-pull section already is (avoidable_by_player,
     venom_violations_by_player, etc. in _fight_mechanics_context) -- this only adds the
     across-pulls summation, not a new sort/grouping convention.
     """
+    ability_display_names = ability_display_names or {}
     roster_by_name: dict[str, dict] = {}
     for m in mechanics_list:
         for r in m["roster"]:
@@ -1132,14 +1175,46 @@ def _aggregate_boss_summary(
                 entry["count"] += 1
         return sorted(counts.values(), key=lambda e: (-e["count"], e["player"]))
 
-    avoidable_totals = _totals("avoidable_hits")
     dawn_crystal_totals = _totals("dawn_crystal_violations")
     ulatek_egg_totals = _totals("ulatek_egg_violations")
     mephitic_thrash_totals = _totals("mephitic_thrash_violations")
+
+    # Each avoidable hit kept individually rather than just summed into a count -- grouped by
+    # player so the template can render one expandable chip per player listing every hit by name
+    # (its officer-given AbilityDisplayName if one's configured, else the raw WCL name), same
+    # "what led to each" pattern as eternal_venom_stack_cap_players below. This is the Avoidable
+    # damage section's only per-player breakdown (no separate summed-totals grid alongside it).
+    avoidable_by_player_detail: dict[str, dict] = {}
+    for fight, m in zip(fights, mechanics_list):
+        for hit in m["avoidable_hits"]:
+            e = avoidable_by_player_detail.setdefault(
+                hit["player"],
+                {"player": hit["player"], "class": hit["class"], "hits": []},
+            )
+            e["hits"].append(
+                {
+                    "pull_number": fight.pull_number,
+                    "boss_pull_number": boss_pull_numbers.get(
+                        fight.id, fight.pull_number
+                    ),
+                    "timestamp_ms": hit["timestamp_ms"],
+                    "ability": ability_display_names.get(
+                        hit["ability_id"], hit["ability"]
+                    ),
+                    "ability_id": hit["ability_id"],
+                    "icon": hit["icon"],
+                }
+            )
+    for e in avoidable_by_player_detail.values():
+        e["hits"].sort(key=lambda h: (h["pull_number"], h["timestamp_ms"]))
+    avoidable_by_player = sorted(
+        avoidable_by_player_detail.values(),
+        key=lambda e: (-len(e["hits"]), e["player"]),
+    )
     avoidable_clean_players = [
         r
         for r in roster_by_name.values()
-        if r["name"] not in {t["player"] for t in avoidable_totals}
+        if r["name"] not in avoidable_by_player_detail
     ]
 
     # Fails: a boss-wide "at a glance" set of cards, not scoped to one mechanic's own section
@@ -1301,7 +1376,7 @@ def _aggregate_boss_summary(
         "pull_count": len(fights),
         "kill_count": kill_count,
         "wipe_count": len(fights) - kill_count,
-        "avoidable_totals": avoidable_totals,
+        "avoidable_by_player": avoidable_by_player,
         "avoidable_clean_players": avoidable_clean_players,
         "dawn_crystal_totals": dawn_crystal_totals,
         "ulatek_egg_totals": ulatek_egg_totals,
@@ -1386,8 +1461,15 @@ async def report_boss_summary(
         boss = await session.scalar(
             select(Boss)
             .where(func.lower(Boss.name) == lower_name)
-            .options(selectinload(Boss.flagged_abilities))
+            .options(
+                selectinload(Boss.flagged_abilities),
+                selectinload(Boss.ability_display_names),
+            )
         )
+        ability_display_names = {
+            entry.ability_id: entry.display_name
+            for entry in (boss.ability_display_names if boss else [])
+        }
         mechanics_list = [
             await _fight_mechanics_context(f, session, max_deaths=max_deaths, boss=boss)
             for f in group_fights
@@ -1403,7 +1485,10 @@ async def report_boss_summary(
                 "fights": group_fights,
                 "boss_pull_numbers": boss_pull_numbers,
                 **_aggregate_boss_summary(
-                    group_fights, mechanics_list, boss_pull_numbers
+                    group_fights,
+                    mechanics_list,
+                    boss_pull_numbers,
+                    ability_display_names,
                 ),
             }
         )

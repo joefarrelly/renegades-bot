@@ -69,11 +69,11 @@
 
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Avoidable damage</h2>
-    {% if not group.avoidable_totals %}
+    {% if not group.avoidable_by_player %}
     <p class="text-gray-400 text-sm">No avoidable-ability hits across these pulls.</p>
     {% else %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      {{ venom_fails.totals_grid(group.avoidable_totals, class_colors) }}
+      {{ venom_fails.avoidable_cards(group.avoidable_by_player, class_colors, report_id=report.id) }}
       {% if group.avoidable_clean_players %}
       <div class="text-xs text-gray-400 mt-2 pt-2 border-t border-gray-800">
         Never hit:

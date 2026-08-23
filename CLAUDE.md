@@ -278,6 +278,7 @@ See `.env.example` for all required vars. Key ones:
 - `SUPER_ADMIN_EMAIL`: single email address with super admin access; can manage officer emails via `/admin/`
 - `DISCORD_APPLY_CHANNEL_ID`: channel ID where survey submissions are posted as an officer-visible embed
 - `DISCORD_BOE_FALLBACK_CHANNEL_ID`: fallback channel for BoE notifications when the looting raider has no personal Feedbacks channel (the raider is `@mentioned` instead); also always used for the guild-cut-deposited notification regardless of whether the raider has a channel
+- `DISCORD_BOE_OUTSTANDING_REMINDER_USER_ID`: Discord user ID DM'd nightly at 19:30 UK with any sold BoEs still owing a player payout or guild bank deposit (`bot/cogs/boes.py`'s `outstanding_loop`)
 - `WARCRAFTLOGS_CLIENT_ID` / `WARCRAFTLOGS_CLIENT_SECRET`: WCL v2 API client-credentials, from https://www.warcraftlogs.com/api/clients/
 - `WARCRAFTLOGS_GUILD_ID`: numeric guild ID from the guild's WCL page URL (`warcraftlogs.com/guild/id/<this>`)
 - `WCL_INGESTION_ENABLED`: default `true`; set `false` to disable the raid-night poll so a local instance doesn't double up on live report ingestion against a live prod instance. The nightly `Boss.example_phases` cache (`bot/wcl_phases.py:sync_boss_example_phases()`) always runs regardless of this flag: it's one cheap query per boss, not a live poll, and prod (where this flag is typically `false`) is the instance that actually needs the phase dropdowns populated in `/settings/`

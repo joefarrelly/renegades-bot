@@ -42,15 +42,18 @@ There is no separate `/settings/expansions/{id}` page or `tiers.html` template: 
 Boss edit page
 --------------
 Two `BossFlaggedAbility` CRUD sections -- Avoidable Abilities (search-as-you-type against that
-boss's own ingested `DamageTaken` events) and Heal Absorb Debuffs (same pattern, against
-`Debuffs`) -- plus an Ability Display Names section (same search, reusing the Avoidable Abilities
-search endpoint since a death-causing ability is by definition a damage-taken one; picking a
+boss's own ingested `DamageTaken` events, plus `Debuffs` for visibility -- see
+`_search_boss_ability_names`'s `include_debuffs`) and Heal Absorb Debuffs (same pattern, against
+`Debuffs` only) -- plus an Ability Display Names section (same search, reusing the Avoidable
+Abilities search endpoint so both damage- and debuff-only abilities are nameable; picking a
 search result fills a hidden ability_id field, then an officer types the display name and
 submits). All three searches exclude ability ids already added for that boss (matched by id, not
 name, same reasoning as `BossFlaggedAbility`) so re-searching doesn't keep surfacing an
 already-flagged/already-named ability; the display-name search passes `for_display_names=1` on the
 shared endpoint so it excludes against `ability_display_names` instead of `boss_flagged_abilities`
-(see `search_avoidable_abilities`).
+(see `search_avoidable_abilities`). Once named, an ability's `AbilityDisplayName` is also shown in
+place of its raw WCL name in the Avoidable Abilities/Heal Absorb Debuffs sections and their search
+results (see `_apply_display_names`).
 
 A Map Images section uploads raw/uncropped `BossMapImage`s (no pre-cropping needed; delete is
 blocked while any position window still uses the image).
@@ -744,6 +747,11 @@ async def edit_boss_form(
             "user": user,
             "boss": boss,
             "custom_logic": custom_boss_logic(boss.name) if boss else [],
+            "ability_display_names_by_id": (
+                {e.ability_id: e.display_name for e in boss.ability_display_names}
+                if boss
+                else {}
+            ),
         },
     )
 
@@ -805,6 +813,7 @@ async def _search_boss_ability_names(
     q: str,
     exclude_ids: set[int] = frozenset(),
     include_death_only: bool = False,
+    include_debuffs: bool = False,
 ) -> list[dict]:
     """Search names in this boss's own ingested `column` cache (dozens of entries), rather
     than requiring officers to type/guess the exact WCL spelling or unnesting the raw event
@@ -825,13 +834,31 @@ async def _search_boss_ability_names(
     abilities that never generated a DamageTaken event at all (see
     bot/wcl_analysis.py:distinct_death_only_ability_names), so an outright-kill mechanic with no
     damage log entry is still findable here instead of requiring the officer to already know its
-    spell id. Each result is tagged `death_only` so the UI can label it differently; if the same
-    name shows up from both sources (a real damage hit in one pull, a death-only kill in
-    another), the "real damage" copy wins.
+    spell id.
+
+    `include_debuffs=True` (used by both the avoidable-damage and display-name searches, which
+    share this endpoint -- not heal-absorb, which already searches `debuff_ability_names`
+    directly) also unions in `debuff_ability_names`, so a mechanic that only ever logs as a
+    debuff apply (never its own DamageTaken event) is still visible here instead of silently
+    missing from the officer's search -- the risk that motivated this: officers browsing for
+    avoidable damage have no way to know an id they can't see even exists, and a debuff-only
+    ability (e.g. one only ever flaggable as heal_absorb) still needs to be nameable via Ability
+    Display Names. `avoidable_damage_hits()` only scans DamageTaken events though, so a
+    debuff-only result can never actually be detected as an avoidable-damage hit; these are
+    tagged `source="debuff"` so the avoidable-abilities UI can show them for visibility (Wowhead
+    link included) while blocking them from being picked as avoidable damage (see
+    flagged_section's JS) -- the display-name search has no such restriction, since naming a
+    debuff doesn't depend on DamageTaken matching.
+
+    Each result's `source` is one of "damage"/"death_only"/"debuff". If the same (name,
+    ability_id) shows up from more than one source -- e.g. a real damage hit in one pull, a
+    death-only kill in another -- "damage" wins, then "death_only", then "debuff", since a
+    debuff-only tag should only surface when there's truly no other way to detect that id.
     """
+    base_source = "damage" if column == "damage_ability_names" else "debuff"
     query = f"""
         SELECT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
-               elem->>'icon' AS icon, false AS death_only
+               elem->>'icon' AS icon, '{base_source}' AS source
         FROM fight_raw_events fre
         JOIN fights f ON f.id = fre.fight_id
         CROSS JOIN LATERAL jsonb_array_elements(fre.{column}::jsonb) AS elem
@@ -841,13 +868,24 @@ async def _search_boss_ability_names(
         query += """
             UNION ALL
             SELECT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
-                   elem->>'icon' AS icon, true AS death_only
+                   elem->>'icon' AS icon, 'death_only' AS source
             FROM fight_raw_events fre
             JOIN fights f ON f.id = fre.fight_id
             CROSS JOIN LATERAL jsonb_array_elements(fre.death_only_ability_names::jsonb) AS elem
             WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
         """
+    if include_debuffs:
+        query += """
+            UNION ALL
+            SELECT elem->>'name' AS name, elem->>'ability_id' AS ability_id,
+                   elem->>'icon' AS icon, 'debuff' AS source
+            FROM fight_raw_events fre
+            JOIN fights f ON f.id = fre.fight_id
+            CROSS JOIN LATERAL jsonb_array_elements(fre.debuff_ability_names::jsonb) AS elem
+            WHERE lower(f.boss_name) = lower(:boss_name) AND elem->>'name' ILIKE :q
+        """
     result = await session.execute(text(query), {"boss_name": boss_name, "q": f"%{q}%"})
+    source_priority = {"damage": 0, "death_only": 1, "debuff": 2}
     merged: dict[tuple[str, str], dict] = {}
     for row in result:
         if row.ability_id is None or int(row.ability_id) in exclude_ids:
@@ -856,14 +894,48 @@ async def _search_boss_ability_names(
             continue
         key = (row.name, row.ability_id)
         existing = merged.get(key)
-        if existing is None or (existing["death_only"] and not row.death_only):
+        if (
+            existing is None
+            or source_priority[row.source] < source_priority[existing["source"]]
+        ):
             merged[key] = {
                 "name": row.name,
                 "ability_id": row.ability_id,
                 "icon": row.icon,
-                "death_only": row.death_only,
+                "source": row.source,
             }
     return sorted(merged.values(), key=lambda a: (a["name"], int(a["ability_id"])))[:50]
+
+
+async def _apply_display_names(
+    session: AsyncSession, boss_id: int, results: list[dict]
+) -> list[dict]:
+    """Overlay this boss's officer-given `AbilityDisplayName`s onto search results' `name`,
+    keyed by ability_id, so a renamed ability (e.g. "Fixate" -> "Void Swarm") reads the same way
+    in the Avoidable Abilities/Heal Absorb Debuffs search as it does everywhere else it's since
+    been renamed. The raw WCL name is kept as `raw_name` rather than discarded, since the
+    Ability Display Names section's own search deliberately keeps showing the original name (an
+    officer renaming an ability needs to see what it's actually called in WCL).
+    """
+    if not results:
+        return results
+    display_names = dict(
+        (
+            await session.execute(
+                select(
+                    AbilityDisplayName.ability_id, AbilityDisplayName.display_name
+                ).where(AbilityDisplayName.boss_id == boss_id)
+            )
+        ).all()
+    )
+    if not display_names:
+        return results
+    for r in results:
+        renamed = display_names.get(int(r["ability_id"]))
+        if renamed:
+            r["raw_name"] = r["name"]
+            r["name"] = renamed
+    return results
 
 
 async def _lookup_boss_ability(
@@ -1043,16 +1115,18 @@ async def search_avoidable_abilities(
             .scalars()
             .all()
         )
-    return JSONResponse(
-        await _search_boss_ability_names(
-            session,
-            boss.name,
-            "damage_ability_names",
-            q,
-            exclude_ids,
-            include_death_only=True,
-        )
+    results = await _search_boss_ability_names(
+        session,
+        boss.name,
+        "damage_ability_names",
+        q,
+        exclude_ids,
+        include_death_only=True,
+        include_debuffs=True,
     )
+    if not for_display_names:
+        results = await _apply_display_names(session, boss_id, results)
+    return JSONResponse(results)
 
 
 @router.post(
@@ -1092,11 +1166,11 @@ async def search_heal_absorb_debuffs(
         .scalars()
         .all()
     )
-    return JSONResponse(
-        await _search_boss_ability_names(
-            session, boss.name, "debuff_ability_names", q, exclude_ids
-        )
+    results = await _search_boss_ability_names(
+        session, boss.name, "debuff_ability_names", q, exclude_ids
     )
+    results = await _apply_display_names(session, boss_id, results)
+    return JSONResponse(results)
 
 
 @router.post(
@@ -1687,25 +1761,22 @@ async def create_ability_display_name(
     boss = await session.get(Boss, boss_id)
     if boss is None:
         return RedirectResponse(url="/settings/", status_code=303)
-    # Re-resolve the icon from the boss's own damage_ability_names cache by ability_id --
+    # Re-resolve the icon from the boss's own ingested caches by ability_id --
     # _lookup_boss_ability only matches by name, and the search result already gave us the id.
-    icon_row = (
-        await session.execute(
-            text(
-                """
-                SELECT elem->>'icon' AS icon
-                FROM fight_raw_events fre
-                JOIN fights f ON f.id = fre.fight_id
-                CROSS JOIN LATERAL jsonb_array_elements(fre.damage_ability_names::jsonb) AS elem
-                WHERE lower(f.boss_name) = lower(:boss_name)
-                  AND (elem->>'ability_id')::int = :ability_id
-                LIMIT 1
-                """
-            ),
-            {"boss_name": boss.name, "ability_id": ability_id},
+    # Checks damage_ability_names (and, failing that, death_only_ability_names) first since most
+    # display names are for damage-causing/killing abilities, then falls back to
+    # debuff_ability_names for a debuff-only ability (e.g. one only flaggable as heal_absorb).
+    icon = await _lookup_boss_ability_icon_by_id(
+        session,
+        boss.name,
+        "damage_ability_names",
+        ability_id,
+        also_check_death_only=True,
+    )
+    if icon is None:
+        icon = await _lookup_boss_ability_icon_by_id(
+            session, boss.name, "debuff_ability_names", ability_id
         )
-    ).first()
-    icon = icon_row.icon if icon_row else None
     session.add(
         AbilityDisplayName(
             boss_id=boss_id, ability_id=ability_id, display_name=display_name, icon=icon

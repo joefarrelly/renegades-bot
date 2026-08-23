@@ -58,10 +58,56 @@
 
 {% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
 
+{# Same icon+Wowhead-link convention as fight.html's ability_link macro, but takes an
+   already-resolved name rather than an ability_display_names dict: _aggregate_boss_summary
+   resolves each avoidable hit's AbilityDisplayName server-side (see its own docstring), since
+   macros imported from another file don't get the importing template's context by default. #}
+{% macro ability_chip(icon, ability_id, name) %}
+{% if icon %}
+<img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon }}" class="w-4 h-4 rounded shrink-0" alt="">
+{% endif %}
+{% if ability_id and ability_id not in (1, 3) %}
+<a href="https://www.wowhead.com/spell={{ ability_id }}" target="_blank" rel="noopener" class="text-gray-300 hover:text-white hover:underline">{{ name }}</a>
+{% else %}
+<span class="text-gray-300">{{ name }}</span>
+{% endif %}
+{% endmacro %}
+
+{# Same compact chip look as totals_grid (player name + count, no separate section needed
+   alongside it) but each chip is a <details> revealing its own hit-by-hit breakdown -- replaces
+   what used to be a totals_grid plus a second, bigger-card section below it. report_id is
+   omitted (none) for a single-pull page; the report summary page always passes it. #}
+{% macro avoidable_cards(avoidable_by_player, class_colors, report_id=none) %}
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5">
+  {% for group in avoidable_by_player %}
+  <details class="bg-gray-800/60 rounded group">
+    <summary class="flex items-center justify-between gap-1.5 px-2 py-1 text-sm cursor-pointer list-none">
+      <span class="flex items-center gap-1.5 min-w-0">
+        <svg class="w-2 h-2 text-gray-500 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+        <span class="truncate" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+      </span>
+      <span class="text-gray-300 font-mono text-xs shrink-0">{{ group.hits | length }}</span>
+    </summary>
+    <div class="px-2 pb-2 pt-1 space-y-1">
+      {% for hit in group.hits %}
+      <div class="text-xs text-gray-400 flex items-center gap-1.5 flex-wrap">
+        {% if report_id is not none %}
+        <a href="/logs/{{ report_id }}/fights/{{ hit.pull_number }}" target="_blank" rel="noopener" class="text-gray-300 hover:text-white underline">Pull {{ hit.boss_pull_number }}</a>
+        {% endif %}
+        <span class="font-mono text-gray-500">{{ mmss(hit.timestamp_ms) }}</span>
+        {{ ability_chip(hit.icon, hit.ability_id, hit.ability) }}
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+</div>
+{% endmacro %}
+
 {# report_id is omitted (none) for a single-pull page, where a "Pull N" link back to the page
    the reader is already on would be redundant; the report summary page always passes it. #}
 {% macro stack_cap_cards(stack_cap_players, class_colors, report_id=none) %}
-<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
   {% for cap in stack_cap_players %}
   <details class="bg-gray-900 border border-gray-800 rounded-lg p-3 group">
     <summary class="flex items-center gap-2 cursor-pointer list-none">
