@@ -18,9 +18,14 @@
 <div class="flex items-center justify-between mb-1">
   <h1 class="text-2xl font-bold text-yellow-400">{{ report.title }}</h1>
   {% if fights %}
-  <a href="/logs/{{ report.id }}/latest" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-    Latest pull →
-  </a>
+  <div class="flex items-center gap-2">
+    <a href="/logs/{{ report.id }}/summary" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Log summary
+    </a>
+    <a href="/logs/{{ report.id }}/latest" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Latest pull →
+    </a>
+  </div>
   {% endif %}
 </div>
 <p class="text-sm text-gray-400 mb-6">{{ report.start_time.strftime('%d %b %Y') }}{% if report.zone_name %} &middot; {{ report.zone_name }}{% endif %}{% if report.owner_name %} &middot; by {{ report.owner_name }}{% endif %}</p>

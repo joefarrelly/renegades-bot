@@ -150,10 +150,12 @@
             const banner = document.getElementById('pull-banner');
             banner.classList.remove('hidden');
             banner.addEventListener('click', () => {
-              // Carries the current tab hash (e.g. #positions) over to the reloaded page, since
-              // fight.html's own init already opens directly onto whichever tab the URL hash
-              // names, including lazy-loading the Positions tab's playback data if it's that one.
-              window.location.href = `/logs/${reportId}/latest${window.location.hash}`;
+              // Carries the current query string (e.g. ?max_deaths=3) and tab hash (e.g.
+              // #positions) over to the reloaded page: fight.html's own init already opens
+              // directly onto whichever tab the URL hash names, including lazy-loading the
+              // Positions tab's playback data if it's that one, and dropping max_deaths here
+              // would silently reset an officer's filter back to the default mid-raid.
+              window.location.href = `/logs/${reportId}/latest${window.location.search}${window.location.hash}`;
             });
           }
         } catch {
