@@ -53,7 +53,7 @@
           </a>
           {% endif %}
           <button type="button" data-ability-name="{{ ability.name }}" class="ability-toggle">
-            {{ ability.name }}
+            {{ ability.display_name }}
           </button>
         </span>
         {% endfor %}
@@ -124,7 +124,7 @@
         </a>
         {% endif %}
         <button type="button" data-ability-name="{{ ability.name }}" class="ability-toggle">
-          {{ ability.name }}
+          {{ ability.display_name }}
         </button>
       </span>
       {% endfor %}
@@ -401,7 +401,10 @@
 
     const detail = document.createElement('span');
     detail.className = 'text-gray-400';
-    detail.append(` - ${use.ability} `);
+    {# use.ability_display (an AbilityDisplayName override, if configured) is the visible text --
+       use.ability itself must stay the raw name, since it's also the matching key tying this
+       marker back to its ability-chip toggle (see data-ability-chip/rebuildTimelineForTab). #}
+    detail.append(` - ${use.ability_display} `);
     if (use.target) {
       detail.append('on ');
       const targetSpan = document.createElement('span');
