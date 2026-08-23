@@ -1,0 +1,90 @@
+{# Shared Twin Fangs Eternal Venom/Group Soak rendering, used by both report_summary.html
+   (aggregated across every pull of a boss+difficulty) and fight.html (one pull) so the two
+   views stay visually and structurally identical. class_colors is always passed explicitly
+   (not relied on as a template global) since macros imported from another file don't inherit
+   the importing template's context by default -- same convention as
+   checks/_vault_table.html/_vault_cell.html. #}
+{# hide_zero drops zero-count entries entirely rather than showing them in green -- used on a
+   single pull (fight.html), where the point is "who messed up this pull", not roster
+   confirmation. The report summary page (aggregated across every pull) keeps zero_green
+   instead, since "never messed up all night" is itself worth seeing. #}
+{% macro totals_grid(totals, class_colors, count_color='text-gray-300', zero_green=False, hide_zero=False) %}
+{% set shown = (totals | rejectattr('count', 'equalto', 0) | list) if hide_zero else totals %}
+{% if hide_zero and not shown %}
+<p class="text-gray-400 text-sm">None.</p>
+{% else %}
+<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1.5">
+  {% for t in shown %}
+  <div class="flex items-center justify-between bg-gray-800/60 rounded px-2 py-1 text-sm">
+    <span style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ t.player }}</span>
+    <span class="{{ 'text-green-400' if (zero_green and t.count == 0) else count_color }} font-mono text-xs">{{ t.count }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro venom_breakdown(kind_counts) %}
+{% set parts = [] %}
+{% for kind, singular, plural in [('wave', 'wave hit', 'wave hits'), ('untargeted_frontal', 'Untargeted add line', 'Untargeted add lines'), ('beam_hit', 'intermission beam', 'intermission beams')] %}
+{% set count = kind_counts.get(kind) %}
+{% if count %}{{ parts.append(count ~ ' ' ~ (singular if count == 1 else plural)) or '' }}{% endif %}
+{% endfor %}
+{{ parts | join(', ') }}
+{% endmacro %}
+
+{% macro fails_cards(wave_hit_totals, untargeted_frontal_totals, beam_hit_totals, class_colors, group_soak_missed_totals=none, hide_zero=False) %}
+<div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+  <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Wave hits</div>
+    {{ totals_grid(wave_hit_totals, class_colors, count_color='text-red-400', zero_green=True, hide_zero=hide_zero) }}
+  </div>
+  <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Untargeted add line</div>
+    {{ totals_grid(untargeted_frontal_totals, class_colors, count_color='text-red-400', zero_green=True, hide_zero=hide_zero) }}
+  </div>
+  <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Intermission beam</div>
+    {{ totals_grid(beam_hit_totals, class_colors, count_color='text-red-400', zero_green=True, hide_zero=hide_zero) }}
+  </div>
+  {% if group_soak_missed_totals is not none %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Missed Soak</div>
+    {{ totals_grid(group_soak_missed_totals, class_colors, count_color='text-red-400', zero_green=True, hide_zero=hide_zero) }}
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
+
+{# report_id is omitted (none) for a single-pull page, where a "Pull N" link back to the page
+   the reader is already on would be redundant; the report summary page always passes it. #}
+{% macro stack_cap_cards(stack_cap_players, class_colors, report_id=none) %}
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+  {% for cap in stack_cap_players %}
+  <details class="bg-gray-900 border border-gray-800 rounded-lg p-3 group">
+    <summary class="flex items-center gap-2 cursor-pointer list-none">
+      <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+      <span class="text-sm font-medium" style="color: {{ class_colors.get(cap.class, '#ffffff') }}">{{ cap.player }}</span>
+      <span class="text-xs text-gray-500">{{ cap.deaths | length }} death{{ 's' if cap.deaths | length != 1 }}</span>
+    </summary>
+    <div class="mt-1.5 ml-4 space-y-1">
+      {% for death in cap.deaths %}
+      <div class="text-xs text-gray-400 flex items-center gap-1.5 flex-wrap">
+        {% if report_id is not none %}
+        <a href="/logs/{{ report_id }}/fights/{{ death.pull_number }}" target="_blank" rel="noopener" class="text-gray-300 hover:text-white underline">Pull {{ death.boss_pull_number }}</a>
+        {% endif %}
+        <span class="font-mono text-gray-500">{{ mmss(death.timestamp_ms) }}</span>
+        {% set parts = [] %}
+        {% if death.fails_by_kind.values() | sum %}{{ parts.append(venom_breakdown(death.fails_by_kind)) or '' }}{% endif %}
+        {% if death.orb_explosions %}{{ parts.append(death.orb_explosions ~ ' orb explosion' ~ ('s' if death.orb_explosions != 1)) or '' }}{% endif %}
+        {% if death.missed_soaks %}{{ parts.append(death.missed_soaks ~ ' soak' ~ ('s' if death.missed_soaks != 1) ~ ' missed') or '' }}{% endif %}
+        {% if parts %}<span>{{ parts | join(', ') }}</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+</div>
+{% endmacro %}

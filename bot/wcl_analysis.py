@@ -1898,9 +1898,12 @@ def eternal_venom_stack_cap_deaths_context(
     see GROUP_SOAK_ABILITY_ID's comment) assignment misses: group_soak_sequences occurrences in
     the window where the player appears in that occurrence's missed_entirely list.
 
-    Returns {death.timestamp_ms: {"fails_by_kind": Counter, "orb_explosions": int,
-    "missed_soaks": int}}, one entry per stack-cap death -- timestamp_ms is unique per death
-    since only one player can die at a given instant.
+    Returns {death.timestamp_ms: {"player": str, "class": str, "fails_by_kind": Counter,
+    "orb_explosions": int, "missed_soaks": int}}, one entry per stack-cap death -- timestamp_ms
+    is unique per death since only one player can die at a given instant. player/class are
+    carried on each entry (not just the dict key) so a caller aggregating across many pulls
+    (e.g. web/routers/logs.py's report-level boss summary) can group by player without a
+    separate deaths lookup.
     """
     deaths_sorted = sorted(deaths, key=lambda d: d["timestamp_ms"])
     last_death_ts_by_player: dict[str, int] = {}
@@ -1929,6 +1932,8 @@ def eternal_venom_stack_cap_deaths_context(
                 and any(p["player"] == player for p in seq["missed_entirely"])
             )
             context[window_end] = {
+                "player": player,
+                "class": death.get("class"),
                 "fails_by_kind": fails_by_kind,
                 "orb_explosions": orb_explosions,
                 "missed_soaks": missed_soaks,

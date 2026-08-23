@@ -250,6 +250,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
@@ -730,29 +731,65 @@ async def _fight_phase_transitions(fight: Fight, report_code: str) -> list[dict]
     ]
 
 
-async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
-    """Roster, per-character ability timelines, avoidable-damage hits, and heal-absorb-debuff
-    context for the Player tab and the Overview tab's avoidable-damage/potion-usage sections.
+def _events_at_or_before(
+    events: list[dict[str, Any]], cutoff_ms: int | None
+) -> list[dict]:
+    """events unchanged if cutoff_ms is None, otherwise only those at or before it -- shared by
+    _fight_mechanics_context's max_deaths truncation for every raw WCL event list it reads
+    (they all key their own timestamp as "timestamp", the raw-event convention; the *derived*
+    dicts this module and bot/wcl_analysis.py build from them use "timestamp_ms" instead, which
+    is why the cutoff itself -- a death's timestamp_ms -- is passed in already resolved rather
+    than recomputed here).
+    """
+    if cutoff_ms is None:
+        return events
+    return [e for e in events if e.get("timestamp", 0) <= cutoff_ms]
+
+
+async def _fight_mechanics_context(
+    fight: Fight,
+    session: AsyncSession,
+    max_deaths: int = 0,
+    boss: Boss | None | Literal[False] = False,
+) -> dict:
+    """Roster and every hardcoded-mechanic/avoidable-damage breakdown for one pull -- the
+    Avoidable and Mechanics tabs' data. Split out from _fight_view_context (which adds the
+    Player tab's per-character timelines and potion usage on top) so the report-level per-boss
+    summary page (/logs/{report_id}/summary, see _aggregate_boss_summary) can call this alone
+    once per pull without paying for timeline/potion computation it doesn't use.
+
     Computed live per request rather than stored on Fight.analysis: see
-    bot/wcl_analysis.py:character_ability_timeline/avoidable_damage_hits for why.
+    bot/wcl_analysis.py:avoidable_damage_hits for why.
+
+    max_deaths, when > 0, truncates every event/violation computed here to whatever happened at
+    or before this pull's max_deaths-th death (by fight.analysis["deaths"]' timestamp order):
+    once that many raiders are down, a pull is usually already being called, and the flailing
+    that follows (people getting hit running back, dying to raid damage they'd normally survive)
+    isn't a real assignment/execution mistake worth counting. This is the report summary page's
+    "ignore after N deaths" filter (see _aggregate_boss_summary); 0, the default, truncates
+    nothing, which keeps fight_detail/latest_pull's per-pull view (always called with the
+    default) unaffected. Deaths past the cutoff are dropped from what this function treats as
+    "this pull's deaths" everywhere (deaths_by_player, group_soak_death_context, stack-cap
+    context) as well as from the event lists, so a pull with fewer than max_deaths deaths total
+    is simply left untruncated.
+
+    boss, when passed, skips this function's own Boss lookup (a fresh SELECT plus a
+    flagged_abilities selectinload every call otherwise) -- the report summary page calls this
+    once per pull for every pull in a report, and every pull of the same boss+difficulty shares
+    the exact same Boss row, so the caller looks it up once per group instead (see
+    report_boss_summary). The default (the sentinel False, not None) means "look it up here";
+    pass boss=None explicitly only if the caller has already confirmed no matching Boss exists.
     """
     raw = fight.raw_events
 
     # Fight.boss_name is a plain string captured from WCL at ingest time, with no FK to Boss --
     # matched case-insensitively as a best effort.
-    boss = await session.scalar(
-        select(Boss)
-        .where(func.lower(Boss.name) == fight.boss_name.lower())
-        .options(
-            selectinload(Boss.flagged_abilities),
-            selectinload(Boss.ability_display_names),
-            selectinload(Boss.position_windows),
+    if boss is False:
+        boss = await session.scalar(
+            select(Boss)
+            .where(func.lower(Boss.name) == fight.boss_name.lower())
+            .options(selectinload(Boss.flagged_abilities))
         )
-    )
-    ability_display_names = {
-        entry.ability_id: entry.display_name
-        for entry in (boss.ability_display_names if boss else [])
-    }
 
     if raw is None:
         return {
@@ -773,10 +810,8 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
             "caustic_globule_soak_zero_players": [],
             "caustic_globule_soak_participation": [],
             "caustic_globule_orb_explosions": [],
-            "character_data": {},
-            "potion_usage": [],
-            "position_windows": [],
-            "ability_display_names": ability_display_names,
+            "eternal_venom_stack_cap_context": {},
+            "has_mechanics": False,
         }
 
     actors = actors_from_player_details(raw.player_details)
@@ -790,80 +825,51 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         key=lambda a: a["name"],
     )
 
-    tracked_abilities = await load_tracked_abilities(session)
+    deaths_sorted = sorted(
+        fight.analysis.get("deaths", []), key=lambda d: d["timestamp_ms"]
+    )
+    cutoff_ms = (
+        deaths_sorted[max_deaths - 1]["timestamp_ms"]
+        if max_deaths and len(deaths_sorted) >= max_deaths
+        else None
+    )
+    deaths = deaths_sorted[:max_deaths] if cutoff_ms is not None else deaths_sorted
+    damage_taken = _events_at_or_before(raw.damage_taken, cutoff_ms)
+    debuffs = _events_at_or_before(raw.debuffs, cutoff_ms)
+    dawn_crystal_debuffs = _events_at_or_before(
+        raw.dawn_crystal_debuffs or [], cutoff_ms
+    )
+    wcl_deaths = _events_at_or_before(raw.deaths, cutoff_ms)
+    corrosive_spit_casts = _events_at_or_before(
+        raw.corrosive_spit_casts or [], cutoff_ms
+    )
 
     flagged = boss.flagged_abilities if boss else []
-    position_windows = boss.position_windows if boss else []
     avoidable_ids = {a.ability_id for a in flagged if a.kind == "avoidable_damage"}
-    heal_absorb_flagged = [
-        {"ability_id": a.ability_id, "name": a.name, "icon": a.icon}
-        for a in flagged
-        if a.kind == "heal_absorb"
-    ]
     avoidable_hits = avoidable_damage_hits(
-        raw.damage_taken, raw.debuffs, actor_lookup, avoidable_ids
+        damage_taken, debuffs, actor_lookup, avoidable_ids
     )
     crystal_violations = dawn_crystal_violations(
-        raw.damage_taken, raw.dawn_crystal_debuffs or [], actor_lookup
+        damage_taken, dawn_crystal_debuffs, actor_lookup
     )
     egg_violations = ulatek_egg_violations(
-        raw.damage_taken, raw.debuffs, raw.deaths, actor_lookup
+        damage_taken, debuffs, wcl_deaths, actor_lookup
     )
-    thrash_violations = mephitic_thrash_violations(
-        raw.damage_taken, raw.debuffs, actor_lookup
-    )
+    thrash_violations = mephitic_thrash_violations(damage_taken, debuffs, actor_lookup)
 
-    deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
+    deaths_by_player = {d["player"]: d for d in deaths}
     soak_sequences = group_soak_sequences(
-        raw.damage_taken, deaths_by_player, actor_lookup, roster
+        damage_taken, deaths_by_player, actor_lookup, roster
     )
     soak_death_context = group_soak_death_context(soak_sequences, deaths_by_player)
     venom_violations = eternal_venom_violations(
-        raw.debuffs,
-        raw.damage_taken,
-        raw.corrosive_spit_casts or [],
+        debuffs,
+        damage_taken,
+        corrosive_spit_casts,
         deaths_by_player,
         actor_lookup,
         roster,
     )
-    hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
-    debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
-
-    # fight.analysis["potion_usage"] is stored (computed at ingest/reanalyze) and doesn't know
-    # about BossFlaggedAbility config, which can change after ingest: augment live here rather
-    # than baking it into the stored analysis, same reasoning as avoidable_hits above.
-    potion_usage = [
-        {
-            **p,
-            "active_debuffs": active_debuffs_at(
-                debuff_intervals,
-                name_to_id[p["player"]],
-                p["timestamp_ms"],
-                heal_absorb_flagged,
-            )
-            if p["player"] in name_to_id
-            else [],
-        }
-        for p in fight.analysis.get("potion_usage", [])
-    ]
-
-    character_data = {}
-    for actor_id, info in actor_lookup.items():
-        character_data[actor_id] = {
-            "timeline": character_ability_timeline(
-                raw.casts,
-                actor_id,
-                info["class"],
-                tracked_abilities,
-                hp_samples_by_actor.get(actor_id, ([], [])),
-                debuff_intervals,
-                heal_absorb_flagged,
-            ),
-            "avoidable_hits": [
-                h for h in avoidable_hits if h["player"] == info["name"]
-            ],
-            "death": deaths_by_player.get(info["name"]),
-        }
 
     # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
     # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
@@ -906,6 +912,8 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
     # Only meaningful on Twin Fangs (identified by the debuff actually being present, same
     # data-driven gating as the section's own visibility -- not a boss-name string match):
     # empty on every other boss, so the "not hit" line never shows where it's not relevant.
+    # Checked against the untruncated raw.debuffs regardless of max_deaths -- this is "does this
+    # boss have Eternal Venom at all", not "did the truncated window happen to contain one".
     has_eternal_venom = any(
         e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID for e in raw.debuffs
     )
@@ -915,7 +923,7 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         else []
     )
     orb_soak_waves = caustic_globule_soak_waves(
-        raw.damage_taken, raw.debuffs, deaths_by_player, actor_lookup, roster
+        damage_taken, debuffs, deaths_by_player, actor_lookup, roster
     )
     orb_soak_totals_by_player: dict[str, dict] = {}
     for wave in orb_soak_waves:
@@ -931,13 +939,11 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         r for r in roster if r["name"] not in orb_soak_totals_by_player
     ]
     orb_soak_participation = eternal_venom_participation(
-        orb_soak_waves, raw.debuffs, deaths_by_player, roster
+        orb_soak_waves, debuffs, deaths_by_player, roster
     )
-    orb_explosions = eternal_venom_orb_explosions(
-        venom_violations, raw.debuffs, name_to_id
-    )
+    orb_explosions = eternal_venom_orb_explosions(venom_violations, debuffs, name_to_id)
     venom_stack_cap_context = eternal_venom_stack_cap_deaths_context(
-        fight.analysis.get("deaths", []), venom_violations, soak_sequences
+        deaths, venom_violations, soak_sequences
     )
     # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
     # output to show, whether or not this particular pull had any violations (has_eternal_venom
@@ -971,11 +977,439 @@ async def _fight_view_context(fight: Fight, session: AsyncSession) -> dict:
         "caustic_globule_orb_explosions": orb_explosions,
         "eternal_venom_stack_cap_context": venom_stack_cap_context,
         "has_mechanics": has_mechanics,
+    }
+
+
+async def _fight_view_context(
+    fight: Fight, session: AsyncSession, max_deaths: int = 0
+) -> dict:
+    """_fight_mechanics_context's Avoidable/Mechanics-tab data, plus the Player tab's
+    per-character ability timelines and the Overview tab's potion-usage/heal-absorb context.
+    Computed live per request rather than stored on Fight.analysis: see
+    bot/wcl_analysis.py:character_ability_timeline for why.
+
+    max_deaths is forwarded to _fight_mechanics_context unchanged (see its own docstring) --
+    this pull's Avoidable/Mechanics tabs and the Player tab's avoidable-hit list are all
+    truncated together, since they share the exact same mechanics dict rather than each
+    filtering independently.
+    """
+    mechanics = await _fight_mechanics_context(fight, session, max_deaths=max_deaths)
+    raw = fight.raw_events
+
+    boss = await session.scalar(
+        select(Boss)
+        .where(func.lower(Boss.name) == fight.boss_name.lower())
+        .options(
+            selectinload(Boss.flagged_abilities),
+            selectinload(Boss.ability_display_names),
+            selectinload(Boss.position_windows),
+        )
+    )
+    ability_display_names = {
+        entry.ability_id: entry.display_name
+        for entry in (boss.ability_display_names if boss else [])
+    }
+
+    if raw is None:
+        return {
+            **mechanics,
+            "character_data": {},
+            "potion_usage": [],
+            "position_windows": [],
+            "ability_display_names": ability_display_names,
+        }
+
+    actors = actors_from_player_details(raw.player_details)
+    actor_lookup = build_actor_lookup(actors)
+    name_to_id = {info["name"]: actor_id for actor_id, info in actor_lookup.items()}
+
+    tracked_abilities = await load_tracked_abilities(session)
+
+    flagged = boss.flagged_abilities if boss else []
+    position_windows = boss.position_windows if boss else []
+    heal_absorb_flagged = [
+        {"ability_id": a.ability_id, "name": a.name, "icon": a.icon}
+        for a in flagged
+        if a.kind == "heal_absorb"
+    ]
+    deaths_by_player = {d["player"]: d for d in fight.analysis.get("deaths", [])}
+    hp_samples_by_actor = build_hp_samples_by_actor(raw.damage_taken, raw.healing)
+    debuff_intervals = build_debuff_intervals_by_id(raw.debuffs)
+
+    # fight.analysis["potion_usage"] is stored (computed at ingest/reanalyze) and doesn't know
+    # about BossFlaggedAbility config, which can change after ingest: augment live here rather
+    # than baking it into the stored analysis, same reasoning as avoidable_hits above.
+    potion_usage = [
+        {
+            **p,
+            "active_debuffs": active_debuffs_at(
+                debuff_intervals,
+                name_to_id[p["player"]],
+                p["timestamp_ms"],
+                heal_absorb_flagged,
+            )
+            if p["player"] in name_to_id
+            else [],
+        }
+        for p in fight.analysis.get("potion_usage", [])
+    ]
+
+    character_data = {}
+    for actor_id, info in actor_lookup.items():
+        character_data[actor_id] = {
+            "timeline": character_ability_timeline(
+                raw.casts,
+                actor_id,
+                info["class"],
+                tracked_abilities,
+                hp_samples_by_actor.get(actor_id, ([], [])),
+                debuff_intervals,
+                heal_absorb_flagged,
+            ),
+            "avoidable_hits": [
+                h for h in mechanics["avoidable_hits"] if h["player"] == info["name"]
+            ],
+            "death": deaths_by_player.get(info["name"]),
+        }
+
+    # Eternal Venom's Fails/Total-soaks/stack-cap-death cards are identical in shape whether
+    # they're summing many pulls or just this one -- reusing _aggregate_boss_summary with a
+    # single-fight list, rather than a second copy of its grouping logic, is what keeps
+    # fight.html's Mechanics tab and the report summary page's Eternal Venom section rendering
+    # from the same macros (web/templates/logs/_venom_fails.html) and never drifting apart.
+    # boss_pull_numbers is passed empty since fight.html never needs a "Pull N" link back to
+    # the very page it's already on (see _venom_fails.html:stack_cap_cards' report_id=None).
+    single_pull_summary = _aggregate_boss_summary([fight], [mechanics], {})
+
+    return {
+        **mechanics,
+        "wave_hit_totals": single_pull_summary["wave_hit_totals"],
+        "untargeted_frontal_totals": single_pull_summary["untargeted_frontal_totals"],
+        "beam_hit_totals": single_pull_summary["beam_hit_totals"],
+        "group_soak_missed_totals": single_pull_summary["group_soak_missed_totals"],
+        "eternal_venom_soak_totals": single_pull_summary["eternal_venom_soak_totals"],
+        "eternal_venom_stack_cap_players": single_pull_summary[
+            "eternal_venom_stack_cap_players"
+        ],
         "character_data": character_data,
         "potion_usage": potion_usage,
         "position_windows": position_windows,
         "ability_display_names": ability_display_names,
     }
+
+
+def _aggregate_boss_summary(
+    fights: list[Fight],
+    mechanics_list: list[dict],
+    boss_pull_numbers: dict[int, int],
+) -> dict:
+    """Aggregates one boss's _fight_mechanics_context output across every pull of it in a
+    report, for the report-level per-boss summary page (/logs/{report_id}/summary) -- a raid
+    night's total fails/misses/participation for that boss, not just one pull's. fights and
+    mechanics_list are the same length and index-aligned (one _fight_mechanics_context call per
+    fight); boss_pull_numbers is _boss_pull_numbers(all_fights) from the caller (keyed by
+    Fight.id across the whole report, not just this boss), used to label individual stack-cap
+    deaths with the same boss-relative pull number shown elsewhere on this page.
+
+    Every per-player total below is a plain running count across pulls, grouped and sorted
+    most-first the same way each single-pull section already is (avoidable_by_player,
+    venom_violations_by_player, etc. in _fight_mechanics_context) -- this only adds the
+    across-pulls summation, not a new sort/grouping convention.
+    """
+    roster_by_name: dict[str, dict] = {}
+    for m in mechanics_list:
+        for r in m["roster"]:
+            roster_by_name.setdefault(r["name"], r)
+
+    def _totals(key: str) -> list[dict]:
+        counts: dict[str, dict] = {}
+        for m in mechanics_list:
+            for hit in m[key]:
+                entry = counts.setdefault(
+                    hit["player"],
+                    {"player": hit["player"], "class": hit["class"], "count": 0},
+                )
+                entry["count"] += 1
+        return sorted(counts.values(), key=lambda e: (-e["count"], e["player"]))
+
+    avoidable_totals = _totals("avoidable_hits")
+    dawn_crystal_totals = _totals("dawn_crystal_violations")
+    ulatek_egg_totals = _totals("ulatek_egg_violations")
+    mephitic_thrash_totals = _totals("mephitic_thrash_violations")
+    avoidable_clean_players = [
+        r
+        for r in roster_by_name.values()
+        if r["name"] not in {t["player"] for t in avoidable_totals}
+    ]
+
+    # Fails: a boss-wide "at a glance" set of cards, not scoped to one mechanic's own section
+    # below -- Wave hits, Untargeted add line, and Intermission beam are Eternal Venom's three
+    # individual-fail kinds (the same ones eternal_venom_fails_totals breaks down together in
+    # detail further down), kept as separate cards rather than one merged count since they're
+    # different mistakes with different fixes (positioning, target awareness, dodging), not
+    # interchangeable. Missed Soak is Group Soak's "missed all three" count -- a completely
+    # separate, required-participation mechanic (every raider must soak one every time it
+    # fires), not an avoidable hit, so it does not belong mixed into any of the Eternal Venom
+    # cards (see group_soak_sequences' and eternal_venom_violations' own docstrings for the
+    # distinction). Every card covers the full roster, including players at zero, so a clean
+    # pull reads as confirmed-clean rather than merely unlisted.
+    def _roster_complete_kind_totals(kind: str) -> list[dict]:
+        counts: dict[str, int] = defaultdict(int)
+        for m in mechanics_list:
+            for group in m["eternal_venom_violations"]:
+                counts[group["player"]] += group["kind_counts"].get(kind, 0)
+        return sorted(
+            (
+                {
+                    "player": r["name"],
+                    "class": r["class"],
+                    "count": counts.get(r["name"], 0),
+                }
+                for r in roster_by_name.values()
+            ),
+            key=lambda e: (-e["count"], e["player"]),
+        )
+
+    wave_hit_totals = _roster_complete_kind_totals("wave")
+    untargeted_frontal_totals = _roster_complete_kind_totals("untargeted_frontal")
+    beam_hit_totals = _roster_complete_kind_totals("beam_hit")
+
+    group_soak_missed_counts: dict[str, int] = defaultdict(int)
+    # Which wave number (1/2/3) each player actually soaked, per occurrence -- a rotation-
+    # consistency check: a player who's always Soak 1 and never Soak 2/3 might be stuck on a
+    # static assignment rather than a real rotation. Counter per player rather than a running
+    # total, since the point is the split across waves, not just how many times they soaked.
+    group_soak_wave_counts: dict[str, Counter] = defaultdict(Counter)
+    has_group_soak = False
+    for m in mechanics_list:
+        for seq in m["group_soak_sequences"]:
+            has_group_soak = True
+            for wave in seq["waves"]:
+                for p in wave["soaked"]:
+                    group_soak_wave_counts[p["player"]][wave["wave_number"]] += 1
+            for p in seq["missed_entirely"]:
+                group_soak_missed_counts[p["player"]] += 1
+    group_soak_missed_totals = sorted(
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "count": group_soak_missed_counts.get(r["name"], 0),
+            }
+            for r in roster_by_name.values()
+        ),
+        key=lambda e: (-e["count"], e["player"]),
+    )
+
+    def _majority_wave(wave_counts: Counter) -> int:
+        """The wave number (1/2/3) this player soaked most -- ties broken toward the lower
+        wave number. 4 (sorts after every real wave) for a player who only ever missed, never
+        soaked at all.
+        """
+        if not wave_counts:
+            return 4
+        return max(wave_counts.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+
+    group_soak_wave_totals = sorted(
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "wave_counts": group_soak_wave_counts.get(r["name"], Counter()),
+                "missed": group_soak_missed_counts.get(r["name"], 0),
+            }
+            for r in roster_by_name.values()
+            if r["name"] in group_soak_wave_counts
+            or r["name"] in group_soak_missed_counts
+        ),
+        # Grouped by which wave each player soaked most (1/2/3, missed-only last), so a scan
+        # down the grid reads as three blocks of "these players are the Soak 1 crowd", etc. --
+        # the rotation-consistency check this section exists for. Within a wave, most-soaked
+        # first, then by name.
+        key=lambda e: (
+            _majority_wave(e["wave_counts"]),
+            -max(e["wave_counts"].values(), default=0),
+            e["player"],
+        ),
+    )
+
+    # Eternal Venom: a raid-wide orb-explosion occurrence count (not attributed to any one
+    # player -- an explosion hits everyone alive at once, so per-player counts here would just
+    # track who lived longest, not who erred), soak participation summed across pulls, and
+    # every individual stack-cap death (not summed -- see
+    # eternal_venom_stack_cap_deaths_context's docstring for what each death's own
+    # fails/explosions/missed-soaks breakdown means), grouped by player for display. Individual
+    # fails by kind are the Fails section's Wave hits/Untargeted add line/Intermission beam
+    # cards above, not repeated here.
+    orb_explosion_occurrences = sum(
+        len(m["caustic_globule_orb_explosions"]) for m in mechanics_list
+    )
+
+    # Total Caustic Globule orbs soaked per player, roster-complete like the Fails cards --
+    # participation rate (waves soaked / waves alive for) turned out not to be a useful stat
+    # even on a single pull, so this summary just shows the raw soak count instead.
+    soak_counts: dict[str, int] = defaultdict(int)
+    for m in mechanics_list:
+        for t in m["caustic_globule_soak_totals"]:
+            soak_counts[t["player"]] += t["count"]
+    eternal_venom_soak_totals = sorted(
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "count": soak_counts.get(r["name"], 0),
+            }
+            for r in roster_by_name.values()
+        ),
+        key=lambda e: (-e["count"], e["player"]),
+    )
+
+    # Each stack-cap death kept individually (not summed) -- grouped by player so the template
+    # can render one expandable section per player listing every death and its own
+    # fails/orb-explosions/missed-soaks breakdown, rather than one blended total that hides
+    # whether a player's deaths shared the same cause or each had a different story.
+    stack_cap_by_player: dict[str, dict] = {}
+    for fight, m in zip(fights, mechanics_list):
+        for timestamp_ms, ctx in m["eternal_venom_stack_cap_context"].items():
+            e = stack_cap_by_player.setdefault(
+                ctx["player"],
+                {"player": ctx["player"], "class": ctx["class"], "deaths": []},
+            )
+            e["deaths"].append(
+                {
+                    "pull_number": fight.pull_number,
+                    "boss_pull_number": boss_pull_numbers.get(
+                        fight.id, fight.pull_number
+                    ),
+                    "timestamp_ms": timestamp_ms,
+                    "fails_by_kind": ctx["fails_by_kind"],
+                    "orb_explosions": ctx["orb_explosions"],
+                    "missed_soaks": ctx["missed_soaks"],
+                }
+            )
+    for e in stack_cap_by_player.values():
+        e["deaths"].sort(key=lambda d: (d["pull_number"], d["timestamp_ms"]))
+    eternal_venom_stack_cap_players = sorted(
+        stack_cap_by_player.values(), key=lambda e: (-len(e["deaths"]), e["player"])
+    )
+
+    has_eternal_venom = any(m["has_eternal_venom"] for m in mechanics_list)
+    kill_count = sum(1 for f in fights if f.kill)
+
+    return {
+        "roster": sorted(roster_by_name.values(), key=lambda r: r["name"]),
+        "pull_count": len(fights),
+        "kill_count": kill_count,
+        "wipe_count": len(fights) - kill_count,
+        "avoidable_totals": avoidable_totals,
+        "avoidable_clean_players": avoidable_clean_players,
+        "dawn_crystal_totals": dawn_crystal_totals,
+        "ulatek_egg_totals": ulatek_egg_totals,
+        "mephitic_thrash_totals": mephitic_thrash_totals,
+        "has_group_soak": has_group_soak,
+        "wave_hit_totals": wave_hit_totals,
+        "untargeted_frontal_totals": untargeted_frontal_totals,
+        "beam_hit_totals": beam_hit_totals,
+        "group_soak_missed_totals": group_soak_missed_totals,
+        "group_soak_wave_totals": group_soak_wave_totals,
+        "has_eternal_venom": has_eternal_venom,
+        "eternal_venom_orb_explosion_occurrences": orb_explosion_occurrences,
+        "eternal_venom_soak_totals": eternal_venom_soak_totals,
+        "eternal_venom_stack_cap_players": eternal_venom_stack_cap_players,
+        "has_mechanics_summary": bool(
+            dawn_crystal_totals
+            or ulatek_egg_totals
+            or mephitic_thrash_totals
+            or has_group_soak
+            or has_eternal_venom
+        ),
+    }
+
+
+@router.get("/{report_id}/summary", response_class=HTMLResponse)
+async def report_boss_summary(
+    request: Request,
+    report_id: int,
+    max_deaths: int = 3,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    """Every pull of every boss+difficulty in this report, aggregated per boss+difficulty (see
+    _aggregate_boss_summary) into its own tab -- a raid night's totals rather than one pull's.
+
+    `max_deaths` is real, bookmarkable GET state (not one-off UI state, see the Ajax form
+    pattern's query-string convention), not a per-tab setting: > 0 truncates each pull to
+    whatever happened at or before its max_deaths-th death (see _fight_mechanics_context's own
+    param of the same name), since a pull still going after that many raiders are down is
+    usually already being called and the flailing that follows isn't a real assignment/
+    execution mistake worth counting. Defaults to 3 -- the common "we're calling it" point on a
+    typical roster -- rather than 0 (count everything): explicitly pass max_deaths=0 to disable
+    filtering rather than merely omitting the param.
+    """
+    report = await session.scalar(
+        select(WarcraftLogsReport)
+        .where(WarcraftLogsReport.id == report_id)
+        .options(selectinload(WarcraftLogsReport.fights).selectinload(Fight.raw_events))
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    all_fights = sorted(report.fights, key=lambda f: f.pull_number)
+    context = {
+        "request": request,
+        "user": user,
+        "report": report,
+        "max_deaths": max_deaths,
+        "groups": [],
+    }
+    if not all_fights:
+        return templates.TemplateResponse("logs/report_summary.html", context)
+
+    boss_pull_numbers = _boss_pull_numbers(all_fights)
+
+    # Grouped by (boss, difficulty) rather than boss alone: a night that re-clears something on
+    # Heroic then progresses it on Mythic shouldn't blend those totals into one tab.
+    fights_by_group: dict[tuple[str, str], list[Fight]] = defaultdict(list)
+    group_order: list[tuple[str, str]] = []
+    for f in all_fights:
+        key = (f.boss_name.lower(), f.difficulty)
+        if key not in fights_by_group:
+            group_order.append(key)
+        fights_by_group[key].append(f)
+
+    groups = []
+    for lower_name, difficulty in group_order:
+        group_fights = fights_by_group[(lower_name, difficulty)]
+        # Looked up once per boss+difficulty rather than left to _fight_mechanics_context's own
+        # per-pull query: every pull in group_fights shares the same Boss row, and a report can
+        # easily have 20+ pulls, so this alone cuts the query count roughly in half.
+        boss = await session.scalar(
+            select(Boss)
+            .where(func.lower(Boss.name) == lower_name)
+            .options(selectinload(Boss.flagged_abilities))
+        )
+        mechanics_list = [
+            await _fight_mechanics_context(f, session, max_deaths=max_deaths, boss=boss)
+            for f in group_fights
+        ]
+        slug = re.sub(r"[^a-z0-9]+", "-", f"{lower_name}-{difficulty}".lower()).strip(
+            "-"
+        )
+        groups.append(
+            {
+                "slug": slug,
+                "boss_name": group_fights[0].boss_name,
+                "difficulty": difficulty,
+                "fights": group_fights,
+                "boss_pull_numbers": boss_pull_numbers,
+                **_aggregate_boss_summary(
+                    group_fights, mechanics_list, boss_pull_numbers
+                ),
+            }
+        )
+
+    context["groups"] = groups
+    return templates.TemplateResponse("logs/report_summary.html", context)
 
 
 async def _buff_groups_for_boss(
@@ -1302,6 +1736,7 @@ async def delete_assignment_note(
 async def latest_pull(
     request: Request,
     report_id: int,
+    max_deaths: int = 3,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
@@ -1309,6 +1744,9 @@ async def latest_pull(
     redirecting to /fights/{pull_number}) so refreshing the same page during raid always
     shows whatever's newest, instead of getting stuck on the pull that was latest when the
     link was first clicked.
+
+    max_deaths defaults to 3, same as the report summary page's filter (see
+    report_boss_summary) and for the same reason -- see _fight_mechanics_context's docstring.
     """
     fight = await session.scalar(
         select(Fight)
@@ -1331,7 +1769,8 @@ async def latest_pull(
             if fight.pull_number > 1
             else None,
             "next_pull_number": None,
-            **(await _fight_view_context(fight, session)),
+            "max_deaths": max_deaths,
+            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
         },
     )
 
@@ -1404,9 +1843,13 @@ async def fight_detail(
     request: Request,
     report_id: int,
     pull_number: int,
+    max_deaths: int = 3,
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    """max_deaths defaults to 3, same as the report summary page's filter (see
+    report_boss_summary) and for the same reason -- see _fight_mechanics_context's docstring.
+    """
     fight = await session.scalar(
         select(Fight)
         .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
@@ -1436,7 +1879,8 @@ async def fight_detail(
             "next_pull_number": pull_number + 1
             if pull_number < latest_pull_number
             else None,
-            **(await _fight_view_context(fight, session)),
+            "max_deaths": max_deaths,
+            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
         },
     )
 
