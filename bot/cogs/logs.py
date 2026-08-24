@@ -330,12 +330,19 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             )
             return False
 
+        stale_ids: set[int] = set()
         if not is_new_report:
             # A live pull can carry a real (non-zero) encounterID at the moment we first poll
             # it, then get reclassified as filler by WCL once the report is finalized — this is
             # the boss-reset case, where a pull starts and is instantly reset. Re-check
             # previously-stored fights against the current fights list on every poll and drop
             # any WCL now considers filler, renumbering pull_number so the rest stay contiguous.
+            #
+            # The actual delete + renumber is deferred to phase 3 below, committed together with
+            # the new fights in a single transaction, rather than done (and committed) here: a
+            # separate commit here would leave the report visibly missing pulls — to any
+            # concurrent web request — for as long as phase 2's WCL event fetches take, since
+            # nothing replaces the deleted pulls until phase 3 finishes.
             current_by_id = {f["id"]: f for f in report["fights"]}
             stale = [
                 f
@@ -344,14 +351,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             ]
             if stale:
                 stale_ids = {f.id for f in stale}
-                await session.execute(
-                    delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
-                )
-                await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
                 existing_fights = [f for f in existing_fights if f.id not in stale_ids]
-                for i, f in enumerate(existing_fights, start=1):
-                    f.pull_number = i
-                await session.flush()
                 existing_fight_ids = {f.wcl_fight_id for f in existing_fights}
 
         # encounterID == 0 marks filler/trash segments (travel, non-boss pulls between
@@ -376,6 +376,26 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         await session.commit()
 
     if not new_fights:
+        # Nothing will replace the stale pulls this poll, so there's no "gap" to avoid here --
+        # apply the cleanup computed above immediately rather than leaving it stranded (phase 3,
+        # which normally applies it, is only reached when there are new fights to write).
+        if stale_ids:
+            async with AsyncSessionLocal() as session:
+                await session.execute(
+                    delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
+                )
+                await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
+                remaining_fights = list(
+                    await session.scalars(
+                        select(Fight)
+                        .join(WarcraftLogsReport)
+                        .where(WarcraftLogsReport.report_code == code)
+                        .order_by(Fight.pull_number)
+                    )
+                )
+                for i, f in enumerate(remaining_fights, start=1):
+                    f.pull_number = i
+                await session.commit()
         return False
 
     # Phase 2: the report-wide event fetches, with no DB session open — these are the
@@ -521,6 +541,24 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         db_report = await session.scalar(
             select(WarcraftLogsReport).where(WarcraftLogsReport.report_code == code)
         )
+        # Stale-fight cleanup computed in phase 1 above is applied here, in the same
+        # transaction as the new-fight inserts below, so the two commit together: readers never
+        # see the report with the stale pulls gone but their replacements not yet written.
+        if stale_ids:
+            await session.execute(
+                delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
+            )
+            await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
+            remaining_fights = list(
+                await session.scalars(
+                    select(Fight)
+                    .where(Fight.report_id == db_report.id)
+                    .order_by(Fight.pull_number)
+                )
+            )
+            for i, f in enumerate(remaining_fights, start=1):
+                f.pull_number = i
+            await session.flush()
         tracked_ability_rows = list(await session.scalars(select(TrackedAbility)))
         tracked_abilities = [
             {
