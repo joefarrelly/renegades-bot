@@ -1401,6 +1401,29 @@ def _aggregate_boss_summary(
     }
 
 
+# Mirrors the class-color map `{% set %}` at the top of web/templates/base.html -- duplicated
+# here (rather than the fragment template extending base.html, which would pull in the page
+# chrome we don't want in a fetched fragment) because /summary/data's fragment template renders
+# standalone, the same way _venom_fails.html's macros already take class_colors as an explicit
+# parameter instead of relying on base.html's template-scope `{% set %}`. Keep in sync with
+# base.html by hand if the class roster or colors ever change.
+CLASS_COLORS = {
+    "Warrior": "#C79C6E",
+    "Paladin": "#F58CBA",
+    "Hunter": "#ABD473",
+    "Rogue": "#FFF569",
+    "Priest": "#FFFFFF",
+    "Death Knight": "#C41E3A",
+    "Shaman": "#0070DE",
+    "Mage": "#69CCF0",
+    "Warlock": "#9482C9",
+    "Monk": "#00FF96",
+    "Druid": "#FF7D0A",
+    "Demon Hunter": "#A330C9",
+    "Evoker": "#33937F",
+}
+
+
 @router.get("/{report_id}/summary", response_class=HTMLResponse)
 async def report_boss_summary(
     request: Request,
@@ -1409,22 +1432,73 @@ async def report_boss_summary(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
+    """Instant shell for the per-boss report summary: just enough to render the page and its
+    breadcrumb, with the actual per-boss aggregation (see _aggregate_boss_summary) fetched by
+    the page's own JS from report_boss_summary_data behind a spinner. Split out because a
+    ~40-pull report's raw event data alone (already column-scoped, see that route's docstring)
+    takes over a second to load before _aggregate_boss_summary even runs -- blocking the whole
+    page on it made every report feel sluggish to open, whereas painting the shell immediately
+    and revealing the summary once it's ready reads as fast even though the total work is the
+    same.
+
+    `max_deaths` is forwarded to report_boss_summary_data unchanged as real, bookmarkable GET
+    state (see that route's docstring for what it does).
+    """
+    report = await session.scalar(
+        select(WarcraftLogsReport).where(WarcraftLogsReport.id == report_id)
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+
+    context = {
+        "request": request,
+        "user": user,
+        "report": report,
+        "max_deaths": max_deaths,
+    }
+    return templates.TemplateResponse("logs/report_summary.html", context)
+
+
+@router.get("/{report_id}/summary/data", response_class=HTMLResponse)
+async def report_boss_summary_data(
+    request: Request,
+    report_id: int,
+    max_deaths: int = 3,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
     """Every pull of every boss+difficulty in this report, aggregated per boss+difficulty (see
     _aggregate_boss_summary) into its own tab -- a raid night's totals rather than one pull's.
+    Fetched by report_boss_summary's page JS and rendered into that page's spinner placeholder;
+    not linked to directly.
 
-    `max_deaths` is real, bookmarkable GET state (not one-off UI state, see the Ajax form
-    pattern's query-string convention), not a per-tab setting: > 0 truncates each pull to
-    whatever happened at or before its max_deaths-th death (see _fight_mechanics_context's own
-    param of the same name), since a pull still going after that many raiders are down is
-    usually already being called and the flailing that follows isn't a real assignment/
-    execution mistake worth counting. Defaults to 3 -- the common "we're calling it" point on a
-    typical roster -- rather than 0 (count everything): explicitly pass max_deaths=0 to disable
-    filtering rather than merely omitting the param.
+    `max_deaths` > 0 truncates each pull to whatever happened at or before its max_deaths-th
+    death (see _fight_mechanics_context's own param of the same name), since a pull still going
+    after that many raiders are down is usually already being called and the flailing that
+    follows isn't a real assignment/execution mistake worth counting. Defaults to 3 -- the
+    common "we're calling it" point on a typical roster -- rather than 0 (count everything):
+    explicitly pass max_deaths=0 to disable filtering rather than merely omitting the param.
     """
+    # raw_events is loaded with only the columns _fight_mechanics_context actually reads --
+    # casts/buffs/healing/the cached ability-name indexes are unused here and can be large (see
+    # _boss_consistency_context's docstring above: raw casts alone took 3-4s to load for a
+    # 234-pull boss), and this route can easily eager-load 20+ pulls' worth in one request.
     report = await session.scalar(
         select(WarcraftLogsReport)
         .where(WarcraftLogsReport.id == report_id)
-        .options(selectinload(WarcraftLogsReport.fights).selectinload(Fight.raw_events))
+        .options(
+            selectinload(WarcraftLogsReport.fights)
+            .selectinload(Fight.raw_events)
+            .load_only(
+                FightRawEvents.fight_id,
+                FightRawEvents.deaths,
+                FightRawEvents.damage_taken,
+                FightRawEvents.player_details,
+                FightRawEvents.debuffs,
+                FightRawEvents.dawn_crystal_debuffs,
+                FightRawEvents.corrosive_spit_casts,
+            )
+        )
     )
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
@@ -1432,13 +1506,13 @@ async def report_boss_summary(
     all_fights = sorted(report.fights, key=lambda f: f.pull_number)
     context = {
         "request": request,
-        "user": user,
         "report": report,
         "max_deaths": max_deaths,
         "groups": [],
+        "class_colors": CLASS_COLORS,
     }
     if not all_fights:
-        return templates.TemplateResponse("logs/report_summary.html", context)
+        return templates.TemplateResponse("logs/_report_summary_content.html", context)
 
     boss_pull_numbers = _boss_pull_numbers(all_fights)
 
@@ -1494,7 +1568,7 @@ async def report_boss_summary(
         )
 
     context["groups"] = groups
-    return templates.TemplateResponse("logs/report_summary.html", context)
+    return templates.TemplateResponse("logs/_report_summary_content.html", context)
 
 
 async def _buff_groups_for_boss(
