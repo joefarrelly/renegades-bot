@@ -144,7 +144,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 
 - `/checks/`: any officer. Kills, Mounts, Vault and Gear progress trackers. No sync button; syncs run on a schedule.
 - `/boes/`: any officer. BoE sale/payout lifecycle for drops logged from Discord via `/boe_looted`.
-- `/raid/`: any officer. Upcoming Raids, Roster, BIS and Boss Loot: wowaudit sync, Discord linking, and the Droptimizer/QE-Live-backed loot council view.
+- `/raid/`: any officer. Upcoming Raids, Roster, BIS and Boss Loot: wowaudit sync, Discord linking, and the Droptimizer/QE-Live-backed loot council view. Plus an NSRT tab, visible/reachable only to the real (non-impersonated) super admin: v1/groundwork only (boss+difficulty picker), no note builder yet.
 - `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.
 - `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows, and a read-only Custom Logic section listing that boss's hardcoded mechanics from `bot.wcl_analysis.custom_boss_logic`).
 - `/logs/`: any officer, except report import/delete which are super-admin. Warcraft Logs pull review, the per-boss ability-usage consistency view at `/logs/bosses/`, and a per-boss+difficulty mechanics summary aggregated across a whole report's pulls at `/logs/<report_id>/summary`.
@@ -227,6 +227,13 @@ One-off backfill of `FightRawEvents.corrosive_spit_casts` (Twin Fangs' Eternal V
 section) for pulls ingested before that column existed:
 ```bash
 docker compose exec bot python scripts/backfill_corrosive_spit_casts.py
+```
+
+One-off backfill of `FightRawEvents.boss_casts`/`boss_cast_ability_names` (the consistency page's
+"Boss casts & timers" group) for the current season only — unlike the scripts above this has a
+real WCL API cost (~20 points/report), and older reports are outside WCL's archive window anyway:
+```bash
+docker compose exec bot python scripts/backfill_boss_casts.py
 ```
 
 ## UI conventions

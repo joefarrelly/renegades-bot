@@ -1,5 +1,16 @@
 """/raid/ -- officer-facing raid planning and loot council, tabbed client-side (same pattern as
-/settings/): Upcoming Raids (default), Roster, BIS, and Boss Loot.
+/settings/): Upcoming Raids (default), Roster, BIS, Boss Loot, and (super admin only) NSRT.
+
+NSRT tab
+--------
+v1/groundwork only: a boss+difficulty picker (`_nsrt_context`) over the current season's bosses,
+no note builder yet -- the eventual goal is a visual cooldown-assignment builder exporting to the
+same in-game NSRT note format `BossAssignmentNote`/`bot/assignment_notes.py` already parses on the
+read side (see /logs/bosses/<boss>/<difficulty>'s "Add assignments" panel). Gated on the *real*
+identity (`web/deps.py:get_real_user`), not the effective/impersonated one, same as /admin/'s own
+nav link and route dependencies -- an impersonating super admin sees exactly what the impersonated
+officer would see, tab included. `_nsrt_context` is only computed when that check passes, so it
+costs nothing on every other officer's page load.
 
 A single "Sync from wowaudit" button sits outside the tabs, next to the page title
 (`POST /raid/sync-all`), running both the raid-day sync (`_sync_raids`) and the roster sync
@@ -209,7 +220,7 @@ from shared.models import (
     Tier,
     WowAuditRaid,
 )
-from web.deps import get_session, require_officer
+from web.deps import get_real_user, get_session, require_officer
 from web.discord_client import (
     find_feedback_channel_candidates,
     find_unclaimed_feedback_members,
@@ -1716,6 +1727,25 @@ async def _boss_loot_context(
     }
 
 
+async def _nsrt_context(session: AsyncSession) -> dict[str, Any]:
+    """Data for /raid/'s super-admin-only NSRT tab (see raid_index): v1/groundwork only -- a
+    boss+difficulty picker over the current season's bosses, no note builder yet. Only computed
+    when the real (non-impersonated) user is a super admin, so it costs nothing on every other
+    officer's page load.
+    """
+    season = await current_season(session)
+    tiers_query = (
+        select(Tier).options(selectinload(Tier.bosses)).order_by(Tier.order, Tier.name)
+    )
+    if season is not None:
+        tiers_query = tiers_query.where(Tier.season_id == season.id)
+    tiers = list(await session.scalars(tiers_query))
+    return {
+        "nsrt_tiers": tiers,
+        "nsrt_difficulties": ("Mythic", "Heroic", "Normal"),
+    }
+
+
 async def _index_context(
     request: Request,
     session: AsyncSession,
@@ -1769,6 +1799,8 @@ async def _index_context(
         key=lambda chip: chip["raider"].character_name,
     )
 
+    real_user = get_real_user(request)
+
     return {
         "request": request,
         "user": user,
@@ -1781,6 +1813,16 @@ async def _index_context(
         "bis_match_threshold_pct": BIS_MATCH_THRESHOLD_PCT,
         "bis_chips": bis_chips,
         **await _boss_loot_context(session, healer_bis_ctx["healer_bis"]),
+        # NSRT tab: hidden/unreachable during an active impersonation, same as /admin/'s own nav
+        # link (checked against the real identity, not the impersonated one -- see
+        # web/deps.py:require_real_super_admin) -- an impersonating super admin sees exactly what
+        # the impersonated officer would see.
+        "is_real_super_admin": bool(real_user and real_user.get("is_super_admin")),
+        **(
+            await _nsrt_context(session)
+            if real_user and real_user.get("is_super_admin")
+            else {}
+        ),
     }
 
 
