@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% import "logs/_venom_fails.html" as venom_fails %}
 {% block title %}{{ report.title }} summary | RenegadesBot{% endblock %}
 {% block main_class %}max-w-[1400px]{% endblock %}
 {% block content %}
@@ -11,205 +10,42 @@
   <span class="text-white font-semibold text-base">Summary</span>
 </div>
 
-{% if not groups %}
-<p class="text-gray-400">No pulls recorded in this report.</p>
-{% else %}
-<div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
-  <h1 class="text-2xl font-bold text-yellow-400">{{ report.title }} summary</h1>
-  <div class="flex items-center gap-3 flex-wrap">
-    <div class="flex items-center gap-2">
-      <label class="text-sm text-gray-400" for="max-deaths-select">Ignore after</label>
-      <select id="max-deaths-select"
-        onchange="location.href = '/logs/{{ report.id }}/summary?max_deaths=' + this.value + location.hash"
-        class="bg-gray-800 border border-gray-700 text-gray-200 text-sm rounded px-2 py-1.5">
-        {% for n in range(0, 11) %}
-        <option value="{{ n }}" {{ 'selected' if n == max_deaths }}>{{ 'No filter' if n == 0 else (n ~ ' death' ~ ('s' if n != 1)) }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <a href="/logs/{{ report.id }}" class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
-      &larr; Back to pulls
-    </a>
+{#
+  #summary-content starts as just this spinner: the per-boss aggregation is expensive enough
+  (see report_boss_summary_data's docstring) that blocking the page on it made this route feel
+  sluggish to open. The page below fetches that route's fragment in the background and swaps it
+  in here, so the shell above always paints instantly regardless of report size.
+#}
+<div id="summary-content">
+  <div class="flex items-center justify-center gap-2 text-gray-400 text-sm py-16">
+    <svg class="animate-spin h-5 w-5" viewBox="0 0 24 24" fill="none">
+      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+    </svg>
+    <span>Loading summary&hellip;</span>
   </div>
 </div>
-{% if max_deaths %}
-<p class="text-xs text-orange-400 mb-4">
-  Only counting events up to each pull's {{ max_deaths }}{{ 'st' if max_deaths == 1 else ('nd' if max_deaths == 2 else ('rd' if max_deaths == 3 else 'th')) }} death (a pull with fewer deaths than that counts in full).
-</p>
-{% endif %}
-
-<div class="flex gap-1 border-b border-gray-800 mb-6 flex-wrap" id="summary-tabs">
-  {% for group in groups %}
-  <button type="button" data-tab="{{ group.slug }}"
-    class="summary-tab px-4 py-2 text-sm font-medium border-b-2 {{ 'border-yellow-400 text-white' if loop.first else 'border-transparent text-gray-400 hover:text-white' }}">
-    {{ group.boss_name }} &middot; {{ group.difficulty }}
-  </button>
-  {% endfor %}
-</div>
-
-{% for group in groups %}
-<div id="panel-{{ group.slug }}" class="summary-panel {{ 'hidden' if not loop.first }}">
-
-  <div class="flex items-center gap-3 mb-6 text-sm text-gray-400 flex-wrap">
-    <span>{{ group.pull_count }} pull{{ 's' if group.pull_count != 1 }}</span>
-    <span class="text-gray-600">&middot;</span>
-    <span class="text-green-400">{{ group.kill_count }} kill{{ 's' if group.kill_count != 1 }}</span>
-    <span class="text-gray-600">&middot;</span>
-    <span class="text-red-400">{{ group.wipe_count }} wipe{{ 's' if group.wipe_count != 1 }}</span>
-    <span class="text-gray-600">&middot;</span>
-    <span class="flex flex-wrap gap-1.5">
-      {% for f in group.fights %}
-      <a href="/logs/{{ report.id }}/fights/{{ f.pull_number }}" target="_blank" rel="noopener"
-        class="text-xs px-1.5 py-0.5 rounded border {{ 'bg-green-950 text-green-400 border-green-900' if f.kill else 'bg-red-950 text-red-400 border-red-900' }} hover:opacity-80 transition-opacity">
-        {{ group.boss_pull_numbers[f.id] }}
-      </a>
-      {% endfor %}
-    </span>
-  </div>
-
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Avoidable damage</h2>
-    {% if not group.avoidable_by_player %}
-    <p class="text-gray-400 text-sm">No avoidable-ability hits across these pulls.</p>
-    {% else %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      {{ venom_fails.avoidable_cards(group.avoidable_by_player, class_colors, report_id=report.id) }}
-      {% if group.avoidable_clean_players %}
-      <div class="text-xs text-gray-400 mt-2 pt-2 border-t border-gray-800">
-        Never hit:
-        {% for p in group.avoidable_clean_players %}
-        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
-        {% endfor %}
-      </div>
-      {% endif %}
-    </div>
-    {% endif %}
-  </section>
-
-  {% if group.has_mechanics_summary %}
-  {% if group.dawn_crystal_totals %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Dawn Crystal violations</h2>
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      {{ venom_fails.totals_grid(group.dawn_crystal_totals, class_colors) }}
-    </div>
-  </section>
-  {% endif %}
-
-  {% if group.ulatek_egg_totals %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Ula'tek egg violations</h2>
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      {{ venom_fails.totals_grid(group.ulatek_egg_totals, class_colors) }}
-    </div>
-  </section>
-  {% endif %}
-
-  {% if group.mephitic_thrash_totals %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Tail Slam violations</h2>
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      {{ venom_fails.totals_grid(group.mephitic_thrash_totals, class_colors) }}
-    </div>
-  </section>
-  {% endif %}
-
-  {% if group.has_eternal_venom or group.has_group_soak %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Fails</h2>
-    {{ venom_fails.fails_cards(
-      group.wave_hit_totals,
-      group.untargeted_frontal_totals,
-      group.beam_hit_totals,
-      class_colors,
-      group_soak_missed_totals=(group.group_soak_missed_totals if group.has_group_soak else none)
-    ) }}
-  </section>
-  {% endif %}
-
-  {% if group.has_eternal_venom %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Eternal Venom</h2>
-
-    {% if group.eternal_venom_orb_explosion_occurrences %}
-    <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4 text-sm text-red-400">
-      {{ group.eternal_venom_orb_explosion_occurrences }} orb explosion{{ 's' if group.eternal_venom_orb_explosion_occurrences != 1 }} this raid, not an individual fail (hits everyone alive at once)
-    </div>
-    {% endif %}
-
-    <p class="text-sm text-gray-500 mb-2">
-      Total soaks: every Caustic Globule orb each player soaked across every pull. Individual
-      fails are broken down in the Fails section above; orb explosions above are raid-wide, not
-      an individual mistake.
-    </p>
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3 mb-4">
-      {{ venom_fails.totals_grid(group.eternal_venom_soak_totals, class_colors) }}
-    </div>
-
-    {% if group.eternal_venom_stack_cap_players %}
-    <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Stack-cap deaths, and what led to each</div>
-    {{ venom_fails.stack_cap_cards(group.eternal_venom_stack_cap_players, class_colors, report_id=report.id) }}
-    {% endif %}
-  </section>
-  {% endif %}
-
-  {% if group.has_group_soak %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Group Soak assignments</h2>
-    <p class="text-sm text-gray-500 mb-2">
-      Which of the three soak waves each player landed in, across every pull -- a quick check
-      for whether assignments are actually being rotated or the same players keep landing in
-      the same one.
-    </p>
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-      {% for p in group.group_soak_wave_totals %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3 flex items-center justify-between gap-2 text-sm">
-        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
-        {% set parts = [] %}
-        {% for wave_number in [1, 2, 3] %}
-        {% if p.wave_counts.get(wave_number) %}{{ parts.append(p.wave_counts[wave_number] ~ 'x Soak ' ~ wave_number) or '' }}{% endif %}
-        {% endfor %}
-        {% if p.missed %}{{ parts.append(p.missed ~ ' missed') or '' }}{% endif %}
-        <span class="text-xs">
-          {% for part in parts %}
-          <span class="{{ 'text-red-400' if 'missed' in part else 'text-gray-400' }}">{{ part }}</span>{% if not loop.last %}<span class="text-gray-600">, </span>{% endif %}
-          {% endfor %}
-        </span>
-      </div>
-      {% endfor %}
-    </div>
-  </section>
-  {% endif %}
-  {% endif %}
-</div>
-{% endfor %}
-{% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
-  function selectSummaryTab(tab) {
-    const btn = document.querySelector(`.summary-tab[data-tab="${tab}"]`);
-    if (!btn) return;
-    document.querySelectorAll('.summary-tab').forEach(b => {
-      b.classList.remove('border-yellow-400', 'text-white');
-      b.classList.add('border-transparent', 'text-gray-400');
-    });
-    btn.classList.remove('border-transparent', 'text-gray-400');
-    btn.classList.add('border-yellow-400', 'text-white');
-    document.querySelectorAll('.summary-panel').forEach(p => p.classList.add('hidden'));
-    document.getElementById('panel-' + tab).classList.remove('hidden');
-  }
-
-  document.querySelectorAll('.summary-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
-      history.replaceState(null, '', '#' + btn.dataset.tab);
-      selectSummaryTab(btn.dataset.tab);
-    });
-  });
-
-  const firstTab = document.querySelector('.summary-tab');
-  if (firstTab) {
-    selectSummaryTab(location.hash.slice(1) || firstTab.dataset.tab);
-  }
+  (async () => {
+    const container = document.getElementById('summary-content');
+    try {
+      const res = await fetch(`/logs/{{ report.id }}/summary/data?max_deaths={{ max_deaths }}`);
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      container.innerHTML = await res.text();
+      // <script> tags set via innerHTML don't execute: replace each with a fresh element so the
+      // fragment's own tab-switching script runs (mirrors base.html's full-page swap/patchFragment).
+      container.querySelectorAll('script').forEach(oldScript => {
+        const newScript = document.createElement('script');
+        if (oldScript.src) newScript.src = oldScript.src;
+        newScript.textContent = oldScript.textContent;
+        oldScript.replaceWith(newScript);
+      });
+    } catch (e) {
+      console.error('Failed to load report summary:', e);
+      container.innerHTML = '<p class="text-red-400 text-sm">Failed to load summary. <a href="javascript:location.reload()" class="underline">Retry</a></p>';
+    }
+  })();
 </script>
 {% endblock %}
