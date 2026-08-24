@@ -268,7 +268,13 @@ def parse_droptimizer_report(data: dict) -> dict:
         "track": track,
         "dungeon": dungeon,
         "raid_instance_id": raid_instance_id,
-        "character_name": raw_form["character"]["name"],
+        # Raidbots' own Blizzard armory lookup that populates rawFormData.character is
+        # intermittently absent from a report (confirmed real: 2026-08-24, a Wowser raid-mythic
+        # report had no "character" key at all while otherwise normal) -- baseActorName is the
+        # name from the submitted SimC profile itself, always present regardless of whether that
+        # lookup succeeded.
+        "character_name": raw_form.get("character", {}).get("name")
+        or raw_form["baseActorName"],
         "baseline_dps": baseline_dps,
         "simmed_at": datetime.fromtimestamp(
             data["simbot"]["date"] / 1000, tz=timezone.utc

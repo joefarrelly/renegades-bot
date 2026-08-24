@@ -152,7 +152,7 @@
     {% if latest_sim_run.status == "running" %}
     <p>Running: {{ latest_sim_run.completed + latest_sim_run.failed + latest_sim_run.skipped }} of {{ latest_sim_run.total }} jobs done.{% if latest_sim_run.current_raider_name %} Currently on: {{ latest_sim_run.current_raider_name }}.{% endif %}</p>
     {% elif latest_sim_run.status == "failed" %}
-    <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped (no upgrades available).</p>
+    <p class="text-red-400">Last run failed after {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped.</p>
     {% else %}
     <p>Last run finished {{ latest_sim_run.finished_at.strftime("%Y-%m-%d %H:%M UTC") if latest_sim_run.finished_at else "" }}: {{ latest_sim_run.completed }} succeeded, {{ latest_sim_run.failed }} failed, {{ latest_sim_run.skipped }} skipped (no upgrades available).</p>
     {% endif %}
@@ -296,7 +296,7 @@
           (data.current_raider_name ? ` Currently on: ${data.current_raider_name}.` : '');
       } else if (data.status === 'failed') {
         summary.className = 'text-red-400';
-        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped (no upgrades available).`;
+        summary.textContent = `Last run failed after ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped.`;
       } else {
         summary.textContent = `Last run finished ${data.finished_at || ''}: ${data.completed} succeeded, ${data.failed} failed, ${data.skipped} skipped (no upgrades available).`;
       }

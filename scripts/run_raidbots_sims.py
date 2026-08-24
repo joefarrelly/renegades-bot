@@ -262,12 +262,15 @@ async def _resolve_ready(run_id: int, pending: list[dict]) -> list[dict]:
             still_pending.append(item)
             continue
 
-        async with AsyncSessionLocal() as session:
-            response = await _ingest_droptimizer(
-                session,
-                f"https://www.raidbots.com/simbot/report/{item['report_id']}",
-            )
-            ok, message = _ingest_outcome(response.headers["location"])
+        try:
+            async with AsyncSessionLocal() as session:
+                response = await _ingest_droptimizer(
+                    session,
+                    f"https://www.raidbots.com/simbot/report/{item['report_id']}",
+                )
+                ok, message = _ingest_outcome(response.headers["location"])
+        except Exception as exc:  # noqa: BLE001 - one job's failure must not abort the run
+            ok, message = False, f"Unexpected error ingesting report: {exc}"
         await _record_result(
             run_id, item["raider_name"], item["job_key"], ok, None if ok else message
         )
