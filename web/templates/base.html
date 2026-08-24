@@ -150,12 +150,14 @@
             const banner = document.getElementById('pull-banner');
             banner.classList.remove('hidden');
             banner.addEventListener('click', () => {
-              // Carries the current query string (e.g. ?max_deaths=3) and tab hash (e.g.
-              // #positions) over to the reloaded page: fight.html's own init already opens
-              // directly onto whichever tab the URL hash names, including lazy-loading the
-              // Positions tab's playback data if it's that one, and dropping max_deaths here
-              // would silently reset an officer's filter back to the default mid-raid.
-              window.location.href = `/logs/${reportId}/latest${window.location.search}${window.location.hash}`;
+              // A plain `location.href = ` assignment to this same /latest URL (this poller
+              // only ever runs there) is a no-op in the browser when the hash is unchanged too
+              // -- it reads as a same-fragment navigation, so nothing reloads. `reload()` forces
+              // an actual reload while keeping the current query string (e.g. ?max_deaths=3) and
+              // tab hash (e.g. #positions): fight.html's own init already opens directly onto
+              // whichever tab the URL hash names, including lazy-loading the Positions tab's
+              // playback data if it's that one.
+              window.location.reload();
             });
           }
         } catch {
