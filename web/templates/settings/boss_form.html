@@ -67,7 +67,10 @@
     Human-readable names for this boss's death-causing abilities, shown in the Summary tab's
     first-deaths list in /logs/. Also used in place of the raw Warcraft Logs name in the
     Avoidable Abilities/Heal Absorb Debuffs sections above and their search results, when a
-    renamed ability's id matches.
+    renamed ability's id matches, and in the "Boss casts &amp; timers" group on the consistency
+    page (/logs/bosses/). Search here also finds boss/add casts with no damage/debuff footprint
+    at all (tagged "Boss cast") -- every distinct cast this boss/its adds have ever made, not
+    just the officer-flagged mechanics above, shows up automatically there with no flagging step.
   </p>
 
   <div class="flex gap-2 items-end mb-3 max-w-lg">
@@ -553,6 +556,7 @@
               <span class="text-gray-400 text-xs">#${r.ability_id}</span>
               ${r.source === 'death_only' ? '<span class="text-amber-400 text-xs" title="Never seen as a DamageTaken event -- only ever an outright kill in the Deaths log">Deaths only</span>' : ''}
               ${r.source === 'debuff' ? '<span class="text-amber-400 text-xs" title="Only ever seen as a debuff apply, never its own DamageTaken event">Debuff</span>' : ''}
+              ${r.source === 'boss_cast' ? '<span class="text-orange-400 text-xs" title="Only ever seen as a boss/add cast, no damage/debuff footprint of its own -- shows in the consistency page\'s Boss casts & timers group">Boss cast</span>' : ''}
             </a>`
           ).join('');
           resultsEl.querySelectorAll('.displayname-result').forEach(link => {

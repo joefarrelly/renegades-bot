@@ -3,6 +3,8 @@ from bot.wcl_analysis import (
     actors_from_player_details,
     analyze_fight,
     avoidable_damage_hits,
+    boss_ability_usage_entries,
+    boss_cast_usage_entries,
     build_actor_lookup,
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
@@ -267,6 +269,137 @@ def test_avoidable_damage_hits_reapplied_debuff_is_a_new_hit() -> None:
     ]
     hits = avoidable_damage_hits(damage_taken, debuffs, actor_lookup, {100})
     assert len(hits) == 2
+
+
+def test_boss_ability_usage_entries_avoidable_damage_uses_flagged_name_and_icon() -> (
+    None
+):
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 100,
+            "ability_name": "Bad Puddle (WCL name)",
+            "ability_icon": "wcl-icon.jpg",
+            "amount": 5000,
+            "timestamp": 1000,
+        }
+    ]
+    flagged = [
+        {
+            "name": "Bad Puddle",
+            "kind": "avoidable_damage",
+            "ability_id": 100,
+            "icon": "puddle.jpg",
+        }
+    ]
+    entries = boss_ability_usage_entries(ACTORS, damage_taken, [], flagged)
+    assert entries == [
+        {
+            "player": "Alice",
+            "class": "Death Knight",
+            "name": "Bad Puddle",
+            "kind": "avoidable_damage",
+            "ability_id": 100,
+            "icon": "puddle.jpg",
+            "timestamp_ms": 1000,
+            "target": None,
+            "target_class": None,
+        }
+    ]
+
+
+def test_boss_ability_usage_entries_heal_absorb_marks_debuff_apply() -> None:
+    debuffs = [
+        {"targetID": 2, "abilityGameID": 200, "type": "applydebuff", "timestamp": 500},
+        {
+            "targetID": 2,
+            "abilityGameID": 200,
+            "type": "removedebuff",
+            "timestamp": 1500,
+        },
+    ]
+    flagged = [
+        {
+            "name": "Shroud",
+            "kind": "heal_absorb",
+            "ability_id": 200,
+            "icon": "shroud.jpg",
+        }
+    ]
+    entries = boss_ability_usage_entries(ACTORS, [], debuffs, flagged)
+    assert entries == [
+        {
+            "player": "Bob",
+            "class": "Priest",
+            "name": "Shroud",
+            "kind": "heal_absorb",
+            "ability_id": 200,
+            "icon": "shroud.jpg",
+            "timestamp_ms": 500,
+            "target": None,
+            "target_class": None,
+        }
+    ]
+
+
+def test_boss_ability_usage_entries_empty_when_no_flagged_abilities() -> None:
+    assert boss_ability_usage_entries(ACTORS, [{"targetID": 1}], [], []) == []
+
+
+def test_boss_cast_usage_entries_filters_to_cast_type_only() -> None:
+    boss_casts = [
+        {
+            "type": "begincast",
+            "sourceID": 6,
+            "source_name": "The Twin Fangs",
+            "abilityGameID": 900,
+            "ability_name": "Eternal Venom",
+            "ability_icon": "venom.jpg",
+            "timestamp": 500,
+        },
+        {
+            "type": "cast",
+            "sourceID": 6,
+            "source_name": "The Twin Fangs",
+            "abilityGameID": 900,
+            "ability_name": "Eternal Venom",
+            "ability_icon": "venom.jpg",
+            "timestamp": 1000,
+        },
+    ]
+    entries = boss_cast_usage_entries(boss_casts)
+    assert entries == [
+        {
+            "player": "The Twin Fangs",
+            "class": None,
+            "name": "Eternal Venom",
+            "kind": "boss_cast",
+            "ability_id": 900,
+            "icon": "venom.jpg",
+            "timestamp_ms": 1000,
+            "target": None,
+            "target_class": None,
+        }
+    ]
+
+
+def test_boss_cast_usage_entries_falls_back_to_boss_when_source_name_missing() -> None:
+    boss_casts = [
+        {
+            "type": "cast",
+            "sourceID": 99,
+            "source_name": None,
+            "abilityGameID": 1,
+            "ability_name": "Unknown Cast",
+            "timestamp": 200,
+        }
+    ]
+    entries = boss_cast_usage_entries(boss_casts)
+    assert entries[0]["player"] == "Boss"
+
+
+def test_boss_cast_usage_entries_empty_for_no_casts() -> None:
+    assert boss_cast_usage_entries([]) == []
 
 
 def _crystal_hit(target_id: int, ts: int, ability: str = "Heaven's Glaives") -> dict:

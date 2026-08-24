@@ -10,6 +10,8 @@ API calls.
 import asyncio
 import logging
 import sys
+from collections import defaultdict
+from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +25,8 @@ from bot.tracked_abilities import (
 from bot.wcl_analysis import (
     actors_from_player_details,
     analyze_fight,
+    boss_ability_usage_entries,
+    boss_cast_usage_entries,
     fight_ability_usage,
 )
 from bot.wcl_buffs import missing_buffs_for_fight
@@ -30,6 +34,7 @@ from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import (
     Boss,
+    BossFlaggedAbility,
     CastAbilityName,
     Fight,
     FightAbilityUsage,
@@ -131,6 +136,16 @@ async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, 
                 select(Boss.id, Boss.name, Boss.tier_id)
             )
         }
+        flagged_by_boss_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        for row in await session.scalars(select(BossFlaggedAbility)):
+            flagged_by_boss_id[row.boss_id].append(
+                {
+                    "name": row.name,
+                    "kind": row.kind,
+                    "ability_id": row.ability_id,
+                    "icon": row.icon,
+                }
+            )
         buff_groups = [
             {
                 "label": g.label,
@@ -181,6 +196,10 @@ async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, 
                     tracked_abilities=tracked_abilities,
                 )
 
+                boss_id, tier_id = boss_by_name.get(
+                    fight.boss_name.lower(), (None, None)
+                )
+
                 usage = fight_ability_usage(
                     actors,
                     fight.raw_events.casts,
@@ -188,6 +207,15 @@ async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, 
                     set(CONSISTENCY_KINDS),
                     deaths=fight.raw_events.deaths,
                 )
+                usage.extend(
+                    boss_ability_usage_entries(
+                        actors,
+                        fight.raw_events.damage_taken,
+                        fight.raw_events.debuffs,
+                        flagged_by_boss_id.get(boss_id, []),
+                    )
+                )
+                usage.extend(boss_cast_usage_entries(fight.raw_events.boss_casts))
                 if fight.ability_usage is None:
                     fight.ability_usage = FightAbilityUsage(
                         fight_id=fight.id, usage=usage
@@ -201,9 +229,6 @@ async def reanalyze_all_fights(current_season_only: bool = False) -> tuple[int, 
                 # everything else in this function -- see web/routers/logs.py's fallback capture
                 # for how those eventually get backfilled, on demand rather than in bulk here.
                 if fight.raw_events.buff_tables:
-                    boss_id, tier_id = boss_by_name.get(
-                        fight.boss_name.lower(), (None, None)
-                    )
                     fight.buff_check = {
                         "groups": missing_buffs_for_fight(
                             boss_id,

@@ -575,8 +575,23 @@
     const tooltip = document.getElementById('gear-tooltip');
     svg.addEventListener('pointermove', (e) => {
       const rect = svg.getBoundingClientRect();
-      const scale = width / rect.width;
-      const pointerX = (e.clientX - rect.left) * scale;
+      // `max-height` on the svg can clip its intrinsic height on wide viewports, breaking the
+      // 900:320 viewBox aspect ratio; the default preserveAspectRatio="xMidYMid meet" then
+      // letterboxes the rendered content horizontally inside `rect` rather than filling it. Scale
+      // and offset against that letterboxed content box, not the full element rect, or the
+      // crosshair drifts from the cursor whenever letterboxing kicks in.
+      const contentAspect = width / height;
+      const rectAspect = rect.width / rect.height;
+      let contentWidth, offsetX;
+      if (rectAspect > contentAspect) {
+        contentWidth = rect.height * contentAspect;
+        offsetX = (rect.width - contentWidth) / 2;
+      } else {
+        contentWidth = rect.width;
+        offsetX = 0;
+      }
+      const scale = width / contentWidth;
+      const pointerX = (e.clientX - rect.left - offsetX) * scale;
       const relative = (pointerX - margin.left) / plotWidth;
       const index = Math.round(Math.max(0, Math.min(1, relative)) * (weeks.length - 1));
 
