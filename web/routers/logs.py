@@ -300,6 +300,7 @@ from shared.models import (
     AbilityDisplayName,
     Boss,
     BossAssignmentNote,
+    BossFlaggedAbility,
     BossPositionWindow,
     Fight,
     FightAbilityUsage,
@@ -657,6 +658,11 @@ async def _boss_consistency_context(
                         "ability_display": ability_display_names.get(
                             entry["ability_id"], entry["name"]
                         ),
+                        # "kind" lets the client style a boss-mechanic marker
+                        # (avoidable_damage/heal_absorb, see
+                        # bot/wcl_analysis.py:boss_ability_usage_entries) differently from a
+                        # player-cast one: see buildAbilityUseEl's isBoss check.
+                        "kind": entry["kind"],
                         "icon": entry["icon"],
                         "ability_id": entry["ability_id"],
                         "timestamp_ms": entry["timestamp_ms"],
@@ -693,6 +699,64 @@ async def _boss_consistency_context(
         {"kind": group_key, "abilities": abilities_by_group[group_key]}
         for group_key in CONSISTENCY_GROUP_ORDER
     ]
+
+    # Boss mechanics, kept out of `abilities`/`abilities_flat` above (and so out of the "By
+    # player" tab and assignment-note matching): those are all player-cast, while a
+    # BossFlaggedAbility is something that happens *to* a raider (see
+    # bot/wcl_analysis.py:boss_ability_usage_entries, which is what actually produces this
+    # group's plotted markers, merged into FightAbilityUsage.usage at reanalyze time). Own
+    # section (kind="boss") so officers can visually tell "the boss did this" apart from "a
+    # raider used this" at a glance, per boss_consistency.html's data-kind="boss" styling.
+    boss_abilities = sorted(
+        (
+            {
+                "name": a.name,
+                "kind": a.kind,
+                "ability_id": a.ability_id,
+                "icon": a.icon,
+                "display_name": ability_display_names.get(a.ability_id, a.name),
+            }
+            for a in (
+                await session.scalars(
+                    select(BossFlaggedAbility).where(
+                        BossFlaggedAbility.boss_id == boss.id
+                    )
+                )
+            )
+        )
+        if boss
+        else [],
+        key=lambda a: a["name"],
+    )
+    ability_groups.append({"kind": "boss", "abilities": boss_abilities})
+
+    # Boss casts/timers: every distinct NPC-sourced cast seen across the pulls just loaded (see
+    # bot/wcl_analysis.py:boss_cast_usage_entries, FightRawEvents.boss_casts), a much broader,
+    # uncurated companion to the BossFlaggedAbility group above -- every boss ability and add
+    # cast, not just the ones officers have flagged as avoidable damage/heal absorb. Derived by
+    # scanning `pulls`' already-loaded uses rather than a separate query, since that data is
+    # already in memory. Renamed the same way as any other boss ability, via /settings/'s
+    # existing Ability Display Names search (which unions in
+    # FightRawEvents.boss_cast_ability_names -- see web/routers/settings.py:
+    # search_avoidable_abilities's `include_boss_casts`).
+    boss_cast_abilities: dict[str, dict] = {}
+    for pull in pulls:
+        for use in pull["uses"]:
+            if use["kind"] != "boss_cast" or use["ability"] in boss_cast_abilities:
+                continue
+            boss_cast_abilities[use["ability"]] = {
+                "name": use["ability"],
+                "kind": "boss_cast",
+                "ability_id": use["ability_id"],
+                "icon": use["icon"],
+                "display_name": use["ability_display"],
+            }
+    ability_groups.append(
+        {
+            "kind": "boss_cast",
+            "abilities": sorted(boss_cast_abilities.values(), key=lambda a: a["name"]),
+        }
+    )
 
     player_class_by_name: dict[str, str] = {}
     for pull in pulls:

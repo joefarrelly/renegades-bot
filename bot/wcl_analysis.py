@@ -860,6 +860,122 @@ def avoidable_damage_hits(
     return hits
 
 
+def boss_ability_usage_entries(
+    actors: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    flagged_abilities: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every officer-flagged `BossFlaggedAbility` hit/debuff-apply, in the same {player, class,
+    name, kind, ability_id, icon, timestamp_ms, target, target_class} shape fight_ability_usage()
+    produces, so the boss consistency view (/logs/bosses/...) can plot boss mechanics on the same
+    timeline as player cooldown/consumable usage -- see FightAbilityUsage.usage.
+
+    `player`/`class` are the raider the mechanic hit/was applied to, not the boss:
+    BossFlaggedAbility has no meaningful "caster" side to show, and knowing *who* got hit is what
+    lets an officer compare it against that raider's own cooldown timing. `name`/`icon`/
+    `ability_id` are always taken from the flagged row itself (not the raw event), so they line
+    up with the chip key rendered from the same BossFlaggedAbility rows in
+    web/routers/logs.py:_boss_consistency_context, even if avoidable_damage_hits()'s own
+    event-sourced name were ever to drift from it.
+
+    "avoidable_damage" reuses avoidable_damage_hits() (same multi-tick-span collapsing).
+    "heal_absorb" has no hit to anchor to, so each continuous applydebuff-to-removedebuff span
+    (via build_debuff_intervals_by_id) becomes one marker at its start.
+    """
+    if not flagged_abilities:
+        return []
+    actor_lookup = build_actor_lookup(actors)
+    by_id = {a["ability_id"]: a for a in flagged_abilities}
+
+    avoidable_ids = {
+        a["ability_id"] for a in flagged_abilities if a["kind"] == "avoidable_damage"
+    }
+    entries = []
+    for hit in avoidable_damage_hits(
+        damage_taken, debuffs, actor_lookup, avoidable_ids
+    ):
+        flagged = by_id.get(hit["ability_id"])
+        if flagged is None:
+            continue
+        entries.append(
+            {
+                "player": hit["player"],
+                "class": hit["class"],
+                "name": flagged["name"],
+                "kind": "avoidable_damage",
+                "ability_id": flagged["ability_id"],
+                "icon": flagged["icon"],
+                "timestamp_ms": hit["timestamp_ms"],
+                "target": None,
+                "target_class": None,
+            }
+        )
+
+    heal_absorb_ids = {
+        a["ability_id"] for a in flagged_abilities if a["kind"] == "heal_absorb"
+    }
+    if heal_absorb_ids:
+        intervals = build_debuff_intervals_by_id(debuffs)
+        for (target_id, ability_id), spans in intervals.items():
+            if ability_id not in heal_absorb_ids:
+                continue
+            flagged = by_id.get(ability_id)
+            target = actor_lookup.get(target_id)
+            if flagged is None or target is None:
+                continue
+            for start, _end in spans:
+                entries.append(
+                    {
+                        "player": target["name"],
+                        "class": target.get("class"),
+                        "name": flagged["name"],
+                        "kind": "heal_absorb",
+                        "ability_id": flagged["ability_id"],
+                        "icon": flagged["icon"],
+                        "timestamp_ms": start,
+                        "target": None,
+                        "target_class": None,
+                    }
+                )
+
+    entries.sort(key=lambda e: e["timestamp_ms"])
+    return entries
+
+
+def boss_cast_usage_entries(boss_casts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every boss/add ability cast (see FightRawEvents.boss_casts: hostilityType="Enemies" WCL
+    Casts events, unfiltered by ability or actor -- every NPC in the fight, not just the
+    officer-curated BossFlaggedAbility subset) in the same {player, class, name, kind,
+    ability_id, icon, timestamp_ms, target, target_class} shape fight_ability_usage() produces,
+    so the boss consistency view can plot every distinct boss ability as a "boss timer"
+    alongside player cooldown/consumable usage -- see FightAbilityUsage.usage.
+
+    Only `type == "cast"` events count (not the preceding "begincast"), same reasoning as
+    FightRawEvents.corrosive_spit_casts. "player" holds the casting NPC's own name (e.g. "The
+    Twin Fangs", or an add's name) rather than a raider, since there's no raider side to a boss
+    cast; kind="boss_cast" lets the client render/style it distinctly from a player-cast marker
+    (see boss_consistency.html's isBoss check).
+    """
+    entries = [
+        {
+            "player": cast.get("source_name") or "Boss",
+            "class": None,
+            "name": cast["ability_name"],
+            "kind": "boss_cast",
+            "ability_id": cast.get("abilityGameID"),
+            "icon": cast.get("ability_icon"),
+            "timestamp_ms": cast["timestamp"],
+            "target": None,
+            "target_class": None,
+        }
+        for cast in boss_casts
+        if cast.get("type") == "cast" and cast.get("ability_name")
+    ]
+    entries.sort(key=lambda e: e["timestamp_ms"])
+    return entries
+
+
 # Midnight Falls-specific: getting hit by any of these while holding a Dawn Crystal (marked by
 # the self-applied "Glimmering" debuff) spawns a soak orb on the floor: a mistake regardless of
 # BossFlaggedAbility config, so this is hardcoded rather than officer-configurable.

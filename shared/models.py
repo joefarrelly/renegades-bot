@@ -989,6 +989,26 @@ class FightRawEvents(Base):
     # capture the first time it's opened for one of those (see
     # web/routers/logs.py:_capture_buff_tables), same fallback pattern as position capture.
     buff_tables: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # Every NPC-sourced cast in the fight (WCL Casts dataType, hostilityType=Enemies,
+    # unfiltered by ability or actor -- every boss unit and every add, not just the
+    # BossFlaggedAbility-curated subset above), each event carrying its own `source_name`
+    # (resolved from the report's masterData.actors at ingest time, since this list has no
+    # player roster to fall back on the way FightRawEvents.casts' player-only actors does).
+    # Feeds "boss timers" on the consistency view (see
+    # bot/wcl_analysis.py:boss_cast_usage_entries), a much broader, uncurated companion to the
+    # avoidable-damage/heal-absorb overlay: costs ~20 WCL API points/report (confirmed against
+    # the live API), so unlike damage_taken/debuffs this is a real per-report fetch cost, not
+    # free reanalyze fodder -- see bot/cogs/logs.py's ingestion for the fetch itself. Empty for
+    # pulls ingested before this existed and not backfilled beyond the current season, since
+    # WCL archives reports after ~4 weeks (see CLAUDE.md's Warcraft Logs integration section).
+    boss_casts: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # Distinct {name, ability_id, icon} derived from boss_casts at ingest time, same small
+    # cached-index pattern as damage_ability_names/debuff_ability_names above: lets both the
+    # consistency view's "Boss casts & timers" legend and /settings/'s Ability Display Names
+    # search find a boss cast without unnesting the full boss_casts list per request.
+    boss_cast_ability_names: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 

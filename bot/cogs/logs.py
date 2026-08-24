@@ -465,6 +465,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 hostility_type="Enemies",
             )
         )
+        # Every cast on the "Enemies" side, unfiltered by ability or actor (boss units and adds
+        # alike, though also some Environment-sourced noise -- filtered out below once actor
+        # types are in hand): feeds the consistency view's "boss timers" (see
+        # FightRawEvents.boss_casts). Costs ~20 WCL API points/report (confirmed against the
+        # live API) -- real per-report fetch cost, unlike the free-to-derive avoidable-damage/
+        # heal-absorb overlay above.
+        boss_casts_raw = await fetch_report_events(
+            client,
+            token,
+            code,
+            "Casts",
+            events_start,
+            report["endTime"],
+            hostility_type="Enemies",
+        )
     except ReportArchivedError:
         log.warning(
             "Skipping archived report %s (needs subscriber /user API access)", code
@@ -481,6 +496,20 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
     npc_source_ids = {a["id"] for a in actors if a.get("type") == "NPC"}
     debuffs_by_fight = _group_by_fight(
         [e for e in debuffs_raw if e.get("sourceID") in npc_source_ids]
+    )
+    # npc_source_ids alone isn't enough to isolate real boss/add casts: WCL's masterData
+    # includes a synthetic "Environment" pseudo-actor (id -1) typed as `NPC`/`subType: "Boss"`
+    # (confirmed against a live report), the same sourceID -1 bucket real unattributed boss
+    # ground-effect mechanics (pools, wells, fumes, ...) use -- so an Environment-sourced event
+    # can't be told apart from a real boss mechanic by actor type/id alone (see
+    # SELF_INFLICTED_ABILITY_IDS above, which works around the equivalent damage-event case for
+    # a short hardcoded list). The remaining player-self-effect exclusion (e.g. a Death Knight's
+    # own Anti-Magic Zone periodically re-ticking under sourceID -1) is applied per-fight below
+    # by name, once ability names are resolved: the periodic zone-tick's own abilityGameID isn't
+    # the same id as the player's actual cast (confirmed against a live report: 145629 vs
+    # TrackedAbility's 51052 for Anti-Magic Zone), so it can't be excluded by id here.
+    boss_casts_by_fight = _group_by_fight(
+        [e for e in boss_casts_raw if e.get("sourceID") in npc_source_ids]
     )
 
     # Phase 3: per-fight processing and writes. Each fight still makes its own lighter,
@@ -597,6 +626,25 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     corrosive_spit_by_fight.get(fight["id"], []), fight_start
                 )
             ]
+            # source_name (the casting NPC's own name, e.g. "The Twin Fangs" or an add's name)
+            # is resolved here rather than left to display/analysis time, since actor_name_by_id
+            # covers every actor type (unlike `actors`/actor_lookup elsewhere, which is built
+            # from playerDetails and so only ever has the raid roster) but isn't itself stored
+            # anywhere -- baking it in keeps FightRawEvents.boss_casts self-contained.
+            boss_casts = [
+                {**e, "source_name": actor_name_by_id.get(e.get("sourceID"))}
+                for e in _annotate_ability_names(
+                    _relative_to_fight_start(
+                        boss_casts_by_fight.get(fight["id"], []), fight_start
+                    ),
+                    ability_lookup,
+                )
+                # A boss/add would essentially never share the exact display name of an
+                # officer-tracked player cooldown: drops the sourceID -1 ("Environment")
+                # player-self-effect case noted above (e.g. Anti-Magic Zone re-ticking) while
+                # keeping real Environment-sourced boss mechanics.
+                if e.get("ability_name") not in tracked_by_name
+            ]
             # Fetched per-fight rather than batched with the other event types above: an
             # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
             # API), and even filtering by "everyone who died anywhere in the report" barely
@@ -708,6 +756,8 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     dawn_crystal_debuffs=dawn_crystal_debuffs,
                     corrosive_spit_casts=corrosive_spit_casts,
                     buff_tables=buff_tables,
+                    boss_casts=boss_casts,
+                    boss_cast_ability_names=distinct_ability_names(boss_casts),
                 )
             )
             await _upsert_cast_ability_names(session, casts)

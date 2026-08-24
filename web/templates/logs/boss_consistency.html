@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ boss_name }} consistency | RenegadesBot{% endblock %}
-{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'battle_res': 'Battle rez', 'consumables': 'Consumables', 'death': 'Deaths'} %}
+{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'battle_res': 'Battle rez', 'consumables': 'Consumables', 'death': 'Deaths', 'boss': 'Boss abilities (avoidable/heal-absorb)', 'boss_cast': 'Boss casts & timers'} %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
   <a href="/logs/" class="text-gray-400 hover:text-white">Logs</a>
@@ -23,6 +23,14 @@
 {% if not ability_groups %}
 <p class="text-gray-400 text-sm">No trackable abilities configured.</p>
 {% else %}
+
+{# Boss-mechanic chips/markers get a consistent orange accent app-wide on this page, distinct
+   from every player-cast chip/marker's neutral gray, so "the boss did this" is visually
+   distinguishable from "a raider used this" at a glance -- see setChipActive/buildAbilityUseEl
+   below for the JS side of this. #}
+<style>
+  .ability-chip[data-kind="boss"], .ability-chip[data-kind="boss_cast"] { border-color: rgba(234, 88, 12, 0.5); }
+</style>
 
 {% macro ability_groups_markup(scope) %}
 <div class="space-y-2" data-legend-scope="{{ scope }}">
@@ -373,6 +381,13 @@
     span.dataset.player = use.player;
     span.style.left = use.pct + '%';
 
+    // Boss-mechanic markers (kind="avoidable_damage"/"heal_absorb", see
+    // bot/wcl_analysis.py:boss_ability_usage_entries) get the same orange ring as their
+    // legend chip, instead of every player-cast marker's neutral gray ring, so a boss hit is
+    // visually distinguishable from a raider's own cooldown/consumable use on the timeline.
+    const isBoss = use.kind === 'avoidable_damage' || use.kind === 'heal_absorb' || use.kind === 'boss_cast';
+    const ringClass = isBoss ? 'ring-orange-500' : 'ring-gray-950';
+
     if (use.ability === 'Death') {
       const skull = document.createElement('span');
       skull.className = 'block text-xs leading-none w-3.5 h-3.5 text-center';
@@ -381,12 +396,12 @@
     } else if (use.icon) {
       const img = document.createElement('img');
       img.src = `https://wow.zamimg.com/images/wow/icons/small/${use.icon}`;
-      img.className = 'w-3.5 h-3.5 rounded-full ring-2 ring-gray-950';
+      img.className = `w-3.5 h-3.5 rounded-full ring-2 ${ringClass}`;
       img.alt = '';
       span.appendChild(img);
     } else {
       const dot = document.createElement('span');
-      dot.className = 'block w-2 h-2 rounded-full ring-2 ring-gray-950 bg-gray-400';
+      dot.className = `block w-2 h-2 rounded-full ring-2 ${ringClass} bg-gray-400`;
       span.appendChild(dot);
     }
 
@@ -464,10 +479,16 @@
 
   function setChipActive(chip, active, skipRebuild) {
     chip.classList.toggle('active', active);
-    chip.classList.toggle('border-gray-700', !active);
+    // Boss-mechanic chips (data-kind="boss") stay on the orange accent from their base
+    // border-color CSS rule even when active, rather than switching to the same
+    // border-white/text-white every player-cast chip uses, so the distinction survives
+    // selection instead of disappearing the moment a boss chip is ticked.
+    const isBoss = chip.dataset.kind === 'boss' || chip.dataset.kind === 'boss_cast';
+    chip.classList.toggle('border-gray-700', !active && !isBoss);
     chip.classList.toggle('text-gray-400', !active);
-    chip.classList.toggle('border-white', active);
+    chip.classList.toggle('border-white', active && !isBoss);
     chip.classList.toggle('text-white', active);
+    chip.classList.toggle('border-orange-500', active && isBoss);
     if (chip.dataset.scope === 'player') {
       updatePlayerIndicator();
     } else {
