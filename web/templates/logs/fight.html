@@ -37,20 +37,33 @@
 <span class="{{ text_color }}">{{ name }}</span>
 {% endif %}
 {% endmacro %}
-{# death_label overrides a death's plain killing_ability text for two boss-specific cases:
+{# death_label overrides a death's plain killing_ability text for a few boss-specific cases:
    - Two killing_ability_ids on Twin Fangs both carry WCL's plain "Eternal Venom" name (see
      bot/wcl_analysis.py:ETERNAL_VENOM_TICK_KILL_ABILITY_ID/ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID)
      -- distinguished here so the death log shows a regular tick vs. hitting the stack cap.
-   - On The Coiled Altar, a death with no real killing ability while Mind Control was active
-     (bot/wcl_analysis.py:coiled_altar_mind_control_deaths) is relabeled to say so, instead of
-     reading as an unexplained death. #}
+   - On The Coiled Altar, WCL never logs a real killing ability (Fall damage's pseudo id 3, or
+     nothing at all, shown as "Unknown Ability") for any reason other than falling off the
+     platform's edge -- Mind Control walking/jumping a player off it
+     (bot/wcl_analysis.py:coiled_altar_mind_control_deaths) and Hex Lord Malacrass's Deathguard
+     knockback (bot/wcl_analysis.py:coiled_altar_deathguard_deaths) are the two *confirmed*
+     causes, both shown together when a death matches both (e.g. mind-controlled right up to the
+     edge, then knocked the rest of the way off) -- every such death on this boss defaults to
+     "Fell off the platform" even when neither matches, rather than reading as an unexplained
+     death. #}
 {% macro death_label(death) -%}
 {%- if death.killing_ability_id == 1292348 -%}
 Eternal Venom (stack cap)
 {%- elif death.killing_ability_id == 1290480 -%}
 Eternal Venom (tick)
-{%- elif death.timestamp_ms in coiled_altar_mind_control_deaths -%}
-Mind Control (jumped off the platform)
+{%- elif fight.boss_name == 'The Coiled Altar' and death.killing_ability_id in (none, 3) -%}
+{%- set causes = [] -%}
+{%- if death.timestamp_ms in coiled_altar_mind_control_deaths -%}
+{%- set _ = causes.append('Mind Control') -%}
+{%- endif -%}
+{%- if death.timestamp_ms in coiled_altar_deathguard_deaths -%}
+{%- set _ = causes.append('knockback') -%}
+{%- endif -%}
+Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
 {%- else -%}
 {{ death.killing_ability }}
 {%- endif -%}
