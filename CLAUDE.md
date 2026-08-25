@@ -216,6 +216,14 @@ already-stored `damage_taken`/`debuffs` — no WCL API calls, safe to run anytim
 docker compose exec bot python scripts/backfill_damage_ability_names.py
 ```
 
+One-off recompute of `FightRawEvents.damage_ability_names` using each report's live actor
+types, so a boss-owned Pet-typed actor casting a possessed player's own spec abilities (e.g.
+The Coiled Altar's Mind Control) isn't mistaken for a roster player and left uncaught by the
+script above — re-fetches only cheap actor-list metadata, no event data:
+```bash
+docker compose exec bot python scripts/backfill_ability_name_actor_types.py
+```
+
 One-off backfill of `FightPositionCapture` for pulls ingested before position capture moved into
 ingestion — scoped to one report at a time (defaults to the most recently ingested) rather than
 the whole history, so real WCL point cost can be checked on a small batch first:

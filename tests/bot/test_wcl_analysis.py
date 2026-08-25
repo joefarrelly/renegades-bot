@@ -20,6 +20,7 @@ from bot.wcl_analysis import (
     fight_ability_usage,
     group_soak_death_context,
     mephitic_thrash_violations,
+    player_actor_ids,
     spaced_class_name,
     ulatek_egg_violations,
 )
@@ -114,6 +115,50 @@ def test_distinct_ability_names_excludes_hardcoded_self_inflicted_ids() -> None:
     ]
     result = distinct_ability_names(events, exclude_self_sourced=True)
     assert [a["name"] for a in result] == ["Abyssal Pool"]
+
+
+def test_distinct_ability_names_allowed_source_ids_drops_non_npc_sources() -> None:
+    # e.g. Coiled Altar's Mind Control briefly makes a player (id 1) hostile: their normal
+    # spec ability shouldn't surface as an avoidable-damage candidate alongside the boss's own
+    # ability (sourced from NPC id 99).
+    events = [
+        {"ability_name": "Frostbolt", "abilityGameID": 1, "sourceID": 1, "targetID": 2},
+        {
+            "ability_name": "Bad Puddle",
+            "abilityGameID": 2,
+            "sourceID": 99,
+            "targetID": 2,
+        },
+    ]
+    result = distinct_ability_names(events, allowed_source_ids={99, -1})
+    assert [a["name"] for a in result] == ["Bad Puddle"]
+
+
+def test_distinct_ability_names_exclude_source_ids_drops_roster_players() -> None:
+    events = [
+        {"ability_name": "Frostbolt", "abilityGameID": 1, "sourceID": 1, "targetID": 2},
+        {
+            "ability_name": "Bad Puddle",
+            "abilityGameID": 2,
+            "sourceID": 99,
+            "targetID": 2,
+        },
+    ]
+    result = distinct_ability_names(events, exclude_source_ids={1, 2})
+    assert [a["name"] for a in result] == ["Bad Puddle"]
+
+
+def test_player_actor_ids_collects_ids_across_roles() -> None:
+    details = {
+        "tanks": [{"id": 1, "name": "Alice"}],
+        "healers": [{"id": 2, "name": "Bob"}],
+        "dps": [{"id": 3, "name": "Carol"}],
+    }
+    assert player_actor_ids(details) == {1, 2, 3}
+
+
+def test_player_actor_ids_empty_list_for_filler_fight() -> None:
+    assert player_actor_ids([]) == set()
 
 
 def test_distinct_death_only_ability_names_excludes_names_seen_as_damage() -> None:
