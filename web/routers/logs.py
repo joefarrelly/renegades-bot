@@ -272,6 +272,7 @@ from bot.assignment_notes import parse_assignment_note
 from bot.cogs.logs import ingest_report
 from bot.tracked_abilities import CONSISTENCY_KINDS, load_tracked_abilities
 from bot.wcl_analysis import (
+    COILED_ALTAR_MIND_CONTROL_ABILITY_ID,
     ETERNAL_VENOM_ABILITY_ID,
     active_debuffs_at,
     actors_from_player_details,
@@ -281,6 +282,12 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     caustic_globule_soak_waves,
     character_ability_timeline,
+    coiled_altar_gravebound_deaths,
+    coiled_altar_mind_control_deaths,
+    coiled_altar_soak_death_context,
+    coiled_altar_soak_participation,
+    coiled_altar_soak_sequences,
+    coiled_altar_wail_of_terror_interrupts,
     dawn_crystal_violations,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
@@ -905,6 +912,9 @@ async def _fight_mechanics_context(
             "mephitic_thrash_violations": [],
             "group_soak_sequences": [],
             "group_soak_death_context": {},
+            "coiled_altar_soak_sequences": [],
+            "coiled_altar_soak_participation": {},
+            "coiled_altar_soak_death_context": {},
             "eternal_venom_violations": [],
             "eternal_venom_clean_players": [],
             "has_eternal_venom": False,
@@ -914,6 +924,10 @@ async def _fight_mechanics_context(
             "caustic_globule_soak_participation": [],
             "caustic_globule_orb_explosions": [],
             "eternal_venom_stack_cap_context": {},
+            "coiled_altar_mind_control_deaths": set(),
+            "coiled_altar_mind_control_icon": None,
+            "coiled_altar_gravebound_deaths": set(),
+            "coiled_altar_wail_of_terror_interrupts": [],
             "has_mechanics": False,
         }
 
@@ -965,6 +979,21 @@ async def _fight_mechanics_context(
         damage_taken, deaths_by_player, actor_lookup, roster
     )
     soak_death_context = group_soak_death_context(soak_sequences, deaths_by_player)
+    # Unlike the max_deaths-truncated mechanics above (whose per-hit/violation counts really do
+    # turn into noise once a pull is already being called), a wrongly-labeled death is still
+    # wrongly labeled no matter how many deaths came before it, and the Summary tab's "First
+    # deaths" list always shows every death regardless of max_deaths -- so these run over the
+    # full, untruncated deaths/damage_taken/debuffs rather than the cut-down variables above.
+    full_deaths_by_player = {d["player"]: d for d in deaths_sorted}
+    coiled_altar_sequences = coiled_altar_soak_sequences(
+        raw.damage_taken, raw.debuffs, actor_lookup, full_deaths_by_player, roster
+    )
+    coiled_altar_participation = coiled_altar_soak_participation(
+        coiled_altar_sequences, full_deaths_by_player, roster
+    )
+    coiled_altar_death_context = coiled_altar_soak_death_context(
+        coiled_altar_sequences, full_deaths_by_player
+    )
     venom_violations = eternal_venom_violations(
         debuffs,
         damage_taken,
@@ -1048,6 +1077,24 @@ async def _fight_mechanics_context(
     venom_stack_cap_context = eternal_venom_stack_cap_deaths_context(
         deaths, venom_violations, soak_sequences
     )
+    # Full, untruncated deaths_sorted/raw.debuffs, same reasoning as coiled_altar_sequences above.
+    mind_control_deaths = coiled_altar_mind_control_deaths(
+        deaths_sorted, raw.debuffs, name_to_id
+    )
+    mind_control_icon = next(
+        (
+            e.get("ability_icon")
+            for e in raw.debuffs
+            if e.get("abilityGameID") == COILED_ALTAR_MIND_CONTROL_ABILITY_ID
+        ),
+        None,
+    )
+    gravebound_deaths = coiled_altar_gravebound_deaths(
+        deaths_sorted, raw.debuffs, name_to_id
+    )
+    wail_of_terror_interrupts = coiled_altar_wail_of_terror_interrupts(
+        raw.interrupts, raw.boss_casts, actor_lookup
+    )
     # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
     # output to show, whether or not this particular pull had any violations (has_eternal_venom
     # is data-driven -- the debuff being present -- rather than a violation count, since the
@@ -1058,6 +1105,8 @@ async def _fight_mechanics_context(
         or thrash_violations
         or soak_sequences
         or has_eternal_venom
+        or coiled_altar_sequences
+        or wail_of_terror_interrupts
     )
 
     return {
@@ -1070,6 +1119,9 @@ async def _fight_mechanics_context(
         "mephitic_thrash_violations": thrash_violations,
         "group_soak_sequences": soak_sequences,
         "group_soak_death_context": soak_death_context,
+        "coiled_altar_soak_sequences": coiled_altar_sequences,
+        "coiled_altar_soak_participation": coiled_altar_participation,
+        "coiled_altar_soak_death_context": coiled_altar_death_context,
         "eternal_venom_violations": venom_violations_by_player,
         "eternal_venom_clean_players": venom_clean_players,
         "has_eternal_venom": has_eternal_venom,
@@ -1079,6 +1131,10 @@ async def _fight_mechanics_context(
         "caustic_globule_soak_participation": orb_soak_participation,
         "caustic_globule_orb_explosions": orb_explosions,
         "eternal_venom_stack_cap_context": venom_stack_cap_context,
+        "coiled_altar_mind_control_deaths": mind_control_deaths,
+        "coiled_altar_mind_control_icon": mind_control_icon,
+        "coiled_altar_gravebound_deaths": gravebound_deaths,
+        "coiled_altar_wail_of_terror_interrupts": wail_of_terror_interrupts,
         "has_mechanics": has_mechanics,
     }
 
