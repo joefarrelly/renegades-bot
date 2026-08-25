@@ -206,7 +206,10 @@ def _dedupe_real_fights(fights: list[dict]) -> list[dict]:
 def _annotate_ability_names(
     events: list[dict], ability_lookup: dict[int, dict[str, str | None]]
 ) -> list[dict]:
-    """Resolve abilityGameID/killingAbilityGameID to names/icons via the report's ability list."""
+    """Resolve abilityGameID/killingAbilityGameID/extraAbilityGameID to names/icons via the
+    report's ability list. extraAbilityGameID is WCL's own field name on an Interrupts event for
+    the cast that got cut short (as opposed to abilityGameID, the interrupt spell used).
+    """
     annotated = []
     for event in events:
         event = dict(event)
@@ -218,6 +221,10 @@ def _annotate_ability_names(
             killing_ability = ability_lookup.get(event["killingAbilityGameID"], {})
             event["killing_ability_name"] = killing_ability.get("name")
             event["killing_ability_icon"] = killing_ability.get("icon")
+        if "extraAbilityGameID" in event:
+            extra_ability = ability_lookup.get(event["extraAbilityGameID"], {})
+            event["extra_ability_name"] = extra_ability.get("name")
+            event["extra_ability_icon"] = extra_ability.get("icon")
         annotated.append(event)
     return annotated
 
@@ -500,6 +507,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             report["endTime"],
             hostility_type="Enemies",
         )
+        # Every interrupt landed on an enemy cast, unfiltered by ability/actor -- boss-agnostic,
+        # like boss_casts_raw above. hostilityType scopes an Interrupts event by its *source*
+        # (the interrupting actor), the opposite convention from Debuffs/Casts above: confirmed
+        # against the live API that "Friendlies" (not "Enemies") is what returns a player
+        # interrupting a boss cast. See FightRawEvents.interrupts for the schema and why "time
+        # remaining" isn't derivable from this data.
+        interrupts_raw = await fetch_report_events(
+            client,
+            token,
+            code,
+            "Interrupts",
+            events_start,
+            report["endTime"],
+            hostility_type="Friendlies",
+        )
     except ReportArchivedError:
         log.warning(
             "Skipping archived report %s (needs subscriber /user API access)", code
@@ -531,6 +553,10 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
     boss_casts_by_fight = _group_by_fight(
         [e for e in boss_casts_raw if e.get("sourceID") in npc_source_ids]
     )
+    # No source/target actor-type filtering here (unlike boss_casts_by_fight above): the
+    # interrupter (sourceID) is a player, not an NPC, and hostility_type="Enemies" on the fetch
+    # itself already scopes to interrupts whose target (the cut-short cast) is on the enemy side.
+    interrupts_by_fight = _group_by_fight(interrupts_raw)
 
     # Phase 3: per-fight processing and writes. Each fight still makes its own lighter,
     # non-paginated WCL calls (player details, scoped healing, buff tables, position capture)
@@ -683,6 +709,12 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 # keeping real Environment-sourced boss mechanics.
                 if e.get("ability_name") not in tracked_by_name
             ]
+            interrupts = _annotate_ability_names(
+                _relative_to_fight_start(
+                    interrupts_by_fight.get(fight["id"], []), fight_start
+                ),
+                ability_lookup,
+            )
             # Fetched per-fight rather than batched with the other event types above: an
             # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
             # API), and even filtering by "everyone who died anywhere in the report" barely
@@ -798,6 +830,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     buff_tables=buff_tables,
                     boss_casts=boss_casts,
                     boss_cast_ability_names=distinct_ability_names(boss_casts),
+                    interrupts=interrupts,
                 )
             )
             await _upsert_cast_ability_names(session, casts)
