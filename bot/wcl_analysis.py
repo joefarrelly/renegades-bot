@@ -2161,7 +2161,10 @@ def custom_boss_logic(boss_name: str) -> list[dict[str, str]]:
 
 
 def distinct_ability_names(
-    events: list[dict[str, Any]], exclude_self_sourced: bool = False
+    events: list[dict[str, Any]],
+    exclude_self_sourced: bool = False,
+    allowed_source_ids: set[int] | None = None,
+    exclude_source_ids: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Distinct {name, ability_id, icon} seen in an event list, stored on
     FightRawEvents.damage_ability_names/debuff_ability_names at ingest time.
@@ -2178,6 +2181,15 @@ def distinct_ability_names(
     means self-inflicted" convention already used for FightRawEvents.dawn_crystal_debuffs.
     Also drops SELF_INFLICTED_ABILITY_IDS regardless of source, for spells WCL doesn't attribute
     to their own caster this way (see that constant's own comment).
+
+    `allowed_source_ids`/`exclude_source_ids` filter by sourceID beyond the self-sourced case
+    above -- needed for mechanics like Coiled Altar's Mind Control, which briefly makes a player
+    hostile to the raid: their normal spec abilities then show up as ordinary damage_taken
+    events (sourced from another player, not from themselves), so exclude_self_sourced alone
+    doesn't catch them. Callers with the full report actor list pass `allowed_source_ids` (an
+    NPC-only allow-list, e.g. bot/cogs/logs.py's npc_source_ids); callers working only from an
+    already-stored FightRawEvents row (no live actor types available) pass `exclude_source_ids`
+    (a roster-player deny-list built from the stored player_details via `player_actor_ids`).
     """
     seen: dict[str, dict[str, Any]] = {}
     for event in events:
@@ -2185,6 +2197,11 @@ def distinct_ability_names(
             event.get("sourceID") == event.get("targetID")
             or event.get("abilityGameID") in SELF_INFLICTED_ABILITY_IDS
         ):
+            continue
+        source_id = event.get("sourceID")
+        if allowed_source_ids is not None and source_id not in allowed_source_ids:
+            continue
+        if exclude_source_ids is not None and source_id in exclude_source_ids:
             continue
         name = _ability_name(event)
         if name not in seen:
@@ -2194,6 +2211,26 @@ def distinct_ability_names(
                 "icon": event.get("ability_icon"),
             }
     return sorted(seen.values(), key=lambda a: a["name"])
+
+
+def player_actor_ids(
+    player_details: dict[str, list[dict[str, Any]]] | list,
+) -> set[int]:
+    """Actor ids for every roster player in a fight's player_details.
+
+    Used to build `distinct_ability_names`'s `exclude_source_ids` from an already-stored
+    FightRawEvents row, where the live WCL actor list (and its `type` field) isn't available --
+    see that function's docstring. WCL returns an empty list (not the usual {tanks, healers,
+    dps} dict) for zero-duration filler fights with no roster, same edge case
+    player_talents_from_details handles.
+    """
+    if isinstance(player_details, list):
+        return set()
+    return {
+        player["id"]
+        for role_players in player_details.values()
+        for player in role_players
+    }
 
 
 def distinct_death_only_ability_names(

@@ -232,7 +232,11 @@ async def _backfill_report(
             raw.buffs = fight_buffs
             raw.healing = fight_healing
             raw.debuffs = fight_debuffs
-            raw.damage_ability_names = distinct_ability_names(fight_damage)
+            raw.damage_ability_names = distinct_ability_names(
+                fight_damage,
+                exclude_self_sourced=True,
+                allowed_source_ids=npc_source_ids,
+            )
             raw.debuff_ability_names = distinct_ability_names(fight_debuffs)
 
             db_fight = await session.get(Fight, fight.id)

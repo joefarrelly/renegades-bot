@@ -22,6 +22,7 @@ from sqlalchemy import select  # noqa: E402
 from bot.wcl_analysis import (  # noqa: E402
     distinct_ability_names,
     distinct_death_only_ability_names,
+    player_actor_ids,
 )
 from shared.database import AsyncSessionLocal  # noqa: E402
 from shared.models import FightRawEvents  # noqa: E402
@@ -51,7 +52,9 @@ async def backfill() -> None:
             )
             for row in rows:
                 row.damage_ability_names = distinct_ability_names(
-                    row.damage_taken, exclude_self_sourced=True
+                    row.damage_taken,
+                    exclude_self_sourced=True,
+                    exclude_source_ids=player_actor_ids(row.player_details),
                 )
                 row.debuff_ability_names = distinct_ability_names(row.debuffs)
                 row.death_only_ability_names = distinct_death_only_ability_names(

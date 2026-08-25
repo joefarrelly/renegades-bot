@@ -784,7 +784,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     healing=healing,
                     player_details=player_details,
                     damage_ability_names=distinct_ability_names(
-                        damage_taken, exclude_self_sourced=True
+                        damage_taken,
+                        exclude_self_sourced=True,
+                        allowed_source_ids=npc_source_ids,
                     ),
                     debuff_ability_names=distinct_ability_names(debuffs),
                     death_only_ability_names=distinct_death_only_ability_names(
