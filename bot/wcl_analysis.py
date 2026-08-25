@@ -2108,6 +2108,49 @@ def coiled_altar_mind_control_deaths(
     return flagged
 
 
+# The Coiled Altar-specific: Hex Lord Malacrass casts Deathguard (ability id 1304028) once each
+# time a boss segment's health pool resets to 100% for the next phase, and it knocks the raid
+# back -- anyone knocked off the platform's edge dies the same way a Mind Control fall does (no
+# real killing ability logged, see coiled_altar_mind_control_deaths' docstring). Confirmed
+# against every ingested Heroic pull with a Deathguard cast (report 1zwWVX7jQTPbv9gf): every
+# real-ability-less death shortly after one landed within 4.2-5.6s of the cast, while the pulls
+# where nobody died to the knockback had their next real-ability-less death 100s+ later --
+# COILED_ALTAR_DEATHGUARD_KNOCKBACK_WINDOW_MS clears the confirmed cases with margin while
+# staying well short of that gap.
+COILED_ALTAR_DEATHGUARD_ABILITY_ID = 1304028
+COILED_ALTAR_DEATHGUARD_KNOCKBACK_WINDOW_MS = 8_000
+
+
+def coiled_altar_deathguard_deaths(
+    deaths: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+) -> set[int]:
+    """timestamp_ms of every Coiled Altar death actually caused by Deathguard's knockback,
+    rather than a genuinely unexplained death: a death with no real killing ability (Fall
+    damage's pseudo id 3, or no killingAbilityGameID at all) within
+    COILED_ALTAR_DEATHGUARD_KNOCKBACK_WINDOW_MS of a Deathguard cast. Relabeled wherever the
+    death is shown (fight.html's death_label). Empty for every boss but The Coiled Altar, since
+    that ability id never appears elsewhere.
+    """
+    cast_timestamps = sorted(
+        e["timestamp"]
+        for e in boss_casts
+        if e.get("abilityGameID") == COILED_ALTAR_DEATHGUARD_ABILITY_ID
+        and e.get("type") == "cast"
+    )
+    flagged: set[int] = set()
+    for death in deaths:
+        if death.get("killing_ability_id") not in (None, 3):
+            continue
+        ts = death["timestamp_ms"]
+        if any(
+            0 <= ts - cast_ts <= COILED_ALTAR_DEATHGUARD_KNOCKBACK_WINDOW_MS
+            for cast_ts in cast_timestamps
+        ):
+            flagged.add(ts)
+    return flagged
+
+
 # The Coiled Altar-specific: Gravebound (debuff id 1286837) marks a targeted player with a
 # detonating circle; anyone caught in the blast, including the marked player themselves, spawns
 # 3 ghosts that must be picked up to clear a stack each. Whatever stacks are still uncollected
