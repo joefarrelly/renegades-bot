@@ -728,6 +728,25 @@ Mind Control (jumped off the platform)
     </div>
   {% endcall %}
   {% endif %}
+  {% if coiled_altar_unnerving_fixation_violations %}
+  {% call collapsible_section('Unnerving Fixation ghosts not caught by the frontal') %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for entry in coiled_altar_unnerving_fixation_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span class="text-gray-500 font-mono text-xs w-12 shrink-0">{{ mmss(entry.removed_ts) }}</span>
+        <span style="color: {{ class_colors.get(entry.class, '#ffffff') }}">{{ entry.player }}</span>
+        {% if entry.kind == 'mind_controlled' %}
+        <span class="text-gray-400">got caught by the ghost, applying</span>
+        {{ ability_link(coiled_altar_mind_control_icon, 1297445, 'Mind Control') }}
+        {% else %}
+        <span class="text-gray-400">wasn't cleared with the rest of the wave</span>
+        {% endif %}
+        <span class="text-gray-500">(fixated for {{ '%.1f' | format((entry.removed_ts - entry.applied_ts) / 1000) }}s)</span>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if eternal_venom_violations %}
   {% call collapsible_section('Fails details', is_open=False) %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">

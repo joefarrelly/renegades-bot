@@ -287,6 +287,7 @@ from bot.wcl_analysis import (
     coiled_altar_soak_death_context,
     coiled_altar_soak_participation,
     coiled_altar_soak_sequences,
+    coiled_altar_unnerving_fixation_violations,
     coiled_altar_wail_of_terror_interrupts,
     dawn_crystal_violations,
     eternal_venom_orb_explosions,
@@ -928,6 +929,7 @@ async def _fight_mechanics_context(
             "coiled_altar_mind_control_icon": None,
             "coiled_altar_gravebound_deaths": set(),
             "coiled_altar_wail_of_terror_interrupts": [],
+            "coiled_altar_unnerving_fixation_violations": [],
             "has_mechanics": False,
         }
 
@@ -1095,6 +1097,11 @@ async def _fight_mechanics_context(
     wail_of_terror_interrupts = coiled_altar_wail_of_terror_interrupts(
         raw.interrupts, raw.boss_casts, actor_lookup
     )
+    # Full, untruncated raw.debuffs, same reasoning as coiled_altar_sequences above -- a missed
+    # ghost is a real mistake no matter how many deaths came before.
+    fixation_violations = coiled_altar_unnerving_fixation_violations(
+        raw.debuffs, actor_lookup
+    )
     # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
     # output to show, whether or not this particular pull had any violations (has_eternal_venom
     # is data-driven -- the debuff being present -- rather than a violation count, since the
@@ -1107,6 +1114,7 @@ async def _fight_mechanics_context(
         or has_eternal_venom
         or coiled_altar_sequences
         or wail_of_terror_interrupts
+        or fixation_violations
     )
 
     return {
@@ -1135,6 +1143,7 @@ async def _fight_mechanics_context(
         "coiled_altar_mind_control_icon": mind_control_icon,
         "coiled_altar_gravebound_deaths": gravebound_deaths,
         "coiled_altar_wail_of_terror_interrupts": wail_of_terror_interrupts,
+        "coiled_altar_unnerving_fixation_violations": fixation_violations,
         "has_mechanics": has_mechanics,
     }
 
