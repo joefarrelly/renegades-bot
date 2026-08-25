@@ -282,6 +282,7 @@ from bot.wcl_analysis import (
     build_hp_samples_by_actor,
     caustic_globule_soak_waves,
     character_ability_timeline,
+    coiled_altar_deathguard_deaths,
     coiled_altar_gravebound_deaths,
     coiled_altar_mind_control_deaths,
     coiled_altar_soak_death_context,
@@ -927,6 +928,7 @@ async def _fight_mechanics_context(
             "eternal_venom_stack_cap_context": {},
             "coiled_altar_mind_control_deaths": set(),
             "coiled_altar_mind_control_icon": None,
+            "coiled_altar_deathguard_deaths": set(),
             "coiled_altar_gravebound_deaths": set(),
             "coiled_altar_wail_of_terror_interrupts": [],
             "coiled_altar_unnerving_fixation_violations": [],
@@ -1091,6 +1093,7 @@ async def _fight_mechanics_context(
         ),
         None,
     )
+    deathguard_deaths = coiled_altar_deathguard_deaths(deaths_sorted, raw.boss_casts)
     gravebound_deaths = coiled_altar_gravebound_deaths(
         deaths_sorted, raw.debuffs, name_to_id
     )
@@ -1141,6 +1144,7 @@ async def _fight_mechanics_context(
         "eternal_venom_stack_cap_context": venom_stack_cap_context,
         "coiled_altar_mind_control_deaths": mind_control_deaths,
         "coiled_altar_mind_control_icon": mind_control_icon,
+        "coiled_altar_deathguard_deaths": deathguard_deaths,
         "coiled_altar_gravebound_deaths": gravebound_deaths,
         "coiled_altar_wail_of_terror_interrupts": wail_of_terror_interrupts,
         "coiled_altar_unnerving_fixation_violations": fixation_violations,

@@ -9,6 +9,7 @@ from bot.wcl_analysis import (
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
     caustic_globule_soak_waves,
+    coiled_altar_deathguard_deaths,
     coiled_altar_gravebound_deaths,
     coiled_altar_mind_control_deaths,
     coiled_altar_soak_death_context,
@@ -1651,6 +1652,43 @@ def test_coiled_altar_mind_control_deaths_ignores_death_long_after_mc_fell_off()
         },
     ]
     assert coiled_altar_mind_control_deaths(deaths, debuffs, {"Alice": 1}) == set()
+
+
+def test_coiled_altar_deathguard_deaths_flags_fall_shortly_after_cast() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 280000, "killing_ability_id": None}]
+    boss_casts = [
+        {"timestamp": 275000, "abilityGameID": 1304028, "type": "cast"},
+    ]
+    assert coiled_altar_deathguard_deaths(deaths, boss_casts) == {280000}
+
+
+def test_coiled_altar_deathguard_deaths_ignores_real_killing_ability() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 280000, "killing_ability_id": 99}]
+    boss_casts = [
+        {"timestamp": 275000, "abilityGameID": 1304028, "type": "cast"},
+    ]
+    assert coiled_altar_deathguard_deaths(deaths, boss_casts) == set()
+
+
+def test_coiled_altar_deathguard_deaths_ignores_death_without_cast() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 280000, "killing_ability_id": 3}]
+    assert coiled_altar_deathguard_deaths(deaths, []) == set()
+
+
+def test_coiled_altar_deathguard_deaths_ignores_death_long_after_cast() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 300000, "killing_ability_id": 3}]
+    boss_casts = [
+        {"timestamp": 275000, "abilityGameID": 1304028, "type": "cast"},
+    ]
+    assert coiled_altar_deathguard_deaths(deaths, boss_casts) == set()
+
+
+def test_coiled_altar_deathguard_deaths_ignores_death_before_cast() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 274000, "killing_ability_id": 3}]
+    boss_casts = [
+        {"timestamp": 275000, "abilityGameID": 1304028, "type": "cast"},
+    ]
+    assert coiled_altar_deathguard_deaths(deaths, boss_casts) == set()
 
 
 def test_coiled_altar_gravebound_deaths_flags_own_ghosts_uncollected() -> None:
