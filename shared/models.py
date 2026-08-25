@@ -1009,6 +1009,17 @@ class FightRawEvents(Base):
     boss_cast_ability_names: Mapped[list] = mapped_column(
         JSON, default=list, server_default="[]"
     )
+    # Every interrupt landed on an enemy cast this fight (WCL Interrupts dataType, unfiltered by
+    # ability or actor -- boss-agnostic, like boss_casts above). Each event's `abilityGameID` is
+    # the interrupt spell used, `extraAbilityGameID` the boss spell that got cut short (WCL's own
+    # naming) -- confirmed against the live API that a normal cast-time spell has no distinct
+    # "successfully completed" event in the Casts table to measure a full duration against, only
+    # `begincast`, so an interrupt is reported as elapsed-into-cast (see
+    # bot/wcl_analysis.py:coiled_altar_wail_of_terror_interrupts) rather than time remaining.
+    # Costs a real per-report WCL fetch like boss_casts, not free reanalyze fodder. Empty for
+    # pulls ingested before this existed and not backfilled beyond the current season (WCL
+    # archives reports after ~4 weeks, see CLAUDE.md's Warcraft Logs integration section).
+    interrupts: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 

@@ -37,15 +37,20 @@
 <span class="{{ text_color }}">{{ name }}</span>
 {% endif %}
 {% endmacro %}
-{# Two killing_ability_ids on Twin Fangs both carry WCL's plain "Eternal Venom" name (see
-   bot/wcl_analysis.py:ETERNAL_VENOM_TICK_KILL_ABILITY_ID/ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID)
-   -- venom_death_label relabels them so the death log distinguishes a regular tick from hitting
-   the stack cap. #}
-{% macro venom_death_label(death) -%}
+{# death_label overrides a death's plain killing_ability text for two boss-specific cases:
+   - Two killing_ability_ids on Twin Fangs both carry WCL's plain "Eternal Venom" name (see
+     bot/wcl_analysis.py:ETERNAL_VENOM_TICK_KILL_ABILITY_ID/ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID)
+     -- distinguished here so the death log shows a regular tick vs. hitting the stack cap.
+   - On The Coiled Altar, a death with no real killing ability while Mind Control was active
+     (bot/wcl_analysis.py:coiled_altar_mind_control_deaths) is relabeled to say so, instead of
+     reading as an unexplained death. #}
+{% macro death_label(death) -%}
 {%- if death.killing_ability_id == 1292348 -%}
 Eternal Venom (stack cap)
 {%- elif death.killing_ability_id == 1290480 -%}
 Eternal Venom (tick)
+{%- elif death.timestamp_ms in coiled_altar_mind_control_deaths -%}
+Mind Control (jumped off the platform)
 {%- else -%}
 {{ death.killing_ability }}
 {%- endif -%}
@@ -85,6 +90,25 @@ Eternal Venom (tick)
 </span>
 {% endif %}
 {% endmacro %}
+{% macro coiled_altar_soak_death_note(death) %}
+{% set ctx = coiled_altar_soak_death_context.get(death.player) %}
+{% if ctx %}
+<span class="text-xs text-gray-400">
+  {% if ctx.kind == 'unsoaked' %}
+  (too few soaked{% if ctx.co_soakers %}: {% for p in ctx.co_soakers %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %})
+  {% elif ctx.already_marked %}
+  (hit again before their own Guillotine mark fell off)
+  {% else %}
+  (soaked with {% for p in ctx.co_soakers %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% else %}no one else{% endfor %})
+  {% endif %}
+</span>
+{% endif %}
+{% endmacro %}
+{% macro coiled_altar_gravebound_death_note(death) %}
+{% if death.timestamp_ms in coiled_altar_gravebound_deaths %}
+<span class="text-xs text-gray-400">(didn't collect all their ghosts in time)</span>
+{% endif %}
+{% endmacro %}
 {% macro venom_stack_cap_death_note(death) %}
 {% set ctx = eternal_venom_stack_cap_context.get(death.timestamp_ms) %}
 {% if ctx %}
@@ -98,16 +122,22 @@ Eternal Venom (tick)
 {% endif %}
 {% endmacro %}
 {% macro death_summary(death) %}
+{# A Mind Control death's real icon/spell id (1297445) is substituted in for its plain
+   killing_ability_icon/killing_ability_id (blank, or Fall damage's pseudo id 3, neither of
+   which has a real Wowhead spell page) wherever death_label relabels it. #}
+{% set is_mind_control_death = death.timestamp_ms in coiled_altar_mind_control_deaths %}
 <span class="text-gray-400 text-xs font-mono w-12 shrink-0">{{ mmss(death.timestamp_ms) }}</span>
 <span class="font-medium text-sm" style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
 <span class="flex items-center gap-1 text-xs text-gray-400">
   killed by
-  {{ ability_link(death.killing_ability_icon, death.killing_ability_id, venom_death_label(death), 'text-gray-300') }}
+  {{ ability_link(coiled_altar_mind_control_icon if is_mind_control_death else death.killing_ability_icon, 1297445 if is_mind_control_death else death.killing_ability_id, death_label(death), 'text-gray-300') }}
   {% if death.killing_ability_overkill %}
   <span class="text-gray-400">({{ '{:,}'.format(death.killing_ability_overkill) }} overkill)</span>
   {% endif %}
   {{ group_soak_death_note(death) }}
   {{ venom_stack_cap_death_note(death) }}
+  {{ coiled_altar_soak_death_note(death) }}
+  {{ coiled_altar_gravebound_death_note(death) }}
 </span>
 {% set unused = death.cooldown_status | selectattr('available') | list %}
 {% if unused %}
@@ -308,12 +338,15 @@ Eternal Venom (tick)
   {% else %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
     {% for death in first_deaths[:6] %}
+    {% set is_mind_control_death = death.timestamp_ms in coiled_altar_mind_control_deaths %}
     <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
       <span style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
       <span>died to</span>
-      {{ ability_link(death.killing_ability_icon, death.killing_ability_id, venom_death_label(death)) }}
+      {{ ability_link(coiled_altar_mind_control_icon if is_mind_control_death else death.killing_ability_icon, 1297445 if is_mind_control_death else death.killing_ability_id, death_label(death)) }}
       {{ group_soak_death_note(death) }}
       {{ venom_stack_cap_death_note(death) }}
+      {{ coiled_altar_soak_death_note(death) }}
+      {{ coiled_altar_gravebound_death_note(death) }}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}
@@ -612,6 +645,84 @@ Eternal Venom (tick)
           </div>
           {% endfor %}
         </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if coiled_altar_soak_sequences %}
+  {% call collapsible_section('Guillotine group soak') %}
+    {% macro coiled_altar_soak_occurrence(seq) %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-xs font-mono text-gray-500">{{ mmss(seq.timestamp_ms) }}</span>
+        {% if seq.enough %}
+        <span class="text-xs text-green-400 uppercase tracking-wide">Soaked</span>
+        {% else %}
+        <span class="text-xs text-red-400 uppercase tracking-wide">Not enough ({{ seq.soaked | length }} hit)</span>
+        {% endif %}
+      </div>
+      <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+        {% for p in seq.soaked %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}" {% if p.already_marked %}title="Hit again before their Guillotine mark fell off -- always fatal"{% endif %}>{{ p.player }}{% if p.already_marked %}<span class="text-red-400 font-bold">*</span>{% endif %}</span>
+        {% else %}
+        <span class="text-gray-600">none</span>
+        {% endfor %}
+      </div>
+      {% if seq.dead %}
+      <div class="text-xs text-gray-500 mt-1.5">
+        Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endmacro %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+      <div class="space-y-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide">Group 1</div>
+        {% for seq in coiled_altar_soak_sequences | selectattr('group', 'equalto', 1) %}
+        {{ coiled_altar_soak_occurrence(seq) }}
+        {% endfor %}
+      </div>
+      <div class="space-y-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide">Group 2</div>
+        {% for seq in coiled_altar_soak_sequences | selectattr('group', 'equalto', 2) %}
+        {{ coiled_altar_soak_occurrence(seq) }}
+        {% endfor %}
+      </div>
+    </div>
+    <div class="space-y-3">
+      {% if coiled_altar_soak_participation %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Never soaked this pull</div>
+        {% if coiled_altar_soak_participation.missed %}
+        <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+          {% for p in coiled_altar_soak_participation.missed %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-sm text-green-400">Everyone soaked at least once</div>
+        {% endif %}
+        {% if coiled_altar_soak_participation.dead %}
+        <div class="text-xs text-gray-300 mt-1">
+          Dead before first occurrence: {% for p in coiled_altar_soak_participation.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if coiled_altar_wail_of_terror_interrupts %}
+  {% call collapsible_section('Wail of Terror interrupts') %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for entry in coiled_altar_wail_of_terror_interrupts %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span class="text-gray-500 font-mono text-xs w-12 shrink-0">{{ mmss(entry.timestamp_ms) }}</span>
+        <span style="color: {{ class_colors.get(entry.class, '#ffffff') }}">{{ entry.player }}</span>
+        <span class="text-gray-400">kicked with</span>
+        {{ ability_link(entry.ability_icon, entry.ability_id, entry.ability_name or 'Unknown Ability') }}
+        <span class="text-gray-500">({{ '%.1f' | format(entry.elapsed_ms / 1000) }}s into the cast)</span>
       </div>
       {% endfor %}
     </div>

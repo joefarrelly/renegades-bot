@@ -2058,6 +2058,420 @@ def eternal_venom_stack_cap_deaths_context(
     return context
 
 
+# The Coiled Altar-specific: Mind Control (debuff ability id 1297445) briefly makes a player
+# hostile and can walk/jump them off the platform's edge. A death from that fall carries no
+# real killing ability -- WCL logs either "Fall damage" (its reserved pseudo id 3, see
+# fight.html's reserved_pseudo_ability_ids) or nothing at all (no killingAbilityGameID, shown as
+# "Unknown Ability") -- indistinguishable from a genuinely unexplained death unless the player
+# was actually under Mind Control's effect when they died. COILED_ALTAR_MIND_CONTROL_FALL_WINDOW_MS
+# allows the debuff to have fallen off up to a few seconds before the death, since a player
+# broken out of Mind Control mid-air keeps falling to their death anyway. Confirmed against
+# every ingested Heroic pull (report 1zwWVX7jQTPbv9gf): the death-to-debuff-end gap for a real
+# MC fall is bimodal, either near-instant (under 25ms, the debuff and death landing in the same
+# log tick) or 2.8-6.8s (control returned before the player hit the ground) -- checked against
+# the VODs for the three largest gaps (Acedyas/Danii on pull 12, Kíímo on pull 14, all confirmed
+# genuine), and the next-nearest unrelated MC use before a death was 16s+ away, so 7.5s clears
+# every real case with margin while staying well short of that noise floor.
+COILED_ALTAR_MIND_CONTROL_ABILITY_ID = 1297445
+COILED_ALTAR_MIND_CONTROL_FALL_WINDOW_MS = 7_500
+
+
+def coiled_altar_mind_control_deaths(
+    deaths: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    name_to_id: dict[str, int],
+) -> set[int]:
+    """timestamp_ms of every Coiled Altar death actually caused by Mind Control walking/jumping
+    the player off the platform's edge, rather than a genuinely unexplained death: a death with
+    no real killing ability (Fall damage's pseudo id 3, or no killingAbilityGameID at all) where
+    Mind Control (COILED_ALTAR_MIND_CONTROL_ABILITY_ID) was active on that player, or had fallen
+    off no more than COILED_ALTAR_MIND_CONTROL_FALL_WINDOW_MS earlier. Relabeled wherever the
+    death is shown (fight.html's death_label). Empty for every boss but The Coiled Altar, since
+    that debuff id never appears elsewhere.
+    """
+    intervals = build_debuff_intervals_by_id(debuffs)
+    flagged: set[int] = set()
+    for death in deaths:
+        if death.get("killing_ability_id") not in (None, 3):
+            continue
+        target_id = name_to_id.get(death["player"])
+        if target_id is None:
+            continue
+        ts = death["timestamp_ms"]
+        spans = intervals.get((target_id, COILED_ALTAR_MIND_CONTROL_ABILITY_ID), [])
+        if any(
+            start <= ts
+            and (end is None or ts - end <= COILED_ALTAR_MIND_CONTROL_FALL_WINDOW_MS)
+            for start, end in spans
+        ):
+            flagged.add(ts)
+    return flagged
+
+
+# The Coiled Altar-specific: Gravebound (debuff id 1286837) marks a targeted player with a
+# detonating circle; anyone caught in the blast, including the marked player themselves, spawns
+# 3 ghosts that must be picked up to clear a stack each. Whatever stacks are still uncollected
+# when the debuff's own duration runs out deal a penalty hit -- 1297906 in the common case,
+# 1308330 in a rarer, apparently smaller-magnitude case (the two were never confirmed as distinct
+# thresholds, just that both only ever fire at/right after Gravebound falls off). Also hits
+# anyone standing too close to someone else's explosion, so a death to either id doesn't
+# necessarily mean the dead player's own ghosts went uncollected.
+COILED_ALTAR_GRAVEBOUND_DEBUFF_ID = 1286837
+COILED_ALTAR_GRAVEBOUND_PENALTY_ABILITY_IDS = {1297906, 1308330}
+# How soon after Gravebound falls off its penalty hit can land and still count as the dead
+# player's own ghosts rather than a bystander caught in someone else's explosion: confirmed
+# against every ingested pull's Gravebound-penalty death (report 1zwWVX7jQTPbv9gf and others) --
+# every one where the dead player had actually carried the debuff landed within 1735ms of it
+# falling off; the remaining deaths to the same ability ids had no Gravebound debuff on that
+# player at all, confirming the two cases are genuinely distinguishable rather than a
+# tolerance/measurement gap.
+COILED_ALTAR_GRAVEBOUND_PENALTY_WINDOW_MS = 2_000
+
+
+def coiled_altar_gravebound_deaths(
+    deaths: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    name_to_id: dict[str, int],
+) -> set[int]:
+    """timestamp_ms of every Coiled Altar death actually caused by the player's own Gravebound
+    debuff running out with ghosts left uncollected, rather than a bystander caught in someone
+    else's explosion or a death to unrelated damage that merely happened while Gravebound was
+    also active: a death to the penalty ability
+    (COILED_ALTAR_GRAVEBOUND_PENALTY_ABILITY_IDS) where the dead player themselves had Gravebound
+    (COILED_ALTAR_GRAVEBOUND_DEBUFF_ID) active, or had just had it fall off, within
+    COILED_ALTAR_GRAVEBOUND_PENALTY_WINDOW_MS. Shown as a note wherever the death is shown
+    (fight.html's coiled_altar_gravebound_death_note). Empty for every boss but The Coiled Altar,
+    since that debuff id never appears elsewhere.
+    """
+    intervals = build_debuff_intervals_by_id(debuffs)
+    flagged: set[int] = set()
+    for death in deaths:
+        if (
+            death.get("killing_ability_id")
+            not in COILED_ALTAR_GRAVEBOUND_PENALTY_ABILITY_IDS
+        ):
+            continue
+        target_id = name_to_id.get(death["player"])
+        if target_id is None:
+            continue
+        ts = death["timestamp_ms"]
+        spans = intervals.get((target_id, COILED_ALTAR_GRAVEBOUND_DEBUFF_ID), [])
+        if any(
+            start <= ts
+            and (end is None or ts - end <= COILED_ALTAR_GRAVEBOUND_PENALTY_WINDOW_MS)
+            for start, end in spans
+        ):
+            flagged.add(ts)
+    return flagged
+
+
+# The Coiled Altar-specific: Guillotine (first phase, ability id 1283594) / Grim Guillotine
+# (last phase, id 1299296) hits the raid, splitting its damage across whoever it lands on --
+# survivable if it lands on at least COILED_ALTAR_SOAK_MIN_SOAKERS people, since the raid is
+# meant to alternate two groups intercepting it each time it fires. If fewer than that
+# intercept it, the split isn't enough to make it survivable for them *and* the rest of the
+# raid additionally takes an unsplit hit from Execution (1283606) / Grim Execution (1299301) --
+# confirmed against every ingested Heroic/Normal pull (report 1zwWVX7jQTPbv9gf and others): every
+# occurrence with fewer than 5 Guillotine/Grim Guillotine targets also hit everyone alive,
+# soakers included, with Execution/Grim Execution at the same moment.
+COILED_ALTAR_SOAK_ABILITY_IDS = {1283594, 1299296}
+COILED_ALTAR_SOAK_FAIL_ABILITY_IDS = {1283606, 1299301}
+COILED_ALTAR_SOAK_MIN_SOAKERS = 5
+# Confirmed against every ingested pull: a single occurrence's Guillotine/Execution events
+# (whether split cleanly or not) land within 0-69ms of each other, while separate occurrences
+# are 85000ms+ apart.
+COILED_ALTAR_SOAK_CLUSTER_WINDOW_MS = 100
+# Being hit by Guillotine/Grim Guillotine applies a same-named debuff (1307425/1307652 -- a
+# different id than the damage ability itself) that lingers long after the hit; getting hit
+# again while it's still up is fatal even in an otherwise-properly-split occurrence, since the
+# raid is meant to alternate two groups and coming back around before your own mark falls off
+# means you took a hit meant for the other group's turn. Confirmed against two real ingested
+# Heroic pulls (fights 1373/1374, report 1zwWVX7jQTPbv9gf): Timygosa was hit by Guillotine in
+# occurrence 1 (marking them at 48011/48007), then hit again in occurrence 2 (~85s later) while
+# that mark was still open -- WCL logs the second hit as an applydebuffstack rather than a fresh
+# applydebuff -- and that second hit is what killed them; a survivor hit in the same occurrence
+# (e.g. Anointedpala) had their mark fall off cleanly ~100s after being applied, well before
+# their group's next turn ~5 minutes later.
+COILED_ALTAR_SOAK_MARKER_DEBUFF_IDS = {1307425, 1307652}
+
+
+def coiled_altar_soak_sequences(
+    damage_taken: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every occurrence of Coiled Altar's Guillotine/Grim Guillotine group soak, one entry per
+    cast rather than grouped into fixed-size sequences (unlike Twin Fangs' three-wave Group
+    Soak, this fires a single hit each time rather than a fixed pattern). Empty for every boss
+    but The Coiled Altar, since COILED_ALTAR_SOAK_ABILITY_IDS never appears elsewhere.
+
+    Each entry is {timestamp_ms, group: 1 | 2, soaked: [{player, class, already_marked}, ...],
+    enough: bool, dead: [{player, class}, ...]}. `soaked` is whoever Guillotine/Grim Guillotine
+    landed on regardless of `enough` (see that field's own docstring in
+    COILED_ALTAR_SOAK_ABILITY_IDS' comment for why a too-small group still counts as having
+    intercepted it), sorted by name. `already_marked` is whether that player was hit while still
+    carrying an earlier occurrence's Guillotine/Grim Guillotine debuff (see
+    COILED_ALTAR_SOAK_MARKER_DEBUFF_IDS) -- always fatal, so worth calling out even inside an
+    `enough` occurrence. `enough` is whether the occurrence met COILED_ALTAR_SOAK_MIN_SOAKERS.
+    `group` alternates 1/2 by occurrence order, confirmed against every multi-occurrence ingested
+    pull: the same roster half reappears every other occurrence. `dead` is roster members not in
+    `soaked` who had already died by this occurrence's timestamp -- shown alongside each
+    occurrence so a raid-wide wipe cascade after an earlier death doesn't read as though the
+    other group's members were all somehow present but skipped.
+    """
+    events = [
+        e
+        for e in damage_taken
+        if e.get("abilityGameID")
+        in COILED_ALTAR_SOAK_ABILITY_IDS | COILED_ALTAR_SOAK_FAIL_ABILITY_IDS
+    ]
+    if not events:
+        return []
+    events = sorted(events, key=lambda e: e["timestamp"])
+
+    clusters: list[list[dict[str, Any]]] = []
+    for event in events:
+        if (
+            clusters
+            and event["timestamp"] - clusters[-1][-1]["timestamp"]
+            <= COILED_ALTAR_SOAK_CLUSTER_WINDOW_MS
+        ):
+            clusters[-1].append(event)
+        else:
+            clusters.append([event])
+
+    marker_intervals = build_debuff_intervals_by_id(debuffs)
+
+    def already_marked(target_id: int, ts: int) -> bool:
+        for marker_id in COILED_ALTAR_SOAK_MARKER_DEBUFF_IDS:
+            for start, end in marker_intervals.get((target_id, marker_id), []):
+                if start < ts - COILED_ALTAR_SOAK_CLUSTER_WINDOW_MS and (
+                    end is None or ts <= end
+                ):
+                    return True
+        return False
+
+    sequences = []
+    for occurrence_number, cluster in enumerate(clusters):
+        timestamp_ms = cluster[0]["timestamp"]
+        soaked_ids = {
+            e["targetID"]
+            for e in cluster
+            if e["abilityGameID"] in COILED_ALTAR_SOAK_ABILITY_IDS
+        }
+        soaked = sorted(
+            (
+                {
+                    "player": actor_lookup[tid]["name"],
+                    "class": actor_lookup[tid].get("class"),
+                    "already_marked": already_marked(tid, timestamp_ms),
+                }
+                for tid in soaked_ids
+                if tid in actor_lookup
+            ),
+            key=lambda p: p["player"],
+        )
+        soaked_names = {p["player"] for p in soaked}
+        dead = sorted(
+            (
+                {"player": r["name"], "class": r["class"]}
+                for r in roster
+                if r["name"] not in soaked_names
+                and r["name"] in deaths_by_player
+                and deaths_by_player[r["name"]]["timestamp_ms"] <= timestamp_ms
+            ),
+            key=lambda p: p["player"],
+        )
+        sequences.append(
+            {
+                "timestamp_ms": timestamp_ms,
+                "group": 1 if occurrence_number % 2 == 0 else 2,
+                "soaked": soaked,
+                "enough": len(soaked) >= COILED_ALTAR_SOAK_MIN_SOAKERS,
+                "dead": dead,
+            }
+        )
+    return sequences
+
+
+def coiled_altar_soak_participation(
+    soak_sequences: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Roster members who never soaked Guillotine/Grim Guillotine all pull, split into a real
+    assignment miss (`missed`) vs. already dead before the raid's first occurrence and so never
+    had a chance (`dead`).
+
+    Empty (`{}`, not just empty lists) until there have been at least two occurrences: with only
+    one, half the raid's alternating soak groups legitimately hasn't had a turn yet, so listing
+    them as a miss would be a false positive on every single pull. Once a second occurrence has
+    happened, both groups have had at least one turn, so anyone still absent from every
+    occurrence's `soaked` list is worth flagging.
+    """
+    if len(soak_sequences) < 2:
+        return {}
+    soaked_anywhere = {p["player"] for seq in soak_sequences for p in seq["soaked"]}
+    not_soaked = [r for r in roster if r["name"] not in soaked_anywhere]
+    first_ts = soak_sequences[0]["timestamp_ms"]
+    missed = sorted(
+        (
+            {"player": r["name"], "class": r["class"]}
+            for r in not_soaked
+            if not (
+                r["name"] in deaths_by_player
+                and deaths_by_player[r["name"]]["timestamp_ms"] <= first_ts
+            )
+        ),
+        key=lambda p: p["player"],
+    )
+    dead = sorted(
+        (
+            {"player": r["name"], "class": r["class"]}
+            for r in not_soaked
+            if r["name"] in deaths_by_player
+            and deaths_by_player[r["name"]]["timestamp_ms"] <= first_ts
+        ),
+        key=lambda p: p["player"],
+    )
+    return {"missed": missed, "dead": dead}
+
+
+def coiled_altar_soak_death_context(
+    soak_sequences: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """For every roster member killed by Coiled Altar's group soak, either directly
+    (Guillotine/Grim Guillotine, COILED_ALTAR_SOAK_ABILITY_IDS -- the split damage still killed
+    them) or by the raid-wide shortfall hit (Execution/Grim Execution,
+    COILED_ALTAR_SOAK_FAIL_ABILITY_IDS -- too few people intercepted it), which occurrence and
+    who else was actually in the (possibly too-small) soaking group.
+
+    Matched by proximity, same reasoning as group_soak_death_context: the nearest occurrence's
+    timestamp_ms to the death's own timestamp_ms.
+
+    Returns {player: {"kind": "soaked" | "unsoaked", "enough": bool, "already_marked": bool,
+    "co_soakers": [...]}} -- "soaked" is a direct Guillotine/Grim Guillotine kill (co_soakers
+    excludes the dead player; "already_marked" is whether they were hit while still carrying an
+    earlier occurrence's mark, see COILED_ALTAR_SOAK_MARKER_DEBUFF_IDS -- always False for
+    "unsoaked", since that death is caused by the raid-wide shortfall hit, not the marker).
+    "unsoaked" is an Execution/Grim Execution kill (co_soakers is simply that occurrence's whole
+    too-small soaked list, since the dead player wasn't in it). Empty for every boss but The
+    Coiled Altar, and omits any death that can't be matched to an occurrence (shouldn't happen
+    on a real pull).
+    """
+    context: dict[str, dict[str, Any]] = {}
+    for player, death in deaths_by_player.items():
+        kind = None
+        if death.get("killing_ability_id") in COILED_ALTAR_SOAK_ABILITY_IDS:
+            kind = "soaked"
+        elif death.get("killing_ability_id") in COILED_ALTAR_SOAK_FAIL_ABILITY_IDS:
+            kind = "unsoaked"
+        else:
+            continue
+        candidates = (
+            [
+                seq
+                for seq in soak_sequences
+                if any(p["player"] == player for p in seq["soaked"])
+            ]
+            if kind == "soaked"
+            else soak_sequences
+        )
+        if not candidates:
+            continue
+        best = min(
+            candidates, key=lambda seq: abs(seq["timestamp_ms"] - death["timestamp_ms"])
+        )
+        co_soakers = [p for p in best["soaked"] if p["player"] != player]
+        already_marked = kind == "soaked" and any(
+            p["player"] == player and p["already_marked"] for p in best["soaked"]
+        )
+        context[player] = {
+            "kind": kind,
+            "enough": best["enough"],
+            "already_marked": already_marked,
+            "co_soakers": co_soakers,
+        }
+    return context
+
+
+# The Coiled Altar-specific: Wail of Terror (begincast ability id 1286399) is a boss cast worth
+# tracking who interrupts it and how promptly. Confirmed against the live WCL API (report
+# 1zwWVX7jQTPbv9gf): a cast-time spell has no distinct "completed successfully" event in the
+# Casts table to measure a full duration against -- only `begincast`, and a `cast` event that
+# (cross-checked against every ingested pull with any real interrupts) coincides almost exactly
+# with the Interrupts table's own interrupt event, not with the cast bar's natural end. So there's
+# no reliable way to compute time *remaining* when kicked; elapsed_ms (time into the cast) is
+# reported instead, which needs no assumed cast-time constant.
+COILED_ALTAR_WAIL_OF_TERROR_BEGINCAST_ABILITY_ID = 1286399
+
+
+def coiled_altar_wail_of_terror_interrupts(
+    interrupts: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every successful interrupt of Coiled Altar's Wail of Terror, in cast order: who kicked
+    it, with what, and elapsed_ms (how far into the cast it landed -- see
+    COILED_ALTAR_WAIL_OF_TERROR_BEGINCAST_ABILITY_ID's comment for why this isn't time
+    remaining). Empty for every boss but The Coiled Altar, since that begincast ability id never
+    appears elsewhere.
+
+    Matched by finding, for each Interrupts-table event whose extraAbilityGameID is Wail of
+    Terror's begincast id, the latest `begincast` event for the same boss actor (targetID/
+    targetInstance on the interrupt == sourceID/sourceInstance on the begincast) at or before the
+    interrupt's own timestamp -- the cast currently in progress on that specific boss instance.
+    """
+    begincasts = sorted(
+        (
+            e
+            for e in boss_casts
+            if e.get("abilityGameID")
+            == COILED_ALTAR_WAIL_OF_TERROR_BEGINCAST_ABILITY_ID
+            and e.get("type") == "begincast"
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    entries = []
+    for interrupt in interrupts:
+        if (
+            interrupt.get("extraAbilityGameID")
+            != COILED_ALTAR_WAIL_OF_TERROR_BEGINCAST_ABILITY_ID
+        ):
+            continue
+        ts = interrupt["timestamp"]
+        matching_begincast = max(
+            (
+                b
+                for b in begincasts
+                if b["timestamp"] <= ts
+                and b.get("sourceID") == interrupt.get("targetID")
+                and b.get("sourceInstance") == interrupt.get("targetInstance")
+            ),
+            key=lambda b: b["timestamp"],
+            default=None,
+        )
+        if matching_begincast is None:
+            continue
+        source_id = interrupt.get("sourceID")
+        actor = actor_lookup.get(source_id, {})
+        entries.append(
+            {
+                "timestamp_ms": ts,
+                "player": actor.get("name"),
+                "class": actor.get("class"),
+                "ability_id": interrupt.get("abilityGameID"),
+                "ability_name": interrupt.get("ability_name"),
+                "ability_icon": interrupt.get("ability_icon"),
+                "elapsed_ms": ts - matching_begincast["timestamp"],
+            }
+        )
+    return sorted(entries, key=lambda e: e["timestamp_ms"])
+
+
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
 # mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
 # Boss.name -- same matching convention as _fight_view_context's boss lookup in
@@ -2065,6 +2479,59 @@ def eternal_venom_stack_cap_deaths_context(
 # what's being auto-detected for a boss without reading this module. Kept next to the logic it
 # describes so the two can't drift apart.
 CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
+    "the coiled altar": [
+        {
+            "title": "Mind Control death labels",
+            "description": (
+                "A death with no real killing ability (Fall damage, or nothing at all) while "
+                "Mind Control was active on that player, or had fallen off within the last few "
+                'seconds, is relabeled "Mind Control (jumped off the platform)" wherever the '
+                "death is shown (Summary/Details/Player), instead of reading as an unexplained "
+                "death."
+            ),
+        },
+        {
+            "title": "Gravebound death notes",
+            "description": (
+                "Gravebound detonates on a targeted player, spawning 3 ghosts (for anyone "
+                "caught in the blast, including the target) that must be picked up to clear a "
+                "stack each; whatever's left uncollected when the debuff runs out deals a "
+                "penalty hit. A death to that hit shows \"(didn't collect all their ghosts in "
+                'time)" wherever the death is shown (Summary/Details/Player), but only for the '
+                "player whose own Gravebound it was -- a bystander killed by standing too close "
+                "to someone else's explosion isn't flagged."
+            ),
+        },
+        {
+            "title": "Guillotine group soak",
+            "description": (
+                "Guillotine (Grim Guillotine in the last phase) hits the raid, splitting its "
+                "damage across whoever it lands on -- survivable if it lands on at least 5 "
+                "people, since the raid alternates two groups intercepting it each time it "
+                "fires. Every occurrence shows who was in the soak, split into the two "
+                "alternating groups' own columns; a full list of anyone who never soaked all "
+                "pull is shown once there have been at least two occurrences (with only one, "
+                "the group that hasn't had a turn yet would otherwise show as a false miss). "
+                "Being hit also applies a same-named debuff that lingers well after the hit -- "
+                "getting hit again before it falls off is always fatal even in an "
+                "otherwise-properly-split occurrence, and is called out separately from a plain "
+                "soak death. If fewer than 5 intercept it, the split isn't enough and everyone "
+                "else additionally takes an unsplit hit from Execution (Grim Execution in the "
+                "last phase) -- a death to Execution/Grim Execution shows who was in that "
+                "too-small soaking group, and a death to Guillotine/Grim Guillotine itself shows "
+                "who else was soaking alongside them. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Wail of Terror interrupts",
+            "description": (
+                "Every successful interrupt of Wail of Terror: who kicked it, with what, and "
+                "how far into the cast it landed. WCL's own data has no way to measure a full "
+                'cast duration for this spell, so this shows elapsed time ("kicked after Xs") '
+                "rather than time remaining. Shown on the Mechanics tab."
+            ),
+        },
+    ],
     "midnight falls": [
         {
             "title": "Dawn Crystal violations",

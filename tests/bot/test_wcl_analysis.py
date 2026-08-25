@@ -9,6 +9,12 @@ from bot.wcl_analysis import (
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
     caustic_globule_soak_waves,
+    coiled_altar_gravebound_deaths,
+    coiled_altar_mind_control_deaths,
+    coiled_altar_soak_death_context,
+    coiled_altar_soak_participation,
+    coiled_altar_soak_sequences,
+    coiled_altar_wail_of_terror_interrupts,
     dawn_crystal_violations,
     death_usage_entries,
     distinct_ability_names,
@@ -1561,6 +1567,439 @@ def test_eternal_venom_stack_cap_deaths_context_ignores_tick_deaths() -> None:
     deaths = [{"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": 1290480}]
     violations = [{"player": "Alice", "kind": "wave", "timestamp_ms": 1000}]
     assert eternal_venom_stack_cap_deaths_context(deaths, violations, []) == {}
+
+
+def test_coiled_altar_mind_control_deaths_flags_fall_death_during_mind_control() -> (
+    None
+):
+    deaths = [{"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": 3}]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "removedebuff",
+            "timestamp": 6000,
+        },
+    ]
+    result = coiled_altar_mind_control_deaths(deaths, debuffs, {"Alice": 1})
+    assert result == {5000}
+
+
+def test_coiled_altar_mind_control_deaths_flags_unknown_ability_shortly_after_mc_fell_off() -> (
+    None
+):
+    deaths = [{"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": None}]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "removedebuff",
+            "timestamp": 4000,
+        },
+    ]
+    result = coiled_altar_mind_control_deaths(deaths, debuffs, {"Alice": 1})
+    assert result == {5000}
+
+
+def test_coiled_altar_mind_control_deaths_ignores_real_killing_ability() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": 99}]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        }
+    ]
+    assert coiled_altar_mind_control_deaths(deaths, debuffs, {"Alice": 1}) == set()
+
+
+def test_coiled_altar_mind_control_deaths_ignores_death_without_mind_control() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 5000, "killing_ability_id": 3}]
+    assert coiled_altar_mind_control_deaths(deaths, [], {"Alice": 1}) == set()
+
+
+def test_coiled_altar_mind_control_deaths_ignores_death_long_after_mc_fell_off() -> (
+    None
+):
+    deaths = [{"player": "Alice", "timestamp_ms": 20_000, "killing_ability_id": 3}]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 1297445,
+            "type": "removedebuff",
+            "timestamp": 4000,
+        },
+    ]
+    assert coiled_altar_mind_control_deaths(deaths, debuffs, {"Alice": 1}) == set()
+
+
+def test_coiled_altar_gravebound_deaths_flags_own_ghosts_uncollected() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 5010, "killing_ability_id": 1297906}]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1286837,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 1286837,
+            "type": "removedebuff",
+            "timestamp": 5000,
+        },
+    ]
+    assert coiled_altar_gravebound_deaths(deaths, debuffs, {"Alice": 1}) == {5010}
+
+
+def test_coiled_altar_gravebound_deaths_ignores_bystander_with_no_own_debuff() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 5010, "killing_ability_id": 1297906}]
+    assert coiled_altar_gravebound_deaths(deaths, [], {"Alice": 1}) == set()
+
+
+def test_coiled_altar_gravebound_deaths_ignores_unrelated_killing_ability() -> None:
+    deaths = [{"player": "Alice", "timestamp_ms": 5010, "killing_ability_id": 99}]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1286837,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        }
+    ]
+    assert coiled_altar_gravebound_deaths(deaths, debuffs, {"Alice": 1}) == set()
+
+
+def test_coiled_altar_gravebound_deaths_ignores_death_long_after_debuff_fell_off() -> (
+    None
+):
+    deaths = [
+        {"player": "Alice", "timestamp_ms": 20_000, "killing_ability_id": 1308330}
+    ]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1286837,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        },
+        {
+            "targetID": 1,
+            "abilityGameID": 1286837,
+            "type": "removedebuff",
+            "timestamp": 4000,
+        },
+    ]
+    assert coiled_altar_gravebound_deaths(deaths, debuffs, {"Alice": 1}) == set()
+
+
+def test_coiled_altar_wail_of_terror_interrupts_matches_latest_begincast() -> None:
+    boss_casts = [
+        {
+            "timestamp": 1000,
+            "type": "begincast",
+            "abilityGameID": 1286399,
+            "sourceID": 100,
+            "sourceInstance": 1,
+        },
+        {
+            "timestamp": 5000,
+            "type": "begincast",
+            "abilityGameID": 1286399,
+            "sourceID": 100,
+            "sourceInstance": 1,
+        },
+    ]
+    interrupts = [
+        {
+            "timestamp": 6500,
+            "sourceID": 1,
+            "targetID": 100,
+            "targetInstance": 1,
+            "abilityGameID": 6552,
+            "ability_name": "Pummel",
+            "ability_icon": "ability_warrior_pummel.jpg",
+            "extraAbilityGameID": 1286399,
+        }
+    ]
+    actor_lookup = {1: {"name": "Alice", "class": "Warrior"}}
+    entries = coiled_altar_wail_of_terror_interrupts(
+        interrupts, boss_casts, actor_lookup
+    )
+    assert entries == [
+        {
+            "timestamp_ms": 6500,
+            "player": "Alice",
+            "class": "Warrior",
+            "ability_id": 6552,
+            "ability_name": "Pummel",
+            "ability_icon": "ability_warrior_pummel.jpg",
+            "elapsed_ms": 1500,
+        }
+    ]
+
+
+def test_coiled_altar_wail_of_terror_interrupts_ignores_unrelated_interrupt() -> None:
+    boss_casts = [
+        {
+            "timestamp": 1000,
+            "type": "begincast",
+            "abilityGameID": 1286399,
+            "sourceID": 100,
+            "sourceInstance": 1,
+        }
+    ]
+    interrupts = [
+        {
+            "timestamp": 2000,
+            "sourceID": 1,
+            "targetID": 100,
+            "targetInstance": 1,
+            "abilityGameID": 6552,
+            "extraAbilityGameID": 99999,
+        }
+    ]
+    assert coiled_altar_wail_of_terror_interrupts(interrupts, boss_casts, {}) == []
+
+
+def test_coiled_altar_wail_of_terror_interrupts_ignores_different_boss_instance() -> (
+    None
+):
+    boss_casts = [
+        {
+            "timestamp": 1000,
+            "type": "begincast",
+            "abilityGameID": 1286399,
+            "sourceID": 100,
+            "sourceInstance": 2,
+        }
+    ]
+    interrupts = [
+        {
+            "timestamp": 2000,
+            "sourceID": 1,
+            "targetID": 100,
+            "targetInstance": 1,
+            "abilityGameID": 6552,
+            "extraAbilityGameID": 1286399,
+        }
+    ]
+    assert coiled_altar_wail_of_terror_interrupts(interrupts, boss_casts, {}) == []
+
+
+COILED_ALTAR_ACTOR_LOOKUP = {
+    1: {"name": "Alice", "class": "Death Knight"},
+    2: {"name": "Bob", "class": "Priest"},
+    3: {"name": "Carol", "class": "Mage"},
+    4: {"name": "Dave", "class": "Warrior"},
+    5: {"name": "Erin", "class": "Druid"},
+    6: {"name": "Frank", "class": "Rogue"},
+}
+COILED_ALTAR_ROSTER = [
+    {"id": tid, "name": info["name"], "class": info["class"]}
+    for tid, info in COILED_ALTAR_ACTOR_LOOKUP.items()
+]
+
+
+def test_coiled_altar_soak_sequences_clusters_one_occurrence_and_flags_enough() -> None:
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": tid, "timestamp": 1000 + tid}
+        for tid in (1, 2, 3, 4, 5)
+    ]
+    sequences = coiled_altar_soak_sequences(
+        damage_taken, [], COILED_ALTAR_ACTOR_LOOKUP, {}, COILED_ALTAR_ROSTER
+    )
+    assert len(sequences) == 1
+    assert sequences[0]["timestamp_ms"] == 1001
+    assert sequences[0]["group"] == 1
+    assert [p["player"] for p in sequences[0]["soaked"]] == [
+        "Alice",
+        "Bob",
+        "Carol",
+        "Dave",
+        "Erin",
+    ]
+    assert all(p["already_marked"] is False for p in sequences[0]["soaked"])
+    assert sequences[0]["enough"] is True
+
+
+def test_coiled_altar_soak_sequences_flags_not_enough_and_splits_far_apart_events() -> (
+    None
+):
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": 1, "timestamp": 1000},
+        {"abilityGameID": 1283594, "targetID": 2, "timestamp": 1010},
+        {"abilityGameID": 1283606, "targetID": 3, "timestamp": 1020},
+    ] + [
+        # A second, separate occurrence far later.
+        {"abilityGameID": 1299296, "targetID": tid, "timestamp": 200_000 + tid}
+        for tid in (1, 2, 3, 4, 5)
+    ]
+    sequences = coiled_altar_soak_sequences(
+        damage_taken, [], COILED_ALTAR_ACTOR_LOOKUP, {}, COILED_ALTAR_ROSTER
+    )
+    assert len(sequences) == 2
+    assert [p["player"] for p in sequences[0]["soaked"]] == ["Alice", "Bob"]
+    assert sequences[0]["enough"] is False
+    assert sequences[0]["group"] == 1
+    assert sequences[1]["enough"] is True
+    assert sequences[1]["group"] == 2
+
+
+def test_coiled_altar_soak_sequences_flags_already_marked_second_hit() -> None:
+    # Alice is hit in occurrence 1 (marking her), then hit again in occurrence 2 while that
+    # mark is still open -- fatal even though occurrence 2 alone has enough soakers.
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": 1, "timestamp": 1000},
+    ] + [
+        {"abilityGameID": 1283594, "targetID": tid, "timestamp": 100_000 + tid}
+        for tid in (1, 2, 3, 4, 5)
+    ]
+    debuffs = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1307425,
+            "type": "applydebuff",
+            "timestamp": 1000,
+        },
+        # Never removed before occurrence 2 lands.
+    ]
+    sequences = coiled_altar_soak_sequences(
+        damage_taken, debuffs, COILED_ALTAR_ACTOR_LOOKUP, {}, COILED_ALTAR_ROSTER
+    )
+    assert len(sequences) == 2
+    alice_occ2 = next(p for p in sequences[1]["soaked"] if p["player"] == "Alice")
+    assert alice_occ2["already_marked"] is True
+    bob_occ2 = next(p for p in sequences[1]["soaked"] if p["player"] == "Bob")
+    assert bob_occ2["already_marked"] is False
+
+
+def test_coiled_altar_soak_sequences_lists_dead_roster_members() -> None:
+    # Frank died before the pull's only occurrence and isn't part of the soaked group --
+    # should show up as dead, not silently vanish from the roster.
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": tid, "timestamp": 1000 + tid}
+        for tid in (1, 2, 3, 4, 5)
+    ]
+    deaths_by_player = {"Frank": {"timestamp_ms": 500}}
+    sequences = coiled_altar_soak_sequences(
+        damage_taken,
+        [],
+        COILED_ALTAR_ACTOR_LOOKUP,
+        deaths_by_player,
+        COILED_ALTAR_ROSTER,
+    )
+    assert [p["player"] for p in sequences[0]["dead"]] == ["Frank"]
+
+
+def test_coiled_altar_soak_sequences_omits_alive_but_unassigned_from_dead() -> None:
+    # Bob is alive but simply not soaking this occurrence (it's the other group's turn) --
+    # shouldn't be listed as dead.
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": tid, "timestamp": 1000 + tid}
+        for tid in (1, 3, 4, 5, 6)
+    ]
+    sequences = coiled_altar_soak_sequences(
+        damage_taken, [], COILED_ALTAR_ACTOR_LOOKUP, {}, COILED_ALTAR_ROSTER
+    )
+    assert sequences[0]["dead"] == []
+
+
+def test_coiled_altar_soak_participation_empty_before_second_occurrence() -> None:
+    sequences = [
+        {"timestamp_ms": 1000, "soaked": [{"player": "Alice", "class": "Death Knight"}]}
+    ]
+    assert coiled_altar_soak_participation(sequences, {}, COILED_ALTAR_ROSTER) == {}
+
+
+def test_coiled_altar_soak_participation_splits_missed_from_dead() -> None:
+    sequences = [
+        {
+            "timestamp_ms": 1000,
+            "soaked": [{"player": "Alice", "class": "Death Knight"}],
+        },
+        {"timestamp_ms": 2000, "soaked": [{"player": "Bob", "class": "Priest"}]},
+    ]
+    deaths_by_player = {"Carol": {"timestamp_ms": 500}}
+    result = coiled_altar_soak_participation(
+        sequences, deaths_by_player, COILED_ALTAR_ROSTER
+    )
+    assert [p["player"] for p in result["dead"]] == ["Carol"]
+    assert [p["player"] for p in result["missed"]] == ["Dave", "Erin", "Frank"]
+
+
+def test_coiled_altar_soak_death_context_soaked_kill_excludes_self_from_co_soakers() -> (
+    None
+):
+    sequences = [
+        {
+            "timestamp_ms": 1000,
+            "soaked": [
+                {"player": "Alice", "class": "Death Knight", "already_marked": False},
+                {"player": "Bob", "class": "Priest", "already_marked": False},
+            ],
+            "enough": False,
+        }
+    ]
+    deaths_by_player = {"Alice": {"timestamp_ms": 1005, "killing_ability_id": 1283594}}
+    context = coiled_altar_soak_death_context(sequences, deaths_by_player)
+    assert context["Alice"]["kind"] == "soaked"
+    assert context["Alice"]["enough"] is False
+    assert context["Alice"]["already_marked"] is False
+    assert [p["player"] for p in context["Alice"]["co_soakers"]] == ["Bob"]
+
+
+def test_coiled_altar_soak_death_context_unsoaked_kill_lists_whole_soak_group() -> None:
+    sequences = [
+        {
+            "timestamp_ms": 1000,
+            "soaked": [
+                {"player": "Alice", "class": "Death Knight", "already_marked": False},
+                {"player": "Bob", "class": "Priest", "already_marked": False},
+            ],
+            "enough": False,
+        }
+    ]
+    deaths_by_player = {"Carol": {"timestamp_ms": 1010, "killing_ability_id": 1283606}}
+    context = coiled_altar_soak_death_context(sequences, deaths_by_player)
+    assert context["Carol"]["kind"] == "unsoaked"
+    assert context["Carol"]["already_marked"] is False
+    assert [p["player"] for p in context["Carol"]["co_soakers"]] == ["Alice", "Bob"]
+
+
+def test_coiled_altar_soak_death_context_flags_already_marked_soak_death() -> None:
+    sequences = [
+        {
+            "timestamp_ms": 1000,
+            "soaked": [
+                {"player": "Alice", "class": "Death Knight", "already_marked": True},
+                {"player": "Bob", "class": "Priest", "already_marked": False},
+            ],
+            "enough": True,
+        }
+    ]
+    deaths_by_player = {"Alice": {"timestamp_ms": 1005, "killing_ability_id": 1283594}}
+    context = coiled_altar_soak_death_context(sequences, deaths_by_player)
+    assert context["Alice"]["already_marked"] is True
 
 
 def test_group_soak_death_context_matches_fatal_wave_and_lists_co_soakers() -> None:
