@@ -14,6 +14,7 @@ from bot.wcl_analysis import (
     coiled_altar_soak_death_context,
     coiled_altar_soak_participation,
     coiled_altar_soak_sequences,
+    coiled_altar_unnerving_fixation_violations,
     coiled_altar_wail_of_terror_interrupts,
     dawn_crystal_violations,
     death_usage_entries,
@@ -1804,6 +1805,163 @@ def test_coiled_altar_wail_of_terror_interrupts_ignores_different_boss_instance(
         }
     ]
     assert coiled_altar_wail_of_terror_interrupts(interrupts, boss_casts, {}) == []
+
+
+def test_coiled_altar_unnerving_fixation_violations_ignores_clustered_wave_clear() -> (
+    None
+):
+    debuffs = [
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 2,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 6000,
+            "type": "removedebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 6030,
+            "type": "removedebuff",
+            "targetID": 2,
+            "abilityGameID": 1285911,
+        },
+    ]
+    actor_lookup = {
+        1: {"name": "Alice", "class": "Warrior"},
+        2: {"name": "Bob", "class": "Priest"},
+    }
+    assert coiled_altar_unnerving_fixation_violations(debuffs, actor_lookup) == []
+
+
+def test_coiled_altar_unnerving_fixation_violations_flags_mind_controlled_straggler() -> (
+    None
+):
+    debuffs = [
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 2,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 6000,
+            "type": "removedebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 6020,
+            "type": "removedebuff",
+            "targetID": 2,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 7000,
+            "type": "applydebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 9000,
+            "type": "removedebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 9000,
+            "type": "applydebuff",
+            "targetID": 1,
+            "abilityGameID": 1297445,
+        },
+    ]
+    actor_lookup = {
+        1: {"name": "Alice", "class": "Warrior"},
+        2: {"name": "Bob", "class": "Priest"},
+    }
+    result = coiled_altar_unnerving_fixation_violations(debuffs, actor_lookup)
+    assert result == [
+        {
+            "player": "Alice",
+            "class": "Warrior",
+            "applied_ts": 7000,
+            "removed_ts": 9000,
+            "kind": "mind_controlled",
+        }
+    ]
+
+
+def test_coiled_altar_unnerving_fixation_violations_flags_not_cleared_straggler() -> (
+    None
+):
+    debuffs = [
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 2,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 1000,
+            "type": "applydebuff",
+            "targetID": 3,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 6000,
+            "type": "removedebuff",
+            "targetID": 2,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 6020,
+            "type": "removedebuff",
+            "targetID": 3,
+            "abilityGameID": 1285911,
+        },
+        {
+            "timestamp": 20000,
+            "type": "removedebuff",
+            "targetID": 1,
+            "abilityGameID": 1285911,
+        },
+    ]
+    actor_lookup = {
+        1: {"name": "Alice", "class": "Warrior"},
+        2: {"name": "Bob", "class": "Priest"},
+        3: {"name": "Carol", "class": "Mage"},
+    }
+    result = coiled_altar_unnerving_fixation_violations(debuffs, actor_lookup)
+    assert result == [
+        {
+            "player": "Alice",
+            "class": "Warrior",
+            "applied_ts": 1000,
+            "removed_ts": 20000,
+            "kind": "not_cleared",
+        }
+    ]
 
 
 COILED_ALTAR_ACTOR_LOOKUP = {

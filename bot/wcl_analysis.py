@@ -2472,6 +2472,96 @@ def coiled_altar_wail_of_terror_interrupts(
     return sorted(entries, key=lambda e: e["timestamp_ms"])
 
 
+# The Coiled Altar-specific: Unnerving Fixation (debuff id 1285911) spawns a ghost that chases
+# whoever it's applied to. The boss's frontal cleave (Sever, Soul Sever, or Blighted Sever
+# depending on phase) also hits any ghost standing in its arc, clearing Unnerving Fixation for
+# everyone it catches at the same instant -- so a clean catch shows up as a cluster of
+# near-simultaneous removedebuff events, without needing to hardcode which spell is "the
+# frontal". Confirmed against every ingested pull across reports 1zwWVX7jQTPbv9gf,
+# WC9ncPAHavyfGq3Q, 8m6CLWbFZqkR4VfX: a caught wave's removals land within 0-50ms of each other
+# (up to 495ms once), while any leftover ghost's removal is always tens of seconds from any
+# other -- COILED_ALTAR_FIXATION_CLEAR_CLUSTER_WINDOW_MS (500) safely separates the two. A
+# leftover ghost that isn't caught survives to reach its target instead: Mind Control
+# (COILED_ALTAR_MIND_CONTROL_ABILITY_ID) applies within COILED_ALTAR_FIXATION_MC_LINK_WINDOW_MS
+# of Unnerving Fixation falling off that same player in every such case checked -- distinct from
+# Mind Control's own unrelated periodic raid-wide waves (which never land near a Fixation
+# removal, confirmed by the same pulls). A leftover ghost with no nearby Mind Control application
+# just ran out its own duration without reaching anyone.
+COILED_ALTAR_UNNERVING_FIXATION_DEBUFF_ID = 1285911
+COILED_ALTAR_FIXATION_CLEAR_CLUSTER_WINDOW_MS = 500
+COILED_ALTAR_FIXATION_MC_LINK_WINDOW_MS = 100
+
+
+def coiled_altar_unnerving_fixation_violations(
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every case of Coiled Altar's Unnerving Fixation ghost not being caught by the frontal
+    alongside the rest of its wave -- see the module comment above for how a clean wave-catch is
+    detected (clustered removals) without hardcoding which spell is the frontal.
+
+    Each entry is {player, class, applied_ts, removed_ts, kind}, `kind` being "mind_controlled"
+    (the ghost reached its target and Mind Controlled them -- confirmed by a Mind Control
+    application landing at essentially the same moment) or "not_cleared" (the debuff simply ran
+    its own course, with no clustered wave-clear and no Mind Control following). Sorted by
+    removed_ts. Empty for every boss but The Coiled Altar, since that debuff id never appears
+    elsewhere.
+    """
+    intervals = build_debuff_intervals_by_id(debuffs)
+    fixation_ends = sorted(
+        (
+            (target_id, start, end)
+            for (target_id, ability_id), spans in intervals.items()
+            if ability_id == COILED_ALTAR_UNNERVING_FIXATION_DEBUFF_ID
+            for start, end in spans
+            if end is not None
+        ),
+        key=lambda iv: iv[2],
+    )
+
+    clusters: list[list[tuple[int, int, int]]] = []
+    for interval in fixation_ends:
+        if (
+            clusters
+            and interval[2] - clusters[-1][-1][2]
+            <= COILED_ALTAR_FIXATION_CLEAR_CLUSTER_WINDOW_MS
+        ):
+            clusters[-1].append(interval)
+        else:
+            clusters.append([interval])
+
+    mc_apply_timestamps: dict[int, list[int]] = defaultdict(list)
+    for e in debuffs:
+        if (
+            e.get("type") == "applydebuff"
+            and e.get("abilityGameID") == COILED_ALTAR_MIND_CONTROL_ABILITY_ID
+        ):
+            mc_apply_timestamps[e["targetID"]].append(e["timestamp"])
+
+    violations = []
+    for cluster in clusters:
+        if len(cluster) >= 2:
+            continue
+        target_id, start, end = cluster[0]
+        actor = actor_lookup.get(target_id)
+        if actor is None:
+            continue
+        mind_controlled = any(
+            abs(end - ts) <= COILED_ALTAR_FIXATION_MC_LINK_WINDOW_MS
+            for ts in mc_apply_timestamps.get(target_id, [])
+        )
+        violations.append(
+            {
+                "player": actor["name"],
+                "class": actor.get("class"),
+                "applied_ts": start,
+                "removed_ts": end,
+                "kind": "mind_controlled" if mind_controlled else "not_cleared",
+            }
+        )
+    return sorted(violations, key=lambda v: v["removed_ts"])
+
+
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
 # mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
 # Boss.name -- same matching convention as _fight_view_context's boss lookup in
@@ -2529,6 +2619,19 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "how far into the cast it landed. WCL's own data has no way to measure a full "
                 'cast duration for this spell, so this shows elapsed time ("kicked after Xs") '
                 "rather than time remaining. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Unnerving Fixation ghosts not caught by the frontal",
+            "description": (
+                "Unnerving Fixation spawns a ghost that chases whoever it's applied to; the "
+                "Sever/Soul Sever/Blighted Sever frontal clears it for everyone it catches at "
+                "once if the ghost is standing in its arc, detected as a cluster of "
+                "simultaneous removals rather than a hardcoded spell match. Anyone whose "
+                'Fixation falls off outside that cluster is flagged as either "mind_controlled" '
+                "(their ghost actually reached them, confirmed by a Mind Control application "
+                'landing at the same moment) or "not_cleared" (it simply ran its own course). '
+                "Shown on the Mechanics tab."
             ),
         },
     ],
