@@ -1,6 +1,10 @@
 from datetime import date, datetime, timezone
 
-from bot.cogs.sync_vault import _dungeon_clears_this_week, _merge_mplus_runs
+from bot.cogs.sync_vault import (
+    _dungeon_clears_this_week,
+    _merge_mplus_runs,
+    _mplus_runs_this_week,
+)
 
 _WEEK_START = date(2026, 8, 12)  # Wednesday
 _IN_WINDOW_MS = int(
@@ -102,3 +106,16 @@ def test_merge_mplus_runs_keeps_separate_completions_of_same_dungeon() -> None:
 
 def test_merge_mplus_runs_empty_sources() -> None:
     assert _merge_mplus_runs([], []) == []
+
+
+def test_mplus_runs_this_week_keeps_run_in_window() -> None:
+    runs = [_run("Murder Row", 10, _IN_WINDOW_MS)]
+    assert _mplus_runs_this_week(runs, _WEEK_START) == runs
+
+
+def test_mplus_runs_this_week_drops_stale_run_from_before_reset() -> None:
+    # Confirmed live 2026-08-26: Blizzard's current_period.best_runs can still return the
+    # previous week's runs verbatim (same timestamp) right after reset, for a raider whose
+    # profile data hasn't refreshed since then.
+    runs = [_run("Murder Row", 10, _BEFORE_WINDOW_MS)]
+    assert _mplus_runs_this_week(runs, _WEEK_START) == []
