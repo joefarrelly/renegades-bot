@@ -384,6 +384,31 @@ def _merge_mplus_runs(
     return list(merged.values())
 
 
+def _mplus_runs_this_week(runs: list[dict], week_start: datetime.date) -> list[dict]:
+    """Filters out any run whose `completed_timestamp` falls outside this week's window.
+
+    Guards against fetch_character_mplus_current_period's `current_period.best_runs` still
+    reflecting the *previous* period right after reset: confirmed live (2026-08-26) that a
+    character whose Blizzard profile data hadn't refreshed since the reset produced a new week's
+    WeeklyVault row with an exact duplicate of the prior week's runs (same dungeon/level/
+    completed_timestamp carried over verbatim), since that endpoint's period grouping alone
+    isn't a reliable week boundary. Same window-timestamp reasoning as
+    _raid_kills_this_week/_dungeon_clears_this_week, applied here to both Blizzard's and
+    raider.io's Mythic+ sources after they're merged.
+    """
+    window_start = datetime.datetime.combine(week_start, RESET_TIME, tzinfo=LONDON)
+    window_end = window_start + datetime.timedelta(days=7)
+    return [
+        run
+        for run in runs
+        if window_start
+        <= datetime.datetime.fromtimestamp(
+            run["completed_timestamp"] / 1000, tz=datetime.timezone.utc
+        )
+        < window_end
+    ]
+
+
 def _world_clears_this_week(
     delve_stats: list[dict], baseline: list[dict]
 ) -> list[dict]:
@@ -478,7 +503,10 @@ async def sync_vault() -> tuple[int, int]:
                 raiderio_mplus_runs = await fetch_character_mplus_weekly_runs(
                     client, raider.realm_slug, raider.character_name
                 )
-                mplus_runs = _merge_mplus_runs(blizzard_mplus_runs, raiderio_mplus_runs)
+                mplus_runs = _mplus_runs_this_week(
+                    _merge_mplus_runs(blizzard_mplus_runs, raiderio_mplus_runs),
+                    week_start,
+                )
                 dungeon_encounters = await fetch_character_dungeon_encounters(
                     client, token, raider.realm_slug, raider.character_name
                 )
