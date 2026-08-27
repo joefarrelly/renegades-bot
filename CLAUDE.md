@@ -139,6 +139,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 |---|---|---|
 | `/mount_poll <mount>` | Officers | Post persistent mount want/pass poll (30-day expiry; survives bot restarts) |
 | `/post_season_survey` | Officers | Post end-of-tier survey embed; raiders click to fill in a 2-step class/role/feedback form |
+| `/summary <message_id> [dm_to] [public]` | Officers | Groq-summarised catch-up of this channel from a given message to now; ephemeral by default, optional DM to a member or public post (needs `GROQ_API_KEY` + Message Content intent) |
 
 ## Web admin pages
 
@@ -305,4 +306,5 @@ See `.env.example` for all required vars. Key ones:
 - `WARCRAFTLOGS_GUILD_ID`: numeric guild ID from the guild's WCL page URL (`warcraftlogs.com/guild/id/<this>`)
 - `WCL_INGESTION_ENABLED`: default `true`; set `false` to disable the raid-night poll so a local instance doesn't double up on live report ingestion against a live prod instance. The nightly `Boss.example_phases` cache (`bot/wcl_phases.py:sync_boss_example_phases()`) always runs regardless of this flag: it's one cheap query per boss, not a live poll, and prod (where this flag is typically `false`) is the instance that actually needs the phase dropdowns populated in `/settings/`
 - `WOWAUDIT_API_KEY`: wowaudit Public API key, from your team's Public API page on wowaudit.com (auth is a single team-scoped key, sent as a raw `Authorization` header value, no `Bearer` prefix)
+- `GROQ_API_KEY`: Groq free-tier key (https://console.groq.com/keys) for `/summary`'s channel catch-up; blank disables the command. Free-tier size/rate handling lives in `bot/groq_client.py`'s docstring
 - `DROPTIMIZER_AUTOMATION_ENABLED`: default `true`; experimental kill switch for `/admin/`'s "Run Droptimizer now" button (see the `/admin/` section above) — set `false` to hide the button and 404 the endpoint without removing the feature's code. Also checked by the scheduled cog (`bot/cogs/sync_droptimizer_sims.py`), so setting this `false` disables both the manual button and the Monday/Wednesday/Thursday 5am UTC automatic run.
