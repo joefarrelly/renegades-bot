@@ -121,7 +121,15 @@ both. A "Grasping Fangs tethers" section shows each occurrence from `grasping_fa
 (see its docstring): the two sides' tethered players, then the breaks grouped into batches split
 by each raid-wide Blight Vein drop, each break showing how long after the tethers spawned / the
 previous break / the last drop it happened and the resulting Blight Vein stack -- surfacing snap
-spread and DoT timing, not a pass/fail. A "Group
+spread and DoT timing, not a pass/fail. An "Egg pickups" section frames Ula'tek eggs as an
+everyone-helps contribution, not an assignment: the intermission (the one Malignant Shell wave
+whose carriers' positions split into two teams, from `ulatek_egg_pickups()`) with each carrier's
+pickup and deposit counts per team, plus an "outside the intermission" per-raider line from
+`ulatek_egg_outside_pickups()` for every other pickup. Team 1 / Team 2 here, on the Grasping
+Fangs sides and on the Spectral Coils slam groups are all the same raid-wide assignment
+(`ulatek_team_assignment()`, Team 1 breaks its tethers first). Both egg counts also roll up per
+raider on the report summary page (`ulatek_egg_intermission_totals` /
+`ulatek_egg_outside_totals`). No pass/fail. A "Group
 Soak" section shows every occurrence of Twin Fangs' three-wave soak from `group_soak_sequences()`
 grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
@@ -308,7 +316,10 @@ from bot.wcl_analysis import (
     group_soak_sequences,
     mephitic_thrash_violations,
     spectral_coils_soak_pairs,
+    ulatek_egg_outside_pickups,
+    ulatek_egg_pickups,
     ulatek_egg_violations,
+    ulatek_team_assignment,
 )
 from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_client import fetch_fight_phase_data, get_token
@@ -921,6 +932,8 @@ async def _fight_mechanics_context(
             "clean_players": [],
             "dawn_crystal_violations": [],
             "ulatek_egg_violations": [],
+            "ulatek_egg_pickups": [],
+            "ulatek_egg_outside_pickups": [],
             "mephitic_thrash_violations": [],
             "spectral_coils_soak_pairs": [],
             "grasping_fangs_timeline": [],
@@ -992,6 +1005,17 @@ async def _fight_mechanics_context(
 
     deaths_by_player = {d["player"]: d for d in deaths}
     full_deaths_by_player = {d["player"]: d for d in deaths_sorted}
+    # Ula'tek's two fixed raid teams (empty for every other boss), so the tether, Spectral Coils
+    # and egg views all label the same players Team 1 / Team 2. Roster from the intermission
+    # split, oriented so Team 1 is the team that breaks its tethers first.
+    ulatek_team = ulatek_team_assignment(
+        raw.debuffs,
+        raw.damage_taken,
+        raw.boss_casts or [],
+        full_deaths_by_player,
+        actor_lookup,
+        roster,
+    )
     # Full, untruncated boss_casts/debuffs, same reasoning as coiled_altar_sequences below --
     # a missed soak is a missed soak no matter how many deaths came before it in the pull.
     spectral_coils_pairs = spectral_coils_soak_pairs(
@@ -1000,10 +1024,26 @@ async def _fight_mechanics_context(
         full_deaths_by_player,
         actor_lookup,
         roster,
+        team_by_player=ulatek_team,
     )
     # Untruncated debuffs -- the tether timeline is about snap/Blight-Vein timing, unrelated to
     # how many deaths came before it.
-    grasping_fangs = grasping_fangs_timeline(raw.debuffs, actor_lookup, roster)
+    grasping_fangs = grasping_fangs_timeline(
+        raw.debuffs, actor_lookup, roster, team_by_player=ulatek_team
+    )
+    # Untruncated debuffs/damage_taken -- egg pickups are a contribution count unrelated to how
+    # many deaths came before, same reasoning as the tether timeline above.
+    egg_pickups = ulatek_egg_pickups(
+        raw.debuffs,
+        raw.damage_taken,
+        full_deaths_by_player,
+        actor_lookup,
+        roster,
+        team_by_player=ulatek_team,
+    )
+    egg_outside_pickups = ulatek_egg_outside_pickups(
+        raw.debuffs, egg_pickups, actor_lookup, roster
+    )
     soak_sequences = group_soak_sequences(
         damage_taken, deaths_by_player, actor_lookup, roster
     )
@@ -1140,6 +1180,8 @@ async def _fight_mechanics_context(
         or thrash_violations
         or spectral_coils_pairs
         or grasping_fangs
+        or egg_pickups
+        or egg_outside_pickups
         or soak_sequences
         or has_eternal_venom
         or coiled_altar_sequences
@@ -1157,6 +1199,8 @@ async def _fight_mechanics_context(
         "mephitic_thrash_violations": thrash_violations,
         "spectral_coils_soak_pairs": spectral_coils_pairs,
         "grasping_fangs_timeline": grasping_fangs,
+        "ulatek_egg_pickups": egg_pickups,
+        "ulatek_egg_outside_pickups": egg_outside_pickups,
         "group_soak_sequences": soak_sequences,
         "group_soak_death_context": soak_death_context,
         "coiled_altar_soak_sequences": coiled_altar_sequences,
@@ -1493,6 +1537,42 @@ def _aggregate_boss_summary(
         key=lambda e: (-e["count"], e["player"]),
     )
 
+    # Ula'tek eggs: an everyone-helps contribution count, split into intermission (summed
+    # across every team of every wave) and outside-intermission pickups, each summed across the
+    # report's pulls. `count` is pickups; `deposits` the completed carry cycles. Roster-complete
+    # and most-pickups-first, same totals-grid shape as the sections above.
+    egg_intermission_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    egg_outside_counts: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    has_ulatek_eggs = False
+    for m in mechanics_list:
+        for occ in m["ulatek_egg_pickups"]:
+            has_ulatek_eggs = True
+            for team in occ["teams"]:
+                for c in team["carriers"]:
+                    egg_intermission_counts[c["player"]][0] += c["pickups"]
+                    egg_intermission_counts[c["player"]][1] += c["deposits"]
+        for c in m["ulatek_egg_outside_pickups"]:
+            has_ulatek_eggs = True
+            egg_outside_counts[c["player"]][0] += c["pickups"]
+            egg_outside_counts[c["player"]][1] += c["deposits"]
+
+    def _egg_totals(counts: dict[str, list[int]]) -> list[dict]:
+        return sorted(
+            (
+                {
+                    "player": r["name"],
+                    "class": r["class"],
+                    "count": counts.get(r["name"], (0, 0))[0],
+                    "deposits": counts.get(r["name"], (0, 0))[1],
+                }
+                for r in roster_by_name.values()
+            ),
+            key=lambda e: (-e["count"], e["player"]),
+        )
+
+    ulatek_egg_intermission_totals = _egg_totals(egg_intermission_counts)
+    ulatek_egg_outside_totals = _egg_totals(egg_outside_counts)
+
     # Eternal Venom: a raid-wide orb-explosion occurrence count (not attributed to any one
     # player -- an explosion hits everyone alive at once, so per-player counts here would just
     # track who lived longest, not who erred), soak participation summed across pulls, and
@@ -1574,6 +1654,9 @@ def _aggregate_boss_summary(
         "group_soak_wave_totals": group_soak_wave_totals,
         "has_spectral_coils": has_spectral_coils,
         "spectral_coils_missed_totals": spectral_coils_missed_totals,
+        "has_ulatek_eggs": has_ulatek_eggs,
+        "ulatek_egg_intermission_totals": ulatek_egg_intermission_totals,
+        "ulatek_egg_outside_totals": ulatek_egg_outside_totals,
         "has_eternal_venom": has_eternal_venom,
         "eternal_venom_orb_explosion_occurrences": orb_explosion_occurrences,
         "eternal_venom_soak_totals": eternal_venom_soak_totals,
@@ -1584,6 +1667,7 @@ def _aggregate_boss_summary(
             or mephitic_thrash_totals
             or has_group_soak
             or has_spectral_coils
+            or has_ulatek_eggs
             or has_eternal_venom
         ),
     }

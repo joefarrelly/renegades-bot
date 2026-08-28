@@ -123,6 +123,27 @@
   </section>
   {% endif %}
 
+  {% if group.has_ulatek_eggs %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Egg pickups</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Eggs each raider picked up across every pull, an everyone-helps contribution and not an
+      assignment. Split by whether the pickup was during the intermission (the raid splits into
+      its two teams) or at any other point in the fight.
+    </p>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">In intermission</div>
+        {{ venom_fails.totals_grid(group.ulatek_egg_intermission_totals, class_colors) }}
+      </div>
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Outside intermission</div>
+        {{ venom_fails.totals_grid(group.ulatek_egg_outside_totals, class_colors) }}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
   {% if group.has_eternal_venom or group.has_group_soak %}
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Fails</h2>
