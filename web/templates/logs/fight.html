@@ -670,7 +670,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
           <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
             {% for p in pair.missed %}
             <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500">
-              ({{ 'due first' if p.slot == 'first' else 'due second' if p.slot == 'second' else 'either slam' }})</span></span>
+              ({{ p.team or ('Team 1' if p.slot == 'first' else 'Team 2' if p.slot == 'second' else 'either slam') }})</span></span>
             {% endfor %}
           </div>
           {% elif pair.flagged %}
