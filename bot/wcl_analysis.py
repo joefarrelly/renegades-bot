@@ -1942,6 +1942,217 @@ def spectral_coils_soak_pairs(
     return entries
 
 
+# Ula'tek-specific: Serpent's Bite (the P3 three-target leech soak). Ula'tek casts Serpent's Bite
+# (cast id 1295905), applying the Serpent's Bite debuff (id 1288879) to three players at once. A
+# leech pool forms under each of the three; the rest of the raid splits into three groups and
+# each group stands in one pool, taking Serpent's Bite leech ticks (damage id 1293146, ~1/s) to
+# share the pool's damage down. There is no debuff on the soakers -- only the tick damage -- so
+# soaking is measured in leech ticks, and which pool a soaker was in is read from position: at
+# each tick the soaker is assigned to whichever of the three debuffed players they were closest
+# to, comparing the nearest DamageTaken position sample to that tick's timestamp on each side
+# (positions come with includeResources, see bot/wcl_positions.py). Every tick is assigned with
+# no distance cutoff -- a stray tick taken between pools still lands on the nearest one -- and a
+# soaker's pool is then whichever target took the majority of their ticks, so a soaker who moved
+# pools mid-mechanic shows a split. Hardcoded rather than officer-configurable, same reasoning as
+# the other Ula'tek mechanics.
+#
+# The three targeted players stand in their own pool and take its ticks too; each is shown in
+# their own pool's column marked as the target, never counted as a soaker of another's pool.
+SERPENTS_BITE_CAST_ABILITY_ID = 1295905
+SERPENTS_BITE_DEBUFF_ID = 1288879
+SERPENTS_BITE_LEECH_DAMAGE_ID = 1293146
+# Serpent's Bite debuff applies more than this far apart belong to different casts: one cast's
+# three applies land within ~1s of each other, consecutive casts are ~60s+ apart.
+SERPENTS_BITE_OCCURRENCE_GAP_MS = 10_000
+# Leech ticks up to this long after a cast's first debuff apply count toward it -- the debuff
+# lasts ~15s and ticks run a few seconds past it. Comfortably below the gap to the next cast.
+SERPENTS_BITE_LEECH_WINDOW_MS = 22_000
+
+
+def _nearest_serpents_bite_pool(
+    samples_by_id: dict[int, list[tuple[int, float, float]]],
+    target_ids: list[int],
+    actor_lookup: dict[int, dict[str, Any]],
+    soaker_id: int,
+    ts: int,
+) -> str | None:
+    """Name of whichever Serpent's Bite target `soaker_id` was closest to at `ts`, taking the
+    nearest position sample to that timestamp on each side, or None if the soaker or every target
+    lacks a usable sample there."""
+    origin = _nearest_position_sample(samples_by_id.get(soaker_id), ts)
+    if origin is None:
+        return None
+    best_name: str | None = None
+    best_dist: float | None = None
+    for target_id in target_ids:
+        target_pos = _nearest_position_sample(samples_by_id.get(target_id), ts)
+        if target_pos is None:
+            continue
+        dx, dy = origin[0] - target_pos[0], origin[1] - target_pos[1]
+        dist = dx * dx + dy * dy
+        if best_dist is None or dist < best_dist:
+            best_name = actor_lookup.get(target_id, {}).get("name")
+            best_dist = dist
+    return best_name
+
+
+def serpents_bite_soaks(
+    boss_casts: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Ula'tek Serpent's Bite occurrence (the P3 three-target leech soak), one entry per
+    cast in cast order. Empty for every boss but Ula'tek, since SERPENTS_BITE_DEBUFF_ID /
+    SERPENTS_BITE_LEECH_DAMAGE_ID never appear elsewhere.
+
+    Each entry is {occurrence, timestamp_ms, flagged, total_ticks, soaker_count, circles,
+    not_soaked, dead}. `circles` is the three pools in debuff-apply order, each {target: {player,
+    class}, target_ticks, target_damage, soakers}: `soakers` is every non-target player whose
+    leech ticks landed mostly in this pool ({player, class, ticks, damage}), most ticks first
+    then by name; `target_ticks`/`target_damage` is what the targeted player took standing in
+    their own pool. A soaker whose position never resolves at any of their ticks is still counted,
+    assigned to the first pool. `not_soaked` is every roster member alive at the cast who took no
+    leech tick at all (empty when `flagged` is False -- a cast at a wipe with no ticks anywhere
+    can't say who was due); `dead` is every roster member down by the cast. soakers + targets +
+    not_soaked + dead reconciles to the full roster. `flagged` is whether any leech tick landed.
+    """
+    if not any(
+        e.get("abilityGameID") == SERPENTS_BITE_CAST_ABILITY_ID
+        and e.get("type") == "cast"
+        for e in boss_casts
+    ):
+        return []
+
+    applies = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == SERPENTS_BITE_DEBUFF_ID
+        and e.get("type") in ("applydebuff", "refreshdebuff")
+    )
+    if not applies:
+        return []
+
+    occurrences: list[list[tuple[int, int]]] = []
+    for ts, target_id in applies:
+        if (
+            occurrences
+            and ts - occurrences[-1][-1][0] <= SERPENTS_BITE_OCCURRENCE_GAP_MS
+        ):
+            occurrences[-1].append((ts, target_id))
+        else:
+            occurrences.append([(ts, target_id)])
+
+    samples_by_id = _position_samples_by_id(damage_taken)
+    leech_ticks = sorted(
+        (e["timestamp"], e["targetID"], float(e.get("amount") or 0))
+        for e in damage_taken
+        if e.get("abilityGameID") == SERPENTS_BITE_LEECH_DAMAGE_ID
+        and e.get("targetID") is not None
+    )
+
+    actor_id_by_name = {info["name"]: aid for aid, info in actor_lookup.items()}
+    roster_names = {r["name"] for r in roster}
+
+    def _entry(name: str) -> dict[str, Any]:
+        info = actor_lookup.get(actor_id_by_name.get(name, -1), {})
+        return {"player": name, "class": info.get("class")}
+
+    def _alive_at(name: str, ts: int) -> bool:
+        death = deaths_by_player.get(name)
+        return not (death and death["timestamp_ms"] <= ts)
+
+    entries: list[dict[str, Any]] = []
+    for occ_number, cluster in enumerate(occurrences, start=1):
+        t0 = cluster[0][0]
+        target_ids: list[int] = []
+        for _, target_id in cluster:
+            if target_id not in target_ids:
+                target_ids.append(target_id)
+        target_names = [
+            actor_lookup[t]["name"] for t in target_ids if t in actor_lookup
+        ]
+        window_end = t0 + SERPENTS_BITE_LEECH_WINDOW_MS
+        ticks = [
+            (ts, target_id, amount)
+            for ts, target_id, amount in leech_ticks
+            if t0 - 1000 <= ts <= window_end
+        ]
+
+        pool_ticks: dict[str, Counter] = defaultdict(Counter)
+        total_ticks_by_player: Counter = Counter()
+        damage_by_player: dict[str, float] = defaultdict(float)
+        for ts, target_id, amount in ticks:
+            actor = actor_lookup.get(target_id)
+            if actor is None:
+                continue
+            name = actor["name"]
+            total_ticks_by_player[name] += 1
+            damage_by_player[name] += amount
+            pool = _nearest_serpents_bite_pool(
+                samples_by_id, target_ids, actor_lookup, target_id, ts
+            )
+            if pool is not None:
+                pool_ticks[name][pool] += 1
+
+        fallback_pool = target_names[0] if target_names else None
+        pool_by_player = {
+            name: (
+                counts.most_common(1)[0][0]
+                if (counts := pool_ticks.get(name))
+                else fallback_pool
+            )
+            for name in total_ticks_by_player
+        }
+
+        circles: list[dict[str, Any]] = []
+        for target_name in target_names:
+            soakers = [
+                {
+                    **_entry(name),
+                    "ticks": total_ticks_by_player[name],
+                    "damage": round(damage_by_player[name]),
+                }
+                for name in total_ticks_by_player
+                if name not in target_names and pool_by_player.get(name) == target_name
+            ]
+            soakers.sort(key=lambda s: (-s["ticks"], s["player"]))
+            circles.append(
+                {
+                    "target": _entry(target_name),
+                    "target_ticks": total_ticks_by_player.get(target_name, 0),
+                    "target_damage": round(damage_by_player.get(target_name, 0)),
+                    "soakers": soakers,
+                }
+            )
+
+        soaked_names = set(total_ticks_by_player)
+        not_soaked: list[dict[str, Any]] = []
+        dead: list[dict[str, Any]] = []
+        for name in sorted(roster_names - soaked_names - set(target_names)):
+            if not _alive_at(name, t0):
+                dead.append(_entry(name))
+            elif ticks:
+                # With no leech tick anywhere the pull ended at the cast -- can't say who was due.
+                not_soaked.append(_entry(name))
+
+        entries.append(
+            {
+                "occurrence": occ_number,
+                "timestamp_ms": t0,
+                "flagged": bool(ticks),
+                "total_ticks": len(ticks),
+                "soaker_count": len(soaked_names - set(target_names)),
+                "circles": circles,
+                "not_soaked": not_soaked,
+                "dead": dead,
+            }
+        )
+    return entries
+
+
 # Ula'tek-specific: Grasping Fangs (the tethers). Two Doomscale Wardens each cast Grasping Fangs
 # (cast id 1301117), applying the Grasping Fangs debuff (id 1311611) to three players each. A
 # tethered player breaks their tether by running out ("snaps" it); the break removes Grasping
@@ -3855,6 +4066,20 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "whole raid, so every living raider is meant to soak one slam of the pair: each "
                 "pair shows who soaked each slam, who was alive but soaked neither, and who was "
                 "already dead, reconciling to the full roster. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Serpent's Bite leech soaks",
+            "description": (
+                "In the last phase Ula'tek's Serpent's Bite marks three players at once and a "
+                "leech pool forms under each; the rest of the raid splits into three groups, one "
+                "per pool, sharing its damage down. There is no debuff on the soakers, so soaking "
+                "is counted in leech ticks (about one a second), and which pool a soaker stood in "
+                "is read from position at each tick (nearest of the three marked players). Every "
+                "occurrence shows the three pools side by side: the marked player, then their "
+                "soakers with tick and damage counts, plus anyone alive who took no leech tick "
+                "and anyone already dead, reconciling to the full roster. Shown on the Mechanics "
+                "tab."
             ),
         },
         {

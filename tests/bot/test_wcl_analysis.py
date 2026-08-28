@@ -30,6 +30,7 @@ from bot.wcl_analysis import (
     group_soak_death_context,
     mephitic_thrash_violations,
     player_actor_ids,
+    serpents_bite_soaks,
     spaced_class_name,
     spectral_coils_soak_pairs,
     ulatek_egg_outside_pickups,
@@ -2411,6 +2412,205 @@ def test_spectral_coils_soak_pairs_reconciles_dead_and_missed_to_roster() -> Non
     assert len(soaked) + len(pair["missed"]) + len(pair["dead"]) == len(
         SPECTRAL_COILS_ROSTER_4
     )
+
+
+SERPENTS_BITE_ACTOR_LOOKUP = {
+    1: {"name": "Ann", "class": "Warrior"},  # marked, pool at x=0
+    2: {"name": "Bea", "class": "Priest"},  # marked, pool at x=1000
+    3: {"name": "Cal", "class": "Mage"},  # marked, pool at x=2000
+    4: {"name": "Dot", "class": "Druid"},  # soaks Ann
+    5: {"name": "Eli", "class": "Rogue"},  # soaks Bea
+    6: {"name": "Fox", "class": "Hunter"},  # soaks Cal
+    7: {"name": "Gus", "class": "Monk"},  # alive, never soaks
+    8: {"name": "Hal", "class": "Shaman"},  # dead before the cast
+}
+SERPENTS_BITE_ROSTER = [
+    {"id": tid, "name": info["name"], "class": info["class"]}
+    for tid, info in SERPENTS_BITE_ACTOR_LOOKUP.items()
+]
+_SB_POOL_X = {1: 0.0, 2: 1000.0, 3: 2000.0}
+
+
+def _sb_cast(ts: int) -> dict:
+    return {"abilityGameID": 1295905, "type": "cast", "timestamp": ts}
+
+
+def _sb_mark(target_id: int, ts: int) -> dict:
+    return {
+        "abilityGameID": 1288879,
+        "type": "applydebuff",
+        "targetID": target_id,
+        "timestamp": ts,
+    }
+
+
+def _sb_leech(target_id: int, ts: int, x: float | None, amount: float = 1000.0) -> dict:
+    event = {
+        "abilityGameID": 1293146,
+        "targetID": target_id,
+        "timestamp": ts,
+        "amount": amount,
+    }
+    if x is not None:
+        event["x"] = x
+        event["y"] = 0.0
+    return event
+
+
+def _sb_leech_run(target_id: int, x: float | None, t0: int, count: int) -> list[dict]:
+    return [_sb_leech(target_id, t0 + 500 + i * 1000, x) for i in range(count)]
+
+
+def test_serpents_bite_soaks_empty_without_cast() -> None:
+    assert (
+        serpents_bite_soaks(
+            [],
+            [_sb_mark(1, 100_000)],
+            [],
+            {},
+            SERPENTS_BITE_ACTOR_LOOKUP,
+            SERPENTS_BITE_ROSTER,
+        )
+        == []
+    )
+
+
+def test_serpents_bite_soaks_empty_without_marks() -> None:
+    assert (
+        serpents_bite_soaks(
+            [_sb_cast(99_000)],
+            [],
+            [],
+            {},
+            SERPENTS_BITE_ACTOR_LOOKUP,
+            SERPENTS_BITE_ROSTER,
+        )
+        == []
+    )
+
+
+def test_serpents_bite_soaks_assigns_soakers_to_the_nearest_pool() -> None:
+    t0 = 100_000
+    marks = [_sb_mark(1, t0), _sb_mark(2, t0 + 200), _sb_mark(3, t0 + 400)]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, t0, 10),
+        *_sb_leech_run(2, 1000.0, t0, 10),
+        *_sb_leech_run(3, 2000.0, t0, 10),
+        *_sb_leech_run(4, 120.0, t0, 8),  # hugs Ann's pool
+        *_sb_leech_run(5, 1080.0, t0, 8),  # hugs Bea's pool
+        *_sb_leech_run(6, 2050.0, t0, 8),  # hugs Cal's pool
+    ]
+    deaths_by_player = {"Hal": {"timestamp_ms": t0 - 5_000}}
+    occ = serpents_bite_soaks(
+        [_sb_cast(t0 - 1_000)],
+        marks,
+        damage_taken,
+        deaths_by_player,
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )
+    assert len(occ) == 1
+    entry = occ[0]
+    assert entry["occurrence"] == 1
+    assert entry["flagged"] is True
+    # circles are in debuff-apply order
+    assert [c["target"]["player"] for c in entry["circles"]] == ["Ann", "Bea", "Cal"]
+    assert [[s["player"] for s in c["soakers"]] for c in entry["circles"]] == [
+        ["Dot"],
+        ["Eli"],
+        ["Fox"],
+    ]
+    assert entry["circles"][0]["soakers"][0]["ticks"] == 8
+    assert entry["circles"][0]["target_ticks"] == 10
+    assert entry["soaker_count"] == 3
+    assert [p["player"] for p in entry["not_soaked"]] == ["Gus"]
+    assert [p["player"] for p in entry["dead"]] == ["Hal"]
+    # full-roster reconciliation
+    placed = (
+        {c["target"]["player"] for c in entry["circles"]}
+        | {s["player"] for c in entry["circles"] for s in c["soakers"]}
+        | {p["player"] for p in entry["not_soaked"]}
+        | {p["player"] for p in entry["dead"]}
+    )
+    assert placed == {r["name"] for r in SERPENTS_BITE_ROSTER}
+
+
+def test_serpents_bite_soaks_pool_is_per_tick_majority_and_keeps_stray_ticks() -> None:
+    t0 = 100_000
+    marks = [_sb_mark(1, t0), _sb_mark(2, t0 + 200), _sb_mark(3, t0 + 400)]
+    # Dot takes 6 ticks in Ann's pool, then wanders and takes 2 in Cal's pool.
+    dot_ticks = [
+        *(_sb_leech(4, t0 + 500 + i * 1000, 50.0) for i in range(6)),
+        *(_sb_leech(4, t0 + 6_500 + i * 1000, 1990.0) for i in range(2)),
+    ]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, t0, 10),
+        *_sb_leech_run(2, 1000.0, t0, 10),
+        *_sb_leech_run(3, 2000.0, t0, 10),
+        *dot_ticks,
+    ]
+    occ = serpents_bite_soaks(
+        [_sb_cast(t0 - 1_000)],
+        marks,
+        damage_taken,
+        {},
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )[0]
+    ann_pool, cal_pool = occ["circles"][0], occ["circles"][2]
+    assert [s["player"] for s in ann_pool["soakers"]] == ["Dot"]
+    assert (
+        ann_pool["soakers"][0]["ticks"] == 8
+    )  # every tick counted, not just the pool's 6
+    assert [s["player"] for s in cal_pool["soakers"]] == []
+
+
+def test_serpents_bite_soaks_unresolved_position_falls_to_first_pool() -> None:
+    t0 = 100_000
+    marks = [_sb_mark(1, t0), _sb_mark(2, t0 + 200), _sb_mark(3, t0 + 400)]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, t0, 10),
+        *_sb_leech_run(2, 1000.0, t0, 10),
+        *_sb_leech_run(3, 2000.0, t0, 10),
+        *_sb_leech_run(5, None, t0, 5),  # Eli's ticks carry no position
+    ]
+    occ = serpents_bite_soaks(
+        [_sb_cast(t0 - 1_000)],
+        marks,
+        damage_taken,
+        {},
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )[0]
+    assert [s["player"] for s in occ["circles"][0]["soakers"]] == ["Eli"]
+    assert occ["circles"][0]["soakers"][0]["ticks"] == 5
+
+
+def test_serpents_bite_soaks_one_entry_per_cast() -> None:
+    first, second = 100_000, 180_000
+    marks = [
+        _sb_mark(1, first),
+        _sb_mark(2, first + 200),
+        _sb_mark(3, first + 400),
+        _sb_mark(4, second),
+        _sb_mark(5, second + 200),
+        _sb_mark(6, second + 400),
+    ]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, first, 4),
+        *_sb_leech_run(4, 0.0, second, 4),
+    ]
+    occ = serpents_bite_soaks(
+        [_sb_cast(first - 1_000), _sb_cast(second - 1_000)],
+        marks,
+        damage_taken,
+        {},
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )
+    assert [e["occurrence"] for e in occ] == [1, 2]
+    assert [e["timestamp_ms"] for e in occ] == [first, second]
+    assert [c["target"]["player"] for c in occ[1]["circles"]] == ["Dot", "Eli", "Fox"]
 
 
 GRASPING_FANGS_ACTOR_LOOKUP = {

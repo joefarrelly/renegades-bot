@@ -63,16 +63,21 @@ blocked while any position window still uses the image).
 A Position Windows section has an "Add" form at the top creating a `BossPositionWindow` (label,
 start/end phase picked from a dropdown populated server-side from `Boss.example_phases`, offsets
 in seconds, a thumbnail picker for one of the boss's uploaded map images or none). Each existing
-window is a row (thumbnail or "No image", label, phase range, "Calibrated"/"Not calibrated")
-expanding its own edit panel inline on click: an accordion, not a modal, since a modal's own
-scroll container fought with the calibration image's scroll-to-zoom handler (scrolling the modal
-past the image accidentally zoomed the map). Only one panel is open at a time.
+window is a row (drag handle, thumbnail or "No image", label, phase range,
+"Calibrated"/"Not calibrated") expanding its own edit panel inline on click: an accordion, not a
+modal, since a modal's own scroll container fought with the calibration image's scroll-to-zoom
+handler (scrolling the modal past the image accidentally zoomed the map). Only one panel is open
+at a time. The rows drag-to-reorder (`.position-window-item` grip handle, `POST
+/settings/position-windows/reorder`, same pattern as `.tiers-list`/`.bosses-list`), writing
+`BossPositionWindow.sort_order`, which orders both this list and /logs/'s Positions tab.
 
 Each panel is one `<form>` with a single Save button covering the same basic fields as Add, plus
 -- once a map image is selected -- a calibration section
-(`GET /settings/position-windows/{id}/calibration-sample`, lazily fetched the first time that
-panel is expanded) rendered inside the same form: a drag-to-pan/scroll-to-zoom SVG replay against
-the most recently ingested pull that reached that window, with zoom/offset/bounding-box each also
+(`GET /settings/position-windows/{id}/calibration-sample`, lazily fetched when that panel is
+expanded -- cached after the first fetch that finds a captured pull, but re-fetched on each open
+until then so a capture created later, e.g. by opening that pull's Positions tab in /logs/, is
+picked up without a full reload) rendered inside the same form: a drag-to-pan/scroll-to-zoom SVG
+replay against the most recently ingested pull that reached that window, with zoom/offset/bounding-box each also
 exposed as a paired slider + exact-value number input (kept in sync, sliders auto-widening if a
 typed value falls outside their range so pasting an exact value copied from another environment's
 calibration always works, making the number input authoritative). All of it posts together with
@@ -1246,10 +1251,16 @@ async def create_position_window(
     boss = await session.get(Boss, boss_id)
     if boss is None:
         return RedirectResponse(url="/settings/", status_code=303)
+    max_order = await session.scalar(
+        select(func.max(BossPositionWindow.sort_order)).where(
+            BossPositionWindow.boss_id == boss_id
+        )
+    )
     session.add(
         BossPositionWindow(
             boss_id=boss_id,
             label=label,
+            sort_order=(max_order + 1) if max_order is not None else 0,
             start_phase_id=start_phase_id,
             start_offset_ms=start_offset_seconds * 1000,
             end_phase_id=end_phase_id,
@@ -1259,6 +1270,24 @@ async def create_position_window(
     )
     await session.commit()
     return RedirectResponse(url=f"/settings/bosses/{boss_id}/edit", status_code=303)
+
+
+@router.post("/position-windows/reorder", dependencies=[Depends(require_officer)])
+async def reorder_position_windows(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    """Persists a boss's drag-to-reorder of its position windows. Body: {"window_ids": [...]} in
+    the new top-to-bottom order; sort_order is rewritten to match (see BossPositionWindow and
+    Boss.position_windows). Same shape as reorder_tiers/reorder_bosses.
+    """
+    data = await request.json()
+    for index, window_id in enumerate(data.get("window_ids", [])):
+        window = await session.get(BossPositionWindow, int(window_id))
+        if window:
+            window.sort_order = index
+    await session.commit()
+    return JSONResponse({"ok": True})
 
 
 @router.post(
@@ -1279,10 +1308,16 @@ async def duplicate_position_window(
     window = await session.get(BossPositionWindow, window_id)
     if window is None:
         return RedirectResponse(url="/settings/", status_code=303)
+    max_order = await session.scalar(
+        select(func.max(BossPositionWindow.sort_order)).where(
+            BossPositionWindow.boss_id == window.boss_id
+        )
+    )
     session.add(
         BossPositionWindow(
             boss_id=window.boss_id,
             label=f"{window.label} copy",
+            sort_order=(max_order + 1) if max_order is not None else 0,
             start_phase_id=window.start_phase_id,
             start_offset_ms=window.start_offset_ms,
             end_phase_id=window.end_phase_id,

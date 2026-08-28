@@ -5,6 +5,7 @@
 {% set scale_x = 100 / crop.width_pct %}
 {% set scale_y = 100 / crop.height_pct %}
 <div class="position-calibration w-full" data-samples="{{ samples_json or '[]' }}"
+  data-has-sample="{{ '1' if capture else '0' }}"
   data-bounding-box="{{ bounding_box_json or 'null' }}"
   data-start-ms="{{ capture.start_ms if capture else 0 }}"
   data-duration-ms="{{ (capture.end_ms - capture.start_ms) if capture else 0 }}"
