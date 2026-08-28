@@ -262,9 +262,13 @@
   </form>
 
   {% if boss.position_windows %}
-  <div class="flex flex-col gap-2">
+  <div class="position-windows-list flex flex-col gap-2" data-boss-id="{{ boss.id }}">
     {% for window in boss.position_windows %}
+    <div class="position-window-item flex flex-col gap-2" data-window-id="{{ window.id }}">
     <div id="window-row-{{ window.id }}" class="flex items-center gap-3 bg-gray-800 border border-gray-700 hover:border-gray-500 rounded px-3 py-2 text-sm transition-colors">
+      <span class="drag-handle cursor-grab active:cursor-grabbing text-gray-500 hover:text-gray-300 shrink-0" title="Drag to reorder">
+        <svg class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor"><path d="M7 4a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2zm6-10a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2z"/></svg>
+      </span>
       <button type="button" onclick="toggleWindowEdit({{ window.id }})" class="flex items-center gap-3 flex-1 min-w-0 text-left">
         {% if window.map_image_id %}
         <img src="/settings/map-images/{{ window.map_image_id }}" alt=""
@@ -350,6 +354,7 @@
           class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded transition-colors">Reset box (auto-derive from next pull)</button>
       </form>
       {% endif %}
+    </div>
     </div>
     {% endfor %}
   </div>
@@ -612,15 +617,23 @@
     openWindowId = opening ? windowId : null;
 
     if (!opening || loadedCalibrations.has(windowId)) return;
-    loadedCalibrations.add(windowId);
     const content = editEl.querySelector('.position-calibration-content');
-    if (!content) return;
+    if (!content || content.dataset.loading === '1') return;
+    content.dataset.loading = '1';
     fetch(`/settings/position-windows/${windowId}/calibration-sample`)
       .then(res => res.text())
       .then(html => {
         content.innerHTML = html;
+        delete content.dataset.loading;
         const calibration = content.querySelector('.position-calibration');
         if (calibration) initPositionCalibration(calibration);
+        // Only remember this window as loaded once it actually has a captured pull to calibrate
+        // against. Until then, re-fetch on every open so a capture created later -- a pull
+        // ingested since, or the on-demand backfill from opening that pull's Positions tab in
+        // /logs/ -- shows up here without needing a full page reload.
+        if (calibration && calibration.dataset.hasSample === '1') {
+          loadedCalibrations.add(windowId);
+        }
       });
   }
 
@@ -637,6 +650,50 @@
     const calibration = editEl.querySelector('.position-calibration');
     if (calibration && calibration._resetCalibration) calibration._resetCalibration();
   }
+
+  // Drag-to-reorder for this boss's position windows, same pattern as /settings/'s .tiers-list /
+  // .bosses-list: only the grip handle arms dragging, so clicks on the row's toggle/Duplicate/
+  // Delete controls never start a drag. Each .position-window-item wraps both the summary row and
+  // its (hidden) edit panel, so the two move together. Persisted on 'dragend'; the new order
+  // feeds BossPositionWindow.sort_order and drives both this list and /logs/'s Positions tab.
+  (function initPositionWindowReorder() {
+    const list = document.querySelector('.position-windows-list');
+    if (!list) return;
+    let draggingItem = null;
+
+    list.querySelectorAll('.position-window-item').forEach(item => {
+      const handle = item.querySelector('.drag-handle');
+      if (!handle) return;
+      handle.addEventListener('mousedown', () => { item.draggable = true; });
+
+      item.addEventListener('dragstart', (e) => {
+        draggingItem = item;
+        e.dataTransfer.effectAllowed = 'move';
+      });
+
+      item.addEventListener('dragend', async () => {
+        item.draggable = false;
+        draggingItem = null;
+        const windowIds = Array.from(list.querySelectorAll('.position-window-item'))
+          .map(i => i.dataset.windowId);
+        await fetch('/settings/position-windows/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ window_ids: windowIds }),
+        });
+      });
+    });
+
+    list.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!draggingItem) return;
+      const target = e.target.closest('.position-window-item');
+      if (!target || target === draggingItem) return;
+      const rect = target.getBoundingClientRect();
+      const before = (e.clientY - rect.top) < rect.height / 2;
+      target.parentNode.insertBefore(draggingItem, before ? target : target.nextSibling);
+    });
+  })();
 
   var CLASS_COLORS = {
     {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}

@@ -30,9 +30,13 @@ from bot.wcl_analysis import (
     group_soak_death_context,
     mephitic_thrash_violations,
     player_actor_ids,
+    serpents_bite_soaks,
     spaced_class_name,
     spectral_coils_soak_pairs,
+    ulatek_egg_outside_pickups,
+    ulatek_egg_pickups,
     ulatek_egg_violations,
+    ulatek_team_assignment,
 )
 
 ACTORS = [
@@ -2370,7 +2374,9 @@ def test_spectral_coils_soak_pairs_slot_inferred_from_where_the_player_soaked() 
         boss_casts, debuffs, {}, SPECTRAL_COILS_ACTOR_LOOKUP, SPECTRAL_COILS_ROSTER_4
     )
     # Bea soaked the first slam of pair 1, so the miss is tagged to the first slam.
-    assert pairs[1]["missed"] == [{"player": "Bea", "class": "Priest", "slot": "first"}]
+    assert pairs[1]["missed"] == [
+        {"player": "Bea", "class": "Priest", "team": None, "slot": "first"}
+    ]
 
 
 def test_spectral_coils_soak_pairs_reconciles_dead_and_missed_to_roster() -> None:
@@ -2406,6 +2412,205 @@ def test_spectral_coils_soak_pairs_reconciles_dead_and_missed_to_roster() -> Non
     assert len(soaked) + len(pair["missed"]) + len(pair["dead"]) == len(
         SPECTRAL_COILS_ROSTER_4
     )
+
+
+SERPENTS_BITE_ACTOR_LOOKUP = {
+    1: {"name": "Ann", "class": "Warrior"},  # marked, pool at x=0
+    2: {"name": "Bea", "class": "Priest"},  # marked, pool at x=1000
+    3: {"name": "Cal", "class": "Mage"},  # marked, pool at x=2000
+    4: {"name": "Dot", "class": "Druid"},  # soaks Ann
+    5: {"name": "Eli", "class": "Rogue"},  # soaks Bea
+    6: {"name": "Fox", "class": "Hunter"},  # soaks Cal
+    7: {"name": "Gus", "class": "Monk"},  # alive, never soaks
+    8: {"name": "Hal", "class": "Shaman"},  # dead before the cast
+}
+SERPENTS_BITE_ROSTER = [
+    {"id": tid, "name": info["name"], "class": info["class"]}
+    for tid, info in SERPENTS_BITE_ACTOR_LOOKUP.items()
+]
+_SB_POOL_X = {1: 0.0, 2: 1000.0, 3: 2000.0}
+
+
+def _sb_cast(ts: int) -> dict:
+    return {"abilityGameID": 1295905, "type": "cast", "timestamp": ts}
+
+
+def _sb_mark(target_id: int, ts: int) -> dict:
+    return {
+        "abilityGameID": 1288879,
+        "type": "applydebuff",
+        "targetID": target_id,
+        "timestamp": ts,
+    }
+
+
+def _sb_leech(target_id: int, ts: int, x: float | None, amount: float = 1000.0) -> dict:
+    event = {
+        "abilityGameID": 1293146,
+        "targetID": target_id,
+        "timestamp": ts,
+        "amount": amount,
+    }
+    if x is not None:
+        event["x"] = x
+        event["y"] = 0.0
+    return event
+
+
+def _sb_leech_run(target_id: int, x: float | None, t0: int, count: int) -> list[dict]:
+    return [_sb_leech(target_id, t0 + 500 + i * 1000, x) for i in range(count)]
+
+
+def test_serpents_bite_soaks_empty_without_cast() -> None:
+    assert (
+        serpents_bite_soaks(
+            [],
+            [_sb_mark(1, 100_000)],
+            [],
+            {},
+            SERPENTS_BITE_ACTOR_LOOKUP,
+            SERPENTS_BITE_ROSTER,
+        )
+        == []
+    )
+
+
+def test_serpents_bite_soaks_empty_without_marks() -> None:
+    assert (
+        serpents_bite_soaks(
+            [_sb_cast(99_000)],
+            [],
+            [],
+            {},
+            SERPENTS_BITE_ACTOR_LOOKUP,
+            SERPENTS_BITE_ROSTER,
+        )
+        == []
+    )
+
+
+def test_serpents_bite_soaks_assigns_soakers_to_the_nearest_pool() -> None:
+    t0 = 100_000
+    marks = [_sb_mark(1, t0), _sb_mark(2, t0 + 200), _sb_mark(3, t0 + 400)]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, t0, 10),
+        *_sb_leech_run(2, 1000.0, t0, 10),
+        *_sb_leech_run(3, 2000.0, t0, 10),
+        *_sb_leech_run(4, 120.0, t0, 8),  # hugs Ann's pool
+        *_sb_leech_run(5, 1080.0, t0, 8),  # hugs Bea's pool
+        *_sb_leech_run(6, 2050.0, t0, 8),  # hugs Cal's pool
+    ]
+    deaths_by_player = {"Hal": {"timestamp_ms": t0 - 5_000}}
+    occ = serpents_bite_soaks(
+        [_sb_cast(t0 - 1_000)],
+        marks,
+        damage_taken,
+        deaths_by_player,
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )
+    assert len(occ) == 1
+    entry = occ[0]
+    assert entry["occurrence"] == 1
+    assert entry["flagged"] is True
+    # circles are in debuff-apply order
+    assert [c["target"]["player"] for c in entry["circles"]] == ["Ann", "Bea", "Cal"]
+    assert [[s["player"] for s in c["soakers"]] for c in entry["circles"]] == [
+        ["Dot"],
+        ["Eli"],
+        ["Fox"],
+    ]
+    assert entry["circles"][0]["soakers"][0]["ticks"] == 8
+    assert entry["circles"][0]["target_ticks"] == 10
+    assert entry["soaker_count"] == 3
+    assert [p["player"] for p in entry["not_soaked"]] == ["Gus"]
+    assert [p["player"] for p in entry["dead"]] == ["Hal"]
+    # full-roster reconciliation
+    placed = (
+        {c["target"]["player"] for c in entry["circles"]}
+        | {s["player"] for c in entry["circles"] for s in c["soakers"]}
+        | {p["player"] for p in entry["not_soaked"]}
+        | {p["player"] for p in entry["dead"]}
+    )
+    assert placed == {r["name"] for r in SERPENTS_BITE_ROSTER}
+
+
+def test_serpents_bite_soaks_pool_is_per_tick_majority_and_keeps_stray_ticks() -> None:
+    t0 = 100_000
+    marks = [_sb_mark(1, t0), _sb_mark(2, t0 + 200), _sb_mark(3, t0 + 400)]
+    # Dot takes 6 ticks in Ann's pool, then wanders and takes 2 in Cal's pool.
+    dot_ticks = [
+        *(_sb_leech(4, t0 + 500 + i * 1000, 50.0) for i in range(6)),
+        *(_sb_leech(4, t0 + 6_500 + i * 1000, 1990.0) for i in range(2)),
+    ]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, t0, 10),
+        *_sb_leech_run(2, 1000.0, t0, 10),
+        *_sb_leech_run(3, 2000.0, t0, 10),
+        *dot_ticks,
+    ]
+    occ = serpents_bite_soaks(
+        [_sb_cast(t0 - 1_000)],
+        marks,
+        damage_taken,
+        {},
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )[0]
+    ann_pool, cal_pool = occ["circles"][0], occ["circles"][2]
+    assert [s["player"] for s in ann_pool["soakers"]] == ["Dot"]
+    assert (
+        ann_pool["soakers"][0]["ticks"] == 8
+    )  # every tick counted, not just the pool's 6
+    assert [s["player"] for s in cal_pool["soakers"]] == []
+
+
+def test_serpents_bite_soaks_unresolved_position_falls_to_first_pool() -> None:
+    t0 = 100_000
+    marks = [_sb_mark(1, t0), _sb_mark(2, t0 + 200), _sb_mark(3, t0 + 400)]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, t0, 10),
+        *_sb_leech_run(2, 1000.0, t0, 10),
+        *_sb_leech_run(3, 2000.0, t0, 10),
+        *_sb_leech_run(5, None, t0, 5),  # Eli's ticks carry no position
+    ]
+    occ = serpents_bite_soaks(
+        [_sb_cast(t0 - 1_000)],
+        marks,
+        damage_taken,
+        {},
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )[0]
+    assert [s["player"] for s in occ["circles"][0]["soakers"]] == ["Eli"]
+    assert occ["circles"][0]["soakers"][0]["ticks"] == 5
+
+
+def test_serpents_bite_soaks_one_entry_per_cast() -> None:
+    first, second = 100_000, 180_000
+    marks = [
+        _sb_mark(1, first),
+        _sb_mark(2, first + 200),
+        _sb_mark(3, first + 400),
+        _sb_mark(4, second),
+        _sb_mark(5, second + 200),
+        _sb_mark(6, second + 400),
+    ]
+    damage_taken = [
+        *_sb_leech_run(1, 0.0, first, 4),
+        *_sb_leech_run(4, 0.0, second, 4),
+    ]
+    occ = serpents_bite_soaks(
+        [_sb_cast(first - 1_000), _sb_cast(second - 1_000)],
+        marks,
+        damage_taken,
+        {},
+        SERPENTS_BITE_ACTOR_LOOKUP,
+        SERPENTS_BITE_ROSTER,
+    )
+    assert [e["occurrence"] for e in occ] == [1, 2]
+    assert [e["timestamp_ms"] for e in occ] == [first, second]
+    assert [c["target"]["player"] for c in occ[1]["circles"]] == ["Dot", "Eli", "Fox"]
 
 
 GRASPING_FANGS_ACTOR_LOOKUP = {
@@ -2553,3 +2758,427 @@ def test_grasping_fangs_timeline_ignores_small_blight_vein_remove_clusters() -> 
     assert len(o["batches"]) == 1
     assert o["batches"][0]["drop"] is None
     assert [s["blight_vein_stack"] for s in o["batches"][0]["snaps"]] == [1, 2]
+
+
+EGG_PICKUP_ACTOR_LOOKUP = {
+    1: {"name": "Ann", "class": "Warrior"},
+    2: {"name": "Bea", "class": "Priest"},
+    3: {"name": "Cal", "class": "Mage"},
+    4: {"name": "Dot", "class": "Druid"},
+    5: {"name": "Eli", "class": "Rogue"},
+    6: {"name": "Fox", "class": "Hunter"},
+    7: {"name": "Gil", "class": "Shaman"},
+    8: {"name": "Hal", "class": "Monk"},
+}
+EGG_PICKUP_ROSTER = [
+    {"id": tid, "name": info["name"], "class": info["class"]}
+    for tid, info in EGG_PICKUP_ACTOR_LOOKUP.items()
+]
+
+
+def _egg_apply(target_id: int, ts: int) -> dict:
+    return {
+        "targetID": target_id,
+        "type": "applydebuff",
+        "ability_name": "Malignant Shell",
+        "timestamp": ts,
+    }
+
+
+def _egg_remove(target_id: int, ts: int) -> dict:
+    return {
+        "targetID": target_id,
+        "type": "removedebuff",
+        "ability_name": "Malignant Shell",
+        "timestamp": ts,
+    }
+
+
+def _egg_pos(target_id: int, ts: int, x: float, y: float) -> dict:
+    return {"targetID": target_id, "timestamp": ts, "x": x, "y": y}
+
+
+def _split_egg_positions(ts: int) -> list[dict]:
+    """Six carriers at ts, ids 1-3 on the low-x team and ids 4-6 far away on the high-x team."""
+    return [_egg_pos(tid, ts + tid, 100 + tid * 10, 500) for tid in (1, 2, 3)] + [
+        _egg_pos(tid, ts + tid, 10_000 + tid * 10, 500) for tid in (4, 5, 6)
+    ]
+
+
+def test_ulatek_egg_pickups_empty_without_debuff() -> None:
+    assert (
+        ulatek_egg_pickups([], [], {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER) == []
+    )
+    assert (
+        ulatek_egg_outside_pickups([], [], EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER)
+        == []
+    )
+
+
+def test_ulatek_egg_pickups_ignores_small_targeted_clusters() -> None:
+    # Only three holders: the targeted version of the debuff, not an intermission wave.
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in (1, 2, 3)]
+    assert (
+        ulatek_egg_pickups(debuffs, [], {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER)
+        == []
+    )
+
+
+def test_ulatek_egg_pickups_splits_two_teams() -> None:
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    positions = [
+        _egg_pos(1, 100_001, 100, 500),
+        _egg_pos(2, 100_002, 150, 500),
+        _egg_pos(3, 100_003, 200, 500),
+        _egg_pos(4, 100_004, 10_000, 500),
+        _egg_pos(5, 100_005, 10_050, 500),
+        _egg_pos(6, 100_006, 10_100, 500),
+        # Two living non-carriers, one on each team, sampled at the median pickup.
+        _egg_pos(7, 100_003, 120, 500),
+        _egg_pos(8, 100_003, 10_020, 500),
+    ]
+    occ = ulatek_egg_pickups(
+        debuffs, positions, {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    assert len(occ) == 1
+    o = occ[0]
+    assert o["occurrence"] == 1
+    assert o["helped"] == 6
+    assert o["expected"] == 8
+    # No team_by_player: lower-coordinate blob is just called Team 1.
+    assert [(t["label"], t["team"]) for t in o["teams"]] == [
+        ("Team 1 (blue)", 1),
+        ("Team 2 (orange)", 2),
+    ]
+    assert [[c["player"] for c in t["carriers"]] for t in o["teams"]] == [
+        ["Ann", "Bea", "Cal"],
+        ["Dot", "Eli", "Fox"],
+    ]
+    assert [[m["player"] for m in t["no_pickup"]] for t in o["teams"]] == [
+        ["Gil"],
+        ["Hal"],
+    ]
+    assert o["unplaced"] == []
+    assert o["dead"] == []
+
+
+def test_ulatek_egg_pickups_labels_teams_from_assignment() -> None:
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    # The raid-wide assignment says the low-x blob (Ann/Bea/Cal) is Team 2.
+    team_by_player = {
+        "Ann": "Team 2",
+        "Bea": "Team 2",
+        "Cal": "Team 2",
+        "Dot": "Team 1",
+        "Eli": "Team 1",
+        "Fox": "Team 1",
+    }
+    o = ulatek_egg_pickups(
+        debuffs,
+        _split_egg_positions(100_000),
+        {},
+        EGG_PICKUP_ACTOR_LOOKUP,
+        EGG_PICKUP_ROSTER,
+        team_by_player=team_by_player,
+    )[0]
+    # Teams ordered Team 1 then Team 2 regardless of position.
+    assert [t["label"] for t in o["teams"]] == ["Team 1 (blue)", "Team 2 (orange)"]
+    assert [[c["player"] for c in t["carriers"]] for t in o["teams"]] == [
+        ["Dot", "Eli", "Fox"],
+        ["Ann", "Bea", "Cal"],
+    ]
+
+
+def test_ulatek_egg_pickups_skips_wave_that_does_not_split() -> None:
+    # Enough holders, but one milling group -- not the intermission.
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    positions = [
+        _egg_pos(tid, 100_000 + tid, 100 + tid * 20, 500) for tid in range(1, 7)
+    ]
+    assert (
+        ulatek_egg_pickups(
+            debuffs, positions, {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+        )
+        == []
+    )
+
+
+def test_ulatek_egg_pickups_counts_pickups_and_deposits() -> None:
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    debuffs += [_egg_remove(tid, 100_020 + tid) for tid in range(1, 7)]
+    # Ann carries a second egg and deposits it too; Bea carries a second but never deposits it.
+    debuffs += [
+        _egg_apply(1, 100_030),
+        _egg_remove(1, 100_040),
+        _egg_apply(2, 100_030),
+    ]
+    o = ulatek_egg_pickups(
+        debuffs,
+        _split_egg_positions(100_000),
+        {},
+        EGG_PICKUP_ACTOR_LOOKUP,
+        EGG_PICKUP_ROSTER,
+    )[0]
+    carriers = {c["player"]: c for t in o["teams"] for c in t["carriers"]}
+    assert (carriers["Ann"]["pickups"], carriers["Ann"]["deposits"]) == (2, 2)
+    assert (carriers["Bea"]["pickups"], carriers["Bea"]["deposits"]) == (2, 1)
+    assert (carriers["Cal"]["pickups"], carriers["Cal"]["deposits"]) == (1, 1)
+    # Sorted most-pickups-first within a team.
+    assert [c["player"] for c in o["teams"][0]["carriers"]] == ["Ann", "Bea", "Cal"]
+
+
+def test_ulatek_egg_pickups_separates_waves_by_gap() -> None:
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    debuffs += [_egg_apply(tid, 400_000 + tid) for tid in range(1, 7)]
+    positions = _split_egg_positions(100_000) + _split_egg_positions(400_000)
+    occ = ulatek_egg_pickups(
+        debuffs, positions, {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    assert [o["occurrence"] for o in occ] == [1, 2]
+    assert occ[0]["start_timestamp_ms"] == 100_001
+    assert occ[1]["start_timestamp_ms"] == 400_001
+
+
+def test_ulatek_egg_pickups_reports_dead_and_unplaced() -> None:
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    # Gil is alive but never sampled; Hal died before the intermission started.
+    deaths = {"Hal": {"timestamp_ms": 99_000}}
+    o = ulatek_egg_pickups(
+        debuffs,
+        _split_egg_positions(100_000),
+        deaths,
+        EGG_PICKUP_ACTOR_LOOKUP,
+        EGG_PICKUP_ROSTER,
+    )[0]
+    assert [p["player"] for p in o["unplaced"]] == ["Gil"]
+    assert o["unplaced"][0]["picked_up"] is False
+    assert [p["player"] for p in o["dead"]] == ["Hal"]
+    assert o["expected"] == 7
+
+
+def test_ulatek_egg_outside_pickups_excludes_the_intermission() -> None:
+    debuffs = [
+        # Targeted pickups well before the intermission: Ann grabs two, Bea one.
+        _egg_apply(1, 10_000),
+        _egg_remove(1, 20_000),
+        _egg_apply(1, 30_000),
+        _egg_remove(1, 40_000),
+        _egg_apply(2, 10_000),
+        _egg_remove(2, 20_000),
+    ]
+    # The intermission wave later -- its carriers must not count as "outside".
+    debuffs += [_egg_apply(tid, 200_000 + tid) for tid in range(1, 7)]
+    debuffs += [_egg_remove(tid, 200_020 + tid) for tid in range(1, 7)]
+    intermissions = ulatek_egg_pickups(
+        debuffs,
+        _split_egg_positions(200_000),
+        {},
+        EGG_PICKUP_ACTOR_LOOKUP,
+        EGG_PICKUP_ROSTER,
+    )
+    assert len(intermissions) == 1
+    outside = ulatek_egg_outside_pickups(
+        debuffs, intermissions, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    # Roster-complete: every raider listed, zeros last.
+    assert len(outside) == len(EGG_PICKUP_ROSTER)
+    by_name = {o["player"]: (o["pickups"], o["deposits"]) for o in outside}
+    assert by_name["Ann"] == (2, 2)
+    assert by_name["Bea"] == (1, 1)
+    assert by_name["Cal"] == (0, 0)
+    assert [o["player"] for o in outside[:2]] == ["Ann", "Bea"]
+
+
+def test_ulatek_egg_outside_pickups_counts_non_split_mass_waves() -> None:
+    # A six-holder wave that never blob-splits isn't the intermission, so its pickups count
+    # as outside.
+    debuffs = [_egg_apply(tid, 100_000 + tid) for tid in range(1, 7)]
+    debuffs += [_egg_remove(tid, 100_020 + tid) for tid in range(1, 7)]
+    flat = [_egg_pos(tid, 100_000 + tid, 100 + tid * 20, 500) for tid in range(1, 7)]
+    intermissions = ulatek_egg_pickups(
+        debuffs, flat, {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    assert intermissions == []
+    outside = ulatek_egg_outside_pickups(
+        debuffs, intermissions, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    by_name = {o["player"]: o["pickups"] for o in outside}
+    assert by_name == {
+        "Ann": 1,
+        "Bea": 1,
+        "Cal": 1,
+        "Dot": 1,
+        "Eli": 1,
+        "Fox": 1,
+        "Gil": 0,
+        "Hal": 0,
+    }
+
+
+def _tether_break_debuffs(first_ids: list[int], later_ids: list[int]) -> list[dict]:
+    """Grasping Fangs applies for two Warden groups, `first_ids` breaking well before
+    `later_ids`."""
+    evs = [_gf(tid, 100_000, "applydebuff") for tid in first_ids]
+    evs += [_gf(tid, 101_000, "applydebuff") for tid in later_ids]
+    evs += [
+        _gf(tid, 104_000 + i * 500, "removedebuff") for i, tid in enumerate(first_ids)
+    ]
+    evs += [
+        _gf(tid, 120_000 + i * 500, "removedebuff") for i, tid in enumerate(later_ids)
+    ]
+    return evs
+
+
+def test_ulatek_team_assignment_roster_from_split_oriented_by_tethers() -> None:
+    # Intermission split: ids 1-3 one blob, 4-6 the other. Tethers: {Dot,Eli,Fox} break first.
+    debuffs = [_egg_apply(tid, 200_000 + tid) for tid in range(1, 7)]
+    debuffs += _tether_break_debuffs([4, 5, 6], [1, 2, 3])  # Dot/Eli/Fox break first
+    positions = [
+        _egg_pos(tid, 200_000 + tid, 100 + tid * 10, 500) for tid in (1, 2, 3)
+    ] + [_egg_pos(tid, 200_000 + tid, 10_000 + tid * 10, 500) for tid in (4, 5, 6)]
+    teams = ulatek_team_assignment(
+        debuffs, positions, [], {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    # Roster from the split (both blobs); Team 1 = the blob whose players broke tethers first.
+    assert teams == {
+        "Dot": "Team 1",
+        "Eli": "Team 1",
+        "Fox": "Team 1",
+        "Ann": "Team 2",
+        "Bea": "Team 2",
+        "Cal": "Team 2",
+    }
+
+
+def test_ulatek_team_assignment_orients_split_by_first_slam_without_tethers() -> None:
+    debuffs = [_egg_apply(tid, 200_000 + tid) for tid in range(1, 7)]
+    boss_casts = [_coil_slam(10_000), _coil_slam(13_000)]
+    # No tethers. Dot/Eli/Fox soaked the first slam -> their blob is Team 1.
+    debuffs += [_soul_constrictor(tid, 10_050) for tid in (4, 5, 6)]
+    debuffs += [_soul_constrictor(tid, 13_050) for tid in (1, 2, 3)]
+    positions = [
+        _egg_pos(tid, 200_000 + tid, 100 + tid * 10, 500) for tid in (1, 2, 3)
+    ] + [_egg_pos(tid, 200_000 + tid, 10_000 + tid * 10, 500) for tid in (4, 5, 6)]
+    teams = ulatek_team_assignment(
+        debuffs, positions, boss_casts, {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    assert teams["Dot"] == "Team 1"
+    assert teams["Ann"] == "Team 2"
+
+
+def test_ulatek_team_assignment_falls_back_to_spectral_coils_without_intermission() -> (
+    None
+):
+    boss_casts = [_coil_slam(10_000), _coil_slam(13_000)]
+    debuffs = [
+        _soul_constrictor(1, 10_050),  # Ann first slam -> Team 1
+        _soul_constrictor(2, 10_050),  # Bea first slam -> Team 1
+        _soul_constrictor(3, 13_050),  # Cal second slam -> Team 2
+        _soul_constrictor(4, 13_050),  # Dot second slam -> Team 2
+    ]
+    teams = ulatek_team_assignment(
+        debuffs,
+        [],
+        boss_casts,
+        {},
+        SPECTRAL_COILS_ACTOR_LOOKUP,
+        SPECTRAL_COILS_ROSTER_4,
+    )
+    assert teams == {
+        "Ann": "Team 1",
+        "Bea": "Team 1",
+        "Cal": "Team 2",
+        "Dot": "Team 2",
+    }
+
+
+def test_ulatek_team_assignment_empty_without_any_signal() -> None:
+    assert (
+        ulatek_team_assignment(
+            [], [], [], {}, GRASPING_FANGS_ACTOR_LOOKUP, GRASPING_FANGS_ROSTER
+        )
+        == {}
+    )
+
+
+def test_grasping_fangs_timeline_labels_sides_as_teams() -> None:
+    debuffs = [
+        _gf(1, 100_000, "applydebuff"),
+        _gf(2, 100_000, "applydebuff"),
+        _gf(3, 100_000, "applydebuff"),
+        _gf(4, 101_000, "applydebuff"),
+        _gf(5, 101_000, "applydebuff"),
+        _gf(6, 101_000, "applydebuff"),
+        _gf(1, 104_000, "removedebuff"),
+        _gf(2, 104_500, "removedebuff"),
+        _gf(3, 105_000, "removedebuff"),
+        _gf(4, 106_000, "removedebuff"),
+        _gf(5, 106_500, "removedebuff"),
+        _gf(6, 107_000, "removedebuff"),
+    ]
+    team_by_player = {
+        "Dot": "Team 1",
+        "Eli": "Team 1",
+        "Fox": "Team 1",
+        "Ann": "Team 2",
+        "Bea": "Team 2",
+        "Cal": "Team 2",
+    }
+    o = grasping_fangs_timeline(
+        debuffs,
+        GRASPING_FANGS_ACTOR_LOOKUP,
+        GRASPING_FANGS_ROSTER,
+        team_by_player=team_by_player,
+    )[0]
+    assert [(s["label"], [p["player"] for p in s["players"]]) for s in o["sides"]] == [
+        ("Team 1 (blue)", ["Dot", "Eli", "Fox"]),
+        ("Team 2 (orange)", ["Ann", "Bea", "Cal"]),
+    ]
+
+
+def test_spectral_coils_soak_pairs_tags_teams() -> None:
+    boss_casts = [_coil_slam(10_000), _coil_slam(13_000)]
+    debuffs = [
+        _soul_constrictor(1, 10_050),
+        _soul_constrictor(2, 10_050),
+        _soul_constrictor(3, 13_050),
+        _soul_constrictor(4, 13_050),
+    ]
+    team_by_player = {
+        "Ann": "Team 1",
+        "Bea": "Team 1",
+        "Cal": "Team 2",
+        "Dot": "Team 2",
+    }
+    pair = spectral_coils_soak_pairs(
+        boss_casts,
+        debuffs,
+        {},
+        SPECTRAL_COILS_ACTOR_LOOKUP,
+        SPECTRAL_COILS_ROSTER_4,
+        team_by_player=team_by_player,
+    )[0]
+    assert pair["first_slam_team"] == "Team 1 (blue)"
+    assert pair["second_slam_team"] == "Team 2 (orange)"
+    assert [(p["player"], p["team"]) for p in pair["soaked_first"]] == [
+        ("Ann", "Team 1 (blue)"),
+        ("Bea", "Team 1 (blue)"),
+    ]
+
+
+def test_ulatek_team_assignment_tether_order_wins_over_first_slam() -> None:
+    # Split blob {Dot,Eli,Fox} soaked the FIRST slam, but {Ann,Bea,Cal} break tethers first,
+    # so the Ann/Bea/Cal blob is Team 1 -- tethers decide the orientation, not the slam.
+    debuffs = [_egg_apply(tid, 200_000 + tid) for tid in range(1, 7)]
+    boss_casts = [_coil_slam(10_000), _coil_slam(13_000)]
+    debuffs += [_soul_constrictor(tid, 10_050) for tid in (4, 5, 6)]
+    debuffs += [_soul_constrictor(tid, 13_050) for tid in (1, 2, 3)]
+    debuffs += _tether_break_debuffs([1, 2, 3], [4, 5, 6])
+    positions = [
+        _egg_pos(tid, 200_000 + tid, 100 + tid * 10, 500) for tid in (1, 2, 3)
+    ] + [_egg_pos(tid, 200_000 + tid, 10_000 + tid * 10, 500) for tid in (4, 5, 6)]
+    teams = ulatek_team_assignment(
+        debuffs, positions, boss_casts, {}, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    assert teams["Ann"] == "Team 1"
+    assert teams["Dot"] == "Team 2"

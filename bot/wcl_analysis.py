@@ -1214,6 +1214,457 @@ def ulatek_egg_violations(
     return hits
 
 
+# Ula'tek-specific: eggs are an everyone-helps mechanic, not an assignment -- players pick up
+# the boss-applied "Malignant Shell" debuff (the same one ulatek_egg_violations keys on), carry
+# it, and deposit it (a plain removedebuff). This surfaces how much each raider did, split into
+# two contexts:
+#   * intermission -- the one mass pickup wave (a run of applies covering at least
+#     ULATEK_EGG_INTERMISSION_MIN_HOLDERS distinct roster players) whose carriers' pickup
+#     positions fall into two cleanly separated blobs (see _split_two_sides): that separation
+#     *is* the two teams physically splitting, which is what makes it the intermission.
+#     Confirmed against reports 8m6CLWbFZqkR4VfX and WC9ncPAHavyfGq3Q: pulls that get there have
+#     ~3 mass waves (~75s / ~210s / ~330s) but typically only the middle one blob-splits.
+#   * outside the intermission -- every other Malignant Shell pickup: the targeted one-or-two-
+#     player use, and any mass wave that never resolved into a team split. Counted per raider.
+# A carry cycle is one applydebuff and its matching removedebuff (build_debuff_intervals): a
+# closed interval is a completed pickup+deposit, an open one was still held at a death or the
+# pull's end. "Carried multiple" just means more than one pickup in the same context.
+#
+# Team is read from each carrier's position at the moment they picked their egg up (the nearest
+# DamageTaken resource sample to their Malignant Shell applydebuff -- DamageTaken is ingested
+# with includeResources, see bot/wcl_positions.py), which clusters far tighter than a
+# whole-window average (players scatter to their deposit points straight afterwards).
+# Non-carriers are placed from their position around the wave's median pickup time. The two
+# blobs are named Team 1 / Team 2 to match the raid-wide assignment (see ulatek_team_assignment,
+# anchored on Grasping Fangs tether-break order); with no assignment available the
+# lower-coordinate blob is just called Team 1. The "(blue)" / "(orange)" in the label is the
+# raid's own name for each team, not a styling hint.
+ULATEK_EGG_INTERMISSION_MIN_HOLDERS = 6
+# A fresh run of Malignant Shell applies this long after the previous one starts a new wave:
+# intra-wave spread is ~5s, real waves are ~130s apart.
+ULATEK_EGG_OCCURRENCE_GAP_MS = 20_000
+# How far from a pickup a DamageTaken position sample can be and still stand in for where the
+# player was at that pickup (WCL samples resources roughly once a second per actor).
+ULATEK_EGG_PICKUP_POSITION_WINDOW_MS = 4_000
+# The larger axis gap, as a fraction of that axis's full spread, has to reach this for the two
+# groups to count as distinct physical teams. Real splits measured 0.70-0.88 across the pulls
+# above; a single milling group measured 0.15-0.47.
+ULATEK_EGG_SIDE_MIN_SEPARATION = 0.55
+# ...and neither team may be smaller than this fraction of the placed players. A real split is
+# 40-47% / 53-60%; a lopsided "split" of one group is just an outlier or two.
+ULATEK_EGG_SIDE_MIN_SHARE = 0.30
+
+
+def _split_two_sides(
+    positions: dict[str, tuple[float, float]],
+) -> tuple[dict[str, int], bool]:
+    """Split named 2D points into two groups along whichever of x/y separates them best, or one
+    group (every name -> 0, False) when they aren't cleanly separated -- see
+    ULATEK_EGG_SIDE_MIN_SEPARATION / ULATEK_EGG_SIDE_MIN_SHARE. Group 0 is always the
+    lower-coordinate side on the chosen axis, so the label is stable from one occurrence to the
+    next within a pull.
+    """
+    names = list(positions)
+    if len(names) < 4:
+        return {n: 0 for n in names}, False
+    best: tuple[float, int, float] | None = None
+    for axis in (0, 1):
+        vals = sorted(positions[n][axis] for n in names)
+        spread = vals[-1] - vals[0]
+        if spread <= 0:
+            continue
+        gap, lo, hi = max(
+            (vals[i + 1] - vals[i], vals[i], vals[i + 1]) for i in range(len(vals) - 1)
+        )
+        low_count = sum(1 for n in names if positions[n][axis] <= lo)
+        share = min(low_count, len(names) - low_count) / len(names)
+        ratio = gap / spread
+        if share >= ULATEK_EGG_SIDE_MIN_SHARE and (best is None or ratio > best[0]):
+            best = (ratio, axis, (lo + hi) / 2)
+    if best is None or best[0] < ULATEK_EGG_SIDE_MIN_SEPARATION:
+        return {n: 0 for n in names}, False
+    _, axis, threshold = best
+    return {n: (0 if positions[n][axis] < threshold else 1) for n in names}, True
+
+
+def _egg_apply_clusters(debuffs: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Malignant Shell applydebuff events grouped into waves (a gap over
+    ULATEK_EGG_OCCURRENCE_GAP_MS starts a new one), each wave time-sorted."""
+    applies = sorted(
+        (
+            e
+            for e in debuffs
+            if _ability_name(e) == ULATEK_EGG_DEBUFF_NAME
+            and e.get("type") == "applydebuff"
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    waves: list[list[dict[str, Any]]] = []
+    for event in applies:
+        if (
+            waves
+            and event["timestamp"] - waves[-1][-1]["timestamp"]
+            <= ULATEK_EGG_OCCURRENCE_GAP_MS
+        ):
+            waves[-1].append(event)
+        else:
+            waves.append([event])
+    return waves
+
+
+def _egg_wave_holders(
+    wave: list[dict[str, Any]], name_by_id: dict[int, str], roster_names: set[str]
+) -> set[str]:
+    """Distinct roster players who got a Malignant Shell apply in this wave."""
+    return {
+        name for e in wave if (name := name_by_id.get(e["targetID"])) in roster_names
+    }
+
+
+def _nearest_position_sample(
+    samples: list[tuple[int, float, float]] | None, ts: int
+) -> tuple[float, float] | None:
+    """The (x, y) of the sample closest to `ts`, or None if the nearest is more than
+    ULATEK_EGG_PICKUP_POSITION_WINDOW_MS away. `samples` is a time-sorted (ts, x, y) list."""
+    if not samples:
+        return None
+    idx = bisect_left(samples, (ts,))
+    best_i = None
+    for i in (idx - 1, idx):
+        if not 0 <= i < len(samples):
+            continue
+        if abs(samples[i][0] - ts) > ULATEK_EGG_PICKUP_POSITION_WINDOW_MS:
+            continue
+        if best_i is None or abs(samples[i][0] - ts) < abs(samples[best_i][0] - ts):
+            best_i = i
+    return (samples[best_i][1], samples[best_i][2]) if best_i is not None else None
+
+
+def _position_samples_by_id(
+    damage_taken: list[dict[str, Any]],
+) -> dict[int, list[tuple[int, float, float]]]:
+    """targetID -> time-sorted (ts, x, y), from DamageTaken events that carried a resource
+    sample (ingested with includeResources, see bot/wcl_positions.py)."""
+    by_id: dict[int, list[tuple[int, float, float]]] = defaultdict(list)
+    for event in damage_taken:
+        if "x" in event and event.get("targetID") is not None:
+            by_id[event["targetID"]].append(
+                (event["timestamp"], event["x"], event["y"])
+            )
+    for samples in by_id.values():
+        samples.sort()
+    return by_id
+
+
+def _egg_wave_blob_assignment(
+    wave: list[dict[str, Any]],
+    samples_by_id: dict[int, list[tuple[int, float, float]]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    roster: list[dict[str, Any]],
+    name_by_id: dict[int, str],
+    id_by_name: dict[str, int],
+) -> tuple[dict[str, int], bool]:
+    """Split a Malignant Shell wave's players into two position blobs (name -> 0/1, 0 the
+    lower-coordinate side) via _split_two_sides. Carriers are placed at their own pickup, living
+    non-carriers at the wave's median pickup time. Returns ({}, False) when the blobs don't
+    cleanly separate. Shared by _egg_pickup_entry and _intermission_teams."""
+    roster_names = {r["name"] for r in roster}
+    start_ts = wave[0]["timestamp"]
+    ordered_ts = sorted(e["timestamp"] for e in wave)
+    median_ts = ordered_ts[len(ordered_ts) // 2]
+    first_pickup: dict[str, int] = {}
+    for event in wave:
+        name = name_by_id.get(event["targetID"])
+        if name in roster_names and name not in first_pickup:
+            first_pickup[name] = event["timestamp"]
+
+    def _alive_at_start(name: str) -> bool:
+        death = deaths_by_player.get(name)
+        return not (death and death["timestamp_ms"] <= start_ts)
+
+    placed: dict[str, tuple[float, float]] = {}
+    for name, ts in first_pickup.items():
+        pos = _nearest_position_sample(samples_by_id.get(id_by_name.get(name, -1)), ts)
+        if pos is not None:
+            placed[name] = pos
+    for r in roster:
+        name = r["name"]
+        if name not in first_pickup and _alive_at_start(name):
+            pos = _nearest_position_sample(
+                samples_by_id.get(id_by_name.get(name, -1)), median_ts
+            )
+            if pos is not None:
+                placed[name] = pos
+    return _split_two_sides(placed)
+
+
+def _egg_deposit_count(
+    intervals: dict[tuple[int, str], list[tuple[int, int | None]]],
+    target_id: int,
+    window: tuple[int, int],
+) -> int:
+    """How many Malignant Shell carry cycles this actor closed (applied then removed, a
+    deposit) with the apply inside `window`. An open interval was still held at a death or the
+    pull's end, so it doesn't count."""
+    lo, hi = window
+    return sum(
+        1
+        for start, end in intervals.get((target_id, ULATEK_EGG_DEBUFF_NAME), [])
+        if lo <= start <= hi and end is not None
+    )
+
+
+def _egg_team_label(team_number: int) -> str:
+    """ "Team 1 (blue)" / "Team 2 (orange)" -- see ulatek_team_label."""
+    return ulatek_team_label(f"Team {team_number}")
+
+
+def _egg_team_numbers(
+    blob_members: list[list[str]], team_by_player: dict[str, str] | None
+) -> list[int]:
+    """Team number (1 or 2) for each position blob. Uses `team_by_player` (the raid-wide
+    assignment, see ulatek_team_assignment) when the two blobs map to distinct teams by member
+    majority; otherwise falls back to blob order (blob 0 -> Team 1), which _split_two_sides
+    already makes the lower-coordinate side."""
+    if team_by_player and len(blob_members) == 2:
+        majorities = [
+            Counter(
+                team_by_player[n] for n in members if n in team_by_player
+            ).most_common(1)
+            for members in blob_members
+        ]
+        picked = [m[0][0] if m else None for m in majorities]
+        if picked[0] and picked[1] and picked[0] != picked[1]:
+            return [1 if p == "Team 1" else 2 for p in picked]
+    return list(range(1, len(blob_members) + 1))
+
+
+def _egg_pickup_entry(
+    wave: list[dict[str, Any]],
+    occ_number: int,
+    samples_by_id: dict[int, list[tuple[int, float, float]]],
+    intervals: dict[tuple[int, str], list[tuple[int, int | None]]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    roster: list[dict[str, Any]],
+    name_by_id: dict[int, str],
+    id_by_name: dict[str, int],
+    class_by_name: dict[str, str | None],
+    team_by_player: dict[str, str] | None,
+) -> dict[str, Any] | None:
+    """One ulatek_egg_pickups() entry for a single intermission wave, or None when the wave's
+    pickup positions don't cleanly separate into two teams (see _split_two_sides) -- only the
+    real team split is the intermission; every other Malignant Shell wave is counted by
+    ulatek_egg_outside_pickups(). Carries each carrier's pickup/deposit counts and who on each
+    team helped with none."""
+    roster_names = {r["name"] for r in roster}
+    pickup_ts: dict[str, list[int]] = defaultdict(list)
+    for event in wave:
+        name = name_by_id.get(event["targetID"])
+        if name in roster_names:
+            pickup_ts[name].append(event["timestamp"])
+
+    start_ts = wave[0]["timestamp"]
+    end_ts = wave[-1]["timestamp"]
+    carry_window = (start_ts - 2_000, end_ts + ULATEK_EGG_OCCURRENCE_GAP_MS)
+
+    def _alive_at(name: str, ts: int) -> bool:
+        death = deaths_by_player.get(name)
+        return not (death and death["timestamp_ms"] <= ts)
+
+    non_carriers = [
+        r["name"]
+        for r in roster
+        if r["name"] not in pickup_ts and _alive_at(r["name"], start_ts)
+    ]
+
+    def _carrier(name: str) -> dict[str, Any]:
+        return {
+            "player": name,
+            "class": class_by_name.get(name),
+            "pickups": len(pickup_ts[name]),
+            "deposits": _egg_deposit_count(
+                intervals, id_by_name.get(name, -1), carry_window
+            ),
+        }
+
+    assignment, sides_known = _egg_wave_blob_assignment(
+        wave, samples_by_id, deaths_by_player, roster, name_by_id, id_by_name
+    )
+    if not sides_known:
+        return None
+    placed = set(assignment)
+    blob_members = [
+        [n for n, grp in assignment.items() if grp == 0],
+        [n for n, grp in assignment.items() if grp == 1],
+    ]
+    team_numbers = _egg_team_numbers(blob_members, team_by_player)
+    teams = []
+    for blob_idx, members in enumerate(blob_members):
+        teams.append(
+            {
+                "label": _egg_team_label(team_numbers[blob_idx]),
+                "team": team_numbers[blob_idx],
+                "carriers": sorted(
+                    (_carrier(n) for n in members if n in pickup_ts),
+                    key=lambda c: (-c["pickups"], c["player"]),
+                ),
+                "no_pickup": sorted(
+                    (
+                        {"player": n, "class": class_by_name.get(n)}
+                        for n in members
+                        if n not in pickup_ts
+                    ),
+                    key=lambda m: m["player"],
+                ),
+            }
+        )
+    teams.sort(key=lambda t: t["team"])
+
+    unplaced = sorted(
+        (
+            {
+                "player": n,
+                "class": class_by_name.get(n),
+                "picked_up": n in pickup_ts,
+                "pickups": len(pickup_ts.get(n, ())),
+            }
+            for n in set(pickup_ts) | set(non_carriers)
+            if n not in placed
+        ),
+        key=lambda p: p["player"],
+    )
+    dead = sorted(
+        (
+            {"player": r["name"], "class": r.get("class")}
+            for r in roster
+            if r["name"] not in pickup_ts and not _alive_at(r["name"], start_ts)
+        ),
+        key=lambda d: d["player"],
+    )
+    return {
+        "occurrence": occ_number,
+        "start_timestamp_ms": start_ts,
+        "end_timestamp_ms": end_ts,
+        "teams": teams,
+        "unplaced": unplaced,
+        "dead": dead,
+        "helped": len(pickup_ts),
+        "expected": sum(1 for r in roster if _alive_at(r["name"], start_ts)),
+    }
+
+
+def ulatek_egg_pickups(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+    team_by_player: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """One entry per Ula'tek intermission: how much each raider helped with eggs, split into the
+    two teams. Empty for every boss but Ula'tek (no Malignant Shell) and for pulls that never
+    reached an intermission.
+
+    The intermission is the Malignant Shell wave (a run of applydebuffs covering at least
+    ULATEK_EGG_INTERMISSION_MIN_HOLDERS distinct roster players, see ULATEK_EGG_OCCURRENCE_GAP_MS)
+    whose carriers' positions at pickup cleanly separate into two blobs (see _split_two_sides) --
+    that separation IS the two teams physically splitting. Every other Malignant Shell wave (and
+    the debuff's targeted use) is counted by ulatek_egg_outside_pickups() instead.
+
+    `team_by_player` (see ulatek_team_assignment) names each blob Team 1 / Team 2 by member
+    majority so the labels line up with Grasping Fangs and Spectral Coils; without it the
+    lower-coordinate blob is just called Team 1.
+
+    Each entry is {occurrence, start_timestamp_ms, end_timestamp_ms, teams, unplaced, dead,
+    helped, expected}. `teams` is the two {label, team, carriers, no_pickup} ordered Team 1 then
+    Team 2: `label` is "Team 1 (blue)" / "Team 2 (orange)" (the colour is the raid's name, not
+    styling), `carriers` is [{player, class, pickups, deposits}] most-pickups-first (pickups > 1
+    means they carried more than one; deposits < pickups means one was still held at a death or
+    the pull's end), `no_pickup` the placed team members who grabbed none. `unplaced` is roster
+    players with no usable position sample ({player, class, picked_up, pickups}); `dead` is
+    roster dead before the wave started. `helped` is distinct carriers, `expected` the living
+    roster at wave start (there are more players than eggs, so helped < expected is normal and
+    not a fail).
+    """
+    waves = _egg_apply_clusters(debuffs)
+    if not waves:
+        return []
+
+    samples_by_id = _position_samples_by_id(damage_taken)
+    name_by_id = {aid: a["name"] for aid, a in actor_lookup.items()}
+    id_by_name = {a["name"]: aid for aid, a in actor_lookup.items()}
+    class_by_name = {a["name"]: a.get("class") for a in actor_lookup.values()}
+    roster_names = {r["name"] for r in roster}
+    intervals = build_debuff_intervals(debuffs)
+
+    entries = []
+    for wave in waves:
+        if (
+            len(_egg_wave_holders(wave, name_by_id, roster_names))
+            < ULATEK_EGG_INTERMISSION_MIN_HOLDERS
+        ):
+            continue
+        entry = _egg_pickup_entry(
+            wave,
+            len(entries) + 1,
+            samples_by_id,
+            intervals,
+            deaths_by_player,
+            roster,
+            name_by_id,
+            id_by_name,
+            class_by_name,
+            team_by_player,
+        )
+        if entry is not None:
+            entries.append(entry)
+    return entries
+
+
+def ulatek_egg_outside_pickups(
+    debuffs: list[dict[str, Any]],
+    intermissions: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Per-raider Malignant Shell pickups that were NOT part of the intermission -- the debuff's
+    targeted use and any mass wave that didn't resolve into a team split. `intermissions` is the
+    ulatek_egg_pickups() output; a pickup whose apply falls inside one of its
+    [start_timestamp_ms, end_timestamp_ms] windows is excluded.
+
+    Roster-complete and most-pickups-first: every raider gets an entry so a zero shows too.
+    Empty only when the boss isn't Ula'tek (no Malignant Shell at all). Each entry is
+    {player, class, pickups, deposits}; `deposits` is completed carry cycles (applied then
+    removed), so pickups minus deposits is eggs still held at a death or the pull's end.
+    """
+    if not any(_ability_name(e) == ULATEK_EGG_DEBUFF_NAME for e in debuffs):
+        return []
+    name_by_id = {aid: a["name"] for aid, a in actor_lookup.items()}
+    intermission_windows = [
+        (occ["start_timestamp_ms"], occ["end_timestamp_ms"]) for occ in intermissions
+    ]
+    counts: dict[str, dict[str, Any]] = {
+        r["name"]: {
+            "player": r["name"],
+            "class": r.get("class"),
+            "pickups": 0,
+            "deposits": 0,
+        }
+        for r in roster
+    }
+    for (target_id, dname), spans in build_debuff_intervals(debuffs).items():
+        name = name_by_id.get(target_id)
+        if dname != ULATEK_EGG_DEBUFF_NAME or name not in counts:
+            continue
+        for start, end in spans:
+            if any(lo <= start <= hi for lo, hi in intermission_windows):
+                continue
+            counts[name]["pickups"] += 1
+            if end is not None:
+                counts[name]["deposits"] += 1
+    return sorted(counts.values(), key=lambda e: (-e["pickups"], e["player"]))
+
+
 # Ula'tek-specific: Mephitic Thrash (ability id 1296301) is a raid-wide DoT -- everyone gets
 # applydebuff and takes a periodic tick from it, roughly every 2s, all under this one ability id.
 # Separately, a player standing in melee range when it's cast also gets knocked back and takes an
@@ -1325,6 +1776,7 @@ def spectral_coils_soak_pairs(
     deaths_by_player: dict[str, dict[str, Any]],
     actor_lookup: dict[int, dict[str, Any]],
     roster: list[dict[str, Any]],
+    team_by_player: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Every Ula'tek Spectral Coils tail-soak pair, grouped two slams to a pair in cast order
     (the opening pair, then each pair of the later six-slam burst). Empty for every boss but
@@ -1344,6 +1796,12 @@ def spectral_coils_soak_pairs(
     soaked + missed + dead always reconciles to the full roster. `flagged` is whether the pair is
     complete (both slams landed) -- an incomplete pair yields no `missed`, since a pull that ended
     between the slams can't say who was still due.
+
+    With `team_by_player` (see ulatek_team_assignment) every player dict also carries `team`
+    ("Team 1 (blue)"/"Team 2 (orange)"/None, see ulatek_team_label), and each pair carries
+    `first_slam_team`/`second_slam_team` (the majority team of that slam's soakers) -- the first
+    slam is normally Team 1's, so a soaker whose `team` doesn't match their slam's team stands
+    out.
     """
     slam_events = sorted(
         (
@@ -1400,9 +1858,19 @@ def spectral_coils_soak_pairs(
     actor_lookup_by_name = {info["name"]: info for info in actor_lookup.values()}
     roster_names = {r["name"] for r in roster}
 
+    teams = team_by_player or {}
+
     def _entry(name: str) -> dict[str, Any]:
         info = actor_lookup_by_name.get(name, {})
-        return {"player": name, "class": info.get("class")}
+        return {
+            "player": name,
+            "class": info.get("class"),
+            "team": ulatek_team_label(teams.get(name)),
+        }
+
+    def _majority_team(names: set[str]) -> str | None:
+        picked = Counter(teams[n] for n in names if n in teams).most_common(1)
+        return ulatek_team_label(picked[0][0]) if picked else None
 
     phase_pair_soaks = [
         [
@@ -1458,6 +1926,8 @@ def spectral_coils_soak_pairs(
                     "flagged": complete,
                     "first_timestamp_ms": first,
                     "second_timestamp_ms": second,
+                    "first_slam_team": _majority_team(sf),
+                    "second_slam_team": _majority_team(ss),
                     "soaked_first": sorted(
                         (_entry(n) for n in sf), key=lambda e: e["player"]
                     ),
@@ -1469,6 +1939,217 @@ def spectral_coils_soak_pairs(
                     "dead": dead,
                 }
             )
+    return entries
+
+
+# Ula'tek-specific: Serpent's Bite (the P3 three-target leech soak). Ula'tek casts Serpent's Bite
+# (cast id 1295905), applying the Serpent's Bite debuff (id 1288879) to three players at once. A
+# leech pool forms under each of the three; the rest of the raid splits into three groups and
+# each group stands in one pool, taking Serpent's Bite leech ticks (damage id 1293146, ~1/s) to
+# share the pool's damage down. There is no debuff on the soakers -- only the tick damage -- so
+# soaking is measured in leech ticks, and which pool a soaker was in is read from position: at
+# each tick the soaker is assigned to whichever of the three debuffed players they were closest
+# to, comparing the nearest DamageTaken position sample to that tick's timestamp on each side
+# (positions come with includeResources, see bot/wcl_positions.py). Every tick is assigned with
+# no distance cutoff -- a stray tick taken between pools still lands on the nearest one -- and a
+# soaker's pool is then whichever target took the majority of their ticks, so a soaker who moved
+# pools mid-mechanic shows a split. Hardcoded rather than officer-configurable, same reasoning as
+# the other Ula'tek mechanics.
+#
+# The three targeted players stand in their own pool and take its ticks too; each is shown in
+# their own pool's column marked as the target, never counted as a soaker of another's pool.
+SERPENTS_BITE_CAST_ABILITY_ID = 1295905
+SERPENTS_BITE_DEBUFF_ID = 1288879
+SERPENTS_BITE_LEECH_DAMAGE_ID = 1293146
+# Serpent's Bite debuff applies more than this far apart belong to different casts: one cast's
+# three applies land within ~1s of each other, consecutive casts are ~60s+ apart.
+SERPENTS_BITE_OCCURRENCE_GAP_MS = 10_000
+# Leech ticks up to this long after a cast's first debuff apply count toward it -- the debuff
+# lasts ~15s and ticks run a few seconds past it. Comfortably below the gap to the next cast.
+SERPENTS_BITE_LEECH_WINDOW_MS = 22_000
+
+
+def _nearest_serpents_bite_pool(
+    samples_by_id: dict[int, list[tuple[int, float, float]]],
+    target_ids: list[int],
+    actor_lookup: dict[int, dict[str, Any]],
+    soaker_id: int,
+    ts: int,
+) -> str | None:
+    """Name of whichever Serpent's Bite target `soaker_id` was closest to at `ts`, taking the
+    nearest position sample to that timestamp on each side, or None if the soaker or every target
+    lacks a usable sample there."""
+    origin = _nearest_position_sample(samples_by_id.get(soaker_id), ts)
+    if origin is None:
+        return None
+    best_name: str | None = None
+    best_dist: float | None = None
+    for target_id in target_ids:
+        target_pos = _nearest_position_sample(samples_by_id.get(target_id), ts)
+        if target_pos is None:
+            continue
+        dx, dy = origin[0] - target_pos[0], origin[1] - target_pos[1]
+        dist = dx * dx + dy * dy
+        if best_dist is None or dist < best_dist:
+            best_name = actor_lookup.get(target_id, {}).get("name")
+            best_dist = dist
+    return best_name
+
+
+def serpents_bite_soaks(
+    boss_casts: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Ula'tek Serpent's Bite occurrence (the P3 three-target leech soak), one entry per
+    cast in cast order. Empty for every boss but Ula'tek, since SERPENTS_BITE_DEBUFF_ID /
+    SERPENTS_BITE_LEECH_DAMAGE_ID never appear elsewhere.
+
+    Each entry is {occurrence, timestamp_ms, flagged, total_ticks, soaker_count, circles,
+    not_soaked, dead}. `circles` is the three pools in debuff-apply order, each {target: {player,
+    class}, target_ticks, target_damage, soakers}: `soakers` is every non-target player whose
+    leech ticks landed mostly in this pool ({player, class, ticks, damage}), most ticks first
+    then by name; `target_ticks`/`target_damage` is what the targeted player took standing in
+    their own pool. A soaker whose position never resolves at any of their ticks is still counted,
+    assigned to the first pool. `not_soaked` is every roster member alive at the cast who took no
+    leech tick at all (empty when `flagged` is False -- a cast at a wipe with no ticks anywhere
+    can't say who was due); `dead` is every roster member down by the cast. soakers + targets +
+    not_soaked + dead reconciles to the full roster. `flagged` is whether any leech tick landed.
+    """
+    if not any(
+        e.get("abilityGameID") == SERPENTS_BITE_CAST_ABILITY_ID
+        and e.get("type") == "cast"
+        for e in boss_casts
+    ):
+        return []
+
+    applies = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == SERPENTS_BITE_DEBUFF_ID
+        and e.get("type") in ("applydebuff", "refreshdebuff")
+    )
+    if not applies:
+        return []
+
+    occurrences: list[list[tuple[int, int]]] = []
+    for ts, target_id in applies:
+        if (
+            occurrences
+            and ts - occurrences[-1][-1][0] <= SERPENTS_BITE_OCCURRENCE_GAP_MS
+        ):
+            occurrences[-1].append((ts, target_id))
+        else:
+            occurrences.append([(ts, target_id)])
+
+    samples_by_id = _position_samples_by_id(damage_taken)
+    leech_ticks = sorted(
+        (e["timestamp"], e["targetID"], float(e.get("amount") or 0))
+        for e in damage_taken
+        if e.get("abilityGameID") == SERPENTS_BITE_LEECH_DAMAGE_ID
+        and e.get("targetID") is not None
+    )
+
+    actor_id_by_name = {info["name"]: aid for aid, info in actor_lookup.items()}
+    roster_names = {r["name"] for r in roster}
+
+    def _entry(name: str) -> dict[str, Any]:
+        info = actor_lookup.get(actor_id_by_name.get(name, -1), {})
+        return {"player": name, "class": info.get("class")}
+
+    def _alive_at(name: str, ts: int) -> bool:
+        death = deaths_by_player.get(name)
+        return not (death and death["timestamp_ms"] <= ts)
+
+    entries: list[dict[str, Any]] = []
+    for occ_number, cluster in enumerate(occurrences, start=1):
+        t0 = cluster[0][0]
+        target_ids: list[int] = []
+        for _, target_id in cluster:
+            if target_id not in target_ids:
+                target_ids.append(target_id)
+        target_names = [
+            actor_lookup[t]["name"] for t in target_ids if t in actor_lookup
+        ]
+        window_end = t0 + SERPENTS_BITE_LEECH_WINDOW_MS
+        ticks = [
+            (ts, target_id, amount)
+            for ts, target_id, amount in leech_ticks
+            if t0 - 1000 <= ts <= window_end
+        ]
+
+        pool_ticks: dict[str, Counter] = defaultdict(Counter)
+        total_ticks_by_player: Counter = Counter()
+        damage_by_player: dict[str, float] = defaultdict(float)
+        for ts, target_id, amount in ticks:
+            actor = actor_lookup.get(target_id)
+            if actor is None:
+                continue
+            name = actor["name"]
+            total_ticks_by_player[name] += 1
+            damage_by_player[name] += amount
+            pool = _nearest_serpents_bite_pool(
+                samples_by_id, target_ids, actor_lookup, target_id, ts
+            )
+            if pool is not None:
+                pool_ticks[name][pool] += 1
+
+        fallback_pool = target_names[0] if target_names else None
+        pool_by_player = {
+            name: (
+                counts.most_common(1)[0][0]
+                if (counts := pool_ticks.get(name))
+                else fallback_pool
+            )
+            for name in total_ticks_by_player
+        }
+
+        circles: list[dict[str, Any]] = []
+        for target_name in target_names:
+            soakers = [
+                {
+                    **_entry(name),
+                    "ticks": total_ticks_by_player[name],
+                    "damage": round(damage_by_player[name]),
+                }
+                for name in total_ticks_by_player
+                if name not in target_names and pool_by_player.get(name) == target_name
+            ]
+            soakers.sort(key=lambda s: (-s["ticks"], s["player"]))
+            circles.append(
+                {
+                    "target": _entry(target_name),
+                    "target_ticks": total_ticks_by_player.get(target_name, 0),
+                    "target_damage": round(damage_by_player.get(target_name, 0)),
+                    "soakers": soakers,
+                }
+            )
+
+        soaked_names = set(total_ticks_by_player)
+        not_soaked: list[dict[str, Any]] = []
+        dead: list[dict[str, Any]] = []
+        for name in sorted(roster_names - soaked_names - set(target_names)):
+            if not _alive_at(name, t0):
+                dead.append(_entry(name))
+            elif ticks:
+                # With no leech tick anywhere the pull ended at the cast -- can't say who was due.
+                not_soaked.append(_entry(name))
+
+        entries.append(
+            {
+                "occurrence": occ_number,
+                "timestamp_ms": t0,
+                "flagged": bool(ticks),
+                "total_ticks": len(ticks),
+                "soaker_count": len(soaked_names - set(target_names)),
+                "circles": circles,
+                "not_soaked": not_soaked,
+                "dead": dead,
+            }
+        )
     return entries
 
 
@@ -1517,10 +2198,39 @@ def _cluster_sorted(values: list[int], window: int) -> list[list[int]]:
     return runs
 
 
+def _grasping_fangs_side_labels(
+    run_members: list[list[dict[str, Any]]],
+    sides_known: bool,
+    team_by_player: dict[str, str] | None,
+) -> list[str]:
+    """Label for each Grasping Fangs side-run: "Team 1 (blue)" / "Team 2 (orange)" (from
+    `team_by_player` when the two runs map to distinct teams by member majority, see
+    ulatek_team_label), else "Side 1" / "Side 2", or "Tethered" when the two Wardens can't be
+    told apart (`sides_known` False)."""
+    if not sides_known:
+        return ["Tethered" for _ in run_members]
+    default = [f"Side {i}" for i in range(1, len(run_members) + 1)]
+    if not team_by_player or len(run_members) != 2:
+        return default
+    picked = [
+        Counter(
+            team_by_player[p["player"]]
+            for p in members
+            if p["player"] in team_by_player
+        ).most_common(1)
+        for members in run_members
+    ]
+    majorities = [m[0][0] if m else None for m in picked]
+    if majorities[0] and majorities[1] and majorities[0] != majorities[1]:
+        return [ulatek_team_label(m) for m in majorities]
+    return default
+
+
 def grasping_fangs_timeline(
     debuffs: list[dict[str, Any]],
     actor_lookup: dict[int, dict[str, Any]],
     roster: list[dict[str, Any]],
+    team_by_player: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """One entry per Ula'tek Grasping Fangs tether occurrence, as a merged snap / Blight-Vein
     timeline. Empty for every boss but Ula'tek, since GRASPING_FANGS_DEBUFF_ID never appears
@@ -1530,7 +2240,11 @@ def grasping_fangs_timeline(
     peak_blight_vein_stack, tethered, snapped}. `sides` is one or two groups of
     {label, spawn_offset_ms, players:[{player,class}]} -- two when the Wardens' casts were far
     enough apart to tell them apart (see GRASPING_FANGS_SIDE_GAP_MS), one labelled "Tethered"
-    when they cast together and the log can't split them (`sides_known` False).
+    when they cast together and the log can't split them (`sides_known` False). With
+    `team_by_player` (see ulatek_team_assignment) the two sides are named "Team 1 (blue)" /
+    "Team 2 (orange)" by member majority instead of "Side 1" / "Side 2", so they line up with
+    the egg and Spectral Coils views; the fallback names are used when it isn't supplied or the
+    two sides don't map to distinct teams.
 
     `batches` splits the breaks at each raid-wide Blight Vein drop:
     [{number, snaps, drop, start_since_spawn_ms, end_since_spawn_ms}], where `snaps` is
@@ -1619,17 +2333,20 @@ def grasping_fangs_timeline(
             [e["timestamp"] for e in occ_applies], GRASPING_FANGS_SIDE_GAP_MS
         )
         sides_known = len(side_runs) >= 2
-        sides: list[dict[str, Any]] = []
-        player_side: dict[str, str] = {}
-        for i, run in enumerate(side_runs, start=1):
-            label = f"Side {i}" if sides_known else "Tethered"
-            members = [
+        run_members = [
+            [
                 entry
                 for e in occ_applies
                 if run[0] <= e["timestamp"] <= run[-1]
                 for entry in (_entry(e["targetID"]),)
                 if entry is not None
             ]
+            for run in side_runs
+        ]
+        labels = _grasping_fangs_side_labels(run_members, sides_known, team_by_player)
+        sides: list[dict[str, Any]] = []
+        player_side: dict[str, str] = {}
+        for run, members, label in zip(side_runs, run_members, labels):
             for mm in members:
                 player_side[mm["player"]] = label
             sides.append(
@@ -1639,6 +2356,7 @@ def grasping_fangs_timeline(
                     "players": sorted(members, key=lambda p: p["player"]),
                 }
             )
+        sides.sort(key=lambda s: s["label"])
 
         occ_removes = [r for r in removes if spawn_ts <= r["timestamp"] <= end_ts]
         occ_drops = [d for d in drop_times if spawn_ts <= d <= end_ts]
@@ -1744,6 +2462,164 @@ def grasping_fangs_timeline(
             }
         )
     return entries
+
+
+# Ula'tek-specific: the raid runs the whole fight as two fixed teams, and the same two teams do
+# Grasping Fangs (one Warden tethers each), Spectral Coils (one team soaks the first slam of
+# every pair, the other the second) and the intermission group split. ulatek_team_assignment is
+# the shared naming:
+#   * the ROSTER (which ~23 players are on which team) comes from the intermission position
+#     split -- the two blobs the raid physically breaks into, which cover essentially everyone.
+#   * the ORIENTATION (which blob is "Team 1") comes from Grasping Fangs: Team 1 is the blob
+#     holding the players who break their tethers first. With no usable tether occurrence it
+#     falls back to whichever blob did more of the Spectral Coils first slams.
+#   * with no intermission at all it falls back to the Spectral Coils split alone (first-slam
+#     soakers as Team 1) -- weaker, and the roster is only whoever soaked.
+# Returns {player_name: "Team 1" | "Team 2"}, or {} when none of those landed. Assignments
+# rarely differ between mechanics (a player sent to the wrong side one night shows as the "wrong"
+# team wherever it doesn't match, which is expected, not a bug).
+def _teams_from_tethers(tethers: list[dict[str, Any]]) -> dict[str, str]:
+    """Partial team map from the first Grasping Fangs occurrence with two identifiable sides and
+    a snap recorded for each: the side whose members break (median snap time) earlier is Team 1.
+    Only the six tethered players -- used to orient the full roster, not as the roster itself."""
+    for occ in tethers:
+        if not occ.get("sides_known") or len(occ.get("sides", [])) != 2:
+            continue
+        snap_ts: dict[str, list[int]] = defaultdict(list)
+        for batch in occ["batches"]:
+            for snap in batch["snaps"]:
+                if snap.get("side"):
+                    snap_ts[snap["side"]].append(snap["timestamp_ms"])
+        labels = [s["label"] for s in occ["sides"]]
+        if not all(snap_ts.get(lbl) for lbl in labels):
+            continue
+        ordered = sorted(
+            labels,
+            key=lambda lbl: sorted(snap_ts[lbl])[len(snap_ts[lbl]) // 2],
+        )
+        team_by_player: dict[str, str] = {}
+        for team_number, lbl in enumerate(ordered, start=1):
+            side = next(s for s in occ["sides"] if s["label"] == lbl)
+            for player in side["players"]:
+                team_by_player[player["player"]] = f"Team {team_number}"
+        return team_by_player
+    return {}
+
+
+def _soak_first_players(pairs: list[dict[str, Any]]) -> set[str]:
+    """Players who soaked the first Spectral Coils slam more often than the second across the
+    pull -- one team's slot."""
+    votes: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for pair in pairs:
+        for player in pair.get("soaked_first", []):
+            votes[player["player"]][0] += 1
+        for player in pair.get("soaked_second", []):
+            votes[player["player"]][1] += 1
+    return {
+        name for name, (first, second) in votes.items() if first >= second and first
+    }
+
+
+def _teams_from_soaks(pairs: list[dict[str, Any]]) -> dict[str, str]:
+    """Last-resort full team map from Spectral Coils alone (no intermission to split on):
+    first-slam soakers are Team 1, second-slam Team 2."""
+    first = _soak_first_players(pairs)
+    both: set[str] = set()
+    for pair in pairs:
+        for player in pair.get("soaked_first", []) + pair.get("soaked_second", []):
+            both.add(player["player"])
+    return {name: ("Team 1" if name in first else "Team 2") for name in both}
+
+
+def ulatek_team_label(team: str | None) -> str | None:
+    """ "Team 1" -> "Team 1 (blue)", "Team 2" -> "Team 2 (orange)"; anything else unchanged. The
+    colour word is the raid's own name for each team, shown everywhere the team is displayed."""
+    return {"Team 1": "Team 1 (blue)", "Team 2": "Team 2 (orange)"}.get(team, team)
+
+
+def _team_one_blob(
+    blob_members: list[list[str]],
+    tether_teams: dict[str, str],
+    soak_first: set[str],
+) -> int:
+    """Which of the two intermission blobs (0 or 1) is Team 1: the one holding more players who
+    break their tethers first, or -- with no tether data -- more first-slam soakers. Ties (and
+    no signal at all) keep blob 0, the lower-coordinate side."""
+    if tether_teams:
+        scores = [
+            sum(1 for n in members if tether_teams.get(n) == "Team 1")
+            for members in blob_members
+        ]
+    else:
+        scores = [
+            sum(1 for n in members if n in soak_first) for members in blob_members
+        ]
+    return 1 if scores[1] > scores[0] else 0
+
+
+def ulatek_team_assignment(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> dict[str, str]:
+    """{player_name: "Team 1" | "Team 2"} for Ula'tek's two fixed raid teams -- see the module
+    comment above for how the roster (intermission split) and orientation (tether-break order,
+    Spectral Coils fallback) are decided. Empty for every boss but Ula'tek and for a pull that
+    landed none of those mechanics. Passed into grasping_fangs_timeline /
+    spectral_coils_soak_pairs / ulatek_egg_pickups so all three name the same players the same
+    way.
+    """
+    blob_of = _intermission_teams(
+        debuffs, damage_taken, deaths_by_player, actor_lookup, roster
+    )
+    pairs = spectral_coils_soak_pairs(
+        boss_casts, debuffs, deaths_by_player, actor_lookup, roster
+    )
+    if blob_of is None:
+        return _teams_from_soaks(pairs)
+    tether_teams = _teams_from_tethers(
+        grasping_fangs_timeline(debuffs, actor_lookup, roster)
+    )
+    blob_members = [
+        [n for n, b in blob_of.items() if b == 0],
+        [n for n, b in blob_of.items() if b == 1],
+    ]
+    team_one = _team_one_blob(blob_members, tether_teams, _soak_first_players(pairs))
+    return {
+        name: ("Team 1" if blob == team_one else "Team 2")
+        for name, blob in blob_of.items()
+    }
+
+
+def _intermission_teams(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> dict[str, int] | None:
+    """{player: 0 or 1} for the intermission wave's two position blobs (0 the lower-coordinate
+    side), or None if no Malignant Shell wave blob-split. This is the raid's actual team split;
+    ulatek_team_assignment just orients it into Team 1 / Team 2."""
+    name_by_id = {aid: a["name"] for aid, a in actor_lookup.items()}
+    id_by_name = {a["name"]: aid for aid, a in actor_lookup.items()}
+    roster_names = {r["name"] for r in roster}
+    samples_by_id = _position_samples_by_id(damage_taken)
+    for wave in _egg_apply_clusters(debuffs):
+        if (
+            len(_egg_wave_holders(wave, name_by_id, roster_names))
+            < ULATEK_EGG_INTERMISSION_MIN_HOLDERS
+        ):
+            continue
+        assignment, sides_known = _egg_wave_blob_assignment(
+            wave, samples_by_id, deaths_by_player, roster, name_by_id, id_by_name
+        )
+        if sides_known:
+            return assignment
+    return None
 
 
 # Twin Fangs-specific: Group Soak (ability id 1290662, officer display name "Group soak" via
@@ -3153,6 +4029,23 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
             ),
         },
         {
+            "title": "Egg pickups",
+            "description": (
+                "Eggs are an everyone-helps mechanic, not an assignment. The intermission is "
+                "the one Malignant Shell wave where the raid physically splits into its two "
+                "teams (detected as the carriers' pickup positions separating into two blobs); "
+                "it shows each team's carriers with pickup and deposit counts, and who on each "
+                "team grabbed none. Every other Malignant Shell pickup -- the targeted use and "
+                "any mass wave that didn't split -- is counted per raider as 'outside "
+                "intermission'. Both counts also roll up per raider on the report summary page. "
+                "The split itself is the raid roster for Team 1 / Team 2, and the same names "
+                "are used on the tether and Spectral Coils views; Team 1 is the side that "
+                "breaks its Grasping Fangs tethers first (first Spectral Coils slam if there's "
+                "no clean tether). A player sent to the wrong side one night just shows as the "
+                "wrong team where it doesn't match. No pass/fail. Shown on the Mechanics tab."
+            ),
+        },
+        {
             "title": "Tail Slam violations",
             "description": (
                 "Mephitic Thrash is a raid-wide DoT that ticks everyone roughly every 2s, but "
@@ -3173,6 +4066,20 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "whole raid, so every living raider is meant to soak one slam of the pair: each "
                 "pair shows who soaked each slam, who was alive but soaked neither, and who was "
                 "already dead, reconciling to the full roster. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Serpent's Bite leech soaks",
+            "description": (
+                "In the last phase Ula'tek's Serpent's Bite marks three players at once and a "
+                "leech pool forms under each; the rest of the raid splits into three groups, one "
+                "per pool, sharing its damage down. There is no debuff on the soakers, so soaking "
+                "is counted in leech ticks (about one a second), and which pool a soaker stood in "
+                "is read from position at each tick (nearest of the three marked players). Every "
+                "occurrence shows the three pools side by side: the marked player, then their "
+                "soakers with tick and damage counts, plus anyone alive who took no leech tick "
+                "and anyone already dead, reconciling to the full roster. Shown on the Mechanics "
+                "tab."
             ),
         },
         {

@@ -177,13 +177,17 @@ class Boss(Base):
         cascade="all, delete-orphan",
         order_by="AbilityDisplayName.display_name",
     )
-    # Ordered by phase position rather than creation order, so /logs/'s Positions tab always
-    # lays windows out in the order they occur within a pull, regardless of the order an officer
-    # added them in /settings/.
+    # Ordered by the officer's own drag-to-reorder in /settings/ (BossPositionWindow.sort_order),
+    # falling back to phase position for windows not yet reordered (all seeded to the same
+    # sort_order), so /logs/'s Positions tab lays windows out in that chosen order rather than
+    # creation order.
     position_windows: Mapped[list["BossPositionWindow"]] = relationship(
         back_populates="boss",
         cascade="all, delete-orphan",
-        order_by="BossPositionWindow.start_phase_id, BossPositionWindow.start_offset_ms",
+        order_by=(
+            "BossPositionWindow.sort_order, BossPositionWindow.start_phase_id, "
+            "BossPositionWindow.start_offset_ms"
+        ),
     )
     map_images: Mapped[list["BossMapImage"]] = relationship(
         back_populates="boss", cascade="all, delete-orphan", order_by="BossMapImage.id"
@@ -336,6 +340,10 @@ class BossPositionWindow(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     boss_id: Mapped[int] = mapped_column(ForeignKey("bosses.id"))
     label: Mapped[str] = mapped_column(String(100))
+    # Officer-controlled display order within a boss, set by drag-to-reorder in /settings/ and
+    # used by the Boss.position_windows relationship (phase position breaks ties for windows not
+    # yet reordered). New/duplicated windows are appended (max + 1) so they land last.
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     start_phase_id: Mapped[int] = mapped_column(Integer)
     start_offset_ms: Mapped[int] = mapped_column(Integer, default=0)
     end_phase_id: Mapped[int] = mapped_column(Integer)

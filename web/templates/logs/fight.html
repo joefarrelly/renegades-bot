@@ -644,20 +644,20 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
         {% else %}
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked first slam ({{ pair.soaked_first | length }})</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked first slam ({{ pair.soaked_first | length }}){% if pair.first_slam_team %} <span class="text-gray-500 normal-case">&ndash; {{ pair.first_slam_team }}</span>{% endif %}</div>
             <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
               {% for p in pair.soaked_first %}
-              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}{% if p.team and pair.first_slam_team and p.team != pair.first_slam_team %}<span class="text-amber-400"> ({{ p.team }})</span>{% endif %}</span>
               {% else %}
               <span class="text-gray-600">none</span>
               {% endfor %}
             </div>
           </div>
           <div>
-            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked second slam ({{ pair.soaked_second | length }})</div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked second slam ({{ pair.soaked_second | length }}){% if pair.second_slam_team %} <span class="text-gray-500 normal-case">&ndash; {{ pair.second_slam_team }}</span>{% endif %}</div>
             <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
               {% for p in pair.soaked_second %}
-              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}{% if p.team and pair.second_slam_team and p.team != pair.second_slam_team %}<span class="text-amber-400"> ({{ p.team }})</span>{% endif %}</span>
               {% else %}
               <span class="text-gray-600">none</span>
               {% endfor %}
@@ -670,7 +670,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
           <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
             {% for p in pair.missed %}
             <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500">
-              ({{ 'due first' if p.slot == 'first' else 'due second' if p.slot == 'second' else 'either slam' }})</span></span>
+              ({{ p.team or ('Team 1' if p.slot == 'first' else 'Team 2' if p.slot == 'second' else 'either slam') }})</span></span>
             {% endfor %}
           </div>
           {% elif pair.flagged %}
@@ -689,6 +689,62 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
           {% for p in pair.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
         </div>
         {% endif %}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if serpents_bite_soaks %}
+  {% call collapsible_section("Serpent's Bite leech soaks") %}
+    <p class="text-sm text-gray-400 mb-3">
+      P3: three players are marked and a leech pool forms under each; the raid splits into three
+      groups to share the damage. There is no soaker debuff, so this counts leech ticks (about
+      one a second) and reads each soaker's pool from their position at every tick (nearest of
+      the three marked players).
+    </p>
+    <div class="space-y-3">
+      {% for occ in serpents_bite_soaks %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="font-mono text-gray-500">{{ mmss(occ.timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">occurrence {{ occ.occurrence }}</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-500">
+            {{ occ.total_ticks }} leech ticks, {{ occ.soaker_count }} soaking{% if occ.not_soaked %}, <span class="text-red-400">{{ occ.not_soaked | length }} didn't soak</span>{% endif %}{% if occ.dead %}, {{ occ.dead | length }} dead{% endif %}
+          </span>
+          {% if not occ.flagged %}
+          <span class="text-gray-600">(pull ended at the cast)</span>
+          {% endif %}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {% for circle in occ.circles %}
+          <div>
+            <div class="text-xs uppercase tracking-wide mb-1 text-gray-400">
+              <span style="color: {{ class_colors.get(circle.target.class, '#ffffff') }}">{{ circle.target.player }}</span>
+              <span class="text-gray-600 normal-case">(marked, {{ circle.target_ticks }} ticks)</span>
+            </div>
+            <div class="flex flex-col gap-y-0.5 text-sm">
+              {% for p in circle.soakers %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500"> &ndash; {{ p.ticks }} tick{{ 's' if p.ticks != 1 }}</span></span>
+              {% else %}
+              <span class="text-gray-600">nobody</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.not_soaked %}
+        <div class="text-xs mt-2">
+          <span class="text-red-400 uppercase tracking-wide">Took no leech tick:</span>
+          {% for p in occ.not_soaked %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% if occ.dead %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Dead before this cast:</span>
+          {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
         {% endif %}
       </div>
       {% endfor %}
@@ -790,6 +846,83 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
         {% endif %}
       </div>
       {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if ulatek_egg_pickups or ulatek_egg_outside_pickups %}
+  {% call collapsible_section('Egg pickups') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Eggs are an everyone-helps mechanic, not an assignment. Each intermission the raid splits
+      into two teams to grab and deposit eggs; teams are read from where players stood at
+      pickup. <span class="text-gray-500">&times;N</span> is more than one pickup;
+      "(N deposited)" shows when one was still held at a death or the pull's end. Team 1 / Team 2
+      are the raid's fixed teams (Team 1 breaks its tethers first); "blue"/"orange" is their
+      name, not a colour here.
+    </p>
+    <div class="space-y-3">
+      {% for occ in ulatek_egg_pickups %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="font-mono text-gray-500">{{ mmss(occ.start_timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">intermission</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-400">{{ occ.helped }} of {{ occ.expected }} helped</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {% for team in occ.teams %}
+          <div>
+            <div class="text-xs uppercase tracking-wide mb-1 text-gray-400">
+              {{ team.label }} <span class="text-gray-500">({{ team.carriers | length }} helped)</span>
+            </div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in team.carriers %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}{% if p.pickups > 1 %}<span class="text-gray-500"> &times;{{ p.pickups }}</span>{% endif %}{% if p.deposits < p.pickups %}<span class="text-gray-500"> ({{ p.deposits }} deposited)</span>{% endif %}</span>
+              {% else %}
+              <span class="text-gray-600">nobody</span>
+              {% endfor %}
+            </div>
+            {% if team.no_pickup %}
+            <div class="text-xs text-gray-500 mt-2">
+              No egg: {% for p in team.no_pickup %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-600">, </span>{% endif %}{% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.unplaced %}
+        <div class="text-xs mt-2">
+          <span class="text-gray-400">No position (team unknown):</span>
+          {% for p in occ.unplaced %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span><span class="text-gray-500">{% if p.picked_up %} (helped{% if p.pickups > 1 %} &times;{{ p.pickups }}{% endif %}){% else %} (no egg){% endif %}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% if occ.dead %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Dead before this intermission:</span>
+          {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% if ulatek_egg_outside_pickups %}
+      {% set outside_helped = ulatek_egg_outside_pickups | selectattr('pickups') | list %}
+      {% set outside_none = ulatek_egg_outside_pickups | rejectattr('pickups') | list %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Outside the intermission</div>
+        <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+          {% for p in outside_helped %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500"> &times;{{ p.pickups }}</span>{% if p.deposits < p.pickups %}<span class="text-gray-500"> ({{ p.deposits }} deposited)</span>{% endif %}</span>
+          {% else %}
+          <span class="text-gray-600">nobody</span>
+          {% endfor %}
+        </div>
+        {% if outside_none %}
+        <div class="text-xs mt-2">
+          <span class="text-gray-400">No pickup:</span>
+          {% for p in outside_none %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
   {% endcall %}
   {% endif %}
