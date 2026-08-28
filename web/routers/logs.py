@@ -110,10 +110,17 @@ A "Dawn Crystal violations" section lists every hit matched by `dawn_crystal_vio
 amount/hp% aren't relevant here. A "Ula'tek egg violations" section follows the same format for
 `ulatek_egg_violations()` ("<player> hit by/died to <ability> while holding an egg"): reads
 `FightRawEvents.debuffs`/`damage_taken`/`deaths` directly, no dedicated ingestion column needed
-since everything involved is already boss-sourced. A "Tail Slam violations" section follows the
-same format again for `mephitic_thrash_violations()` ("<player> hit by the slam circle that
-applies <ability>"): identifies the melee-range slam by its tell-tale double damage_taken event
-rather than a distinct ability id, since it shares an id with the raid-wide DoT tick. A "Spectral
+since everything involved is already boss-sourced. A "Caustic Waves hits" section shows a
+full-roster per-raider count from `ulatek_caustic_waves_hits()` of every Caustic Waves hit whether
+or not the player held an egg (the egg-carry subset is the "Ula'tek egg violations" section above),
+a continuous stand-in counted once rather than once per tick, rendered through `_venom_fails.html`'s
+shared `totals_grid` with players never hit shown green at 0; the whole section is hidden on a pull
+where nobody was hit. A "Venomous Heart burns" section (from `ulatek_venomous_heart_casts()`) shows,
+per burn phase, a full-roster per-raider cast count for the ~20s window the Venomous Heart add is
+up, split by target (the Heart itself, Ula'tek's body, a raider, another add, or untargeted --
+ground AoE and self cooldowns share that last bucket since WCL cast data can't separate them). Each
+burn is a collapsible card and each player row expands to the individual casts; a raider who cast
+nothing shows as "dead", "died mm:ss, no casts", or "no casts" per their death state. A "Spectral
 Coils tail soaks" section shows every Ula'tek Gore Rattle soak pair from
 `spectral_coils_soak_pairs()` (see its docstring), one card per pair: who soaked each of the two
 slams (read from the Soul Constrictor debuff applied at each), who soaked neither, and who soaked
@@ -319,13 +326,14 @@ from bot.wcl_analysis import (
     grasping_fangs_timeline,
     group_soak_death_context,
     group_soak_sequences,
-    mephitic_thrash_violations,
     serpents_bite_soaks,
     spectral_coils_soak_pairs,
+    ulatek_caustic_waves_hits,
     ulatek_egg_outside_pickups,
     ulatek_egg_pickups,
     ulatek_egg_violations,
     ulatek_team_assignment,
+    ulatek_venomous_heart_casts,
 )
 from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_client import fetch_fight_phase_data, get_token
@@ -890,6 +898,7 @@ async def _fight_mechanics_context(
     session: AsyncSession,
     max_deaths: int = 0,
     boss: Boss | None | Literal[False] = False,
+    include_cast_analysis: bool = True,
 ) -> dict:
     """Roster and every hardcoded-mechanic/avoidable-damage breakdown for one pull -- the
     Avoidable and Mechanics tabs' data. Split out from _fight_view_context (which adds the
@@ -918,6 +927,11 @@ async def _fight_mechanics_context(
     the exact same Boss row, so the caller looks it up once per group instead (see
     report_boss_summary). The default (the sentinel False, not None) means "look it up here";
     pass boss=None explicitly only if the caller has already confirmed no matching Boss exists.
+
+    include_cast_analysis gates the one breakdown that reads FightRawEvents.casts (the Ula'tek
+    "Venomous Heart burns" section). The summary route defers that column (it's the single
+    largest, ~3-4s to load across a big boss's pulls) and doesn't roll this section up, so it
+    passes False; the per-pull views leave it True.
     """
     raw = fight.raw_events
 
@@ -938,9 +952,10 @@ async def _fight_mechanics_context(
             "clean_players": [],
             "dawn_crystal_violations": [],
             "ulatek_egg_violations": [],
+            "ulatek_caustic_waves_hits": [],
+            "ulatek_venomous_heart_casts": [],
             "ulatek_egg_pickups": [],
             "ulatek_egg_outside_pickups": [],
-            "mephitic_thrash_violations": [],
             "spectral_coils_soak_pairs": [],
             "serpents_bite_soaks": [],
             "grasping_fangs_timeline": [],
@@ -1008,10 +1023,23 @@ async def _fight_mechanics_context(
     egg_violations = ulatek_egg_violations(
         damage_taken, debuffs, wcl_deaths, actor_lookup
     )
-    thrash_violations = mephitic_thrash_violations(damage_taken, debuffs, actor_lookup)
+    caustic_waves_hits = ulatek_caustic_waves_hits(damage_taken, actor_lookup, roster)
 
     deaths_by_player = {d["player"]: d for d in deaths}
     full_deaths_by_player = {d["player"]: d for d in deaths_sorted}
+    # Untruncated raw.casts/raw.boss_casts/full_deaths_by_player -- burn-phase cast participation
+    # is unrelated to how many deaths came before, same reasoning as egg pickups / Spectral Coils.
+    venomous_heart_casts = (
+        ulatek_venomous_heart_casts(
+            raw.casts,
+            raw.boss_casts or [],
+            full_deaths_by_player,
+            actor_lookup,
+            roster,
+        )
+        if include_cast_analysis
+        else []
+    )
     # Ula'tek's two fixed raid teams (empty for every other boss), so the tether, Spectral Coils
     # and egg views all label the same players Team 1 / Team 2. Roster from the intermission
     # split, oriented so Team 1 is the team that breaks its tethers first.
@@ -1194,7 +1222,8 @@ async def _fight_mechanics_context(
     has_mechanics = bool(
         crystal_violations
         or egg_violations
-        or thrash_violations
+        or caustic_waves_hits
+        or venomous_heart_casts
         or spectral_coils_pairs
         or serpents_bite
         or grasping_fangs
@@ -1214,7 +1243,8 @@ async def _fight_mechanics_context(
         "clean_players": clean_players,
         "dawn_crystal_violations": crystal_violations,
         "ulatek_egg_violations": egg_violations,
-        "mephitic_thrash_violations": thrash_violations,
+        "ulatek_caustic_waves_hits": caustic_waves_hits,
+        "ulatek_venomous_heart_casts": venomous_heart_casts,
         "spectral_coils_soak_pairs": spectral_coils_pairs,
         "serpents_bite_soaks": serpents_bite,
         "grasping_fangs_timeline": grasping_fangs,
@@ -1402,7 +1432,6 @@ def _aggregate_boss_summary(
 
     dawn_crystal_totals = _totals("dawn_crystal_violations")
     ulatek_egg_totals = _totals("ulatek_egg_violations")
-    mephitic_thrash_totals = _totals("mephitic_thrash_violations")
 
     # Each avoidable hit kept individually rather than just summed into a count -- grouped by
     # player so the template can render one expandable chip per player listing every hit by name
@@ -1687,7 +1716,6 @@ def _aggregate_boss_summary(
         "avoidable_clean_players": avoidable_clean_players,
         "dawn_crystal_totals": dawn_crystal_totals,
         "ulatek_egg_totals": ulatek_egg_totals,
-        "mephitic_thrash_totals": mephitic_thrash_totals,
         "has_group_soak": has_group_soak,
         "wave_hit_totals": wave_hit_totals,
         "untargeted_frontal_totals": untargeted_frontal_totals,
@@ -1708,7 +1736,6 @@ def _aggregate_boss_summary(
         "has_mechanics_summary": bool(
             dawn_crystal_totals
             or ulatek_egg_totals
-            or mephitic_thrash_totals
             or has_group_soak
             or has_spectral_coils
             or has_serpents_bite
@@ -1802,7 +1829,9 @@ async def report_boss_summary_data(
     # This is a deny-list, not the allow-list it used to be: a column newly read by
     # _fight_mechanics_context then loads by default rather than silently lazy-loading here and
     # raising MissingGreenlet on the async session. Only defer a column below once it is both
-    # known-large and confirmed unused by _fight_mechanics_context.
+    # known-large and confirmed unused by _fight_mechanics_context -- the one exception is
+    # `casts`, which that function reads only for the Ula'tek burn section and only when
+    # include_cast_analysis is True; this route passes False, so deferring it stays safe.
     report = await session.scalar(
         select(WarcraftLogsReport)
         .where(WarcraftLogsReport.id == report_id)
@@ -1866,7 +1895,13 @@ async def report_boss_summary_data(
             for entry in (boss.ability_display_names if boss else [])
         }
         mechanics_list = [
-            await _fight_mechanics_context(f, session, max_deaths=max_deaths, boss=boss)
+            await _fight_mechanics_context(
+                f,
+                session,
+                max_deaths=max_deaths,
+                boss=boss,
+                include_cast_analysis=False,
+            )
             for f in group_fights
         ]
         slug = re.sub(r"[^a-z0-9]+", "-", f"{lower_name}-{difficulty}".lower()).strip(
