@@ -117,7 +117,11 @@ rather than a distinct ability id, since it shares an id with the raid-wide DoT 
 Coils tail soaks" section shows every Ula'tek Gore Rattle soak pair from
 `spectral_coils_soak_pairs()` (see its docstring), one card per pair: who soaked each of the two
 slams (read from the Soul Constrictor debuff applied at each), who soaked neither, and who soaked
-both. A "Grasping Fangs tethers" section shows each occurrence from `grasping_fangs_timeline()`
+both. A "Serpent's Bite leech soaks" section shows every P3 occurrence from `serpents_bite_soaks()`
+(see its docstring), one card per cast with the three leech pools side by side: the marked player,
+their soakers (whoever's leech ticks landed mostly in that pool, pool read from position at each
+tick), plus everyone alive who took no tick and everyone already dead, reconciling to the roster.
+A "Grasping Fangs tethers" section shows each occurrence from `grasping_fangs_timeline()`
 (see its docstring): the two sides' tethered players, then the breaks grouped into batches split
 by each raid-wide Blight Vein drop, each break showing how long after the tethers spawned / the
 previous break / the last drop it happened and the resulting Blight Vein stack -- surfacing snap
@@ -158,7 +162,8 @@ avoid showing the same count two different ways on the same tab.
 Positions tab
 -------------
 Only shown if the boss has any `BossPositionWindow` configured. Every configured window is shown
-side by side (captioned, ordered chronologically, up to 3 per row -- this tab uses a wider page
+side by side (captioned, in the officer's drag-to-reorder order from /settings/ --
+`BossPositionWindow.sort_order` -- up to 3 per row -- this tab uses a wider page
 container than the rest of /logs/ to fit them), each a scrubbable/playable SVG replay of every
 player's position (and the boss's, rendered as a black square) during that window, captured from
 WCL at ingestion time and served straight from Postgres (see `FightPositionCapture`) rather than
@@ -315,6 +320,7 @@ from bot.wcl_analysis import (
     group_soak_death_context,
     group_soak_sequences,
     mephitic_thrash_violations,
+    serpents_bite_soaks,
     spectral_coils_soak_pairs,
     ulatek_egg_outside_pickups,
     ulatek_egg_pickups,
@@ -936,6 +942,7 @@ async def _fight_mechanics_context(
             "ulatek_egg_outside_pickups": [],
             "mephitic_thrash_violations": [],
             "spectral_coils_soak_pairs": [],
+            "serpents_bite_soaks": [],
             "grasping_fangs_timeline": [],
             "group_soak_sequences": [],
             "group_soak_death_context": {},
@@ -1025,6 +1032,16 @@ async def _fight_mechanics_context(
         actor_lookup,
         roster,
         team_by_player=ulatek_team,
+    )
+    # Untruncated boss_casts/debuffs/damage_taken -- a missed leech soak is a missed soak no
+    # matter how many deaths came before it, same reasoning as Spectral Coils above.
+    serpents_bite = serpents_bite_soaks(
+        raw.boss_casts or [],
+        raw.debuffs,
+        raw.damage_taken,
+        full_deaths_by_player,
+        actor_lookup,
+        roster,
     )
     # Untruncated debuffs -- the tether timeline is about snap/Blight-Vein timing, unrelated to
     # how many deaths came before it.
@@ -1179,6 +1196,7 @@ async def _fight_mechanics_context(
         or egg_violations
         or thrash_violations
         or spectral_coils_pairs
+        or serpents_bite
         or grasping_fangs
         or egg_pickups
         or egg_outside_pickups
@@ -1198,6 +1216,7 @@ async def _fight_mechanics_context(
         "ulatek_egg_violations": egg_violations,
         "mephitic_thrash_violations": thrash_violations,
         "spectral_coils_soak_pairs": spectral_coils_pairs,
+        "serpents_bite_soaks": serpents_bite,
         "grasping_fangs_timeline": grasping_fangs,
         "ulatek_egg_pickups": egg_pickups,
         "ulatek_egg_outside_pickups": egg_outside_pickups,
@@ -1537,6 +1556,29 @@ def _aggregate_boss_summary(
         key=lambda e: (-e["count"], e["player"]),
     )
 
+    # Serpent's Bite leech soaks: per player, how many occurrences they were alive for but took
+    # no leech tick at all, summed across the report's pulls. Same most-first totals-grid shape
+    # as spectral_coils_missed_totals above.
+    serpents_bite_missed_counts: dict[str, int] = defaultdict(int)
+    has_serpents_bite = False
+    for m in mechanics_list:
+        for occ in m["serpents_bite_soaks"]:
+            has_serpents_bite = True
+            for p in occ["not_soaked"]:
+                serpents_bite_missed_counts[p["player"]] += 1
+
+    serpents_bite_missed_totals = sorted(
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "count": serpents_bite_missed_counts.get(r["name"], 0),
+            }
+            for r in roster_by_name.values()
+        ),
+        key=lambda e: (-e["count"], e["player"]),
+    )
+
     # Ula'tek eggs: an everyone-helps contribution count, split into intermission (summed
     # across every team of every wave) and outside-intermission pickups, each summed across the
     # report's pulls. `count` is pickups; `deposits` the completed carry cycles. Roster-complete
@@ -1654,6 +1696,8 @@ def _aggregate_boss_summary(
         "group_soak_wave_totals": group_soak_wave_totals,
         "has_spectral_coils": has_spectral_coils,
         "spectral_coils_missed_totals": spectral_coils_missed_totals,
+        "has_serpents_bite": has_serpents_bite,
+        "serpents_bite_missed_totals": serpents_bite_missed_totals,
         "has_ulatek_eggs": has_ulatek_eggs,
         "ulatek_egg_intermission_totals": ulatek_egg_intermission_totals,
         "ulatek_egg_outside_totals": ulatek_egg_outside_totals,
@@ -1667,6 +1711,7 @@ def _aggregate_boss_summary(
             or mephitic_thrash_totals
             or has_group_soak
             or has_spectral_coils
+            or has_serpents_bite
             or has_ulatek_eggs
             or has_eternal_venom
         ),

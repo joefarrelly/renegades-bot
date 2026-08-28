@@ -123,6 +123,19 @@
   </section>
   {% endif %}
 
+  {% if group.has_serpents_bite %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Serpent's Bite leech soaks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      P3 occurrences where a player was alive for the cast but took no Serpent's Bite leech tick
+      at all (stood in no pool), across every pull.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.serpents_bite_missed_totals, class_colors) }}
+    </div>
+  </section>
+  {% endif %}
+
   {% if group.has_ulatek_eggs %}
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Egg pickups</h2>
