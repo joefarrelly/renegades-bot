@@ -26,10 +26,12 @@ from bot.wcl_analysis import (
     eternal_venom_stack_cap_deaths_context,
     eternal_venom_violations,
     fight_ability_usage,
+    grasping_fangs_timeline,
     group_soak_death_context,
     mephitic_thrash_violations,
     player_actor_ids,
     spaced_class_name,
+    spectral_coils_soak_pairs,
     ulatek_egg_violations,
 )
 
@@ -2262,3 +2264,292 @@ def test_group_soak_death_context_ignores_deaths_from_other_abilities() -> None:
 def test_group_soak_death_context_omits_unmatched_group_soak_death() -> None:
     deaths_by_player = {"Alice": {"killing_ability_id": 1290662, "timestamp_ms": 5010}}
     assert group_soak_death_context([], deaths_by_player) == {}
+
+
+SPECTRAL_COILS_ACTOR_LOOKUP = {
+    1: {"name": "Ann", "class": "Warrior"},
+    2: {"name": "Bea", "class": "Priest"},
+    3: {"name": "Cal", "class": "Mage"},
+    4: {"name": "Dot", "class": "Druid"},
+    5: {"name": "Eli", "class": "Rogue"},
+    6: {"name": "Fox", "class": "Hunter"},
+}
+SPECTRAL_COILS_ROSTER = [
+    {"id": tid, "name": info["name"], "class": info["class"]}
+    for tid, info in SPECTRAL_COILS_ACTOR_LOOKUP.items()
+]
+SPECTRAL_COILS_ROSTER_4 = SPECTRAL_COILS_ROSTER[:4]  # Ann, Bea, Cal, Dot
+
+
+def _coil_slam(ts: int) -> dict:
+    return {"abilityGameID": 1299010, "type": "cast", "timestamp": ts}
+
+
+def _soul_constrictor(target_id: int, ts: int) -> dict:
+    return {
+        "abilityGameID": 1300685,
+        "type": "applydebuff",
+        "targetID": target_id,
+        "timestamp": ts,
+    }
+
+
+def test_spectral_coils_soak_pairs_empty_without_slam_casts() -> None:
+    assert (
+        spectral_coils_soak_pairs(
+            [], [], {}, SPECTRAL_COILS_ACTOR_LOOKUP, SPECTRAL_COILS_ROSTER
+        )
+        == []
+    )
+
+
+def test_spectral_coils_soak_pairs_reads_soakers_from_debuff_applies() -> None:
+    boss_casts = [_coil_slam(10_000), _coil_slam(13_000)]
+    debuffs = [
+        _soul_constrictor(1, 10_050),
+        _soul_constrictor(2, 10_100),
+        _soul_constrictor(3, 13_050),
+        _soul_constrictor(4, 13_100),
+    ]
+    pairs = spectral_coils_soak_pairs(
+        boss_casts, debuffs, {}, SPECTRAL_COILS_ACTOR_LOOKUP, SPECTRAL_COILS_ROSTER_4
+    )
+    assert len(pairs) == 1
+    pair = pairs[0]
+    assert pair["phase"] == 1
+    assert pair["pair_number"] == 1
+    # A complete pair (both slams landed) is judged on its own.
+    assert pair["flagged"] is True
+    assert [p["player"] for p in pair["soaked_first"]] == ["Ann", "Bea"]
+    assert [p["player"] for p in pair["soaked_second"]] == ["Cal", "Dot"]
+    assert pair["missed"] == []
+
+
+def test_spectral_coils_soak_pairs_flags_every_living_non_soaker() -> None:
+    boss_casts = [_coil_slam(10_000), _coil_slam(13_000)]
+    # Ann soaks the first slam, Cal the second; Bea and Dot are alive and soak neither.
+    debuffs = [_soul_constrictor(1, 10_050), _soul_constrictor(3, 13_050)]
+    pairs = spectral_coils_soak_pairs(
+        boss_casts, debuffs, {}, SPECTRAL_COILS_ACTOR_LOOKUP, SPECTRAL_COILS_ROSTER_4
+    )
+    assert [p["player"] for p in pairs[0]["missed"]] == ["Bea", "Dot"]
+    # Only one pair in the phase and neither misser soaked, so which slam was theirs is unknown.
+    assert {p["slot"] for p in pairs[0]["missed"]} == {"either"}
+
+
+def test_spectral_coils_soak_pairs_incomplete_pair_is_not_flagged() -> None:
+    boss_casts = [_coil_slam(10_000)]  # pull ended before the second slam
+    debuffs = [_soul_constrictor(1, 10_050)]
+    pair = spectral_coils_soak_pairs(
+        boss_casts, debuffs, {}, SPECTRAL_COILS_ACTOR_LOOKUP, SPECTRAL_COILS_ROSTER_4
+    )[0]
+    assert pair["second_timestamp_ms"] is None
+    assert pair["flagged"] is False
+    assert pair["missed"] == []
+
+
+def test_spectral_coils_soak_pairs_slot_inferred_from_where_the_player_soaked() -> None:
+    boss_casts = [
+        _coil_slam(10_000),
+        _coil_slam(13_000),
+        _coil_slam(105_000),
+        _coil_slam(108_000),
+    ]
+    debuffs = [
+        # Pair 1: Ann + Bea first, Cal + Dot second.
+        _soul_constrictor(1, 10_050),
+        _soul_constrictor(2, 10_050),
+        _soul_constrictor(3, 13_050),
+        _soul_constrictor(4, 13_050),
+        # Pair 2: only Ann covers the first slam; Bea no-shows it.
+        _soul_constrictor(1, 105_050),
+        _soul_constrictor(3, 108_050),
+        _soul_constrictor(4, 108_050),
+    ]
+    pairs = spectral_coils_soak_pairs(
+        boss_casts, debuffs, {}, SPECTRAL_COILS_ACTOR_LOOKUP, SPECTRAL_COILS_ROSTER_4
+    )
+    # Bea soaked the first slam of pair 1, so the miss is tagged to the first slam.
+    assert pairs[1]["missed"] == [{"player": "Bea", "class": "Priest", "slot": "first"}]
+
+
+def test_spectral_coils_soak_pairs_reconciles_dead_and_missed_to_roster() -> None:
+    boss_casts = [
+        _coil_slam(10_000),
+        _coil_slam(13_000),
+        _coil_slam(105_000),
+        _coil_slam(108_000),
+    ]
+    debuffs = [
+        _soul_constrictor(1, 10_050),
+        _soul_constrictor(2, 10_050),
+        _soul_constrictor(3, 13_050),
+        _soul_constrictor(4, 13_050),
+        # Pair 2: Ann + Bea first, only Cal second. Dot is dead by now.
+        _soul_constrictor(1, 105_050),
+        _soul_constrictor(2, 105_050),
+        _soul_constrictor(3, 108_050),
+    ]
+    deaths_by_player = {"Dot": {"timestamp_ms": 90_000}}
+    pair = spectral_coils_soak_pairs(
+        boss_casts,
+        debuffs,
+        deaths_by_player,
+        SPECTRAL_COILS_ACTOR_LOOKUP,
+        SPECTRAL_COILS_ROSTER_4,
+    )[1]
+    assert [p["player"] for p in pair["dead"]] == ["Dot"]
+    assert pair["missed"] == []
+    soaked = {p["player"] for p in pair["soaked_first"]} | {
+        p["player"] for p in pair["soaked_second"]
+    }
+    assert len(soaked) + len(pair["missed"]) + len(pair["dead"]) == len(
+        SPECTRAL_COILS_ROSTER_4
+    )
+
+
+GRASPING_FANGS_ACTOR_LOOKUP = {
+    1: {"name": "Ann", "class": "Warrior"},
+    2: {"name": "Bea", "class": "Priest"},
+    3: {"name": "Cal", "class": "Mage"},
+    4: {"name": "Dot", "class": "Druid"},
+    5: {"name": "Eli", "class": "Rogue"},
+    6: {"name": "Fox", "class": "Hunter"},
+}
+GRASPING_FANGS_ROSTER = [
+    {"id": tid, "name": info["name"], "class": info["class"]}
+    for tid, info in GRASPING_FANGS_ACTOR_LOOKUP.items()
+]
+
+
+def _gf(target_id: int, ts: int, kind: str) -> dict:
+    return {
+        "abilityGameID": 1311611,
+        "type": kind,
+        "targetID": target_id,
+        "timestamp": ts,
+    }
+
+
+def _bv_remove(target_id: int, ts: int) -> dict:
+    return {
+        "abilityGameID": 1311609,
+        "type": "removedebuff",
+        "targetID": target_id,
+        "timestamp": ts,
+    }
+
+
+def test_grasping_fangs_timeline_empty_without_debuff() -> None:
+    assert (
+        grasping_fangs_timeline([], GRASPING_FANGS_ACTOR_LOOKUP, GRASPING_FANGS_ROSTER)
+        == []
+    )
+
+
+def test_grasping_fangs_timeline_two_sides_snaps_and_blight_vein_stacks() -> None:
+    debuffs = [
+        # Side 1 tethered at spawn, side 2 one second later.
+        _gf(1, 100_000, "applydebuff"),
+        _gf(2, 100_000, "applydebuff"),
+        _gf(3, 100_000, "applydebuff"),
+        _gf(4, 101_000, "applydebuff"),
+        _gf(5, 101_000, "applydebuff"),
+        _gf(6, 101_000, "applydebuff"),
+        # Side 2 snaps its three within a Blight Vein window.
+        _gf(4, 104_000, "removedebuff"),
+        _gf(5, 104_500, "removedebuff"),
+        _gf(6, 105_500, "removedebuff"),
+        # Blight Vein drops off the whole raid.
+        *[_bv_remove(tid, 111_000) for tid in range(1, 7)],
+        *[_bv_remove(tid + 10, 111_000) for tid in range(1, 7)],
+        # Side 1 snaps after the drop.
+        _gf(1, 115_000, "removedebuff"),
+        _gf(2, 116_000, "removedebuff"),
+        _gf(3, 117_000, "removedebuff"),
+        *[_bv_remove(tid, 123_000) for tid in range(1, 7)],
+        *[_bv_remove(tid + 10, 123_000) for tid in range(1, 7)],
+    ]
+    occ = grasping_fangs_timeline(
+        debuffs, GRASPING_FANGS_ACTOR_LOOKUP, GRASPING_FANGS_ROSTER
+    )
+    assert len(occ) == 1
+    o = occ[0]
+    assert o["sides_known"] is True
+    assert o["spawn_timestamp_ms"] == 100_000
+    assert o["peak_blight_vein_stack"] == 3
+    assert o["snapped"] == 6 and o["tethered"] == 6
+    assert [
+        (s["label"], s["spawn_offset_ms"], [p["player"] for p in s["players"]])
+        for s in o["sides"]
+    ] == [
+        ("Side 1", 0, ["Ann", "Bea", "Cal"]),
+        ("Side 2", 1000, ["Dot", "Eli", "Fox"]),
+    ]
+    assert [b["number"] for b in o["batches"]] == [1, 2]
+    assert [len(b["snaps"]) for b in o["batches"]] == [3, 3]
+    snaps = [s for b in o["batches"] for s in b["snaps"]]
+    assert [s["blight_vein_stack"] for s in snaps] == [1, 2, 3, 1, 2, 3]
+    assert snaps[0]["since_spawn_ms"] == 4_000
+    assert snaps[0]["since_prev_snap_ms"] is None
+    assert snaps[1]["since_prev_snap_ms"] == 500
+    # First snap of the second batch: measured from the drop, not the previous snap.
+    first_of_batch_2 = o["batches"][1]["snaps"][0]
+    assert first_of_batch_2["since_prev_snap_ms"] is None
+    assert first_of_batch_2["since_dot_drop_ms"] == 4_000
+    assert o["batches"][0]["drop"]["stack_cleared"] == 3
+    assert o["batches"][1]["drop"]["stack_cleared"] == 3
+
+
+def test_grasping_fangs_timeline_unsplit_when_wardens_cast_together() -> None:
+    debuffs = [_gf(tid, 100_000, "applydebuff") for tid in range(1, 7)]
+    debuffs += [_gf(tid, 103_000 + tid * 100, "removedebuff") for tid in range(1, 7)]
+    o = grasping_fangs_timeline(
+        debuffs, GRASPING_FANGS_ACTOR_LOOKUP, GRASPING_FANGS_ROSTER
+    )[0]
+    assert o["sides_known"] is False
+    assert len(o["sides"]) == 1
+    assert o["sides"][0]["label"] == "Tethered"
+    assert all(s["side"] == "Tethered" for b in o["batches"] for s in b["snaps"])
+
+
+def test_grasping_fangs_timeline_lists_unsnapped_players() -> None:
+    debuffs = [
+        _gf(1, 100_000, "applydebuff"),
+        _gf(2, 100_000, "applydebuff"),
+        _gf(3, 100_000, "applydebuff"),
+        _gf(4, 101_000, "applydebuff"),
+        _gf(5, 101_000, "applydebuff"),
+        _gf(6, 101_000, "applydebuff"),
+        _gf(1, 104_000, "removedebuff"),
+        _gf(2, 104_500, "removedebuff"),
+        _gf(3, 105_000, "removedebuff"),
+        _gf(4, 105_500, "removedebuff"),
+    ]
+    o = grasping_fangs_timeline(
+        debuffs, GRASPING_FANGS_ACTOR_LOOKUP, GRASPING_FANGS_ROSTER
+    )[0]
+    assert o["snapped"] == 4
+    assert [p["player"] for p in o["unsnapped"]] == ["Eli", "Fox"]
+
+
+def test_grasping_fangs_timeline_ignores_small_blight_vein_remove_clusters() -> None:
+    # Two isolated Blight Vein removes (deaths, not the raid-wide expiry) must not count as a drop.
+    debuffs = [
+        _gf(1, 100_000, "applydebuff"),
+        _gf(2, 100_000, "applydebuff"),
+        _gf(3, 100_000, "applydebuff"),
+        _gf(4, 101_000, "applydebuff"),
+        _gf(5, 101_000, "applydebuff"),
+        _gf(6, 101_000, "applydebuff"),
+        _gf(1, 104_000, "removedebuff"),
+        _bv_remove(1, 104_100),
+        _gf(2, 105_000, "removedebuff"),
+        _bv_remove(2, 105_100),
+    ]
+    o = grasping_fangs_timeline(
+        debuffs, GRASPING_FANGS_ACTOR_LOOKUP, GRASPING_FANGS_ROSTER
+    )[0]
+    assert len(o["batches"]) == 1
+    assert o["batches"][0]["drop"] is None
+    assert [s["blight_vein_stack"] for s in o["batches"][0]["snaps"]] == [1, 2]

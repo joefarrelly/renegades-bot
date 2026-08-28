@@ -27,6 +27,9 @@ class BotSettings(BaseSettings):
     warcraftlogs_guild_id: int
     wcl_ingestion_enabled: bool = True
 
+    # Groq API key (free tier) for /summary's channel catch-up. Empty disables the command.
+    groq_api_key: str = ""
+
     def officer_role_id_set(self) -> set[int]:
         return {
             int(r.strip())

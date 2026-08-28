@@ -110,6 +110,19 @@
   </section>
   {% endif %}
 
+  {% if group.has_spectral_coils %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Spectral Coils tail soaks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Pairs where a player who was meant to soak (an established soaker of that phase, alive at
+      the time) soaked neither slam, across every pull.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.spectral_coils_missed_totals, class_colors) }}
+    </div>
+  </section>
+  {% endif %}
+
   {% if group.has_eternal_venom or group.has_group_soak %}
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Fails</h2>
