@@ -621,6 +621,178 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     </div>
   {% endcall %}
   {% endif %}
+  {% if spectral_coils_soak_pairs %}
+  {% call collapsible_section('Spectral Coils tail soaks') %}
+    <div class="space-y-3">
+      {% for pair in spectral_coils_soak_pairs %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="text-gray-400 uppercase tracking-wide">Phase {{ pair.phase }} &middot; Pair {{ pair.pair_number }}</span>
+          <span class="font-mono text-gray-500">
+            {{ mmss(pair.first_timestamp_ms) }}{% if pair.second_timestamp_ms %} / {{ mmss(pair.second_timestamp_ms) }}{% endif %}
+          </span>
+          {% if not pair.second_timestamp_ms %}
+          <span class="text-gray-600">(pull ended before the second slam)</span>
+          {% endif %}
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-500">
+            {{ pair.soaked_first | length + pair.soaked_second | length - pair.both | length }} soaked{% if pair.missed %}, <span class="text-red-400">{{ pair.missed | length }} missed</span>{% endif %}{% if pair.dead %}, {{ pair.dead | length }} dead{% endif %}
+          </span>
+        </div>
+        {% if not pair.soaked_first and not pair.soaked_second and pair.dead %}
+        <div class="text-sm text-gray-400">Raid already wiped before this pair ({{ pair.dead | length }} dead).</div>
+        {% else %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked first slam ({{ pair.soaked_first | length }})</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in pair.soaked_first %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked second slam ({{ pair.soaked_second | length }})</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in pair.soaked_second %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        <div class="mt-2">
+          {% if pair.missed %}
+          <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Soaked neither slam</div>
+          <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+            {% for p in pair.missed %}
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500">
+              ({{ 'due first' if p.slot == 'first' else 'due second' if p.slot == 'second' else 'either slam' }})</span></span>
+            {% endfor %}
+          </div>
+          {% elif pair.flagged %}
+          <div class="text-xs text-green-400 uppercase tracking-wide">Everyone soaked</div>
+          {% endif %}
+        </div>
+        {% if pair.both %}
+        <div class="text-xs mt-1.5">
+          <span class="text-amber-400">Soaked both slams (took the second while still Soul Constricted):</span>
+          {% for p in pair.both %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% if pair.dead %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Dead before this pair:</span>
+          {% for p in pair.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if grasping_fangs_timeline %}
+  {% call collapsible_section('Grasping Fangs tethers') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Each break adds a raid-wide Blight Vein stack (amber ribbon); it falls off the whole raid a
+      few seconds after its last stack (dashed line). The aim is a tight batch, wait for the drop,
+      next batch. The ribbon going red means Blight Vein passed 3.
+    </p>
+    <div class="space-y-4">
+      {% for occ in grasping_fangs_timeline %}
+      {% set span = occ.span_ms or 1 %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-1 text-xs">
+          <span class="font-mono text-gray-500">{{ mmss(occ.spawn_timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">tethers spawn</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="{{ 'text-red-400' if occ.peak_blight_vein_stack > 3 else 'text-gray-400' }}">peak Blight Vein {{ occ.peak_blight_vein_stack }}</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-400">snapped {{ occ.snapped }}/{{ occ.tethered }}</span>
+          {% for side in occ.sides %}
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-500">{{ side.label }}:</span>
+          {% for p in side.players %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-600">,</span>{% endif %}{% endfor %}
+          {% endfor %}
+        </div>
+
+        {# ---- horizontal timeline ---- #}
+        {# y layout (px): labels 0-46 (3 rows) | axis 54 | dots 49 | ribbon from 56 down | BV-3 guide 89 | ticks bottom #}
+        <div class="relative mt-6 mb-1 h-[152px] select-none text-gray-200">
+          {# 1s grid #}
+          {% for sec in range(0, (occ.span_ms // 1000) + 1) %}
+          <div class="absolute top-0 {{ 'bg-gray-700/70' if sec % 5 == 0 else 'bg-gray-800/60' }}"
+               style="left: {{ (100 * sec * 1000 / span) | round(3) }}%; width: 1px; bottom: 16px;"></div>
+          {% if sec % 5 == 0 %}
+          <div class="absolute text-[10px] text-gray-500 -translate-x-1/2" style="left: {{ (100 * sec * 1000 / span) | round(3) }}%; bottom: 0;">{{ sec }}s</div>
+          {% endif %}
+          {% endfor %}
+          {# batch bands #}
+          {% for b in occ.batches %}
+          <div class="absolute {{ 'bg-gray-800/40' if b.number % 2 == 0 }}"
+               style="top: 0; bottom: 16px; left: {{ (100 * b.start_since_spawn_ms / span) | round(3) }}%; width: {{ (100 * (b.end_since_spawn_ms - b.start_since_spawn_ms) / span) | round(3) }}%;"></div>
+          {% endfor %}
+          {# Blight Vein ribbon #}
+          {% for b in occ.batches %}{% for s in b.snaps %}
+          {% set x = (100 * s.since_spawn_ms / span) | round(3) %}
+          {% set xend = (100 * ((b.snaps[loop.index].since_spawn_ms if not loop.last else b.end_since_spawn_ms)) / span) | round(3) %}
+          <div class="absolute {{ 'bg-red-500/75' if s.blight_vein_stack > 3 else 'bg-amber-500/75' }} rounded-b-sm"
+               style="left: {{ x }}%; width: {{ ([xend - x, 0.5] | max) | round(3) }}%; top: 56px; height: {{ ([s.blight_vein_stack, 6] | min) * 11 }}px;"></div>
+          {% endfor %}{% endfor %}
+          {# axis + BV-3 guide + spawn marker #}
+          <div class="absolute left-0 right-0 bg-gray-500" style="top: 54px; height: 2px;"></div>
+          <div class="absolute left-0 right-0 border-t border-dashed border-gray-600" style="top: 89px;"></div>
+          <span class="absolute right-0 text-[10px] text-gray-500 bg-gray-900 px-0.5" style="top: 82px;">BV 3</span>
+          <div class="absolute bg-gray-400" style="top: 0; bottom: 16px; left: 0; width: 2px;"></div>
+          <span class="absolute text-[10px] text-gray-400 whitespace-nowrap" style="left: 3px; top: 48px;">spawn</span>
+          {# snap dots + leader lines + labels (all names, staggered across 3 rows) #}
+          {% for b in occ.batches %}{% for s in b.snaps %}
+          {% set x = (100 * s.since_spawn_ms / span) | round(3) %}
+          {% set row = loop.index0 % 3 %}
+          {% set rowy = [2, 18, 34][row] %}
+          <div class="absolute w-px bg-gray-600" style="left: {{ x }}%; top: {{ rowy + 13 }}px; height: {{ 49 - (rowy + 13) }}px;"></div>
+          <div class="absolute -translate-x-1/2 text-[11px] leading-none whitespace-nowrap"
+               style="left: {{ x }}%; top: {{ rowy }}px; color: {{ class_colors.get(s.class, '#ffffff') }};">{{ s.player }}</div>
+          <div class="absolute -translate-x-1/2 rounded-full ring-2 ring-gray-900"
+               title="{{ s.player }}{% if s.side %} &middot; {{ s.side }}{% endif %} &middot; +{{ '%.1f' | format(s.since_spawn_ms / 1000) }}s from spawn &middot; Blight Vein {{ s.blight_vein_stack }}"
+               style="left: {{ x }}%; top: 49px; width: 12px; height: 12px; background: {{ class_colors.get(s.class, '#ffffff') }};"></div>
+          {% endfor %}{% endfor %}
+          {# drop lines #}
+          {% for b in occ.batches %}{% if b.drop %}
+          {% set dx = (100 * b.drop.since_spawn_ms / span) | round(3) %}
+          <div class="absolute border-l-2 border-dashed border-amber-500/80" style="top: 44px; bottom: 16px; left: {{ dx }}%;"></div>
+          <div class="absolute -translate-x-1/2 text-[10px] font-medium whitespace-nowrap text-amber-400 bg-gray-900 px-0.5" style="left: {{ dx }}%; top: 44px;">&#9660; {{ b.drop.stack_cleared }}</div>
+          {% endif %}{% endfor %}
+        </div>
+
+        {# ---- per-batch caption ---- #}
+        <div class="space-y-0.5 text-xs">
+          {% for b in occ.batches %}
+          <div>
+            <span class="text-gray-500 uppercase tracking-wide mr-1">Batch {{ b.number }}</span>
+            {% for s in b.snaps %}<span style="color: {{ class_colors.get(s.class, '#ffffff') }}">{{ s.player }}</span><span class="text-gray-500">
+              {%- if s.since_prev_snap_ms is not none %} {% if s.since_prev_snap_ms < 200 %}(together){% else %}(+{{ '%.1f' | format(s.since_prev_snap_ms / 1000) }}s){% endif %}
+              {%- elif s.since_dot_drop_ms is not none %} (+{{ '%.1f' | format(s.since_dot_drop_ms / 1000) }}s after drop)
+              {%- else %} (+{{ '%.1f' | format(s.since_spawn_ms / 1000) }}s after spawn){% endif %}</span>{% if not loop.last %}<span class="text-gray-600">, </span>{% endif %}{% endfor %}
+            {% if b.drop %}<span class="text-amber-500/80"> &rarr; cleared {{ b.drop.stack_cleared }}</span>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.unsnapped %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Never snapped:</span>
+          {% for p in occ.unsnapped %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if group_soak_sequences %}
   {% call collapsible_section('Group Soak') %}
     <div class="space-y-3">
