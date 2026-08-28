@@ -4,6 +4,9 @@
    (not relied on as a template global) since macros imported from another file don't inherit
    the importing template's context by default -- same convention as
    checks/_vault_table.html/_vault_cell.html. #}
+{# totals_grid is the generic building block (player name + right-aligned mono count, responsive
+   chip grid); besides the Twin Fangs cards it also backs Ula'tek's "Caustic Waves hits" section
+   in fight.html. #}
 {# hide_zero drops zero-count entries entirely rather than showing them in green -- used on a
    single pull (fight.html), where the point is "who messed up this pull", not roster
    confirmation. The report summary page (aggregated across every pull) keeps zero_green

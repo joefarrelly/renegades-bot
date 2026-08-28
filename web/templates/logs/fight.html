@@ -607,18 +607,12 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     </div>
   {% endcall %}
   {% endif %}
-  {% if mephitic_thrash_violations %}
-  {% call collapsible_section('Tail Slam violations') %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
-      {% for hit in mephitic_thrash_violations %}
-      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
-        <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
-        <span>hit by the slam circle that applies</span>
-        {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
-        <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
-      </div>
-      {% endfor %}
-    </div>
+  {% if ulatek_caustic_waves_hits %}
+  {% call collapsible_section('Caustic Waves hits') %}
+    <p class="text-xs text-gray-400 mb-2">
+      Every Caustic Waves hit, egg-carrier or not. A continuous stand-in counts once, not once per tick.
+    </p>
+    {{ venom_fails.totals_grid(ulatek_caustic_waves_hits, class_colors, count_color='text-red-400', zero_green=True) }}
   {% endcall %}
   {% endif %}
   {% if spectral_coils_soak_pairs %}
@@ -923,6 +917,66 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
         {% endif %}
       </div>
       {% endif %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if ulatek_venomous_heart_casts %}
+  {% call collapsible_section('Venomous Heart burns') %}
+    <p class="text-xs text-gray-400 mb-3">
+      Casts per raider while the Venomous Heart add is up, by target. <span class="text-green-400">Heart</span> is
+      the single-target the raid should switch to. Untargeted covers ground-targeted AoE and self cooldowns
+      alike (WCL cast data can't tell them apart) &ndash; expand a row to see the individual casts.
+    </p>
+    <div class="space-y-2">
+      {% for burn in ulatek_venomous_heart_casts %}
+      <details open class="bg-gray-900 border border-gray-800 rounded-lg group/burn">
+        <summary class="flex items-center gap-2 px-3 py-2 cursor-pointer list-none text-sm font-semibold text-gray-200">
+          <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open/burn:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          Burn {{ burn.index }}
+          <span class="text-gray-400 font-normal">{{ mmss(burn.start_ms) }} &middot; {{ (burn.duration_ms / 1000) | round | int }}s</span>
+        </summary>
+        <div class="divide-y divide-gray-800 border-t border-gray-800 px-3">
+          {% for p in burn.players %}
+          {% if p.total %}
+          <details class="group">
+            <summary class="flex items-center gap-x-3 gap-y-1 flex-wrap py-1.5 text-sm cursor-pointer list-none">
+              <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+              <span class="min-w-[8rem]" style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              <span class="{{ 'text-green-400' if p.heart else 'text-gray-500' }}">Heart {{ p.heart }}</span>
+              <span class="text-gray-400">Body {{ p.boss }}</span>
+              <span class="text-gray-400">Other {{ p.other }}</span>
+              <span class="text-gray-400">Friendly {{ p.friendly }}</span>
+              <span class="text-gray-400">Untargeted {{ p.untargeted }}</span>
+              {% if p.died_at_ms is not none %}<span class="text-gray-500">died {{ mmss(p.died_at_ms) }}</span>{% endif %}
+              <span class="text-gray-300 ml-auto font-mono text-xs">{{ p.total }} total</span>
+            </summary>
+            <div class="pl-5 pb-2 pt-1 flex flex-wrap gap-1.5">
+              {% for c in p.casts %}
+              <span class="inline-flex items-center gap-1 bg-gray-800/60 rounded px-1.5 py-0.5 text-xs">
+                <span class="font-mono text-gray-500">{{ mmss(c.timestamp_ms) }}</span>
+                {{ ability_link(c.icon, c.ability_id, c.name) }}
+                <span class="{{ 'text-green-400' if c.bucket == 'heart' else 'text-gray-500' }}">{{ c.bucket }}</span>
+              </span>
+              {% endfor %}
+            </div>
+          </details>
+          {% else %}
+          <div class="flex items-center gap-3 py-1.5 text-sm">
+            <span class="w-2 shrink-0"></span>
+            <span class="min-w-[8rem]" style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            {% if p.dead_before %}
+            <span class="text-gray-600">dead</span>
+            {% elif p.died_at_ms is not none %}
+            <span class="text-gray-600">died {{ mmss(p.died_at_ms) }}, no casts</span>
+            {% else %}
+            <span class="text-gray-600">no casts</span>
+            {% endif %}
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+      </details>
+      {% endfor %}
     </div>
   {% endcall %}
   {% endif %}

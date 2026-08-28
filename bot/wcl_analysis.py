@@ -1214,6 +1214,58 @@ def ulatek_egg_violations(
     return hits
 
 
+def ulatek_caustic_waves_hits(
+    damage_taken: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Per-raider count of every Caustic Waves hit on Ula'tek, egg-carrier or not -- the
+    "how many wave hits in total" read that sits alongside ulatek_egg_violations() (which
+    flags only the subset taken while holding an egg). Consecutive same-target hits within
+    ULATEK_EGG_CLUSTER_WINDOW_MS are one continuous stand-in, counted once rather than once
+    per ~1s tick, matching that function's clustering.
+
+    Returns [] when nobody was hit at all; otherwise one row per roster member, players
+    never hit included at count 0 (rendered green, "confirmed clean this pull", same as the
+    Twin Fangs fail grids), sorted most hits first then by player name. Empty for every
+    boss but Ula'tek. Shown on the Mechanics tab.
+    """
+    hits_by_target: dict[int, int] = defaultdict(int)
+    last_ts: dict[int, int] = {}
+    for event in sorted(
+        (e for e in damage_taken if _ability_name(e) == ULATEK_EGG_DANGEROUS_ABILITY),
+        key=lambda e: (e["targetID"], e["timestamp"]),
+    ):
+        target_id = event["targetID"]
+        ts = event["timestamp"]
+        prev_ts = last_ts.get(target_id)
+        last_ts[target_id] = ts
+        if prev_ts is not None and ts - prev_ts <= ULATEK_EGG_CLUSTER_WINDOW_MS:
+            continue
+        hits_by_target[target_id] += 1
+
+    counts: dict[str, int] = defaultdict(int)
+    for target_id, n in hits_by_target.items():
+        target = actor_lookup.get(target_id)
+        if target is None:
+            continue
+        counts[target["name"]] += n
+
+    if not counts:
+        return []
+    return sorted(
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "count": counts.get(r["name"], 0),
+            }
+            for r in roster
+        ),
+        key=lambda e: (-e["count"], e["player"]),
+    )
+
+
 # Ula'tek-specific: eggs are an everyone-helps mechanic, not an assignment -- players pick up
 # the boss-applied "Malignant Shell" debuff (the same one ulatek_egg_violations keys on), carry
 # it, and deposit it (a plain removedebuff). This surfaces how much each raider did, split into
@@ -1665,82 +1717,153 @@ def ulatek_egg_outside_pickups(
     return sorted(counts.values(), key=lambda e: (-e["pickups"], e["player"]))
 
 
-# Ula'tek-specific: Mephitic Thrash (ability id 1296301) is a raid-wide DoT -- everyone gets
-# applydebuff and takes a periodic tick from it, roughly every 2s, all under this one ability id.
-# Separately, a player standing in melee range when it's cast also gets knocked back and takes an
-# extra "slam" hit at (almost) the same instant as one of the normal ticks -- same ability id
-# again, so it can't be told apart by amount or by matching a separate spell id like the egg
-# mechanic can. A mistake regardless of BossFlaggedAbility config, so hardcoded rather than
-# officer-configurable, same reasoning as Dawn Crystal/Ula'tek egg.
-MEPHITIC_THRASH_ABILITY_ID = 1296301
-# Confirmed against a real pull (report 54 / pull 15, Ula'tek Normal): a player hit by the slam
-# has two Mephitic Thrash damage_taken events within ~1ms of each other, while everyone just
-# taking the normal tick has exactly one event at that moment. Started at 50ms: comfortably above
-# the observed ~1ms gap, comfortably below the ~2000ms normal tick cadence.
-MEPHITIC_THRASH_CLUSTER_WINDOW_MS = 50
-# The slam always lands on the debuff's very first application (the cast that knocks a
-# too-close player back also applies the DoT to everyone): confirmed on that same real pull, all
-# three violations' earlier damage event landed 1-2ms *before* WCL logged the applydebuff for that
-# span, not after it -- the same log-ordering quirk ULATEK_EGG_REMOVAL_GRACE_MS works around.
-# Without this grace window the span-active check below would reject every real violation.
-MEPHITIC_THRASH_APPLY_GRACE_MS = 50
+# Ula'tek-specific: the burn phases. Ula'tek casts Rage of the Shackled (id 1286860), which spawns
+# a Venomous Heart add that takes increased damage; the Heart then casts Venomous Heart (id
+# 1299526) once, from its own actor id, at the instant it becomes targetable. The raid is meant to
+# switch single-target onto the Heart until it despawns. Confirmed against ~18 ingested pulls
+# (report 1405 / pull 23 among them): the Heart despawns ~20s after its cast -- the last
+# player cast landing on the Heart's actor id sat at +19.9s in every non-wipe pull, tightly
+# clustered -- and each pull has one or two burns ~149s apart. The Heart's actor id varies per
+# report but is read straight off the Venomous Heart cast's sourceID, so no name resolution is
+# needed. Hardcoded rather than officer-configurable, same reasoning as Ula'tek egg.
+ULATEK_RAGE_OF_THE_SHACKLED_CAST_ID = 1286860
+ULATEK_VENOMOUS_HEART_CAST_ID = 1299526
+# Padded above the observed ~19.9s max so a cast leaving as the Heart despawns isn't clipped;
+# clamped to the next burn's anchor so the pad can't bleed into the long (~149s) gap between
+# burns. On a wipe mid-burn the window still reads a nominal ~21s -- the casts simply stop where
+# the raid died.
+ULATEK_BURN_WINDOW_MS = 21_000
 
 
-def mephitic_thrash_violations(
-    damage_taken: list[dict[str, Any]],
-    debuffs: list[dict[str, Any]],
+def ulatek_venomous_heart_casts(
+    casts: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
     actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Every player caught by Mephitic Thrash's melee-range slam, identified by the tell-tale
-    double damage_taken event (see MEPHITIC_THRASH_CLUSTER_WINDOW_MS) rather than a distinct
-    ability id, since the slam shares its id with the raid-wide DoT tick. Empty for every boss
-    but Ula'tek, since MEPHITIC_THRASH_ABILITY_ID never appears elsewhere. Shown on the Summary
-    tab's "Tail Slam violations" section as "<player> hit by the slam circle that applies
-    <ability>": damage amount/hp% aren't relevant to that framing, same reasoning as
-    dawn_crystal_violations/ulatek_egg_violations.
-    """
-    if not debuffs:
-        return []
-    intervals = build_debuff_intervals_by_id(debuffs)
-    events_by_target: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for event in damage_taken:
-        if event.get("abilityGameID") == MEPHITIC_THRASH_ABILITY_ID:
-            events_by_target[event["targetID"]].append(event)
-    if not events_by_target:
-        return []
+    """One entry per Ula'tek burn phase: how many spells each raider cast during the ~20s the
+    Venomous Heart is up, split by what they were aimed at. The headline is `heart` -- casts on
+    the Heart's own actor id, i.e. the single-target the raid is meant to be doing. `boss` is
+    casts left on Ula'tek's body, `friendly` heals/externals on a raider, `other` any other
+    enemy, `untargeted` everything with no actor target (ground-targeted AoE, self cooldowns and
+    buffs alike -- WCL cast events carry no way to tell those apart, so they share one bucket and
+    the per-cast `casts` list below is what an officer eyeballs for AoE-vs-buff).
 
-    hits = []
-    for target_id, events in events_by_target.items():
-        spans = intervals.get((target_id, MEPHITIC_THRASH_ABILITY_ID), [])
-        if not spans:
-            continue
-        events = sorted(events, key=lambda e: e["timestamp"])
-        target = actor_lookup.get(target_id)
-        if target is None:
-            continue
-        for earlier, later in zip(events, events[1:]):
-            earlier_ts = earlier["timestamp"]
-            if later["timestamp"] - earlier_ts > MEPHITIC_THRASH_CLUSTER_WINDOW_MS:
+    Only `type == "cast"` events count (a completed cast, not the preceding begincast or an
+    empower's start/end), same convention as boss_cast_usage_entries. Casts from non-roster
+    source ids (pets, guardians) are dropped. Empty for every boss but Ula'tek, and for an
+    Ula'tek pull whose boss_casts predates that column (no Venomous Heart cast to anchor on).
+
+    Each entry: {index (1-based), start_ms, end_ms, duration_ms, players}. `players` covers the
+    full roster (a raider who cast nothing in the window is included at all-zero), sorted most
+    heart casts first, then most total, then alive-before-dead, then by name. Each player row
+    carries the bucket counts, `total`, `casts` (every counted cast: {name, ability_id, icon,
+    bucket, timestamp_ms}), `dead_before` (died at or before this burn's start, so a zero row is
+    "dead" not "stood there"; only set when they cast nothing, so a battle-rez that then casts
+    still reads normally), and `died_at_ms` (absolute timestamp if they died mid-window, else
+    None). Shown on the Mechanics tab.
+    """
+    heart_ids = {
+        e.get("sourceID")
+        for e in boss_casts
+        if e.get("abilityGameID") == ULATEK_VENOMOUS_HEART_CAST_ID
+        and e.get("type") == "cast"
+    }
+    if not heart_ids:
+        return []
+    boss_ids = {
+        e.get("sourceID")
+        for e in boss_casts
+        if e.get("abilityGameID") == ULATEK_RAGE_OF_THE_SHACKLED_CAST_ID
+    }
+    anchors = sorted(
+        e["timestamp"]
+        for e in boss_casts
+        if e.get("abilityGameID") == ULATEK_VENOMOUS_HEART_CAST_ID
+        and e.get("type") == "cast"
+    )
+    roster_ids = set(actor_lookup)
+    real_casts = [
+        e for e in casts if e.get("type") == "cast" and e.get("sourceID") in roster_ids
+    ]
+
+    def _bucket(target_id: Any) -> str:
+        if target_id in heart_ids:
+            return "heart"
+        if target_id in boss_ids:
+            return "boss"
+        if target_id in roster_ids:
+            return "friendly"
+        if isinstance(target_id, int) and target_id > 0:
+            return "other"
+        return "untargeted"
+
+    burns = []
+    for index, anchor in enumerate(anchors, start=1):
+        next_anchor = anchors[index] if index < len(anchors) else None
+        end = anchor + ULATEK_BURN_WINDOW_MS
+        if next_anchor is not None:
+            end = min(end, next_anchor)
+        rows: dict[str, dict[str, Any]] = {
+            r["name"]: {
+                "player": r["name"],
+                "class": r.get("class"),
+                "heart": 0,
+                "boss": 0,
+                "other": 0,
+                "friendly": 0,
+                "untargeted": 0,
+                "total": 0,
+                "casts": [],
+                "dead_before": False,
+                "died_at_ms": None,
+            }
+            for r in roster
+        }
+        for event in real_casts:
+            ts = event["timestamp"]
+            if ts < anchor or ts >= end:
                 continue
-            if not any(
-                start - MEPHITIC_THRASH_APPLY_GRACE_MS <= earlier_ts
-                and (end is None or earlier_ts <= end)
-                for start, end in spans
-            ):
+            actor = actor_lookup.get(event["sourceID"])
+            if actor is None or actor["name"] not in rows:
                 continue
-            hits.append(
+            row = rows[actor["name"]]
+            bucket = _bucket(event.get("targetID"))
+            row[bucket] += 1
+            row["total"] += 1
+            row["casts"].append(
                 {
-                    "player": target["name"],
-                    "class": target.get("class"),
-                    "ability": "Mephitic Thrash",
-                    "ability_id": MEPHITIC_THRASH_ABILITY_ID,
-                    "icon": earlier.get("ability_icon"),
-                    "timestamp_ms": earlier_ts,
+                    "name": event.get("ability_name"),
+                    "ability_id": event.get("abilityGameID"),
+                    "icon": event.get("ability_icon"),
+                    "bucket": bucket,
+                    "timestamp_ms": ts,
                 }
             )
-
-    hits.sort(key=lambda e: e["timestamp_ms"])
-    return hits
+        for name, row in rows.items():
+            death = deaths_by_player.get(name)
+            if death is None:
+                continue
+            death_ms = death["timestamp_ms"]
+            if anchor < death_ms < end:
+                row["died_at_ms"] = death_ms
+            elif death_ms <= anchor and row["total"] == 0:
+                row["dead_before"] = True
+        players = sorted(
+            rows.values(),
+            key=lambda r: (-r["heart"], -r["total"], r["dead_before"], r["player"]),
+        )
+        burns.append(
+            {
+                "index": index,
+                "start_ms": anchor,
+                "end_ms": end,
+                "duration_ms": end - anchor,
+                "players": players,
+            }
+        )
+    return burns
 
 
 # Ula'tek-specific: Spectral Coils (the "Gore Rattle" tail soak). The Tail casts a pair of coil
@@ -1749,7 +1872,7 @@ def mephitic_thrash_violations(
 # ingested Heroic pull: 12 soakers -> ~408k, 9 -> ~414k, 8 -> ~443k). Early in the fight a single
 # pair fires; later a burst of three pairs (six slams) fires back to back, with the two halves
 # re-assigned for the burst. Every living raider is meant to soak exactly one slam of each pair.
-# Hardcoded rather than officer-configurable, same reasoning as Ula'tek egg / Mephitic Thrash.
+# Hardcoded rather than officer-configurable, same reasoning as Ula'tek egg.
 #
 # The soak marker is the boss-applied Soul Constrictor debuff (id 1300685), applied to exactly
 # that slam's soakers at the instant of its cast and lasting 6s -- which outlasts the ~3s gap to
@@ -4029,6 +4152,16 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
             ),
         },
         {
+            "title": "Caustic Waves hits",
+            "description": (
+                "A per-raider count of every Caustic Waves hit, whether or not the player was "
+                "carrying an egg (the egg-carry subset is flagged separately as 'Ula'tek egg "
+                "violations'). A continuous stand-in counts once, not once per tick. Covers the "
+                "full roster, players never hit shown at 0, hidden entirely on a pull where "
+                "nobody was hit. Shown on the Mechanics tab."
+            ),
+        },
+        {
             "title": "Egg pickups",
             "description": (
                 "Eggs are an everyone-helps mechanic, not an assignment. The intermission is "
@@ -4043,16 +4176,6 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "breaks its Grasping Fangs tethers first (first Spectral Coils slam if there's "
                 "no clean tether). A player sent to the wrong side one night just shows as the "
                 "wrong team where it doesn't match. No pass/fail. Shown on the Mechanics tab."
-            ),
-        },
-        {
-            "title": "Tail Slam violations",
-            "description": (
-                "Mephitic Thrash is a raid-wide DoT that ticks everyone roughly every 2s, but "
-                "standing in melee range when it's cast also knocks the target back and lands "
-                "an extra hit under the same ability id -- detected by the tell-tale double "
-                "damage event rather than a separate spell id. Shown on the Mechanics tab as "
-                '"Tail Slam violations".'
             ),
         },
         {
@@ -4093,6 +4216,20 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "in order with how long after the tether spawned it happened, the gap since the "
                 "previous break, how soon after Blight Vein dropped, and the resulting Blight "
                 "Vein stack. Timing only, no pass/fail. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Venomous Heart burns",
+            "description": (
+                "Each burn phase (Ula'tek casts Rage of the Shackled, which spawns a Venomous "
+                "Heart add that takes increased damage) shows a per-raider cast count for the "
+                "~20s the Heart is up, split by target: casts on the Heart itself (the "
+                "single-target the raid is meant to switch to), casts left on Ula'tek's body, "
+                "heals/externals on a raider, other adds, and untargeted (ground-targeted AoE "
+                "and self cooldowns share one bucket, since WCL cast data can't tell them "
+                "apart). Each row expands to the individual casts; a raider who cast nothing "
+                'reads as "dead" or "no casts" depending on whether they were alive. Shown '
+                "on the Mechanics tab."
             ),
         },
     ],
