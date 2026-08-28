@@ -113,7 +113,15 @@ amount/hp% aren't relevant here. A "Ula'tek egg violations" section follows the 
 since everything involved is already boss-sourced. A "Tail Slam violations" section follows the
 same format again for `mephitic_thrash_violations()` ("<player> hit by the slam circle that
 applies <ability>"): identifies the melee-range slam by its tell-tale double damage_taken event
-rather than a distinct ability id, since it shares an id with the raid-wide DoT tick. A "Group
+rather than a distinct ability id, since it shares an id with the raid-wide DoT tick. A "Spectral
+Coils tail soaks" section shows every Ula'tek Gore Rattle soak pair from
+`spectral_coils_soak_pairs()` (see its docstring), one card per pair: who soaked each of the two
+slams (read from the Soul Constrictor debuff applied at each), who soaked neither, and who soaked
+both. A "Grasping Fangs tethers" section shows each occurrence from `grasping_fangs_timeline()`
+(see its docstring): the two sides' tethered players, then the breaks grouped into batches split
+by each raid-wide Blight Vein drop, each break showing how long after the tethers spawned / the
+previous break / the last drop it happened and the resulting Blight Vein stack -- surfacing snap
+spread and DoT timing, not a pass/fail. A "Group
 Soak" section shows every occurrence of Twin Fangs' three-wave soak from `group_soak_sequences()`
 grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
@@ -295,9 +303,11 @@ from bot.wcl_analysis import (
     eternal_venom_participation,
     eternal_venom_stack_cap_deaths_context,
     eternal_venom_violations,
+    grasping_fangs_timeline,
     group_soak_death_context,
     group_soak_sequences,
     mephitic_thrash_violations,
+    spectral_coils_soak_pairs,
     ulatek_egg_violations,
 )
 from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
@@ -912,6 +922,8 @@ async def _fight_mechanics_context(
             "dawn_crystal_violations": [],
             "ulatek_egg_violations": [],
             "mephitic_thrash_violations": [],
+            "spectral_coils_soak_pairs": [],
+            "grasping_fangs_timeline": [],
             "group_soak_sequences": [],
             "group_soak_death_context": {},
             "coiled_altar_soak_sequences": [],
@@ -979,6 +991,19 @@ async def _fight_mechanics_context(
     thrash_violations = mephitic_thrash_violations(damage_taken, debuffs, actor_lookup)
 
     deaths_by_player = {d["player"]: d for d in deaths}
+    full_deaths_by_player = {d["player"]: d for d in deaths_sorted}
+    # Full, untruncated boss_casts/debuffs, same reasoning as coiled_altar_sequences below --
+    # a missed soak is a missed soak no matter how many deaths came before it in the pull.
+    spectral_coils_pairs = spectral_coils_soak_pairs(
+        raw.boss_casts or [],
+        raw.debuffs,
+        full_deaths_by_player,
+        actor_lookup,
+        roster,
+    )
+    # Untruncated debuffs -- the tether timeline is about snap/Blight-Vein timing, unrelated to
+    # how many deaths came before it.
+    grasping_fangs = grasping_fangs_timeline(raw.debuffs, actor_lookup, roster)
     soak_sequences = group_soak_sequences(
         damage_taken, deaths_by_player, actor_lookup, roster
     )
@@ -987,8 +1012,8 @@ async def _fight_mechanics_context(
     # turn into noise once a pull is already being called), a wrongly-labeled death is still
     # wrongly labeled no matter how many deaths came before it, and the Summary tab's "First
     # deaths" list always shows every death regardless of max_deaths -- so these run over the
-    # full, untruncated deaths/damage_taken/debuffs rather than the cut-down variables above.
-    full_deaths_by_player = {d["player"]: d for d in deaths_sorted}
+    # full, untruncated deaths/damage_taken/debuffs rather than the cut-down variables above
+    # (full_deaths_by_player is built alongside deaths_by_player near the top of this function).
     coiled_altar_sequences = coiled_altar_soak_sequences(
         raw.damage_taken, raw.debuffs, actor_lookup, full_deaths_by_player, roster
     )
@@ -1113,6 +1138,8 @@ async def _fight_mechanics_context(
         crystal_violations
         or egg_violations
         or thrash_violations
+        or spectral_coils_pairs
+        or grasping_fangs
         or soak_sequences
         or has_eternal_venom
         or coiled_altar_sequences
@@ -1128,6 +1155,8 @@ async def _fight_mechanics_context(
         "dawn_crystal_violations": crystal_violations,
         "ulatek_egg_violations": egg_violations,
         "mephitic_thrash_violations": thrash_violations,
+        "spectral_coils_soak_pairs": spectral_coils_pairs,
+        "grasping_fangs_timeline": grasping_fangs,
         "group_soak_sequences": soak_sequences,
         "group_soak_death_context": soak_death_context,
         "coiled_altar_soak_sequences": coiled_altar_sequences,
@@ -1441,6 +1470,29 @@ def _aggregate_boss_summary(
         ),
     )
 
+    # Spectral Coils tail soaks: per player, how many pairs they were flagged as soaking
+    # neither slam, summed across the report's pulls. Same most-first totals-grid shape as
+    # group_soak_missed_totals above.
+    spectral_coils_missed_counts: dict[str, int] = defaultdict(int)
+    has_spectral_coils = False
+    for m in mechanics_list:
+        for pair in m["spectral_coils_soak_pairs"]:
+            has_spectral_coils = True
+            for p in pair["missed"]:
+                spectral_coils_missed_counts[p["player"]] += 1
+
+    spectral_coils_missed_totals = sorted(
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "count": spectral_coils_missed_counts.get(r["name"], 0),
+            }
+            for r in roster_by_name.values()
+        ),
+        key=lambda e: (-e["count"], e["player"]),
+    )
+
     # Eternal Venom: a raid-wide orb-explosion occurrence count (not attributed to any one
     # player -- an explosion hits everyone alive at once, so per-player counts here would just
     # track who lived longest, not who erred), soak participation summed across pulls, and
@@ -1520,6 +1572,8 @@ def _aggregate_boss_summary(
         "beam_hit_totals": beam_hit_totals,
         "group_soak_missed_totals": group_soak_missed_totals,
         "group_soak_wave_totals": group_soak_wave_totals,
+        "has_spectral_coils": has_spectral_coils,
+        "spectral_coils_missed_totals": spectral_coils_missed_totals,
         "has_eternal_venom": has_eternal_venom,
         "eternal_venom_orb_explosion_occurrences": orb_explosion_occurrences,
         "eternal_venom_soak_totals": eternal_venom_soak_totals,
@@ -1529,6 +1583,7 @@ def _aggregate_boss_summary(
             or ulatek_egg_totals
             or mephitic_thrash_totals
             or has_group_soak
+            or has_spectral_coils
             or has_eternal_venom
         ),
     }

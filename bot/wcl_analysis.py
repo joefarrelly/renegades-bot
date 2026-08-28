@@ -1292,6 +1292,460 @@ def mephitic_thrash_violations(
     return hits
 
 
+# Ula'tek-specific: Spectral Coils (the "Gore Rattle" tail soak). The Tail casts a pair of coil
+# slams a few seconds apart; half the raid soaks the first, the other half the second, and the
+# raid-wide unmitigated hit scales down with how many people were inside (confirmed against every
+# ingested Heroic pull: 12 soakers -> ~408k, 9 -> ~414k, 8 -> ~443k). Early in the fight a single
+# pair fires; later a burst of three pairs (six slams) fires back to back, with the two halves
+# re-assigned for the burst. Every living raider is meant to soak exactly one slam of each pair.
+# Hardcoded rather than officer-configurable, same reasoning as Ula'tek egg / Mephitic Thrash.
+#
+# The soak marker is the boss-applied Soul Constrictor debuff (id 1300685), applied to exactly
+# that slam's soakers at the instant of its cast and lasting 6s -- which outlasts the ~3s gap to
+# the next slam, so "who currently has the debuff" can't tell one slam's soakers from the next's.
+# Soakers are read from the applydebuff event's own timestamp instead: confirmed against every
+# ingested pull, a slam's Soul Constrictor applies land 0-250ms after its cast event, far below
+# the ~2.9s minimum gap between consecutive slams.
+SPECTRAL_COILS_CAST_ABILITY_ID = 1299010
+SOUL_CONSTRICTOR_DEBUFF_ID = 1300685
+# A Soul Constrictor applydebuff this close to a slam's cast marks that player as a soaker of it.
+# Comfortably above the observed 0-250ms apply lag, comfortably below the ~2.9s minimum
+# slam-to-slam gap so it can't pull in the next slam's applies.
+SPECTRAL_COILS_SOAK_WINDOW_MS = 1500
+# Consecutive slams more than this far apart begin a new phase -- used only to label pairs
+# "Phase 1 / Phase 2" (the opening pairs vs the later six-slam burst). It doesn't affect who's
+# flagged or slot inference: every living raider is expected to soak, and the two soak groups
+# are fixed for the whole encounter.
+SPECTRAL_COILS_PHASE_GAP_MS = 150_000
+
+
+def spectral_coils_soak_pairs(
+    boss_casts: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Ula'tek Spectral Coils tail-soak pair, grouped two slams to a pair in cast order
+    (the opening pair, then each pair of the later six-slam burst). Empty for every boss but
+    Ula'tek, since SPECTRAL_COILS_CAST_ABILITY_ID / SOUL_CONSTRICTOR_DEBUFF_ID never appear
+    elsewhere.
+
+    Each entry is {phase, pair_number, flagged, first_timestamp_ms, second_timestamp_ms (None if
+    the pull ended before the second slam), soaked_first, soaked_second, missed, both, dead}.
+    `soaked_first`/`soaked_second` are the players Soul Constrictor was applied to at each slam
+    (sorted by name). Spectral Coils hits the whole raid and the split only shares that damage
+    down, so every living raider is meant to soak exactly one slam of the pair: `missed` is every
+    roster member alive at the first slam who soaked neither, each tagged `slot`
+    ("first"/"second"/"either") for which slam was theirs -- the slot they soaked most across the
+    pull (each player's slot is fixed for the encounter), "either" on a tie or if they never
+    soaked at all. `dead` is every roster member down by the first slam. `both` is
+    anyone who soaked both slams (took the second while still Soul-Constricted from the first).
+    soaked + missed + dead always reconciles to the full roster. `flagged` is whether the pair is
+    complete (both slams landed) -- an incomplete pair yields no `missed`, since a pull that ended
+    between the slams can't say who was still due.
+    """
+    slam_events = sorted(
+        (
+            e["timestamp"]
+            for e in boss_casts
+            if e.get("abilityGameID") == SPECTRAL_COILS_CAST_ABILITY_ID
+            and e.get("type") == "cast"
+        )
+    )
+    slams: list[int] = []
+    for ts in slam_events:
+        if not slams or ts - slams[-1] > SPECTRAL_COILS_SOAK_WINDOW_MS:
+            slams.append(ts)
+    if not slams:
+        return []
+
+    applies: list[tuple[int, int]] = [
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == SOUL_CONSTRICTOR_DEBUFF_ID
+        and e.get("type") in ("applydebuff", "refreshdebuff")
+    ]
+
+    def soakers_of(slam_ts: int) -> set[str]:
+        names = set()
+        for ts, target_id in applies:
+            if abs(ts - slam_ts) <= SPECTRAL_COILS_SOAK_WINDOW_MS:
+                actor = actor_lookup.get(target_id)
+                if actor:
+                    names.add(actor["name"])
+        return names
+
+    def alive_at(name: str, ts: int) -> bool:
+        death = deaths_by_player.get(name)
+        return not (death and death["timestamp_ms"] <= ts)
+
+    raw_pairs = [
+        (slams[i], slams[i + 1] if i + 1 < len(slams) else None)
+        for i in range(0, len(slams), 2)
+    ]
+
+    # Phase = a run of pairs with no SPECTRAL_COILS_PHASE_GAP_MS-plus gap between them.
+    phases: list[list[tuple[int, int | None]]] = []
+    for pair in raw_pairs:
+        prev_last = None
+        if phases:
+            last_pair = phases[-1][-1]
+            prev_last = last_pair[1] if last_pair[1] is not None else last_pair[0]
+        if prev_last is None or pair[0] - prev_last > SPECTRAL_COILS_PHASE_GAP_MS:
+            phases.append([pair])
+        else:
+            phases[-1].append(pair)
+
+    actor_lookup_by_name = {info["name"]: info for info in actor_lookup.values()}
+    roster_names = {r["name"] for r in roster}
+
+    def _entry(name: str) -> dict[str, Any]:
+        info = actor_lookup_by_name.get(name, {})
+        return {"player": name, "class": info.get("class")}
+
+    phase_pair_soaks = [
+        [
+            (soakers_of(first), soakers_of(second) if second is not None else set())
+            for first, second in phase_pairs
+        ]
+        for phase_pairs in phases
+    ]
+    # Each player has one fixed slot for the whole encounter, so a missed player's slot is the
+    # one they soaked most across the pull -- by majority, not set membership, since a single
+    # off-assignment soak shouldn't make an otherwise-consistent player read as "either".
+    first_count: Counter[str] = Counter()
+    second_count: Counter[str] = Counter()
+    for phase_soaks in phase_pair_soaks:
+        for sf, ss in phase_soaks:
+            first_count.update(sf)
+            second_count.update(ss)
+
+    def _slot_for(name: str) -> str:
+        first, second = first_count[name], second_count[name]
+        if first > second:
+            return "first"
+        if second > first:
+            return "second"
+        return "either"
+
+    entries: list[dict[str, Any]] = []
+    for phase_number, (phase_pairs, pair_soaks) in enumerate(
+        zip(phases, phase_pair_soaks), start=1
+    ):
+        for pair_number, ((first, second), (sf, ss)) in enumerate(
+            zip(phase_pairs, pair_soaks), start=1
+        ):
+            both = sorted(sf & ss)
+            soaked = sf | ss
+            # Spectral Coils hits everyone, and the split just shares the raid-wide damage down,
+            # so every living raider is meant to soak exactly one slam of the pair. A pair is
+            # only judged once both slams have landed (a pull that ended between them can't say
+            # who was still due). Reconciles the whole roster: soaked + missed + dead == roster.
+            complete = second is not None
+            missed: list[dict[str, Any]] = []
+            dead: list[dict[str, Any]] = []
+            for name in sorted(roster_names - soaked):
+                if not alive_at(name, first):
+                    dead.append(_entry(name))
+                elif complete:
+                    missed.append({**_entry(name), "slot": _slot_for(name)})
+
+            entries.append(
+                {
+                    "phase": phase_number,
+                    "pair_number": pair_number,
+                    "flagged": complete,
+                    "first_timestamp_ms": first,
+                    "second_timestamp_ms": second,
+                    "soaked_first": sorted(
+                        (_entry(n) for n in sf), key=lambda e: e["player"]
+                    ),
+                    "soaked_second": sorted(
+                        (_entry(n) for n in ss), key=lambda e: e["player"]
+                    ),
+                    "missed": missed,
+                    "both": [_entry(n) for n in both],
+                    "dead": dead,
+                }
+            )
+    return entries
+
+
+# Ula'tek-specific: Grasping Fangs (the tethers). Two Doomscale Wardens each cast Grasping Fangs
+# (cast id 1301117), applying the Grasping Fangs debuff (id 1311611) to three players each. A
+# tethered player breaks their tether by running out ("snaps" it); the break removes Grasping
+# Fangs and adds one stack of the raid-wide Blight Vein DoT (id 1311609) to everyone. Blight Vein
+# expires off the whole raid together ~6s after its last stack, so the raid snaps in controlled
+# batches and lets Blight Vein fall off between them rather than stacking it too high at once
+# (an uncontrolled snap of all six was the cause of several wipes -- Blight Vein reached 6 stacks
+# and ticked the raid down). This surfaces the timing, not a pass/fail: how spread out the snaps
+# are, how long after the tether spawned each player broke it, and how soon after Blight Vein
+# dropped the next batch went.
+#
+# Side (which Warden) is derived from the apply timestamp: each Warden's cast lands its three
+# applies together, and the two casts are normally 0.4-1.6s apart. When the two casts fire within
+# a few ms of each other the six applies are one indivisible batch and the log carries no
+# per-player Warden signal (Grasping Fangs' debuff sourceID is a shared pseudo-source, its damage
+# is environment-sourced), so `sides_known` is False and all six are shown as one group.
+GRASPING_FANGS_DEBUFF_ID = 1311611
+BLIGHT_VEIN_DEBUFF_ID = 1311609
+# Grasping Fangs applies more than this far apart belong to different Wardens (real gap between
+# the two casts is 0.4-1.6s; a simultaneous double-cast is 0-1ms, well under this).
+GRASPING_FANGS_SIDE_GAP_MS = 200
+# A fresh set of Grasping Fangs applies this long after the previous set starts a new occurrence.
+GRASPING_FANGS_OCCURRENCE_GAP_MS = 60_000
+# Near-simultaneous Blight Vein debuff events are grouped within this window (WCL logs a snap's
+# raid-wide stack change as a burst of per-player events a few ms apart).
+BLIGHT_VEIN_CLUSTER_MS = 300
+# A Blight Vein removedebuff cluster covering at least this many distinct players is the DoT
+# expiring off the whole raid at once; scattered single removes from individual deaths never
+# cluster this large.
+BLIGHT_VEIN_DROP_MIN_PLAYERS = 8
+
+
+def _cluster_sorted(values: list[int], window: int) -> list[list[int]]:
+    """Group a sorted list of timestamps into runs where each is within `window` of the run's
+    previous entry.
+    """
+    runs: list[list[int]] = []
+    for v in sorted(values):
+        if runs and v - runs[-1][-1] <= window:
+            runs[-1].append(v)
+        else:
+            runs.append([v])
+    return runs
+
+
+def grasping_fangs_timeline(
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """One entry per Ula'tek Grasping Fangs tether occurrence, as a merged snap / Blight-Vein
+    timeline. Empty for every boss but Ula'tek, since GRASPING_FANGS_DEBUFF_ID never appears
+    elsewhere.
+
+    Each entry is {occurrence, spawn_timestamp_ms, sides_known, sides, unsnapped, batches,
+    peak_blight_vein_stack, tethered, snapped}. `sides` is one or two groups of
+    {label, spawn_offset_ms, players:[{player,class}]} -- two when the Wardens' casts were far
+    enough apart to tell them apart (see GRASPING_FANGS_SIDE_GAP_MS), one labelled "Tethered"
+    when they cast together and the log can't split them (`sides_known` False).
+
+    `batches` splits the breaks at each raid-wide Blight Vein drop:
+    [{number, snaps, drop, start_since_spawn_ms, end_since_spawn_ms}], where `snaps` is
+    [{player, class, side, timestamp_ms, since_spawn_ms, since_prev_snap_ms, since_dot_drop_ms,
+    blight_vein_stack}] and `drop` is {timestamp_ms, since_spawn_ms, stack_cleared} or None if the
+    pull ended before Blight Vein fell off. `start/end_since_spawn_ms` are the batch's window on a
+    spawn-relative timeline (start = the previous drop or 0; end = this batch's drop or `span_ms`,
+    the occurrence's full spawn-relative length). `since_prev_snap_ms` is set for every snap after
+    the first in its batch; `since_dot_drop_ms` only on the first snap of batch 2+.
+    `blight_vein_stack` is the raid's Blight Vein stack right after that snap (its position in the
+    batch -- confirmed against every ingested pull to match the debuff's own logged stack value).
+    `peak_blight_vein_stack` is the highest that reached. `unsnapped` is tethered players whose
+    Grasping Fangs was never removed (died holding it, or the pull ended).
+    """
+    applies = sorted(
+        (
+            e
+            for e in debuffs
+            if e.get("abilityGameID") == GRASPING_FANGS_DEBUFF_ID
+            and e.get("type") == "applydebuff"
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    if not applies:
+        return []
+    removes = sorted(
+        (
+            e
+            for e in debuffs
+            if e.get("abilityGameID") == GRASPING_FANGS_DEBUFF_ID
+            and e.get("type") == "removedebuff"
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    bv_removes = sorted(
+        (
+            e
+            for e in debuffs
+            if e.get("abilityGameID") == BLIGHT_VEIN_DEBUFF_ID
+            and e.get("type") == "removedebuff"
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    roster_names = {r["name"] for r in roster}
+
+    def _name(actor_id: int) -> str | None:
+        actor = actor_lookup.get(actor_id)
+        return actor["name"] if actor else None
+
+    def _entry(actor_id: int) -> dict[str, Any] | None:
+        actor = actor_lookup.get(actor_id)
+        if actor is None or actor["name"] not in roster_names:
+            return None
+        return {"player": actor["name"], "class": actor.get("class")}
+
+    # Split applies into occurrences, then each occurrence into one or two sides by apply time.
+    occurrences: list[list[dict[str, Any]]] = []
+    for event in applies:
+        if (
+            occurrences
+            and event["timestamp"] - occurrences[-1][-1]["timestamp"]
+            > GRASPING_FANGS_OCCURRENCE_GAP_MS
+        ):
+            occurrences.append([event])
+        else:
+            if not occurrences:
+                occurrences.append([])
+            occurrences[-1].append(event)
+
+    drop_times = [
+        run[0]
+        for run in _cluster_sorted(
+            [e["timestamp"] for e in bv_removes], BLIGHT_VEIN_CLUSTER_MS
+        )
+        if len(
+            {e["targetID"] for e in bv_removes if run[0] <= e["timestamp"] <= run[-1]}
+        )
+        >= BLIGHT_VEIN_DROP_MIN_PLAYERS
+    ]
+
+    entries: list[dict[str, Any]] = []
+    for occ_number, occ_applies in enumerate(occurrences, start=1):
+        spawn_ts = occ_applies[0]["timestamp"]
+        end_ts = occ_applies[-1]["timestamp"] + GRASPING_FANGS_OCCURRENCE_GAP_MS
+        side_runs = _cluster_sorted(
+            [e["timestamp"] for e in occ_applies], GRASPING_FANGS_SIDE_GAP_MS
+        )
+        sides_known = len(side_runs) >= 2
+        sides: list[dict[str, Any]] = []
+        player_side: dict[str, str] = {}
+        for i, run in enumerate(side_runs, start=1):
+            label = f"Side {i}" if sides_known else "Tethered"
+            members = [
+                entry
+                for e in occ_applies
+                if run[0] <= e["timestamp"] <= run[-1]
+                for entry in (_entry(e["targetID"]),)
+                if entry is not None
+            ]
+            for mm in members:
+                player_side[mm["player"]] = label
+            sides.append(
+                {
+                    "label": label,
+                    "spawn_offset_ms": run[0] - spawn_ts,
+                    "players": sorted(members, key=lambda p: p["player"]),
+                }
+            )
+
+        occ_removes = [r for r in removes if spawn_ts <= r["timestamp"] <= end_ts]
+        occ_drops = [d for d in drop_times if spawn_ts <= d <= end_ts]
+        timeline = sorted(
+            [
+                {"kind": "snap", "ts": r["timestamp"], "actor_id": r["targetID"]}
+                for r in occ_removes
+            ]
+            + [{"kind": "dot_drop", "ts": d} for d in occ_drops],
+            key=lambda e: e["ts"],
+        )
+
+        batches: list[dict[str, Any]] = [{"number": 1, "snaps": [], "drop": None}]
+        peak = 0
+        prev_snap_ts: int | None = None
+        last_drop_ts: int | None = None
+        for item in timeline:
+            rel = item["ts"] - spawn_ts
+            if item["kind"] == "dot_drop":
+                batches[-1]["drop"] = {
+                    "timestamp_ms": item["ts"],
+                    "since_spawn_ms": rel,
+                    "stack_cleared": len(batches[-1]["snaps"]),
+                }
+                batches.append({"number": len(batches) + 1, "snaps": [], "drop": None})
+                prev_snap_ts = None
+                last_drop_ts = item["ts"]
+                continue
+            entry = _entry(item["actor_id"])
+            if entry is None:
+                continue
+            stack = len(batches[-1]["snaps"]) + 1
+            peak = max(peak, stack)
+            batches[-1]["snaps"].append(
+                {
+                    "player": entry["player"],
+                    "class": entry["class"],
+                    "side": player_side.get(entry["player"]),
+                    "timestamp_ms": item["ts"],
+                    "since_spawn_ms": rel,
+                    "since_prev_snap_ms": (
+                        item["ts"] - prev_snap_ts if prev_snap_ts is not None else None
+                    ),
+                    "since_dot_drop_ms": (
+                        item["ts"] - last_drop_ts
+                        if last_drop_ts is not None and prev_snap_ts is None
+                        else None
+                    ),
+                    "blight_vein_stack": stack,
+                }
+            )
+            prev_snap_ts = item["ts"]
+
+        # A trailing empty batch (a drop was the last event) carries nothing -- drop it.
+        if not batches[-1]["snaps"] and batches[-1]["drop"] is None:
+            batches.pop()
+
+        # Offsets from spawn for a horizontal timeline: the occurrence's full span, and each
+        # batch's [start, end] window (start = the previous drop, or 0 for batch 1; end = this
+        # batch's own drop, or the span when the pull ended before it dropped).
+        span_ms = max(
+            (
+                e["since_spawn_ms"]
+                for b in batches
+                for e in ([b["drop"]] if b["drop"] else []) + b["snaps"]
+            ),
+            default=0,
+        )
+        cursor = 0
+        for b in batches:
+            b["start_since_spawn_ms"] = cursor
+            b["end_since_spawn_ms"] = (
+                b["drop"]["since_spawn_ms"] if b["drop"] else span_ms
+            )
+            cursor = b["end_since_spawn_ms"]
+
+        snapped_names = {
+            _name(r["targetID"])
+            for r in occ_removes
+            if _name(r["targetID"]) in roster_names
+        }
+        unsnapped = sorted(
+            (
+                e
+                for s in sides
+                for e in s["players"]
+                if e["player"] not in snapped_names
+            ),
+            key=lambda p: p["player"],
+        )
+        entries.append(
+            {
+                "occurrence": occ_number,
+                "spawn_timestamp_ms": spawn_ts,
+                "sides_known": sides_known,
+                "sides": sides,
+                "unsnapped": unsnapped,
+                "batches": batches,
+                "span_ms": span_ms,
+                "peak_blight_vein_stack": peak,
+                "tethered": sum(len(s["players"]) for s in sides),
+                "snapped": len(snapped_names),
+            }
+        )
+    return entries
+
+
 # Twin Fangs-specific: Group Soak (ability id 1290662, officer display name "Group soak" via
 # AbilityDisplayName) hits the raid three times in succession, a different subgroup each time --
 # soaking it a second time kills that raider, so who lands in which of the three waves is a raid
@@ -2706,6 +3160,32 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "an extra hit under the same ability id -- detected by the tell-tale double "
                 "damage event rather than a separate spell id. Shown on the Mechanics tab as "
                 '"Tail Slam violations".'
+            ),
+        },
+        {
+            "title": "Spectral Coils tail soaks",
+            "description": (
+                "The Gore Rattle tail soak fires two Spectral Coils slams a few seconds apart; "
+                "half the raid soaks the first, half the second, and the raid-wide hit scales "
+                "down with how many were inside. Soakers are read from the Soul Constrictor "
+                "debuff applied at each slam (it lasts 6s and outlasts the gap to the next slam, "
+                "so who currently holds it can't tell the groups apart). Spectral Coils hits the "
+                "whole raid, so every living raider is meant to soak one slam of the pair: each "
+                "pair shows who soaked each slam, who was alive but soaked neither, and who was "
+                "already dead, reconciling to the full roster. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Grasping Fangs tethers",
+            "description": (
+                "Two Doomscale Wardens each tether three players with Grasping Fangs; breaking "
+                "a tether removes it and adds a raid-wide stack of the Blight Vein DoT, which "
+                "falls off the whole raid together a few seconds after its last stack. A "
+                "per-occurrence timeline shows the two sides' tethered players (or one group "
+                "when the Wardens cast together and the log can't split them), then each break "
+                "in order with how long after the tether spawned it happened, the gap since the "
+                "previous break, how soon after Blight Vein dropped, and the resulting Blight "
+                "Vein stack. Timing only, no pass/fail. Shown on the Mechanics tab."
             ),
         },
     ],
