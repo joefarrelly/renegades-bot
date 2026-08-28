@@ -1,0 +1,126 @@
+"""Route-level tests for /logs/ pages.
+
+These run the real FastAPI app against the shared dev Postgres (via the rolled-back `session`
+fixture), with only the auth and session dependencies overridden. The point is to exercise the
+actual SQLAlchemy load strategy each route uses: `report_boss_summary_data` loads
+`Fight.raw_events` with a column deny-list, and a column that `_fight_mechanics_context` reads
+but that got left out of that list silently lazy-loads and raises `MissingGreenlet` on the async
+session -- a 500 that only shows up when a real report with raw_events goes through the route.
+"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from shared.models import Fight, FightRawEvents, WarcraftLogsReport
+from web.deps import get_session, require_officer, require_super_admin
+from web.main import app
+
+
+async def _make_report_with_pull(
+    session: AsyncSession, *, boss_name: str = "Ula'tek", with_raw_events: bool = True
+) -> WarcraftLogsReport:
+    """A report with a single pull. `with_raw_events` controls whether the pull has a
+    FightRawEvents row -- the summary route only reaches `_fight_mechanics_context`'s
+    column-reading body for pulls that do.
+    """
+    now = datetime.now(UTC)
+    report = WarcraftLogsReport(
+        report_code=f"test{int(now.timestamp() * 1000) % 10**12}",
+        title="Test Report",
+        start_time=now,
+        end_time=now,
+        imported_at=now,
+    )
+    session.add(report)
+    await session.flush()
+
+    fight = Fight(
+        report_id=report.id,
+        wcl_fight_id=1,
+        boss_name=boss_name,
+        difficulty="Heroic",
+        pull_number=1,
+        kill=False,
+        duration_ms=120_000,
+        analysis={"deaths": []},
+    )
+    session.add(fight)
+    await session.flush()
+
+    if with_raw_events:
+        session.add(
+            FightRawEvents(
+                fight_id=fight.id,
+                deaths=[],
+                damage_taken=[],
+                casts=[],
+                buffs=[],
+                healing=[],
+                player_details={},
+                debuffs=[],
+                boss_casts=[],
+                interrupts=[],
+            )
+        )
+        await session.flush()
+
+    return report
+
+
+@asynccontextmanager
+async def _client(session: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
+    fake_user = {
+        "email": "officer@example.com",
+        "name": "Officer",
+        "is_super_admin": True,
+    }
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[require_officer] = lambda: fake_user
+    app.dependency_overrides[require_super_admin] = lambda: fake_user
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            yield client
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def test_summary_shell_renders(session: AsyncSession) -> None:
+    report = await _make_report_with_pull(session)
+    async with _client(session) as client:
+        resp = await client.get(f"/logs/{report.id}/summary")
+    assert resp.status_code == 200
+
+
+async def test_summary_data_loads_all_columns_fight_mechanics_reads(
+    session: AsyncSession,
+) -> None:
+    # Regression: `_fight_mechanics_context` reads `raw.boss_casts`/`raw.interrupts`, which were
+    # missing from `report_boss_summary_data`'s raw_events load and lazy-loaded into a
+    # MissingGreenlet on the async session. A pull with a real FightRawEvents row is required --
+    # without one the route returns before touching those columns.
+    report = await _make_report_with_pull(session, with_raw_events=True)
+    async with _client(session) as client:
+        resp = await client.get(f"/logs/{report.id}/summary/data?max_deaths=3")
+    assert resp.status_code == 200
+
+
+async def test_summary_data_handles_pull_without_raw_events(
+    session: AsyncSession,
+) -> None:
+    report = await _make_report_with_pull(session, with_raw_events=False)
+    async with _client(session) as client:
+        resp = await client.get(f"/logs/{report.id}/summary/data")
+    assert resp.status_code == 200
+
+
+async def test_summary_data_404_for_unknown_report(session: AsyncSession) -> None:
+    async with _client(session) as client:
+        resp = await client.get("/logs/999999999/summary/data")
+    assert resp.status_code == 404
