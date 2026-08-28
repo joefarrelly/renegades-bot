@@ -274,7 +274,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, selectinload
 
 from bot.assignment_notes import parse_assignment_note
 from bot.cogs.logs import ingest_report
@@ -1667,24 +1667,28 @@ async def report_boss_summary_data(
     common "we're calling it" point on a typical roster -- rather than 0 (count everything):
     explicitly pass max_deaths=0 to disable filtering rather than merely omitting the param.
     """
-    # raw_events is loaded with only the columns _fight_mechanics_context actually reads --
-    # casts/buffs/healing/the cached ability-name indexes are unused here and can be large (see
-    # _boss_consistency_context's docstring above: raw casts alone took 3-4s to load for a
+    # raw_events skips the columns _fight_mechanics_context never reads but which can be large
+    # (see _boss_consistency_context's docstring above: raw casts alone took 3-4s to load for a
     # 234-pull boss), and this route can easily eager-load 20+ pulls' worth in one request.
+    # This is a deny-list, not the allow-list it used to be: a column newly read by
+    # _fight_mechanics_context then loads by default rather than silently lazy-loading here and
+    # raising MissingGreenlet on the async session. Only defer a column below once it is both
+    # known-large and confirmed unused by _fight_mechanics_context.
     report = await session.scalar(
         select(WarcraftLogsReport)
         .where(WarcraftLogsReport.id == report_id)
         .options(
             selectinload(WarcraftLogsReport.fights)
             .selectinload(Fight.raw_events)
-            .load_only(
-                FightRawEvents.fight_id,
-                FightRawEvents.deaths,
-                FightRawEvents.damage_taken,
-                FightRawEvents.player_details,
-                FightRawEvents.debuffs,
-                FightRawEvents.dawn_crystal_debuffs,
-                FightRawEvents.corrosive_spit_casts,
+            .options(
+                defer(FightRawEvents.casts),
+                defer(FightRawEvents.buffs),
+                defer(FightRawEvents.healing),
+                defer(FightRawEvents.buff_tables),
+                defer(FightRawEvents.damage_ability_names),
+                defer(FightRawEvents.debuff_ability_names),
+                defer(FightRawEvents.death_only_ability_names),
+                defer(FightRawEvents.boss_cast_ability_names),
             )
         )
     )
