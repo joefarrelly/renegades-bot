@@ -28,15 +28,16 @@ from bot.wcl_analysis import (
     fight_ability_usage,
     grasping_fangs_timeline,
     group_soak_death_context,
-    mephitic_thrash_violations,
     player_actor_ids,
     serpents_bite_soaks,
     spaced_class_name,
     spectral_coils_soak_pairs,
+    ulatek_caustic_waves_hits,
     ulatek_egg_outside_pickups,
     ulatek_egg_pickups,
     ulatek_egg_violations,
     ulatek_team_assignment,
+    ulatek_venomous_heart_casts,
 )
 
 ACTORS = [
@@ -667,75 +668,185 @@ def test_ulatek_egg_violations_splits_cluster_beyond_window() -> None:
     assert len(violations) == 2
 
 
-def _thrash_hit(target_id: int, ts: int) -> dict:
-    return {
-        "targetID": target_id,
-        "abilityGameID": 1296301,
-        "ability_name": "Mephitic Thrash",
-        "ability_icon": "icon.jpg",
-        "timestamp": ts,
-    }
+CAUSTIC_WAVES_ROSTER = [
+    {"id": 1, "name": "Alice", "class": "Death Knight"},
+    {"id": 2, "name": "Bob", "class": "Priest"},
+    {"id": 3, "name": "Carol", "class": "Rogue"},
+]
 
 
-def _thrash_debuff(target_id: int, applied: int, removed: int | None) -> list[dict]:
-    events = [
-        {
-            "targetID": target_id,
-            "abilityGameID": 1296301,
-            "type": "applydebuff",
-            "timestamp": applied,
-        }
+def test_ulatek_caustic_waves_hits_empty_without_hits() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # No hits at all -> section is hidden entirely, not a roster of green zeros.
+    assert ulatek_caustic_waves_hits([], actor_lookup, CAUSTIC_WAVES_ROSTER) == []
+    other = [_egg_hit(1, 1000, ability="Mephitic Thrash")]
+    assert ulatek_caustic_waves_hits(other, actor_lookup, CAUSTIC_WAVES_ROSTER) == []
+
+
+def test_ulatek_caustic_waves_hits_counts_regardless_of_egg() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # No Malignant Shell debuff anywhere: still counted, unlike ulatek_egg_violations.
+    # Carol is on the roster but never hit -> count 0, sorted last.
+    hits = [_egg_hit(1, 1000), _egg_hit(2, 2000), _egg_hit(2, 20000)]
+    rows = ulatek_caustic_waves_hits(hits, actor_lookup, CAUSTIC_WAVES_ROSTER)
+    assert rows == [
+        {"player": "Bob", "class": "Priest", "count": 2},
+        {"player": "Alice", "class": "Death Knight", "count": 1},
+        {"player": "Carol", "class": "Rogue", "count": 0},
     ]
-    if removed is not None:
+
+
+def test_ulatek_caustic_waves_hits_clusters_continuous_standin() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    # 1000/1500/2000 are one continuous stand-in (<=2s apart); 5000 is a fresh hit.
+    hits = [_egg_hit(1, 1000), _egg_hit(1, 1500), _egg_hit(1, 2000), _egg_hit(1, 5000)]
+    rows = ulatek_caustic_waves_hits(hits, actor_lookup, CAUSTIC_WAVES_ROSTER)
+    assert rows == [
+        {"player": "Alice", "class": "Death Knight", "count": 2},
+        {"player": "Bob", "class": "Priest", "count": 0},
+        {"player": "Carol", "class": "Rogue", "count": 0},
+    ]
+
+
+def test_ulatek_caustic_waves_hits_skips_unknown_actor() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    hits = [_egg_hit(1, 1000), _egg_hit(999, 1000)]
+    rows = ulatek_caustic_waves_hits(hits, actor_lookup, CAUSTIC_WAVES_ROSTER)
+    assert rows == [
+        {"player": "Alice", "class": "Death Knight", "count": 1},
+        {"player": "Bob", "class": "Priest", "count": 0},
+        {"player": "Carol", "class": "Rogue", "count": 0},
+    ]
+
+
+HEART_ACTOR_ID = 900
+BOSS_ACTOR_ID = 800
+OTHER_ADD_ID = 700
+
+
+def _heart_boss_casts(*anchor_ts: int) -> list[dict]:
+    events = []
+    for ts in anchor_ts:
         events.append(
             {
-                "targetID": target_id,
-                "abilityGameID": 1296301,
-                "type": "removedebuff",
-                "timestamp": removed,
+                "abilityGameID": 1286860,
+                "type": "cast",
+                "timestamp": ts - 40,
+                "sourceID": BOSS_ACTOR_ID,
+            }
+        )
+        events.append(
+            {
+                "abilityGameID": 1299526,
+                "type": "cast",
+                "timestamp": ts,
+                "sourceID": HEART_ACTOR_ID,
             }
         )
     return events
 
 
-def test_mephitic_thrash_violations_flags_double_hit_within_window() -> None:
+def _pcast(
+    source_id: int, target_id: int, ts: int, name: str = "Nuke", ctype: str = "cast"
+) -> dict:
+    return {
+        "type": ctype,
+        "timestamp": ts,
+        "sourceID": source_id,
+        "targetID": target_id,
+        "abilityGameID": 111,
+        "ability_name": name,
+        "ability_icon": "icon.jpg",
+    }
+
+
+def test_ulatek_venomous_heart_casts_empty_without_anchor() -> None:
     actor_lookup = build_actor_lookup(ACTORS)
-    # The slam lands ~1ms after the normal DoT tick it coincides with -- confirmed on a real pull.
-    hits = [_thrash_hit(1, 5000), _thrash_hit(1, 5001)]
-    debuffs = _thrash_debuff(1, applied=0, removed=10000)
-    violations = mephitic_thrash_violations(hits, debuffs, actor_lookup)
-    assert len(violations) == 1
-    assert violations[0]["player"] == "Alice"
-    assert violations[0]["ability"] == "Mephitic Thrash"
-    assert violations[0]["ability_id"] == 1296301
-    assert violations[0]["timestamp_ms"] == 5000
+    casts = [_pcast(1, HEART_ACTOR_ID, 1000)]
+    assert (
+        ulatek_venomous_heart_casts(casts, [], {}, actor_lookup, CAUSTIC_WAVES_ROSTER)
+        == []
+    )
 
 
-def test_mephitic_thrash_violations_ignores_normal_tick_cadence() -> None:
+def test_ulatek_venomous_heart_casts_buckets_by_target() -> None:
     actor_lookup = build_actor_lookup(ACTORS)
-    # Everyone takes the raid-wide DoT tick roughly every 2s -- not a violation on its own.
-    hits = [_thrash_hit(1, 1000), _thrash_hit(1, 3000), _thrash_hit(1, 5000)]
-    debuffs = _thrash_debuff(1, applied=0, removed=10000)
-    assert mephitic_thrash_violations(hits, debuffs, actor_lookup) == []
+    boss_casts = _heart_boss_casts(10_000)
+    casts = [
+        _pcast(1, HEART_ACTOR_ID, 10_500),  # Alice: heart
+        _pcast(1, HEART_ACTOR_ID, 11_000),  # Alice: heart
+        _pcast(1, BOSS_ACTOR_ID, 11_500),  # Alice: body
+        _pcast(2, OTHER_ADD_ID, 12_000),  # Bob: other add
+        _pcast(2, 2, 12_500),  # Bob: friendly (targets Bob)
+        _pcast(2, -1, 13_000),  # Bob: untargeted
+        _pcast(1, HEART_ACTOR_ID, 9_000),  # before anchor -> excluded
+        _pcast(1, HEART_ACTOR_ID, 31_500),  # past anchor + 21s window -> excluded
+        _pcast(1, HEART_ACTOR_ID, 10_600, ctype="begincast"),  # not a cast -> excluded
+        _pcast(999, HEART_ACTOR_ID, 10_700),  # non-roster source -> excluded
+    ]
+    burns = ulatek_venomous_heart_casts(
+        casts, boss_casts, {}, actor_lookup, CAUSTIC_WAVES_ROSTER
+    )
+    assert len(burns) == 1
+    burn = burns[0]
+    assert burn["index"] == 1
+    assert burn["start_ms"] == 10_000
+    # anchor + ULATEK_BURN_WINDOW_MS (21s), no later burn to clamp against
+    assert burn["end_ms"] == 31_000
+    alice = next(p for p in burn["players"] if p["player"] == "Alice")
+    bob = next(p for p in burn["players"] if p["player"] == "Bob")
+    carol = next(p for p in burn["players"] if p["player"] == "Carol")
+    assert (alice["heart"], alice["boss"], alice["total"]) == (2, 1, 3)
+    assert (bob["other"], bob["friendly"], bob["untargeted"], bob["total"]) == (
+        1,
+        1,
+        1,
+        3,
+    )
+    assert carol["total"] == 0
+    assert (carol["dead_before"], carol["died_at_ms"]) == (False, None)
+    # sorted by heart desc, then total desc, then name
+    assert [p["player"] for p in burn["players"]] == ["Alice", "Bob", "Carol"]
+    assert [c["bucket"] for c in alice["casts"]] == ["heart", "heart", "boss"]
 
 
-def test_mephitic_thrash_violations_flags_hit_just_before_logged_apply() -> None:
+def test_ulatek_venomous_heart_casts_second_anchor_clamps_first_window() -> None:
     actor_lookup = build_actor_lookup(ACTORS)
-    # Confirmed on a real pull (report 54 / pull 15): the slam's double hit lands 1-2ms *before*
-    # WCL logs the applydebuff for that span, not after it -- MEPHITIC_THRASH_APPLY_GRACE_MS
-    # exists to still count this as "while standing in it".
-    hits = [_thrash_hit(1, 39095), _thrash_hit(1, 39096)]
-    debuffs = _thrash_debuff(1, applied=39097, removed=49089)
-    violations = mephitic_thrash_violations(hits, debuffs, actor_lookup)
-    assert len(violations) == 1
-    assert violations[0]["timestamp_ms"] == 39095
+    boss_casts = _heart_boss_casts(10_000, 25_000)
+    casts = [
+        _pcast(1, HEART_ACTOR_ID, 20_000),  # inside burn 1 (clamped at 25_000)
+        _pcast(1, HEART_ACTOR_ID, 26_000),  # inside burn 2
+    ]
+    burns = ulatek_venomous_heart_casts(
+        casts, boss_casts, {}, actor_lookup, CAUSTIC_WAVES_ROSTER
+    )
+    assert len(burns) == 2
+    assert burns[0]["end_ms"] == 25_000
+    assert burns[0]["players"][0]["heart"] == 1
+    assert burns[1]["players"][0]["heart"] == 1
 
 
-def test_mephitic_thrash_violations_empty_with_no_debuff_data() -> None:
+def test_ulatek_venomous_heart_casts_marks_dead_and_mid_window_deaths() -> None:
     actor_lookup = build_actor_lookup(ACTORS)
-    hits = [_thrash_hit(1, 5000), _thrash_hit(1, 5001)]
-    # No debuff data at all (any boss but Ula'tek) -> no violation.
-    assert mephitic_thrash_violations(hits, [], actor_lookup) == []
+    boss_casts = _heart_boss_casts(10_000)
+    casts = [_pcast(1, HEART_ACTOR_ID, 11_000)]  # Alice casts once, then dies
+    deaths = {
+        "Alice": {
+            "player": "Alice",
+            "timestamp_ms": 12_000,
+        },  # mid-window, after casting
+        "Bob": {"player": "Bob", "timestamp_ms": 4_000},  # dead before the burn
+    }
+    burns = ulatek_venomous_heart_casts(
+        casts, boss_casts, deaths, actor_lookup, CAUSTIC_WAVES_ROSTER
+    )
+    players = {p["player"]: p for p in burns[0]["players"]}
+    assert players["Alice"]["died_at_ms"] == 12_000
+    assert players["Alice"]["dead_before"] is False  # cast before dying -> normal row
+    assert (players["Bob"]["dead_before"], players["Bob"]["total"]) == (True, 0)
+    assert players["Carol"]["dead_before"] is False  # alive, just cast nothing
+    # dead-before sorts below an alive zero-cast raider
+    assert [p["player"] for p in burns[0]["players"]] == ["Alice", "Carol", "Bob"]
 
 
 def test_death_usage_entries_shape() -> None:

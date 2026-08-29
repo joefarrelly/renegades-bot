@@ -101,15 +101,6 @@
   </section>
   {% endif %}
 
-  {% if group.mephitic_thrash_totals %}
-  <section class="mb-8">
-    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Tail Slam violations</h2>
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
-      {{ venom_fails.totals_grid(group.mephitic_thrash_totals, class_colors) }}
-    </div>
-  </section>
-  {% endif %}
-
   {% if group.has_spectral_coils %}
   <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Spectral Coils tail soaks</h2>
