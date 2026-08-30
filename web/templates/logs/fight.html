@@ -184,6 +184,17 @@
     });
   }
 
+  // Death-card timeline bodies ship inside an inert <template> (see _fight_macros.html); clone
+  // one into its card the first time that card is opened. Delegated on the capture phase since
+  // the `toggle` event doesn't bubble, and bound once so it covers lazily-injected fragments.
+  document.addEventListener('toggle', e => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.open) return;
+    if (!d.classList.contains('death-card')) return;
+    const tpl = d.querySelector(':scope > template.death-card-body');
+    if (tpl) tpl.replaceWith(tpl.content.cloneNode(true));
+  }, true);
+
   function selectFightTab(tab) {
     const btn = document.querySelector(`.fight-tab[data-tab="${tab}"]`);
     if (!btn) return;

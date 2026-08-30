@@ -16,3 +16,11 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 400px;
 }
+
+/* /logs/ pull-page death cards: the expensive timeline body ships inside an inert <template>
+   and is cloned in on first expand (fight.html), so a collapsed card is ~44px of chrome. The
+   `auto` keyword lets the browser remember the real (large) height once a card is opened. */
+.death-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}

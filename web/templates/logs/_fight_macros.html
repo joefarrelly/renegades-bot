@@ -155,12 +155,17 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
 {% endmacro %}
 {% macro death_card(death) %}
 {% if death.timeline %}
-<details class="cv-auto px-4 py-3 group">
+{# The timeline body (the biggest thing on the Details/Player tabs -- 10s of per-tick events
+   per death, heal-groups expanded) ships inside this inert <template> and is cloned into the
+   card on first expand by fight.html's delegated `toggle` listener. Parsing it costs no render
+   tree / style / layout until then. #}
+<details class="death-card px-4 py-3 group">
   <summary class="flex items-center gap-3 cursor-pointer list-none">
     <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
     {{ death_summary(death) }}
   </summary>
 
+  <template class="death-card-body">
   <div class="mt-3">
     <p class="text-xs text-gray-400 ml-16 mb-1.5">Timeline (damage in red, healing in green, absorbs in purple, buffs in blue), oldest &rarr; death:</p>
     <div class="ml-16 mb-2 border border-gray-800 rounded max-w-xl">
@@ -236,6 +241,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     </div>
     {% endif %}
   </div>
+  </template>
 </details>
 {% else %}
 <div class="cv-auto px-4 py-3 flex items-center gap-3">
