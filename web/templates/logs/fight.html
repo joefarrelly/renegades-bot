@@ -159,7 +159,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
 {% endmacro %}
 {% macro death_card(death) %}
 {% if death.timeline %}
-<details class="px-4 py-3 group">
+<details class="cv-auto px-4 py-3 group">
   <summary class="flex items-center gap-3 cursor-pointer list-none">
     <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
     {{ death_summary(death) }}
@@ -242,7 +242,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   </div>
 </details>
 {% else %}
-<div class="px-4 py-3 flex items-center gap-3">
+<div class="cv-auto px-4 py-3 flex items-center gap-3">
   {{ death_summary(death) }}
 </div>
 {% endif %}
@@ -535,7 +535,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   {% else %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-6">
     {% for group in avoidable_by_player %}
-    <div class="px-3 py-2">
+    <div class="cv-auto px-3 py-2">
       <div class="flex items-center gap-2 mb-1.5">
         <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
         <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }}</span>
@@ -619,7 +619,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   {% call collapsible_section('Spectral Coils tail soaks') %}
     <div class="space-y-3">
       {% for pair in spectral_coils_soak_pairs %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
           <span class="text-gray-400 uppercase tracking-wide">Phase {{ pair.phase }} &middot; Pair {{ pair.pair_number }}</span>
           <span class="font-mono text-gray-500">
@@ -699,7 +699,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     </p>
     <div class="space-y-3">
       {% for occ in serpents_bite_soaks %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
           <span class="font-mono text-gray-500">{{ mmss(occ.timestamp_ms) }}</span>
           <span class="text-gray-400 uppercase tracking-wide">occurrence {{ occ.occurrence }}</span>
@@ -755,7 +755,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     <div class="space-y-4">
       {% for occ in grasping_fangs_timeline %}
       {% set span = occ.span_ms or 1 %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-1 text-xs">
           <span class="font-mono text-gray-500">{{ mmss(occ.spawn_timestamp_ms) }}</span>
           <span class="text-gray-400 uppercase tracking-wide">tethers spawn</span>
@@ -855,7 +855,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     </p>
     <div class="space-y-3">
       {% for occ in ulatek_egg_pickups %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
           <span class="font-mono text-gray-500">{{ mmss(occ.start_timestamp_ms) }}</span>
           <span class="text-gray-400 uppercase tracking-wide">intermission</span>
@@ -900,7 +900,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
       {% if ulatek_egg_outside_pickups %}
       {% set outside_helped = ulatek_egg_outside_pickups | selectattr('pickups') | list %}
       {% set outside_none = ulatek_egg_outside_pickups | rejectattr('pickups') | list %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Outside the intermission</div>
         <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
           {% for p in outside_helped %}
@@ -984,7 +984,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   {% call collapsible_section('Group Soak') %}
     <div class="space-y-3">
       {% for seq in group_soak_sequences %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(seq.start_timestamp_ms) }}</div>
         <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
@@ -1025,7 +1025,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   {% if coiled_altar_soak_sequences %}
   {% call collapsible_section('Guillotine group soak') %}
     {% macro coiled_altar_soak_occurrence(seq) %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
       <div class="flex items-center gap-2 mb-2">
         <span class="text-xs font-mono text-gray-500">{{ mmss(seq.timestamp_ms) }}</span>
         {% if seq.enough %}
@@ -1064,7 +1064,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     </div>
     <div class="space-y-3">
       {% if coiled_altar_soak_participation %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Never soaked this pull</div>
         {% if coiled_altar_soak_participation.missed %}
         <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
@@ -1166,7 +1166,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
     {% else %}
     <div class="space-y-3 mb-4">
       {% for wave in caustic_globule_soak_waves %}
-      <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
         <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(wave.timestamp_ms) }}</div>
         <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 mb-2">
           {% for s in wave.soaks %}
