@@ -1,0 +1,643 @@
+{% from "logs/_fight_macros.html" import mmss, collapsible_section, last_used,
+   ability_link, death_label, timeline_row, group_soak_death_note,
+   coiled_altar_soak_death_note, coiled_altar_gravebound_death_note,
+   venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
+   venom_hit_chip, no_use_line with context %}
+{% import "logs/_venom_fails.html" as venom_fails %}
+  {% if has_eternal_venom %}
+  {% call collapsible_section('Fails') %}
+    {{ venom_fails.fails_cards(
+      wave_hit_totals, untargeted_frontal_totals, beam_hit_totals, class_colors,
+      group_soak_missed_totals=(group_soak_missed_totals if group_soak_sequences else none),
+      hide_zero=True
+    ) }}
+    {% if eternal_venom_stack_cap_players %}
+    <h3 class="text-sm font-semibold text-gray-300 mb-2 mt-4 uppercase tracking-wide">Stack-cap deaths, and what led to each</h3>
+    {{ venom_fails.stack_cap_cards(eternal_venom_stack_cap_players, class_colors) }}
+    {% endif %}
+  {% endcall %}
+  {% call collapsible_section('Orb soaks') %}
+    {{ venom_fails.totals_grid(eternal_venom_soak_totals, class_colors) }}
+  {% endcall %}
+  {% endif %}
+  {% if dawn_crystal_violations %}
+  {% call collapsible_section('Dawn Crystal violations') %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for hit in dawn_crystal_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+        <span>hit by</span>
+        {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+        <span>while holding crystal</span>
+        <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if ulatek_egg_violations %}
+  {% call collapsible_section("Ula'tek egg violations") %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for hit in ulatek_egg_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+        <span>{{ 'died to' if hit.died else 'hit by' }}</span>
+        {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+        <span>while holding an egg</span>
+        <span class="text-gray-500">({{ mmss(hit.timestamp_ms) }})</span>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if ulatek_caustic_waves_hits %}
+  {% call collapsible_section('Caustic Waves hits') %}
+    <p class="text-xs text-gray-400 mb-2">
+      Every Caustic Waves hit, egg-carrier or not. A continuous stand-in counts once, not once per tick.
+    </p>
+    {{ venom_fails.totals_grid(ulatek_caustic_waves_hits, class_colors, count_color='text-red-400', zero_green=True) }}
+  {% endcall %}
+  {% endif %}
+  {% if spectral_coils_soak_pairs %}
+  {% call collapsible_section('Spectral Coils tail soaks') %}
+    <div class="space-y-3">
+      {% for pair in spectral_coils_soak_pairs %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="text-gray-400 uppercase tracking-wide">Phase {{ pair.phase }} &middot; Pair {{ pair.pair_number }}</span>
+          <span class="font-mono text-gray-500">
+            {{ mmss(pair.first_timestamp_ms) }}{% if pair.second_timestamp_ms %} / {{ mmss(pair.second_timestamp_ms) }}{% endif %}
+          </span>
+          {% if not pair.second_timestamp_ms %}
+          <span class="text-gray-600">(pull ended before the second slam)</span>
+          {% endif %}
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-500">
+            {{ pair.soaked_first | length + pair.soaked_second | length - pair.both | length }} soaked{% if pair.missed %}, <span class="text-red-400">{{ pair.missed | length }} missed</span>{% endif %}{% if pair.dead %}, {{ pair.dead | length }} dead{% endif %}
+          </span>
+        </div>
+        {% if not pair.soaked_first and not pair.soaked_second and pair.dead %}
+        <div class="text-sm text-gray-400">Raid already wiped before this pair ({{ pair.dead | length }} dead).</div>
+        {% else %}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked first slam ({{ pair.soaked_first | length }}){% if pair.first_slam_team %} <span class="text-gray-500 normal-case">&ndash; {{ pair.first_slam_team }}</span>{% endif %}</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in pair.soaked_first %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}{% if p.team and pair.first_slam_team and p.team != pair.first_slam_team %}<span class="text-amber-400"> ({{ p.team }})</span>{% endif %}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked second slam ({{ pair.soaked_second | length }}){% if pair.second_slam_team %} <span class="text-gray-500 normal-case">&ndash; {{ pair.second_slam_team }}</span>{% endif %}</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in pair.soaked_second %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}{% if p.team and pair.second_slam_team and p.team != pair.second_slam_team %}<span class="text-amber-400"> ({{ p.team }})</span>{% endif %}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+        <div class="mt-2">
+          {% if pair.missed %}
+          <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Soaked neither slam</div>
+          <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+            {% for p in pair.missed %}
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500">
+              ({{ p.team or ('Team 1' if p.slot == 'first' else 'Team 2' if p.slot == 'second' else 'either slam') }})</span></span>
+            {% endfor %}
+          </div>
+          {% elif pair.flagged %}
+          <div class="text-xs text-green-400 uppercase tracking-wide">Everyone soaked</div>
+          {% endif %}
+        </div>
+        {% if pair.both %}
+        <div class="text-xs mt-1.5">
+          <span class="text-amber-400">Soaked both slams (took the second while still Soul Constricted):</span>
+          {% for p in pair.both %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% if pair.dead %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Dead before this pair:</span>
+          {% for p in pair.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if serpents_bite_soaks %}
+  {% call collapsible_section("Serpent's Bite leech soaks") %}
+    <p class="text-sm text-gray-400 mb-3">
+      P3: three players are marked and a leech pool forms under each; the raid splits into three
+      groups to share the damage. There is no soaker debuff, so this counts leech ticks (about
+      one a second) and reads each soaker's pool from their position at every tick (nearest of
+      the three marked players).
+    </p>
+    <div class="space-y-3">
+      {% for occ in serpents_bite_soaks %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="font-mono text-gray-500">{{ mmss(occ.timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">occurrence {{ occ.occurrence }}</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-500">
+            {{ occ.total_ticks }} leech ticks, {{ occ.soaker_count }} soaking{% if occ.not_soaked %}, <span class="text-red-400">{{ occ.not_soaked | length }} didn't soak</span>{% endif %}{% if occ.dead %}, {{ occ.dead | length }} dead{% endif %}
+          </span>
+          {% if not occ.flagged %}
+          <span class="text-gray-600">(pull ended at the cast)</span>
+          {% endif %}
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {% for circle in occ.circles %}
+          <div>
+            <div class="text-xs uppercase tracking-wide mb-1 text-gray-400">
+              <span style="color: {{ class_colors.get(circle.target.class, '#ffffff') }}">{{ circle.target.player }}</span>
+              <span class="text-gray-600 normal-case">(marked, {{ circle.target_ticks }} ticks)</span>
+            </div>
+            <div class="flex flex-col gap-y-0.5 text-sm">
+              {% for p in circle.soakers %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500"> &ndash; {{ p.ticks }} tick{{ 's' if p.ticks != 1 }}</span></span>
+              {% else %}
+              <span class="text-gray-600">nobody</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.not_soaked %}
+        <div class="text-xs mt-2">
+          <span class="text-red-400 uppercase tracking-wide">Took no leech tick:</span>
+          {% for p in occ.not_soaked %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% if occ.dead %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Dead before this cast:</span>
+          {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if grasping_fangs_timeline %}
+  {% call collapsible_section('Grasping Fangs tethers') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Each break adds a raid-wide Blight Vein stack (amber ribbon); it falls off the whole raid a
+      few seconds after its last stack (dashed line). The aim is a tight batch, wait for the drop,
+      next batch. The ribbon going red means Blight Vein passed 3.
+    </p>
+    <div class="space-y-4">
+      {% for occ in grasping_fangs_timeline %}
+      {% set span = occ.span_ms or 1 %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-1 text-xs">
+          <span class="font-mono text-gray-500">{{ mmss(occ.spawn_timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">tethers spawn</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="{{ 'text-red-400' if occ.peak_blight_vein_stack > 3 else 'text-gray-400' }}">peak Blight Vein {{ occ.peak_blight_vein_stack }}</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-400">snapped {{ occ.snapped }}/{{ occ.tethered }}</span>
+          {% for side in occ.sides %}
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-500">{{ side.label }}:</span>
+          {% for p in side.players %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-600">,</span>{% endif %}{% endfor %}
+          {% endfor %}
+        </div>
+
+        {# ---- horizontal timeline ---- #}
+        {# y layout (px): labels 0-46 (3 rows) | axis 54 | dots 49 | ribbon from 56 down | BV-3 guide 89 | ticks bottom #}
+        <div class="relative mt-6 mb-1 h-[152px] select-none text-gray-200">
+          {# 1s grid #}
+          {% for sec in range(0, (occ.span_ms // 1000) + 1) %}
+          <div class="absolute top-0 {{ 'bg-gray-700/70' if sec % 5 == 0 else 'bg-gray-800/60' }}"
+               style="left: {{ (100 * sec * 1000 / span) | round(3) }}%; width: 1px; bottom: 16px;"></div>
+          {% if sec % 5 == 0 %}
+          <div class="absolute text-[10px] text-gray-500 -translate-x-1/2" style="left: {{ (100 * sec * 1000 / span) | round(3) }}%; bottom: 0;">{{ sec }}s</div>
+          {% endif %}
+          {% endfor %}
+          {# batch bands #}
+          {% for b in occ.batches %}
+          <div class="absolute {{ 'bg-gray-800/40' if b.number % 2 == 0 }}"
+               style="top: 0; bottom: 16px; left: {{ (100 * b.start_since_spawn_ms / span) | round(3) }}%; width: {{ (100 * (b.end_since_spawn_ms - b.start_since_spawn_ms) / span) | round(3) }}%;"></div>
+          {% endfor %}
+          {# Blight Vein ribbon #}
+          {% for b in occ.batches %}{% for s in b.snaps %}
+          {% set x = (100 * s.since_spawn_ms / span) | round(3) %}
+          {% set xend = (100 * ((b.snaps[loop.index].since_spawn_ms if not loop.last else b.end_since_spawn_ms)) / span) | round(3) %}
+          <div class="absolute {{ 'bg-red-500/75' if s.blight_vein_stack > 3 else 'bg-amber-500/75' }} rounded-b-sm"
+               style="left: {{ x }}%; width: {{ ([xend - x, 0.5] | max) | round(3) }}%; top: 56px; height: {{ ([s.blight_vein_stack, 6] | min) * 11 }}px;"></div>
+          {% endfor %}{% endfor %}
+          {# axis + BV-3 guide + spawn marker #}
+          <div class="absolute left-0 right-0 bg-gray-500" style="top: 54px; height: 2px;"></div>
+          <div class="absolute left-0 right-0 border-t border-dashed border-gray-600" style="top: 89px;"></div>
+          <span class="absolute right-0 text-[10px] text-gray-500 bg-gray-900 px-0.5" style="top: 82px;">BV 3</span>
+          <div class="absolute bg-gray-400" style="top: 0; bottom: 16px; left: 0; width: 2px;"></div>
+          <span class="absolute text-[10px] text-gray-400 whitespace-nowrap" style="left: 3px; top: 48px;">spawn</span>
+          {# snap dots + leader lines + labels (all names, staggered across 3 rows) #}
+          {% for b in occ.batches %}{% for s in b.snaps %}
+          {% set x = (100 * s.since_spawn_ms / span) | round(3) %}
+          {% set row = loop.index0 % 3 %}
+          {% set rowy = [2, 18, 34][row] %}
+          <div class="absolute w-px bg-gray-600" style="left: {{ x }}%; top: {{ rowy + 13 }}px; height: {{ 49 - (rowy + 13) }}px;"></div>
+          <div class="absolute -translate-x-1/2 text-[11px] leading-none whitespace-nowrap"
+               style="left: {{ x }}%; top: {{ rowy }}px; color: {{ class_colors.get(s.class, '#ffffff') }};">{{ s.player }}</div>
+          <div class="absolute -translate-x-1/2 rounded-full ring-2 ring-gray-900"
+               title="{{ s.player }}{% if s.side %} &middot; {{ s.side }}{% endif %} &middot; +{{ '%.1f' | format(s.since_spawn_ms / 1000) }}s from spawn &middot; Blight Vein {{ s.blight_vein_stack }}"
+               style="left: {{ x }}%; top: 49px; width: 12px; height: 12px; background: {{ class_colors.get(s.class, '#ffffff') }};"></div>
+          {% endfor %}{% endfor %}
+          {# drop lines #}
+          {% for b in occ.batches %}{% if b.drop %}
+          {% set dx = (100 * b.drop.since_spawn_ms / span) | round(3) %}
+          <div class="absolute border-l-2 border-dashed border-amber-500/80" style="top: 44px; bottom: 16px; left: {{ dx }}%;"></div>
+          <div class="absolute -translate-x-1/2 text-[10px] font-medium whitespace-nowrap text-amber-400 bg-gray-900 px-0.5" style="left: {{ dx }}%; top: 44px;">&#9660; {{ b.drop.stack_cleared }}</div>
+          {% endif %}{% endfor %}
+        </div>
+
+        {# ---- per-batch caption ---- #}
+        <div class="space-y-0.5 text-xs">
+          {% for b in occ.batches %}
+          <div>
+            <span class="text-gray-500 uppercase tracking-wide mr-1">Batch {{ b.number }}</span>
+            {% for s in b.snaps %}<span style="color: {{ class_colors.get(s.class, '#ffffff') }}">{{ s.player }}</span><span class="text-gray-500">
+              {%- if s.since_prev_snap_ms is not none %} {% if s.since_prev_snap_ms < 200 %}(together){% else %}(+{{ '%.1f' | format(s.since_prev_snap_ms / 1000) }}s){% endif %}
+              {%- elif s.since_dot_drop_ms is not none %} (+{{ '%.1f' | format(s.since_dot_drop_ms / 1000) }}s after drop)
+              {%- else %} (+{{ '%.1f' | format(s.since_spawn_ms / 1000) }}s after spawn){% endif %}</span>{% if not loop.last %}<span class="text-gray-600">, </span>{% endif %}{% endfor %}
+            {% if b.drop %}<span class="text-amber-500/80"> &rarr; cleared {{ b.drop.stack_cleared }}</span>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.unsnapped %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Never snapped:</span>
+          {% for p in occ.unsnapped %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if ulatek_egg_pickups or ulatek_egg_outside_pickups %}
+  {% call collapsible_section('Egg pickups') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Eggs are an everyone-helps mechanic, not an assignment. Each intermission the raid splits
+      into two teams to grab and deposit eggs; teams are read from where players stood at
+      pickup. <span class="text-gray-500">&times;N</span> is more than one pickup;
+      "(N deposited)" shows when one was still held at a death or the pull's end. Team 1 / Team 2
+      are the raid's fixed teams (Team 1 breaks its tethers first); "blue"/"orange" is their
+      name, not a colour here.
+    </p>
+    <div class="space-y-3">
+      {% for occ in ulatek_egg_pickups %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="font-mono text-gray-500">{{ mmss(occ.start_timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">intermission</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-400">{{ occ.helped }} of {{ occ.expected }} helped</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {% for team in occ.teams %}
+          <div>
+            <div class="text-xs uppercase tracking-wide mb-1 text-gray-400">
+              {{ team.label }} <span class="text-gray-500">({{ team.carriers | length }} helped)</span>
+            </div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in team.carriers %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}{% if p.pickups > 1 %}<span class="text-gray-500"> &times;{{ p.pickups }}</span>{% endif %}{% if p.deposits < p.pickups %}<span class="text-gray-500"> ({{ p.deposits }} deposited)</span>{% endif %}</span>
+              {% else %}
+              <span class="text-gray-600">nobody</span>
+              {% endfor %}
+            </div>
+            {% if team.no_pickup %}
+            <div class="text-xs text-gray-500 mt-2">
+              No egg: {% for p in team.no_pickup %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-600">, </span>{% endif %}{% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.unplaced %}
+        <div class="text-xs mt-2">
+          <span class="text-gray-400">No position (team unknown):</span>
+          {% for p in occ.unplaced %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span><span class="text-gray-500">{% if p.picked_up %} (helped{% if p.pickups > 1 %} &times;{{ p.pickups }}{% endif %}){% else %} (no egg){% endif %}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        {% if occ.dead %}
+        <div class="text-xs mt-1.5">
+          <span class="text-gray-400">Dead before this intermission:</span>
+          {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% if ulatek_egg_outside_pickups %}
+      {% set outside_helped = ulatek_egg_outside_pickups | selectattr('pickups') | list %}
+      {% set outside_none = ulatek_egg_outside_pickups | rejectattr('pickups') | list %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">Outside the intermission</div>
+        <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+          {% for p in outside_helped %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}<span class="text-gray-500"> &times;{{ p.pickups }}</span>{% if p.deposits < p.pickups %}<span class="text-gray-500"> ({{ p.deposits }} deposited)</span>{% endif %}</span>
+          {% else %}
+          <span class="text-gray-600">nobody</span>
+          {% endfor %}
+        </div>
+        {% if outside_none %}
+        <div class="text-xs mt-2">
+          <span class="text-gray-400">No pickup:</span>
+          {% for p in outside_none %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if ulatek_venomous_heart_casts %}
+  {% call collapsible_section('Venomous Heart burns') %}
+    <p class="text-xs text-gray-400 mb-3">
+      Casts per raider while the Venomous Heart add is up, by target. <span class="text-green-400">Heart</span> is
+      the single-target the raid should switch to. Untargeted covers ground-targeted AoE and self cooldowns
+      alike (WCL cast data can't tell them apart) &ndash; expand a row to see the individual casts.
+    </p>
+    <div class="space-y-2">
+      {% for burn in ulatek_venomous_heart_casts %}
+      <details open class="bg-gray-900 border border-gray-800 rounded-lg group/burn">
+        <summary class="flex items-center gap-2 px-3 py-2 cursor-pointer list-none text-sm font-semibold text-gray-200">
+          <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open/burn:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          Burn {{ burn.index }}
+          <span class="text-gray-400 font-normal">{{ mmss(burn.start_ms) }} &middot; {{ (burn.duration_ms / 1000) | round | int }}s</span>
+        </summary>
+        <div class="divide-y divide-gray-800 border-t border-gray-800 px-3">
+          {% for p in burn.players %}
+          {% if p.total %}
+          <details class="group">
+            <summary class="flex items-center gap-x-3 gap-y-1 flex-wrap py-1.5 text-sm cursor-pointer list-none">
+              <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+              <span class="min-w-[8rem]" style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              <span class="{{ 'text-green-400' if p.heart else 'text-gray-500' }}">Heart {{ p.heart }}</span>
+              <span class="text-gray-400">Body {{ p.boss }}</span>
+              <span class="text-gray-400">Other {{ p.other }}</span>
+              <span class="text-gray-400">Friendly {{ p.friendly }}</span>
+              <span class="text-gray-400">Untargeted {{ p.untargeted }}</span>
+              {% if p.died_at_ms is not none %}<span class="text-gray-500">died {{ mmss(p.died_at_ms) }}</span>{% endif %}
+              <span class="text-gray-300 ml-auto font-mono text-xs">{{ p.total }} total</span>
+            </summary>
+            <div class="pl-5 pb-2 pt-1 flex flex-wrap gap-1.5">
+              {% for c in p.casts %}
+              <span class="inline-flex items-center gap-1 bg-gray-800/60 rounded px-1.5 py-0.5 text-xs">
+                <span class="font-mono text-gray-500">{{ mmss(c.timestamp_ms) }}</span>
+                {{ ability_link(c.icon, c.ability_id, c.name) }}
+                <span class="{{ 'text-green-400' if c.bucket == 'heart' else 'text-gray-500' }}">{{ c.bucket }}</span>
+              </span>
+              {% endfor %}
+            </div>
+          </details>
+          {% else %}
+          <div class="flex items-center gap-3 py-1.5 text-sm">
+            <span class="w-2 shrink-0"></span>
+            <span class="min-w-[8rem]" style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            {% if p.dead_before %}
+            <span class="text-gray-600">dead</span>
+            {% elif p.died_at_ms is not none %}
+            <span class="text-gray-600">died {{ mmss(p.died_at_ms) }}, no casts</span>
+            {% else %}
+            <span class="text-gray-600">no casts</span>
+            {% endif %}
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if group_soak_sequences %}
+  {% call collapsible_section('Group Soak') %}
+    <div class="space-y-3">
+      {% for seq in group_soak_sequences %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(seq.start_timestamp_ms) }}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div>
+            {% if seq.missed_entirely %}
+            <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Not in any soak</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in seq.missed_entirely %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <div class="text-xs text-green-400 uppercase tracking-wide mb-1">Everyone soaked</div>
+            {% endif %}
+            {% if seq.dead %}
+            <div class="text-xs text-gray-300 mt-1">
+              Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          {% for wave in seq.waves %}
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soak {{ wave.wave_number }}</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in wave.soaked %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if coiled_altar_soak_sequences %}
+  {% call collapsible_section('Guillotine group soak') %}
+    {% macro coiled_altar_soak_occurrence(seq) %}
+    <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-xs font-mono text-gray-500">{{ mmss(seq.timestamp_ms) }}</span>
+        {% if seq.enough %}
+        <span class="text-xs text-green-400 uppercase tracking-wide">Soaked</span>
+        {% else %}
+        <span class="text-xs text-red-400 uppercase tracking-wide">Not enough ({{ seq.soaked | length }} hit)</span>
+        {% endif %}
+      </div>
+      <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+        {% for p in seq.soaked %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}" {% if p.already_marked %}title="Hit again before their Guillotine mark fell off -- always fatal"{% endif %}>{{ p.player }}{% if p.already_marked %}<span class="text-red-400 font-bold">*</span>{% endif %}</span>
+        {% else %}
+        <span class="text-gray-600">none</span>
+        {% endfor %}
+      </div>
+      {% if seq.dead %}
+      <div class="text-xs text-gray-500 mt-1.5">
+        Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endmacro %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+      <div class="space-y-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide">Group 1</div>
+        {% for seq in coiled_altar_soak_sequences | selectattr('group', 'equalto', 1) %}
+        {{ coiled_altar_soak_occurrence(seq) }}
+        {% endfor %}
+      </div>
+      <div class="space-y-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide">Group 2</div>
+        {% for seq in coiled_altar_soak_sequences | selectattr('group', 'equalto', 2) %}
+        {{ coiled_altar_soak_occurrence(seq) }}
+        {% endfor %}
+      </div>
+    </div>
+    <div class="space-y-3">
+      {% if coiled_altar_soak_participation %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Never soaked this pull</div>
+        {% if coiled_altar_soak_participation.missed %}
+        <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+          {% for p in coiled_altar_soak_participation.missed %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-sm text-green-400">Everyone soaked at least once</div>
+        {% endif %}
+        {% if coiled_altar_soak_participation.dead %}
+        <div class="text-xs text-gray-300 mt-1">
+          Dead before first occurrence: {% for p in coiled_altar_soak_participation.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if coiled_altar_wail_of_terror_interrupts %}
+  {% call collapsible_section('Wail of Terror interrupts') %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for entry in coiled_altar_wail_of_terror_interrupts %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span class="text-gray-500 font-mono text-xs w-12 shrink-0">{{ mmss(entry.timestamp_ms) }}</span>
+        <span style="color: {{ class_colors.get(entry.class, '#ffffff') }}">{{ entry.player }}</span>
+        <span class="text-gray-400">kicked with</span>
+        {{ ability_link(entry.ability_icon, entry.ability_id, entry.ability_name or 'Unknown Ability') }}
+        <span class="text-gray-500">({{ '%.1f' | format(entry.elapsed_ms / 1000) }}s into the cast)</span>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if coiled_altar_unnerving_fixation_violations %}
+  {% call collapsible_section('Unnerving Fixation ghosts not caught by the frontal') %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for entry in coiled_altar_unnerving_fixation_violations %}
+      <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
+        <span class="text-gray-500 font-mono text-xs w-12 shrink-0">{{ mmss(entry.removed_ts) }}</span>
+        <span style="color: {{ class_colors.get(entry.class, '#ffffff') }}">{{ entry.player }}</span>
+        {% if entry.kind == 'mind_controlled' %}
+        <span class="text-gray-400">got caught by the ghost, applying</span>
+        {{ ability_link(coiled_altar_mind_control_icon, 1297445, 'Mind Control') }}
+        {% else %}
+        <span class="text-gray-400">wasn't cleared with the rest of the wave</span>
+        {% endif %}
+        <span class="text-gray-500">(fixated for {{ '%.1f' | format((entry.removed_ts - entry.applied_ts) / 1000) }}s)</span>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if eternal_venom_violations %}
+  {% call collapsible_section('Fails details', is_open=False) %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
+      {% for group in eternal_venom_violations %}
+      <div class="px-3 py-2">
+        <div class="flex items-center gap-2 mb-1.5">
+          <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+          <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }} ({{ venom_fails.venom_breakdown(group.kind_counts) }})</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          {% for hit in group.hits %}
+          {{ venom_hit_chip(hit) }}
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% if eternal_venom_clean_players %}
+    <p class="text-xs text-gray-400">Not hit:
+      {% for p in eternal_venom_clean_players %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+      {% endfor %}
+    </p>
+    {% endif %}
+  {% endcall %}
+  {% endif %}
+  {% if has_eternal_venom %}
+  {% call collapsible_section('Orb soaks details', is_open=False) %}
+    {% if caustic_globule_orb_explosions %}
+    <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4">
+      <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
+      {% for exp in caustic_globule_orb_explosions %}
+      <div class="text-sm {{ 'mb-1' if not loop.last }}">
+        <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
+        hit everyone alive ({{ exp.players | length }}), stacks before the hit, lowest first:
+        {% for p in exp.players %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span> ({{ p.stacks_before }}){% if not loop.last %}, {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if not caustic_globule_soak_waves %}
+    <p class="text-gray-400 text-sm mb-4">No orb spawns this pull.</p>
+    {% else %}
+    <div class="space-y-3 mb-4">
+      {% for wave in caustic_globule_soak_waves %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(wave.timestamp_ms) }}</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 mb-2">
+          {% for s in wave.soaks %}
+          <div class="flex items-center justify-between gap-2 bg-gray-800/60 rounded px-2 py-1 text-sm">
+            <span style="color: {{ class_colors.get(s.class, '#ffffff') }}">{{ s.player }}</span>
+            <span class="text-gray-400 text-xs shrink-0">started {{ s.stacks_before }}, soaked {{ s.count }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% if wave.not_soaked %}
+        <div class="text-xs text-gray-400 {{ 'pt-2 mt-1 border-t border-gray-800' if not wave.dead }}">
+          Didn't soak (lowest stacks first):
+          {% for p in wave.not_soaked %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }} ({{ p.stacks_before }})</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if wave.dead %}
+        <div class="text-xs text-gray-600 pt-2 mt-1 border-t border-gray-800">
+          Dead:
+          {% for p in wave.dead %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endcall %}
+  {% endif %}

@@ -1,0 +1,69 @@
+{% from "logs/_fight_macros.html" import mmss, collapsible_section, last_used,
+   ability_link, death_label, timeline_row, group_soak_death_note,
+   coiled_altar_soak_death_note, coiled_altar_gravebound_death_note,
+   venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
+   venom_hit_chip, no_use_line with context %}
+{% set kind_labels = {'defensive': 'Defensive', 'external': 'External', 'raid': 'Raid cooldown', 'healing': 'Healing cooldown', 'dps': 'DPS cooldown', 'battle_res': 'Battle rez', 'interrupt': 'Interrupt', 'dispel': 'Dispel', 'healthstone': 'Healthstone', 'healing_potion': 'Healing potion', 'combat_potion': 'Combat potion'} %}
+  {% if not roster %}
+  <p class="text-gray-400 text-sm">No roster data for this pull.</p>
+  {% else %}
+  <div class="flex flex-wrap gap-1.5 mb-6">
+    {% for r in roster %}
+    <button type="button" data-player-badge="{{ r.id }}"
+      class="player-badge text-xs font-medium px-2.5 py-1 rounded-full border transition-colors {{ 'border-white' if loop.first else 'border-transparent' }}"
+      style="color: {{ class_colors.get(r.class, '#ffffff') }}; background-color: {{ 'rgba(255,255,255,0.1)' if loop.first else 'transparent' }};">
+      {{ r.name }}
+    </button>
+    {% endfor %}
+  </div>
+
+  {% for r in roster %}
+  {% set cdata = character_data.get(r.id, {}) %}
+  <div class="player-panel {{ 'hidden' if not loop.first }}" data-actor-id="{{ r.id }}">
+    <section class="mb-8">
+      <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Ability usage</h2>
+      {% if not cdata.timeline %}
+      <p class="text-gray-400 text-sm">No tracked cooldowns, potions, interrupts, or dispels used this pull.</p>
+      {% else %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for item in cdata.timeline %}
+        <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+          {{ mmss(item.timestamp_ms) }}
+          {{ ability_link(item.icon, item.ability_id, item.name) }}
+          <span class="text-gray-500">({{ kind_labels.get(item.kind, item.kind) }}{% if item.hp_pct_at_use is not none %} at {{ item.hp_pct_at_use }}% hp{% endif %})</span>
+          {% if item.active_debuffs %}
+          <span class="text-gray-600">|</span>
+          {% for debuff in item.active_debuffs %}
+          {{ ability_link(debuff.icon, debuff.ability_id, debuff.name, 'text-purple-300') }}
+          {% endfor %}
+          {% endif %}
+        </span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+
+    <section class="mb-8">
+      <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Avoidable damage taken</h2>
+      {% if not cdata.avoidable_hits %}
+      <p class="text-gray-400 text-sm">No avoidable-ability hits this pull.</p>
+      {% else %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for hit in cdata.avoidable_hits %}
+        {{ avoidable_hit_chip(hit) }}
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+
+    {% if cdata.death %}
+    <section>
+      <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Death</h2>
+      <div class="bg-gray-900 border border-gray-800 rounded-lg">
+        {{ death_card(cdata.death) }}
+      </div>
+    </section>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}

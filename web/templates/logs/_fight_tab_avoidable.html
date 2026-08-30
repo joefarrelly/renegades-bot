@@ -1,0 +1,29 @@
+{% from "logs/_fight_macros.html" import mmss, collapsible_section, last_used,
+   ability_link, death_label, timeline_row, group_soak_death_note,
+   coiled_altar_soak_death_note, coiled_altar_gravebound_death_note,
+   venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
+   venom_hit_chip, no_use_line with context %}
+  {% if not avoidable_by_player and not clean_players %}
+  <p class="text-gray-400 text-sm">No roster data for this pull.</p>
+  {% else %}
+  {% if not avoidable_by_player %}
+  <p class="text-gray-400 text-sm">No avoidable-ability hits this pull.</p>
+  {% else %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-6">
+    {% for group in avoidable_by_player %}
+    <div class="cv-auto px-3 py-2">
+      <div class="flex items-center gap-2 mb-1.5">
+        <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+        <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }}</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        {% for hit in group.hits %}
+        {{ avoidable_hit_chip(hit) }}
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ no_use_line('No avoidable-ability hits', clean_players) }}
+  {% endif %}
