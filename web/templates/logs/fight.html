@@ -107,15 +107,15 @@
 </div>
 
 <div id="panel-details" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading deaths & cooldowns') }}
 </div>
 
 <div id="panel-player" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading per-player breakdown') }}
 </div>
 
 <div id="panel-avoidable" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading avoidable damage') }}
 </div>
 
 
@@ -127,7 +127,7 @@
 
 {% if has_mechanics %}
 <div id="panel-mechanics" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading mechanics') }}
 </div>
 {% endif %}
 
