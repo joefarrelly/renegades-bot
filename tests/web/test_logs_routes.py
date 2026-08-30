@@ -124,3 +124,30 @@ async def test_summary_data_404_for_unknown_report(session: AsyncSession) -> Non
     async with _client(session) as client:
         resp = await client.get("/logs/999999999/summary/data")
     assert resp.status_code == 404
+
+
+async def test_fight_tab_fragments_render(session: AsyncSession) -> None:
+    # The four lazy tab fragments go through the same selectinload(Fight.raw_events) +
+    # _fight_view_context load path as fight_detail; a pull with a real FightRawEvents row
+    # exercises the mechanics-context body (see the module docstring's MissingGreenlet note).
+    report = await _make_report_with_pull(session, with_raw_events=True)
+    async with _client(session) as client:
+        for tab in ("details", "player", "avoidable", "mechanics"):
+            resp = await client.get(
+                f"/logs/{report.id}/fights/1/tab/{tab}?max_deaths=3"
+            )
+            assert resp.status_code == 200, tab
+
+
+async def test_fight_tab_unknown_tab_404(session: AsyncSession) -> None:
+    report = await _make_report_with_pull(session)
+    async with _client(session) as client:
+        resp = await client.get(f"/logs/{report.id}/fights/1/tab/bogus")
+    assert resp.status_code == 404
+
+
+async def test_fight_tab_unknown_pull_404(session: AsyncSession) -> None:
+    report = await _make_report_with_pull(session)
+    async with _client(session) as client:
+        resp = await client.get(f"/logs/{report.id}/fights/999/tab/details")
+    assert resp.status_code == 404

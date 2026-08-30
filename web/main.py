@@ -6,6 +6,7 @@ from fastapi.exceptions import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from bot.qe_run_control import reap_orphaned_runs as reap_qe_runs
@@ -41,6 +42,10 @@ app = FastAPI(
     title="RenegadesBot Admin", docs_url=None, redoc_url=None, lifespan=lifespan
 )
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
+# The /logs/ pull-page tab fragments are large repetitive HTML (a heavy pull's Details/Player
+# fragment is multi-MB); gzip takes them to a couple hundred KB on the wire, and helps every
+# other page too.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.include_router(auth.router)
 app.include_router(admin.router)

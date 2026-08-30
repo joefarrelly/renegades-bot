@@ -1,0 +1,85 @@
+{% from "logs/_fight_macros.html" import mmss, collapsible_section, last_used,
+   ability_link, death_label, timeline_row, group_soak_death_note,
+   coiled_altar_soak_death_note, coiled_altar_gravebound_death_note,
+   venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
+   venom_hit_chip, no_use_line with context %}
+
+<section class="mb-8">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Deaths</h2>
+  {% if not fight.analysis.deaths %}
+  <p class="text-gray-400 text-sm">No deaths this pull.</p>
+  {% else %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+    {% for death in fight.analysis.deaths %}
+    {{ death_card(death) }}
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="mb-8">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Raid cooldown usage</h2>
+  {% if not fight.analysis.raid_cooldown_usage %}
+  <p class="text-gray-400 text-sm">No raid cooldowns used this pull.</p>
+  {% else %}
+  <div class="flex flex-wrap gap-1.5">
+    {% for cd in fight.analysis.raid_cooldown_usage | sort(attribute='timestamp_ms') %}
+    <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+      {{ mmss(cd.timestamp_ms) }}
+      <span style="color: {{ class_colors.get(cd.class, '#ffffff') }}">{{ cd.player }}</span>:
+      {{ ability_link(cd.icon, cd.ability_id, cd.ability) }}
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% set combat_potions = potion_usage | selectattr('kind', 'equalto', 'combat_potion') | list %}
+{% set healing_potions = potion_usage | rejectattr('kind', 'equalto', 'combat_potion') | list %}
+{% set combat_potion_players = combat_potions | map(attribute='player') | list %}
+{% set healthstone_players = healing_potions | selectattr('kind', 'equalto', 'healthstone') | map(attribute='player') | list %}
+{% set healing_potion_players = healing_potions | selectattr('kind', 'equalto', 'healing_potion') | map(attribute='player') | list %}
+
+
+<section class="mb-8">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Combat potions</h2>
+  {% if combat_potions %}
+  <div class="flex flex-wrap gap-1.5 mb-2">
+    {% for potion in combat_potions | sort(attribute='timestamp_ms') %}
+    <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+      {{ mmss(potion.timestamp_ms) }}
+      <span style="color: {{ class_colors.get(potion.class, '#ffffff') }}">{{ potion.player }}</span>:
+      {{ ability_link(potion.icon, potion.ability_id, potion.item) }}
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ no_use_line('No combat potion used', roster | rejectattr('name', 'in', combat_potion_players) | list) }}
+</section>
+
+<section class="mb-8">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Healthstones &amp; healing potions</h2>
+  {% if healing_potions %}
+  <div class="flex flex-wrap gap-1.5 mb-2">
+    {% for potion in healing_potions | sort(attribute='timestamp_ms') %}
+    <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+      {{ mmss(potion.timestamp_ms) }}
+      <span style="color: {{ class_colors.get(potion.class, '#ffffff') }}">{{ potion.player }}</span>:
+      {{ ability_link(potion.icon, potion.ability_id, potion.item) }}
+      {% if potion.hp_pct_at_use is not none %}
+      <span class="text-gray-500">({{ potion.hp_pct_at_use }}% hp)</span>
+      {% endif %}
+      {% if potion.active_debuffs %}
+      <span class="text-gray-600">|</span>
+      {% for debuff in potion.active_debuffs %}
+      {{ ability_link(debuff.icon, debuff.ability_id, debuff.name, 'text-purple-300') }}
+      {% endfor %}
+      {% endif %}
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {{ no_use_line('No healthstone used', roster | rejectattr('name', 'in', healthstone_players) | list) }}
+  {{ no_use_line('No healing potion used', roster | rejectattr('name', 'in', healing_potion_players) | list) }}
+</section>
+
