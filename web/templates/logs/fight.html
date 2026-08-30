@@ -107,15 +107,15 @@
 </div>
 
 <div id="panel-details" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading deaths & cooldowns') }}
 </div>
 
 <div id="panel-player" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading per-player breakdown') }}
 </div>
 
 <div id="panel-avoidable" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading avoidable damage') }}
 </div>
 
 
@@ -127,7 +127,7 @@
 
 {% if has_mechanics %}
 <div id="panel-mechanics" class="fight-panel hidden">
-  {{ spinner() }}
+  {{ spinner('Loading mechanics') }}
 </div>
 {% endif %}
 
@@ -159,18 +159,42 @@
   const PULL_NUMBER = {{ fight.pull_number }};
   const MAX_DEATHS = {{ max_deaths }};
   const LAZY_TABS = new Set(['details', 'player', 'avoidable', 'mechanics']);
-  const loadedTabs = new Set();
+  // name -> { done: true once rendered, controller: AbortController while a fetch is in flight }.
+  // A heavy pull's Details/Player fragment is a multi-MB parse; without this, clicking through
+  // tabs fires a fetch per tab and they all parse back-to-back as they land, hanging the page.
+  const tabLoads = {};
 
   function loadTab(name) {
-    if (loadedTabs.has(name)) return;
-    loadedTabs.add(name);
+    const st = tabLoads[name] || (tabLoads[name] = {});
+    if (st.done || st.controller) return;
     const panel = document.getElementById('panel-' + name);
-    fetch(`/logs/${REPORT_ID}/fights/${PULL_NUMBER}/tab/${name}?max_deaths=${MAX_DEATHS}`)
+    st.controller = new AbortController();
+    fetch(`/logs/${REPORT_ID}/fights/${PULL_NUMBER}/tab/${name}?max_deaths=${MAX_DEATHS}`,
+          { signal: st.controller.signal })
       .then(res => res.text())
       .then(html => {
+        st.controller = null;
+        st.done = true;
         panel.innerHTML = html;
         if (name === 'player') initPlayerTab(panel);
+      })
+      .catch(err => {
+        st.controller = null;  // aborted or failed -- st.done stays false so re-selecting retries
+        if (err.name !== 'AbortError') {
+          panel.innerHTML =
+            '<p class="text-red-400 text-sm py-16 text-center">Failed to load. Click the tab again to retry.</p>';
+        }
       });
+  }
+
+  // Switching to another tab cancels a still-loading lazy tab so its fragment never parses.
+  function abortOtherTabLoads(keep) {
+    for (const [name, st] of Object.entries(tabLoads)) {
+      if (name !== keep && st.controller) {
+        st.controller.abort();
+        st.controller = null;
+      }
+    }
   }
 
   function initPlayerTab(container) {
@@ -212,6 +236,7 @@
     btn.classList.add('border-yellow-400', 'text-white');
     document.querySelectorAll('.fight-panel').forEach(p => p.classList.add('hidden'));
     document.getElementById('panel-' + tab).classList.remove('hidden');
+    abortOtherTabLoads(tab);
     if (LAZY_TABS.has(tab)) loadTab(tab);
   }
 
