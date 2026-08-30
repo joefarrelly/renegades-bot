@@ -6,6 +6,12 @@
    coiled_altar_soak_death_note, coiled_altar_gravebound_death_note,
    venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
    venom_hit_chip, no_use_line with context %}
+{% macro spinner(label='Loading') -%}
+<div class="flex items-center justify-center gap-3 py-16 text-gray-400 text-sm">
+  <span class="inline-block h-5 w-5 shrink-0 animate-spin rounded-full border-2 border-gray-700 border-t-gray-300"></span>
+  {{ label }}&hellip;
+</div>
+{%- endmacro %}
 {% block content %}
 <div class="flex items-center gap-2 mb-6 text-sm">
   <a href="/logs/" class="text-gray-400 hover:text-white">Logs</a>
@@ -101,27 +107,27 @@
 </div>
 
 <div id="panel-details" class="fight-panel hidden">
-  <p class="text-gray-400 text-sm">Loading&hellip;</p>
+  {{ spinner() }}
 </div>
 
 <div id="panel-player" class="fight-panel hidden">
-  <p class="text-gray-400 text-sm">Loading&hellip;</p>
+  {{ spinner() }}
 </div>
 
 <div id="panel-avoidable" class="fight-panel hidden">
-  <p class="text-gray-400 text-sm">Loading&hellip;</p>
+  {{ spinner() }}
 </div>
 
 
 <div id="panel-buffs" class="fight-panel hidden">
   <div class="buffs-content" data-report-id="{{ fight.report_id }}" data-pull-number="{{ fight.pull_number }}">
-    <p class="text-gray-400 text-sm">Loading buff check&hellip;</p>
+    {{ spinner('Loading buff check') }}
   </div>
 </div>
 
 {% if has_mechanics %}
 <div id="panel-mechanics" class="fight-panel hidden">
-  <p class="text-gray-400 text-sm">Loading&hellip;</p>
+  {{ spinner() }}
 </div>
 {% endif %}
 
@@ -133,7 +139,7 @@
       <h3 class="text-sm font-medium text-gray-300 mb-2">{{ w.label }}</h3>
       <div class="positions-content" data-report-id="{{ fight.report_id }}" data-pull-number="{{ fight.pull_number }}"
         data-window-id="{{ w.id }}">
-        <p class="text-gray-400 text-sm">Loading position replay&hellip;</p>
+        {{ spinner('Loading position replay') }}
       </div>
     </div>
     {% endfor %}
