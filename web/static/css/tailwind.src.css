@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Applied to each card in the long repeating lists on the /logs/ pull page (death cards,
+   avoidable-hit groups, mechanics cards). The browser skips style/layout/paint for cards
+   scrolled out of view, so un-hiding a tab panel only pays for what's on screen instead of
+   every card at once. contain-intrinsic-size is a rough height placeholder for off-screen
+   cards; a small scroll-offset correction as they render in is expected.
+
+   Deliberately plain CSS, not `@layer utilities` -- a custom utility inside that layer is
+   tree-shaken away whenever no scanned template happens to reference it, which would silently
+   drop this. content-visibility/contain-intrinsic-size collide with nothing, so cascade order
+   here (after the utilities layer) is fine. */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 400px;
+}
+
+/* /logs/ pull-page death cards: the expensive timeline body ships inside an inert <template>
+   and is cloned in on first expand (fight.html), so a collapsed card is ~44px of chrome. The
+   `auto` keyword lets the browser remember the real (large) height once a card is opened. */
+.death-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}

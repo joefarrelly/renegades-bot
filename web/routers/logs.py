@@ -2400,6 +2400,47 @@ async def fight_detail(
     )
 
 
+_LAZY_FIGHT_TABS = ("details", "player", "avoidable", "mechanics")
+
+
+@router.get("/{report_id}/fights/{pull_number}/tab/{tab}", response_class=HTMLResponse)
+async def fight_tab(
+    request: Request,
+    report_id: int,
+    pull_number: int,
+    tab: str,
+    max_deaths: int = 3,
+    session: AsyncSession = Depends(get_session),
+    user: dict = Depends(require_officer),
+) -> HTMLResponse:
+    """Lazy-loaded body of one heavy tab (Details/Player/Avoidable/Mechanics) on the pull page.
+
+    fight.html renders only the Summary tab plus stubs; the browser fetches each other tab's
+    fragment on first open, the same pattern the Buffs and Positions tabs already use. A heavy
+    progression pull that rendered every tab eagerly was ~116k DOM nodes and hung Chrome on the
+    tab switch. max_deaths matches fight_detail's default and is forwarded to
+    _fight_view_context unchanged (it truncates the Details/Avoidable/Mechanics content).
+    """
+    if tab not in _LAZY_FIGHT_TABS:
+        raise HTTPException(status_code=404, detail="Unknown tab")
+    fight = await session.scalar(
+        select(Fight)
+        .where(Fight.pull_number == pull_number, Fight.report_id == report_id)
+        .options(selectinload(Fight.raw_events), selectinload(Fight.report))
+    )
+    if fight is None:
+        raise HTTPException(status_code=404, detail="Fight not found")
+    return templates.TemplateResponse(
+        f"logs/_fight_tab_{tab}.html",
+        {
+            "request": request,
+            "class_colors": CLASS_COLORS,
+            "fight": fight,
+            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
+        },
+    )
+
+
 async def _capture_position_window(
     fight: Fight,
     window: BossPositionWindow,

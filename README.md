@@ -26,6 +26,6 @@ Web admin: http://localhost:5010
 ## Tech
 
 - **Bot**: discord.py 2.x, async SQLAlchemy
-- **Web**: FastAPI + Jinja2 + Tailwind CDN, Google OAuth
+- **Web**: FastAPI + Jinja2 + Tailwind (compiled via `scripts/build_css.sh`), Google OAuth
 - **DB**: PostgreSQL, migrations via Alembic
 - **Infra**: Docker, deployed to VPS via GitHub Actions

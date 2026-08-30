@@ -7,7 +7,7 @@ Discord bot + FastAPI admin UI for the Renegades WoW raiding guild.
 Two services, one image (`Dockerfile`), shared Postgres via the `web` Docker network:
 
 - **bot**: discord.py 2.x, slash commands, async SQLAlchemy
-- **web**: FastAPI + Jinja2 + Tailwind CDN, Google OAuth (officers only)
+- **web**: FastAPI + Jinja2 + Tailwind (compiled), Google OAuth (officers only)
 - **shared/**: SQLAlchemy models and DB session used by both services
 
 ## Branch structure
@@ -34,6 +34,10 @@ Bot reloads on file change. Restart the bot service after changes to bot code:
 ```bash
 docker compose restart bot
 ```
+
+Tailwind is compiled to `web/static/css/app.css` (committed), not the runtime CDN. After
+changing Tailwind classes in any template, run `bash scripts/build_css.sh`; CI fails if the
+committed `app.css` is stale.
 
 ## Testing
 

@@ -1,0 +1,287 @@
+{% import "logs/_venom_fails.html" as venom_fails %}
+{% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
+{% macro collapsible_section(title, is_open=True, level='h2') -%}
+{# Named group ("group/section") rather than the plain "group" every nested collapsible
+   (e.g. _venom_fails.html's per-player stack_cap_cards) already uses -- with two levels of
+   plain .group[open], Tailwind's group-open: selector isn't scoped to the nearest ancestor,
+   so an inner card's chevron would flip to "open" as soon as this outer section itself opened,
+   regardless of its own state. Named groups keep each chevron reacting only to its own
+   <details>. #}
+<details {{ 'open' if is_open }} class="mb-6 group/section">
+  <summary class="flex items-center gap-2 cursor-pointer list-none mb-2">
+    <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open/section:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+    <{{ level }} class="{{ 'text-base' if level == 'h2' else 'text-sm' }} font-semibold text-gray-300 uppercase tracking-wide">{{ title }}</{{ level }}>
+  </summary>
+  {{ caller() }}
+</details>
+{%- endmacro %}
+{% macro last_used(seconds) %}{% if seconds is none %}never used{% elif seconds >= 60 %}used {{ (seconds // 60) | int }}m {{ (seconds % 60) | round | int }}s ago{% else %}used {{ seconds }}s ago{% endif %}{% endmacro %}
+{% macro ability_link(icon, ability_id, name, text_color='') %}
+{% set name = ability_display_names.get(ability_id, name) %}
+{% if icon %}
+<img src="https://wow.zamimg.com/images/wow/icons/small/{{ icon }}" class="w-4 h-4 rounded shrink-0" alt="">
+{% endif %}
+{% set reserved_pseudo_ability_ids = {1: 'Melee auto-attack', 3: 'Fall damage', 1292348: 'Eternal Venom stack cap'} %}
+{% if ability_id in reserved_pseudo_ability_ids %}
+{# WCL's reserved ids for a killing blow that isn't a real spell (auto-attack, fall damage,
+   ...) collide with unrelated real Wowhead spell pages (1 -> "Word of Recall", 3 -> "Word of
+   Mass Recall (old)"), so linking them would show a misleading tooltip. #}
+<span class="{{ text_color }}" title="{{ reserved_pseudo_ability_ids[ability_id] }} (no associated spell)">{{ name }}</span>
+{% elif ability_id %}
+<a href="https://www.wowhead.com/spell={{ ability_id }}" target="_blank" rel="noopener" class="hover:underline {{ text_color }}">{{ name }}</a>
+{% else %}
+<span class="{{ text_color }}">{{ name }}</span>
+{% endif %}
+{% endmacro %}
+{# death_label overrides a death's plain killing_ability text for a few boss-specific cases:
+   - Two killing_ability_ids on Twin Fangs both carry WCL's plain "Eternal Venom" name (see
+     bot/wcl_analysis.py:ETERNAL_VENOM_TICK_KILL_ABILITY_ID/ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID)
+     -- distinguished here so the death log shows a regular tick vs. hitting the stack cap.
+   - On The Coiled Altar, WCL never logs a real killing ability (Fall damage's pseudo id 3, or
+     nothing at all, shown as "Unknown Ability") for any reason other than falling off the
+     platform's edge -- Mind Control walking/jumping a player off it
+     (bot/wcl_analysis.py:coiled_altar_mind_control_deaths) and Hex Lord Malacrass's Deathguard
+     knockback (bot/wcl_analysis.py:coiled_altar_deathguard_deaths) are the two *confirmed*
+     causes, both shown together when a death matches both (e.g. mind-controlled right up to the
+     edge, then knocked the rest of the way off) -- every such death on this boss defaults to
+     "Fell off the platform" even when neither matches, rather than reading as an unexplained
+     death. #}
+{% macro death_label(death) -%}
+{%- if death.killing_ability_id == 1292348 -%}
+Eternal Venom (stack cap)
+{%- elif death.killing_ability_id == 1290480 -%}
+Eternal Venom (tick)
+{%- elif fight.boss_name == 'The Coiled Altar' and death.killing_ability_id in (none, 3) -%}
+{%- set causes = [] -%}
+{%- if death.timestamp_ms in coiled_altar_mind_control_deaths -%}
+{%- set _ = causes.append('Mind Control') -%}
+{%- endif -%}
+{%- if death.timestamp_ms in coiled_altar_deathguard_deaths -%}
+{%- set _ = causes.append('knockback') -%}
+{%- endif -%}
+Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
+{%- else -%}
+{{ death.killing_ability }}
+{%- endif -%}
+{% endmacro %}
+{% macro timeline_row(e, first) %}
+{% set row_bg = 'bg-red-950/30' if e.kind == 'damage' else ('bg-green-950/30' if e.kind == 'heal' else ('bg-purple-950/30' if e.kind == 'absorb' else 'bg-blue-950/30')) %}
+{% set text_color = 'text-red-300' if e.kind == 'damage' else ('text-green-300' if e.kind == 'heal' else ('text-purple-300' if e.kind == 'absorb' else 'text-blue-300')) %}
+<div class="flex items-center gap-2 px-2 py-1 text-xs {{ row_bg }} {{ 'border-t border-gray-800' if not first }}">
+  <span class="font-mono text-gray-400 w-24 shrink-0 text-right">{{ mmss(e.timestamp_ms) }} (-{{ '%.1f' | format(e.seconds_before_death) }}s)</span>
+  {{ ability_link(e.icon, e.ability_id, e.label, 'w-48 shrink-0 truncate ' + text_color) }}
+  {% if e.kind in ('damage', 'heal', 'absorb') %}
+  <span class="font-mono {{ text_color }} shrink-0 w-16 text-right">{{ '+' if e.kind == 'heal' else ('-' if e.kind == 'damage' else '') }}{{ '{:,}'.format(e.amount) }}</span>
+  <span class="flex-1"></span>
+  {% if e.hp_pct is not none %}
+  {% set hp_color = 'bg-green-500' if e.hp_pct >= 50 else ('bg-yellow-500' if e.hp_pct >= 20 else 'bg-red-500') %}
+  <span class="flex items-center gap-1.5 w-20 shrink-0">
+    <span class="h-1.5 flex-1 rounded-full bg-gray-800 overflow-hidden">
+      <span class="h-full block rounded-full {{ hp_color }}" style="width: {{ e.hp_pct }}%"></span>
+    </span>
+    <span class="font-mono text-gray-400 w-9 text-right">{{ e.hp_pct }}%</span>
+  </span>
+  {% else %}
+  <span class="w-20 shrink-0"></span>
+  {% endif %}
+  {% else %}
+  <span class="flex-1"></span>
+  <span class="text-blue-500 shrink-0 w-36 text-right">{{ 'gained' if e.kind == 'buff_applied' else 'faded' }}</span>
+  {% endif %}
+</div>
+{% endmacro %}
+{% macro group_soak_death_note(death) %}
+{% set soak = group_soak_death_context.get(death.player) %}
+{% if soak %}
+<span class="text-xs text-gray-400">
+  (Soak {{ soak.wave_number }}, soaked with
+  {% for p in soak.co_soakers %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% else %}no one else{% endfor %})
+</span>
+{% endif %}
+{% endmacro %}
+{% macro coiled_altar_soak_death_note(death) %}
+{% set ctx = coiled_altar_soak_death_context.get(death.player) %}
+{% if ctx %}
+<span class="text-xs text-gray-400">
+  {% if ctx.kind == 'unsoaked' %}
+  (too few soaked{% if ctx.co_soakers %}: {% for p in ctx.co_soakers %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %})
+  {% elif ctx.already_marked %}
+  (hit again before their own Guillotine mark fell off)
+  {% else %}
+  (soaked with {% for p in ctx.co_soakers %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% else %}no one else{% endfor %})
+  {% endif %}
+</span>
+{% endif %}
+{% endmacro %}
+{% macro coiled_altar_gravebound_death_note(death) %}
+{% if death.timestamp_ms in coiled_altar_gravebound_deaths %}
+<span class="text-xs text-gray-400">(didn't collect all their ghosts in time)</span>
+{% endif %}
+{% endmacro %}
+{% macro venom_stack_cap_death_note(death) %}
+{% set ctx = eternal_venom_stack_cap_context.get(death.timestamp_ms) %}
+{% if ctx %}
+{% set parts = [] %}
+{% if ctx.fails_by_kind.values() | sum %}{{ parts.append(venom_fails.venom_breakdown(ctx.fails_by_kind)) or '' }}{% endif %}
+{% if ctx.orb_explosions %}{{ parts.append(ctx.orb_explosions ~ ' orb explosion' ~ ('s' if ctx.orb_explosions != 1 else '')) or '' }}{% endif %}
+{% if ctx.missed_soaks %}{{ parts.append(ctx.missed_soaks ~ ' soak' ~ ('s' if ctx.missed_soaks != 1 else '') ~ ' missed') or '' }}{% endif %}
+{% if parts %}
+<span class="text-xs text-gray-400">({{ parts | join(', ') }})</span>
+{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro death_summary(death) %}
+{# A Mind Control death's real icon/spell id (1297445) is substituted in for its plain
+   killing_ability_icon/killing_ability_id (blank, or Fall damage's pseudo id 3, neither of
+   which has a real Wowhead spell page) wherever death_label relabels it. #}
+{% set is_mind_control_death = death.timestamp_ms in coiled_altar_mind_control_deaths %}
+<span class="text-gray-400 text-xs font-mono w-12 shrink-0">{{ mmss(death.timestamp_ms) }}</span>
+<span class="font-medium text-sm" style="color: {{ class_colors.get(death.class, '#ffffff') }}">{{ death.player }}</span>
+<span class="flex items-center gap-1 text-xs text-gray-400">
+  killed by
+  {{ ability_link(coiled_altar_mind_control_icon if is_mind_control_death else death.killing_ability_icon, 1297445 if is_mind_control_death else death.killing_ability_id, death_label(death), 'text-gray-300') }}
+  {% if death.killing_ability_overkill %}
+  <span class="text-gray-400">({{ '{:,}'.format(death.killing_ability_overkill) }} overkill)</span>
+  {% endif %}
+  {{ group_soak_death_note(death) }}
+  {{ venom_stack_cap_death_note(death) }}
+  {{ coiled_altar_soak_death_note(death) }}
+  {{ coiled_altar_gravebound_death_note(death) }}
+</span>
+{% set unused = death.cooldown_status | selectattr('available') | list %}
+{% if unused %}
+<span class="text-xs text-orange-500">{{ unused | length }} cooldown{{ 's' if unused | length != 1 else '' }} unused</span>
+{% endif %}
+{% endmacro %}
+{% macro death_card(death) %}
+{% if death.timeline %}
+{# The timeline body (the biggest thing on the Details/Player tabs -- 10s of per-tick events
+   per death, heal-groups expanded) ships inside this inert <template> and is cloned into the
+   card on first expand by fight.html's delegated `toggle` listener. Parsing it costs no render
+   tree / style / layout until then. #}
+<details class="death-card px-4 py-3 group">
+  <summary class="flex items-center gap-3 cursor-pointer list-none">
+    <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+    {{ death_summary(death) }}
+  </summary>
+
+  <template class="death-card-body">
+  <div class="mt-3">
+    <p class="text-xs text-gray-400 ml-16 mb-1.5">Timeline (damage in red, healing in green, absorbs in purple, buffs in blue), oldest &rarr; death:</p>
+    <div class="ml-16 mb-2 border border-gray-800 rounded max-w-xl">
+      {% for e in death.timeline %}
+      {% if e.kind == 'heal_group' %}
+      <details class="group/heal {{ 'border-t border-gray-800' if not loop.first }}">
+        <summary class="flex items-center gap-2 px-2 py-1 text-xs bg-green-950/30 cursor-pointer list-none">
+          <span class="font-mono text-gray-400 w-24 shrink-0 text-right">{{ mmss(e.heals[-1].timestamp_ms) }} (-{{ '%.1f' | format(e.heals[-1].seconds_before_death) }}s)</span>
+          <svg class="w-4 h-4 text-gray-400 shrink-0 transition-transform group-open/heal:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          <span class="w-48 shrink-0 truncate text-green-300">Healing ({{ e.heals | length }})</span>
+          {% set unique_heals = e.heals | groupby('label') %}
+          <span class="w-32 shrink-0 flex items-center gap-1 overflow-hidden">
+            {% for label, group in unique_heals[:6] %}
+            {% if group[0].icon %}
+            <img src="https://wow.zamimg.com/images/wow/icons/small/{{ group[0].icon }}" class="w-4 h-4 rounded shrink-0" alt="" title="{{ label }}">
+            {% endif %}
+            {% endfor %}
+            {% if unique_heals | length > 6 %}
+            <span class="text-gray-400">+{{ unique_heals | length - 6 }}</span>
+            {% endif %}
+          </span>
+          <span class="flex-1"></span>
+          {% set hp_samples = e.heals | selectattr('hp_pct', 'ne', none) | list %}
+          {% set last_hp_pct = hp_samples[-1].hp_pct if hp_samples else none %}
+          {% if last_hp_pct is not none %}
+          {% set hp_color = 'bg-green-500' if last_hp_pct >= 50 else ('bg-yellow-500' if last_hp_pct >= 20 else 'bg-red-500') %}
+          <span class="flex items-center gap-1.5 w-20 shrink-0">
+            <span class="h-1.5 flex-1 rounded-full bg-gray-800 overflow-hidden">
+              <span class="h-full block rounded-full {{ hp_color }}" style="width: {{ last_hp_pct }}%"></span>
+            </span>
+            <span class="font-mono text-gray-400 w-9 text-right">{{ last_hp_pct }}%</span>
+          </span>
+          {% else %}
+          <span class="w-20 shrink-0"></span>
+          {% endif %}
+        </summary>
+        <div>
+          {% for h in e.heals %}
+          {{ timeline_row(h, loop.first) }}
+          {% endfor %}
+        </div>
+      </details>
+      {% else %}
+      {{ timeline_row(e, loop.first) }}
+      {% endif %}
+      {% endfor %}
+    </div>
+
+    {% if death.active_defensive_buffs %}
+    <p class="text-xs text-gray-400 ml-16 mb-1">Active at time of death:</p>
+    <div class="flex flex-wrap gap-1 ml-16 mb-2">
+      {% for buff in death.active_defensive_buffs %}
+      <span class="text-xs px-1.5 py-0.5 rounded bg-green-950 border border-green-900 text-green-300">
+        {{ buff }}
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if death.cooldown_status %}
+    <p class="text-xs text-gray-400 ml-16 mb-1">Defensive cooldowns:</p>
+    <div class="flex flex-wrap gap-1 ml-16">
+      {% for cd in death.cooldown_status %}
+      {% if cd.available %}
+      <span class="flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-orange-950 border border-orange-900 font-semibold text-orange-300">
+      {% else %}
+      <span class="flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-400">
+      {% endif %}
+        {{ ability_link(cd.icon, cd.ability_id, cd.name) }}
+        <span class="font-normal {{ 'text-orange-500' if cd.available else 'text-gray-400' }}">({{ last_used(cd.seconds_since_use) }}{% if cd.used_at_hp_pct is not none %} at {{ cd.used_at_hp_pct }}% hp{% endif %})</span>
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  </template>
+</details>
+{% else %}
+<div class="cv-auto px-4 py-3 flex items-center gap-3">
+  {{ death_summary(death) }}
+</div>
+{% endif %}
+{% endmacro %}
+{% macro avoidable_hit_chip(hit) %}
+<span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-red-900 text-gray-300">
+  {{ mmss(hit.timestamp_ms) }}
+  <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>:
+  {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+  <span class="text-red-400 font-mono">-{{ '{:,}'.format(hit.amount) }}</span>
+  {% if hit.hp_pct_after is not none %}
+  <span class="text-gray-500">({{ hit.hp_pct_after }}% hp)</span>
+  {% endif %}
+</span>
+{% endmacro %}
+{% macro venom_hit_chip(hit) %}
+<span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-red-900 text-gray-300">
+  {{ mmss(hit.timestamp_ms) }}
+  {% if hit.kind == 'untargeted_frontal' %}
+  <span>Untargeted</span>
+  {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+  {% elif hit.kind == 'beam_hit' %}
+  {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+  {% else %}
+  <span>Wave hit</span>
+  {% if hit.rode_wave %}
+  <span class="text-orange-400" title="Stayed in the wave through more than one push instead of moving out after the first">(rode it)</span>
+  {% endif %}
+  {% endif %}
+</span>
+{% endmacro %}
+{% macro no_use_line(label, players) %}
+{% if players %}
+<p class="text-xs text-gray-400">{{ label }}:
+  {% for p in players %}
+  <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+  {% endfor %}
+</p>
+{% endif %}
+{% endmacro %}
