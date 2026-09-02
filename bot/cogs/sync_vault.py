@@ -363,24 +363,41 @@ def _dungeon_clears_this_week(
     ]
 
 
-def _merge_mplus_runs(
-    blizzard_runs: list[dict], raiderio_runs: list[dict]
-) -> list[dict]:
-    """Unions this week's keystone runs from Blizzard's own API and raider.io, deduped by
-    (dungeon_name, completed_timestamp) -- confirmed live (2026-08-21) that neither source alone
-    is reliably complete: Blizzard's `current_period.best_runs` is missing real, confirmed
+def _merge_mplus_runs(*run_lists: list[dict]) -> list[dict]:
+    """Unions any number of keystone-run lists, deduped by (dungeon_name, completed_timestamp),
+    with the first list's entry winning a tie. Used two ways: to combine Blizzard's own API with
+    raider.io within a single sync -- confirmed live (2026-08-21) that neither source alone is
+    reliably complete: Blizzard's `current_period.best_runs` is missing real, confirmed
     completions raider.io has, and raider.io (which depends on someone in the group having its
-    addon installed) is in turn missing at least one real completion Blizzard's own API has. Two
-    runs of the same dungeon completing in the same second is not realistically possible for one
-    character, so this key is safe without needing a fuzzy time window (contrast
-    bot/wcl_analysis.py's GROUP_SOAK_WAVE_WINDOW_MS-style matching, which needs one because WCL
-    events for a single moment can land a few ms apart across sources -- these two APIs each
-    report one second-precision timestamp per run, not multiple events to reconcile).
+    addon installed) is in turn missing at least one real completion Blizzard's own API has --
+    and to fold that combined list into the WeeklyVault row already on disk so the M+ row only
+    ever grows (see sync_vault below). Two runs of the same dungeon completing in the same second
+    is not realistically possible for one character, so this key is safe without needing a fuzzy
+    time window (contrast bot/wcl_analysis.py's GROUP_SOAK_WAVE_WINDOW_MS-style matching, which
+    needs one because WCL events for a single moment can land a few ms apart across sources --
+    these APIs each report one second-precision timestamp per run, not multiple events to
+    reconcile).
     """
     merged: dict[tuple[str, int], dict] = {}
-    for run in blizzard_runs + raiderio_runs:
-        key = (run["dungeon_name"], run["completed_timestamp"])
-        merged.setdefault(key, run)
+    for runs in run_lists:
+        for run in runs:
+            key = (run["dungeon_name"], run["completed_timestamp"])
+            merged.setdefault(key, run)
+    return list(merged.values())
+
+
+def _merge_dungeon_clears(*clear_lists: list[dict]) -> list[dict]:
+    """Unions any number of non-keystone dungeon-clear lists, deduped by
+    (dungeon_name, difficulty), first list winning a tie. Same "M+ row only ever grows" reason as
+    _merge_mplus_runs: encounters/dungeons `last_kill_timestamp` is per-season, not per-period,
+    so unlike keystone runs a missed week could in principle be re-derived, but folding into the
+    stored row keeps both halves of the M+ row consistent and costs nothing.
+    """
+    merged: dict[tuple[str, str], dict] = {}
+    for clears in clear_lists:
+        for clear in clears:
+            key = (clear["dungeon_name"], clear["difficulty"])
+            merged.setdefault(key, clear)
     return list(merged.values())
 
 
@@ -538,8 +555,18 @@ async def sync_vault() -> tuple[int, int]:
                         if qid in completed_quest_ids
                     ]
                 existing.raid_kills = raid_kills
-                existing.mplus_runs = mplus_runs
-                existing.dungeon_clears = dungeon_clears
+                # Accrue rather than replace: Blizzard only exposes the *current* M+ period, so
+                # once it rolls at reset there is nothing to re-derive last week's runs from. A
+                # sync that lands after Blizzard's period boundary but before this row stops
+                # being `current_week_start()`'s row (the two are not aligned to the minute)
+                # would otherwise overwrite a full week's `mplus_runs` with the now-empty
+                # source. Folding into what's on disk means the M+ row only ever grows.
+                existing.mplus_runs = _merge_mplus_runs(
+                    existing.mplus_runs or [], mplus_runs
+                )
+                existing.dungeon_clears = _merge_dungeon_clears(
+                    existing.dungeon_clears or [], dungeon_clears
+                )
                 existing.world_clears = _world_clears_this_week(
                     delve_stats, existing.world_baseline
                 )
