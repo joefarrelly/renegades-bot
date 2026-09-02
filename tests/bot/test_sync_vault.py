@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 
 from bot.cogs.sync_vault import (
     _dungeon_clears_this_week,
+    _merge_dungeon_clears,
     _merge_mplus_runs,
     _mplus_runs_this_week,
 )
@@ -106,6 +107,47 @@ def test_merge_mplus_runs_keeps_separate_completions_of_same_dungeon() -> None:
 
 def test_merge_mplus_runs_empty_sources() -> None:
     assert _merge_mplus_runs([], []) == []
+
+
+def test_merge_mplus_runs_folds_new_runs_into_stored_row() -> None:
+    stored = [_run("Murder Row", 10, 1000)]
+    fresh = [_run("Kings' Rest", 12, 2000)]
+    merged = _merge_mplus_runs(stored, fresh)
+    assert {(r["dungeon_name"], r["completed_timestamp"]) for r in merged} == {
+        ("Murder Row", 1000),
+        ("Kings' Rest", 2000),
+    }
+
+
+def test_merge_mplus_runs_keeps_stored_row_when_fresh_source_is_empty() -> None:
+    # The reset-window bug: a sync after Blizzard's period rolled but before this stopped being
+    # current_week_start()'s row used to overwrite a full week's runs with the empty source.
+    stored = [_run("Murder Row", 10, 1000), _run("Kings' Rest", 11, 2000)]
+    assert _merge_mplus_runs(stored, []) == stored
+
+
+def test_merge_mplus_runs_stored_row_wins_tie() -> None:
+    stored = [_run("Murder Row", 12, 1000)]
+    fresh = [_run("Murder Row", 2, 1000)]  # same key, downgraded level
+    assert _merge_mplus_runs(stored, fresh) == stored
+
+
+def test_merge_dungeon_clears_unions_and_dedupes_by_dungeon_and_difficulty() -> None:
+    stored = [{"dungeon_name": "Murder Row", "difficulty": "HEROIC"}]
+    fresh = [
+        {"dungeon_name": "Murder Row", "difficulty": "HEROIC"},
+        {"dungeon_name": "Kings' Rest", "difficulty": "MYTHIC"},
+    ]
+    merged = _merge_dungeon_clears(stored, fresh)
+    assert {(c["dungeon_name"], c["difficulty"]) for c in merged} == {
+        ("Murder Row", "HEROIC"),
+        ("Kings' Rest", "MYTHIC"),
+    }
+
+
+def test_merge_dungeon_clears_keeps_stored_row_when_fresh_source_is_empty() -> None:
+    stored = [{"dungeon_name": "Murder Row", "difficulty": "HEROIC"}]
+    assert _merge_dungeon_clears(stored, []) == stored
 
 
 def test_mplus_runs_this_week_keeps_run_in_window() -> None:
