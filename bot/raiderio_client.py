@@ -64,3 +64,44 @@ async def fetch_character_mplus_weekly_runs(
         ]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return []
+
+
+async def fetch_character_mplus_previous_weekly_runs(
+    client: httpx.AsyncClient, realm: str, name: str
+) -> list[dict]:
+    """The same shape as fetch_character_mplus_weekly_runs, but for the week that just ended
+    (`mythic_plus_previous_weekly_highest_level_runs`). Blizzard's own API only ever exposes the
+    *current* M+ period, so this is the only way to recover a character's completed keystone runs
+    for last week once reset has passed: available for the previous week only, and gone once the
+    week after that begins. Same failure-tolerance contract as the sibling function: any error
+    returns `[]`.
+    """
+    try:
+        resp = await client.get(
+            f"{BASE_URL}/characters/profile",
+            params={
+                "region": settings.bnet_region,
+                "realm": realm,
+                "name": name,
+                "fields": "mythic_plus_previous_weekly_highest_level_runs",
+            },
+        )
+        if resp.status_code == 404:
+            return []
+        resp.raise_for_status()
+        runs = resp.json().get("mythic_plus_previous_weekly_highest_level_runs", [])
+        return [
+            {
+                "dungeon_name": run["dungeon"],
+                "keystone_level": run["mythic_level"],
+                "completed_timestamp": int(
+                    datetime.datetime.fromisoformat(
+                        run["completed_at"].replace("Z", "+00:00")
+                    ).timestamp()
+                    * 1000
+                ),
+            }
+            for run in runs
+        ]
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return []
