@@ -251,7 +251,9 @@ async def _unclaimed_candidates(session: AsyncSession) -> list[dict]:
         )
     )
     async with httpx.AsyncClient(timeout=15) as client:
-        return await find_unclaimed_feedback_members(client, linked_ids)
+        return await find_unclaimed_feedback_members(
+            client, linked_ids, include_officers=True
+        )
 
 
 def _discord_cell_fragment(
