@@ -12,7 +12,7 @@
         class="bg-gray-800 border border-gray-700 rounded px-1.5 py-1 text-xs text-white focus:outline-none focus:border-yellow-500 cursor-pointer">
         <option value="" disabled selected>Pick a Discord user…</option>
         {% for c in unclaimed_candidates %}
-        <option value="{{ c.id }}">@{{ c.tag }} (#{{ c.channel_name }})</option>
+        <option value="{{ c.id }}">@{{ c.tag }}{% if c.is_officer %} (officer){% endif %}{% if c.channel_name %} (#{{ c.channel_name }}){% endif %}</option>
         {% endfor %}
       </select>
       <button type="submit" data-loading="Linking…"

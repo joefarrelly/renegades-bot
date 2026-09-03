@@ -121,14 +121,21 @@ async def fetch_all_guild_member_tags(client: httpx.AsyncClient) -> dict[str, st
 
 
 def _channel_member_candidates(
-    channel: dict[str, Any], members_by_id: dict[str, dict[str, Any]]
+    channel: dict[str, Any],
+    members_by_id: dict[str, dict[str, Any]],
+    include_officers: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return the non-bot, non-officer Discord members with explicit view access to a single
-    Feedbacks channel, resolved entirely from the pre-fetched `members_by_id` (see
-    _all_guild_members): no further API calls. Each candidate carries the channel's own id
-    (`channel_id`) so callers can stamp it onto `Raider.feedback_channel_id` at link time,
-    rather than re-deriving the channel by name (which breaks for a channel named after an
-    alt/nickname) on every future notification.
+    """Return the non-bot Discord members with explicit view access to a single Feedbacks
+    channel, resolved entirely from the pre-fetched `members_by_id` (see _all_guild_members):
+    no further API calls. Each candidate carries the channel's own id (`channel_id`) so callers
+    can stamp it onto `Raider.feedback_channel_id` at link time, rather than re-deriving the
+    channel by name (which breaks for a channel named after an alt/nickname) on every future
+    notification, plus an `is_officer` flag.
+
+    Officers are excluded unless `include_officers` is set: the auto-match path skips them so an
+    officer lurking in someone else's channel can't cause a silent mislink, but the by-hand
+    unclaimed-members picker includes them, since a raider who is also an officer would
+    otherwise be unlinkable.
     """
     member_ids = [
         overwrite["id"]
@@ -145,13 +152,17 @@ def _channel_member_candidates(
             continue
         if member["user"].get("bot"):
             continue
-        if officer_role_ids.intersection(int(r) for r in member["roles"]):
+        is_officer = bool(
+            officer_role_ids.intersection(int(r) for r in member["roles"])
+        )
+        if is_officer and not include_officers:
             continue
         candidates.append(
             {
                 "id": user_id,
                 "tag": _user_tag(member["user"]),
                 "channel_id": channel["id"],
+                "is_officer": is_officer,
             }
         )
 
@@ -180,13 +191,22 @@ async def find_feedback_channel_candidates(
 
 
 async def find_unclaimed_feedback_members(
-    client: httpx.AsyncClient, linked_discord_ids: set[str]
+    client: httpx.AsyncClient,
+    linked_discord_ids: set[str],
+    include_officers: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return every non-bot, non-officer Discord member with view access to any Feedbacks
-    channel, excluding ids already linked to a raider. Used for picking a raider's Discord
-    account by hand when "Link via feedback channel" can't resolve a single candidate (e.g.
-    a channel with 2+ members, or one whose name doesn't match the character exactly). A
-    member is only ever listed once even if they have access to more than one channel.
+    """Return every non-bot Discord member with view access to any Feedbacks channel,
+    excluding ids already linked to a raider. Used for picking a raider's Discord account by
+    hand when "Link via feedback channel" can't resolve a single candidate (e.g. a channel
+    with 2+ members, or one whose name doesn't match the character exactly). A member is only
+    ever listed once even if they have access to more than one channel.
+
+    When `include_officers` is set, officers are also included: those with a per-member
+    overwrite on a Feedbacks channel keep that channel, and every other officer in the guild
+    is appended with no channel (`channel_id`/`channel_name` None), since officers normally
+    reach these channels through a role overwrite and so never show up as a per-member
+    overwrite. Without this, a raider who is also an officer can't be linked from this picker
+    at all.
     """
     channels = await _feedback_channels(client)
     if channels is None:
@@ -195,9 +215,35 @@ async def find_unclaimed_feedback_members(
     members_by_id = await _all_guild_members(client)
     seen: dict[str, dict[str, Any]] = {}
     for channel in channels:
-        for candidate in _channel_member_candidates(channel, members_by_id):
+        for candidate in _channel_member_candidates(
+            channel, members_by_id, include_officers
+        ):
             if candidate["id"] in linked_discord_ids or candidate["id"] in seen:
                 continue
             seen[candidate["id"]] = {**candidate, "channel_name": channel["name"]}
 
-    return sorted(seen.values(), key=lambda c: c["channel_name"])
+    if include_officers:
+        officer_role_ids = settings.officer_role_id_set()
+        for user_id, member in members_by_id.items():
+            if user_id in linked_discord_ids or user_id in seen:
+                continue
+            if member["user"].get("bot"):
+                continue
+            if not officer_role_ids.intersection(int(r) for r in member["roles"]):
+                continue
+            seen[user_id] = {
+                "id": user_id,
+                "tag": _user_tag(member["user"]),
+                "channel_id": None,
+                "is_officer": True,
+                "channel_name": None,
+            }
+
+    return sorted(
+        seen.values(),
+        key=lambda c: (
+            c["channel_name"] is None,
+            c["channel_name"] or "",
+            c["tag"].lower(),
+        ),
+    )
