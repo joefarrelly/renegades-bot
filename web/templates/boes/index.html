@@ -14,6 +14,15 @@
 </p>
 {% else %}
 
+<label class="flex items-center gap-2 mb-4 text-sm text-gray-300 cursor-pointer select-none w-fit">
+  <span class="relative inline-block w-9 h-5 shrink-0">
+    <input type="checkbox" id="show-settled" class="peer sr-only">
+    <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
+    <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
+  </span>
+  Show fully settled
+</label>
+
 <div class="overflow-x-auto">
   <table class="w-full text-sm">
     <thead>
@@ -32,7 +41,7 @@
     </thead>
     <tbody class="divide-y divide-gray-800">
       {% for boe in boes %}
-      <tr class="align-top">
+      <tr class="align-top" data-settled="{{ '1' if boe.sold_at and boe.gold_traded and boe.guild_cut_deposited else '0' }}">
         <td class="py-3 pr-4 font-medium" style="color: {{ class_colors.get(boe.raider.wow_class, '#ffffff') }}">{{ boe.raider.character_name }}</td>
         <td class="py-3 pr-4">
           {% if boe.difficulty == 'Mythic' %}
@@ -143,6 +152,9 @@
     </tbody>
   </table>
 </div>
+<p id="all-settled-msg" class="text-gray-400 mt-4" hidden>
+  Every BoE here is fully settled. Toggle &ldquo;Show fully settled&rdquo; to see them.
+</p>
 {% endif %}
 
 <script>
@@ -159,6 +171,25 @@
       hidden.value = display.value.replace(/\D/g, '');
     });
   });
+
+  const showSettled = document.getElementById('show-settled');
+  if (showSettled) {
+    const rows = document.querySelectorAll('tbody tr[data-settled]');
+    const emptyMsg = document.getElementById('all-settled-msg');
+
+    const applyFilter = () => {
+      let visible = 0;
+      rows.forEach(row => {
+        const hide = !showSettled.checked && row.dataset.settled === '1';
+        row.hidden = hide;
+        if (!hide) visible += 1;
+      });
+      emptyMsg.hidden = visible > 0;
+    };
+
+    showSettled.addEventListener('change', applyFilter);
+    applyFilter();
+  }
 </script>
 
 {% endblock %}
