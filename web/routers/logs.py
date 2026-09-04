@@ -337,6 +337,7 @@ from bot.wcl_analysis import (
     lost_explorers_mighty_thud_soaks,
     serpents_bite_soaks,
     spectral_coils_soak_pairs,
+    sszorak_mutilate_soaks,
     ulatek_caustic_waves_hits,
     ulatek_egg_outside_pickups,
     ulatek_egg_pickups,
@@ -1180,6 +1181,11 @@ async def _fight_mechanics_context(
     lost_explorers_mighty_thud = lost_explorers_mighty_thud_soaks(
         raw.damage_taken, full_deaths_by_player, actor_lookup, roster
     )
+    # Untruncated damage_taken/full_deaths_by_player, same reasoning as above -- a missed Mutilate
+    # soak is a missed soak no matter how many deaths came before it.
+    sszorak_mutilate = sszorak_mutilate_soaks(
+        raw.damage_taken, full_deaths_by_player, actor_lookup, roster
+    )
 
     # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
     # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
@@ -1306,6 +1312,7 @@ async def _fight_mechanics_context(
         or entombed_protovenom_eruptions
         or entombed_mark_violations
         or lost_explorers_mighty_thud
+        or sszorak_mutilate
     )
 
     return {
@@ -1350,6 +1357,7 @@ async def _fight_mechanics_context(
         "entombed_protovenom_eruptions": entombed_protovenom_eruptions,
         "entombed_mark_violations": entombed_mark_violations,
         "lost_explorers_mighty_thud_soaks": lost_explorers_mighty_thud,
+        "sszorak_mutilate_soaks": sszorak_mutilate,
         "has_mechanics": has_mechanics,
     }
 

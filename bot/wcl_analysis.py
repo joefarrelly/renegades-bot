@@ -5216,6 +5216,120 @@ def lost_explorers_mighty_thud_soaks(
     return occurrences
 
 
+# Sszorak-specific: Mutilate is one of a handful of boss abilities cast in a random order each
+# pull, and unlike the others it splits the raid into two groups that get hit (and marked with a
+# Mutilated Gash debuff) one after the other -- everyone should land in one of the two waves, same
+# "did the raid cover the whole roster across N waves" reconciliation as Twin Fangs' Group Soak,
+# just two waves instead of three. Unlike Group Soak the two waves are never a fixed raid-wide
+# split -- who lands in wave 1 vs wave 2 reshuffles every occurrence (confirmed against real
+# pulls).
+SSZORAK_MUTILATE_DAMAGE_ABILITY_ID = 1285999
+# Confirmed against real ingested pulls (fights 1350/1351/1352/1905, "Sszorak"): hits landing on
+# the same wave are 0-21ms apart, the second wave of the same occurrence follows 3970-12500ms
+# later, and the mechanic always fires an even number of waves with no ambiguity about where one
+# occurrence ends and the next begins -- so occurrences are simply chunked two waves at a time,
+# the same convention group_soak_sequences uses for its three-wave sets.
+SSZORAK_MUTILATE_WAVE_WINDOW_MS = 500
+
+
+def sszorak_mutilate_soaks(
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every occurrence of Sszorak's Mutilate, grouped into two-wave sets (the ability hitting one
+    group of the raid, then a different group a few seconds later). Empty for every boss but
+    Sszorak, since SSZORAK_MUTILATE_DAMAGE_ABILITY_ID never appears elsewhere.
+
+    Same reconciliation as Twin Fangs' Group Soak (``group_soak_sequences``), just two waves
+    instead of three: each occurrence carries `missed_entirely` (roster members hit by neither
+    wave despite being alive when the occurrence began -- a real assignment miss) and `dead`
+    (roster members hit by neither wave because they were already dead, via deaths_by_player keyed
+    by player name, so a wipe/earlier death doesn't read as a wrong-group assignment).
+
+    Damage events within SSZORAK_MUTILATE_WAVE_WINDOW_MS of each other are one wave; every two
+    consecutive waves are one occurrence (a wipe mid-mechanic can leave a trailing occurrence with
+    just one wave).
+    """
+    events = [
+        e
+        for e in damage_taken
+        if e.get("abilityGameID") == SSZORAK_MUTILATE_DAMAGE_ABILITY_ID
+        and e.get("type") == "damage"
+    ]
+    if not events:
+        return []
+    events = sorted(events, key=lambda e: e["timestamp"])
+
+    waves: list[list[dict[str, Any]]] = []
+    for event in events:
+        if (
+            waves
+            and event["timestamp"] - waves[-1][-1]["timestamp"]
+            <= SSZORAK_MUTILATE_WAVE_WINDOW_MS
+        ):
+            waves[-1].append(event)
+        else:
+            waves.append([event])
+
+    wave_summaries = []
+    for wave_events in waves:
+        soaked_ids = {e["targetID"] for e in wave_events}
+        soaked = sorted(
+            (
+                {
+                    "player": actor_lookup[tid]["name"],
+                    "class": actor_lookup[tid].get("class"),
+                }
+                for tid in soaked_ids
+                if tid in actor_lookup
+            ),
+            key=lambda p: p["player"],
+        )
+        timestamp_ms = wave_events[0]["timestamp"]
+        wave_summaries.append({"timestamp_ms": timestamp_ms, "soaked": soaked})
+
+    occurrences = []
+    for i in range(0, len(wave_summaries), 2):
+        chunk = wave_summaries[i : i + 2]
+        for wave_number, wave in enumerate(chunk, start=1):
+            wave["wave_number"] = wave_number
+        first_ts = chunk[0]["timestamp_ms"]
+        soaked_anywhere = {p["player"] for wave in chunk for p in wave["soaked"]}
+        not_soaked = [r for r in roster if r["name"] not in soaked_anywhere]
+        missed_entirely = sorted(
+            (
+                {"player": r["name"], "class": r["class"]}
+                for r in not_soaked
+                if not (
+                    r["name"] in deaths_by_player
+                    and deaths_by_player[r["name"]]["timestamp_ms"] <= first_ts
+                )
+            ),
+            key=lambda p: p["player"],
+        )
+        dead = sorted(
+            (
+                {"player": r["name"], "class": r["class"]}
+                for r in not_soaked
+                if r["name"] in deaths_by_player
+                and deaths_by_player[r["name"]]["timestamp_ms"] <= first_ts
+            ),
+            key=lambda p: p["player"],
+        )
+        occurrences.append(
+            {
+                "occurrence": i // 2 + 1,
+                "start_timestamp_ms": first_ts,
+                "waves": chunk,
+                "missed_entirely": missed_entirely,
+                "dead": dead,
+            }
+        )
+    return occurrences
+
+
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
 # mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
 # Boss.name -- same matching convention as _fight_view_context's boss lookup in
@@ -5549,6 +5663,20 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "than splitting into subgroups. Each of the three waves is reconciled against "
                 "the full roster on its own: who got hit, who was alive but missed it, and who "
                 "was already dead. Shown per occurrence on the Mechanics tab."
+            ),
+        },
+    ],
+    "sszorak": [
+        {
+            "title": "Mutilate soaks",
+            "description": (
+                "Mutilate is one of a handful of boss abilities cast in a random order each "
+                "pull, and unlike the others it splits the raid into two groups hit one after "
+                "the other. Same reconciliation as Twin Fangs' Group Soak, just two waves "
+                "instead of three: who was in each wave, who was alive but in neither (a real "
+                "assignment miss), and who was already dead. Unlike Group Soak, the two waves "
+                "are never a fixed raid-wide split -- who lands in wave 1 vs wave 2 reshuffles "
+                "every occurrence. Shown per occurrence on the Mechanics tab."
             ),
         },
     ],
