@@ -641,3 +641,323 @@
     {% endif %}
   {% endcall %}
   {% endif %}
+  {% if entombed_mark_violations %}
+  {% call collapsible_section('Mark violations') %}
+    <p class="text-sm text-gray-400 mb-3">
+      A player should only ever be gaining Mark of Acid on the Left or Mark of Blood on the
+      Right (see below) -- gaining the other side's Mark means they wandered near the wrong
+      Sentinel. Which Mark a side owes flips at each intermission swap, with 8s of grace after
+      the swap excluded (the Sentinels take a moment to walk across and re-mark everyone).
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for v in entombed_mark_violations %}
+      <div class="px-3 py-2 text-sm">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span style="color: {{ class_colors.get(v.class, '#ffffff') }}">{{ v.player }}</span>
+          <span class="text-gray-500 text-xs uppercase tracking-wide">{{ v.side }}</span>
+          <span>gained</span>
+          {{ ability_link(v.icon, v.ability_id, v.ability) }}
+          <span>instead of {{ v.expected_ability }}</span>
+        </div>
+        <div class="text-gray-500 text-xs mt-0.5">
+          {{ mmss(v.timestamp_ms) }}{% if v.count > 1 %}, {{ v.count }}x through {{ mmss(v.last_timestamp_ms) }}{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if entombed_green_circle_soaks %}
+  {% call collapsible_section('Green circle soaks') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Toxic Droplets: lots of small circles spawn and everyone helps soak them, taking as many
+      as they can survive. Pull total per player, no pass or fail. Side is fixed for the pull
+      (Mark of Acid is Left, Mark of Blood is Right); only the Sentinels swap at intermissions.
+    </p>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {% for label in ['Left', 'Right', 'Unknown'] %}
+      {% set side_players = entombed_green_circle_soaks | selectattr('side', 'equalto', label) | list %}
+      {% if side_players %}
+      <div>
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">
+          {{ label }} <span class="text-gray-600 normal-case">({{ side_players | sum(attribute='soaked') }} soaked)</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          {% for p in side_players %}
+          <div class="flex items-center justify-between bg-gray-800/60 rounded px-2 py-1 text-sm">
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            <span class="font-mono text-xs {{ 'text-red-400' if p.soaked == 0 else 'text-gray-300' }}">{{ p.soaked }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% macro entombed_miasma_card(occ, side, number, class_colors) %}
+  <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+      <span class="text-gray-400 uppercase tracking-wide">{{ side }} soak {{ number }}</span>
+      <span class="font-mono text-gray-500">{{ mmss(occ.timestamp_ms) }}</span>
+      {% if not occ.complete %}
+      <span class="text-gray-600">(pull ended before the hit)</span>
+      {% endif %}
+      <span class="text-gray-600">&middot;</span>
+      <span class="text-gray-500">
+        {{ occ.soaked | length }} soaked{% if occ.missed %}, <span class="text-red-400">{{ occ.missed | length }} missed</span>{% endif %}{% if occ.dead %}, {{ occ.dead | length }} dead{% endif %}
+      </span>
+    </div>
+    <div class="text-xs mb-1.5">
+      <span class="text-gray-400">Marked:</span>
+      <span style="color: {{ class_colors.get(occ.marked_class, '#ffffff') }}">{{ occ.marked_player }}</span>
+    </div>
+    <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked ({{ occ.soaked | length }})</div>
+    <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm mb-1.5">
+      {% for p in occ.soaked %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+      {% else %}
+      <span class="text-gray-600">nobody</span>
+      {% endfor %}
+    </div>
+    <div class="text-xs">
+      <span class="{{ 'text-red-400' if occ.missed else 'text-gray-400' }}">Didn't soak:</span>
+      {% for p in occ.missed %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">,</span>{% endif %}
+      {% else %}
+      <span class="{{ 'text-green-400' if occ.complete else 'text-gray-600' }}">{{ 'everyone soaked' if occ.complete else 'not judged (pull ended at the mark)' }}</span>
+      {% endfor %}
+    </div>
+    <div class="text-xs mt-1">
+      <span class="text-gray-400">Dead:</span>
+      {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">,</span>{% endif %}
+      {% else %}
+      <span class="text-gray-600">none</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endmacro %}
+  {% if entombed_big_soaks %}
+  {% call collapsible_section('Unstable Miasma soaks') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Unstable Miasma marks one player, then a few seconds later hits that player's whole side,
+      split across everyone stacked in it. Each occurrence reconciles that side's 10: who soaked,
+      who was alive but didn't, who was already dead. Soakers are read from the hit itself, not
+      the 8-capped Clinging Murk debuff it leaves behind.
+    </p>
+    {% set left_soaks = entombed_big_soaks | selectattr('side_label', 'equalto', 'Left') | list %}
+    {% set right_soaks = entombed_big_soaks | selectattr('side_label', 'equalto', 'Right') | list %}
+    {% set unknown_soaks = entombed_big_soaks | selectattr('side_label', 'equalto', 'Unknown') | list %}
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="space-y-3">
+        {% for occ in left_soaks %}
+        {{ entombed_miasma_card(occ, 'Left', loop.index, class_colors) }}
+        {% endfor %}
+      </div>
+      <div class="space-y-3">
+        {% for occ in right_soaks %}
+        {{ entombed_miasma_card(occ, 'Right', loop.index, class_colors) }}
+        {% endfor %}
+      </div>
+    </div>
+    {% if unknown_soaks %}
+    <div class="space-y-3 mt-3">
+      {% for occ in unknown_soaks %}
+      {{ entombed_miasma_card(occ, 'Unknown', loop.index, class_colors) }}
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endcall %}
+  {% endif %}
+  {% if entombed_helical_toxins_numbers %}
+  {% call collapsible_section('Helical Toxins numbers') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Everyone gets a number and has to pair up with someone else's to reach a fixed total, or
+      take damage for every point short. The number is never a real Warcraft Logs stack (only a
+      client-side display), so it's read from the resulting hit's damage instead, which lands in
+      clean multiples of a per-pull base amount.
+    </p>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {% for occ in entombed_helical_toxins_numbers %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center gap-2 mb-2 text-xs">
+          <span class="text-gray-400 uppercase tracking-wide">Intermission {{ occ.occurrence }}</span>
+          <span class="font-mono text-gray-500">{{ mmss(occ.timestamp_ms) }}</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          {% for p in occ.players %}
+          <div class="flex items-center justify-between bg-gray-800/60 rounded px-2 py-1 text-sm">
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            <span class="font-mono text-xs text-gray-300">{{ p.number }}</span>
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.unmatched %}
+        <div class="text-xs text-gray-600 pt-2 mt-2 border-t border-gray-800">
+          No number read (usually resolved before the first tick landed):
+          {% for p in occ.unmatched %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if occ.dead %}
+        <div class="text-xs text-gray-600 pt-2 mt-2 border-t border-gray-800">
+          Already dead before this intermission:
+          {% for p in occ.dead %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if entombed_helical_toxins_collisions %}
+  {% call collapsible_section('Helical Toxins collisions') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Who collided with whom, in order. A resolved pair's numbers summed to 4 and the debuff
+      just dropped off; a failed pair's didn't, and both players are tainted for the rest of the
+      intermission &mdash; they can never resolve themselves, but can go on to taint someone
+      else's correct pairing too, so order matters. Stranded players never landed a collision at
+      all, right or wrong.
+    </p>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {% for occ in entombed_helical_toxins_collisions %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-2">Intermission {{ occ.occurrence }}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          {% for c in occ.collisions %}
+          <div class="flex items-center gap-2 flex-wrap bg-gray-800/60 rounded px-2 py-1 text-sm">
+            <span class="font-mono text-xs text-gray-500 shrink-0">{{ mmss(c.timestamp_ms) }}</span>
+            {% if c.outcome == 'resolved' %}
+            <span class="text-xs uppercase tracking-wide text-green-400 shrink-0">Resolved</span>
+            {% else %}
+            <span class="text-xs uppercase tracking-wide text-red-400 shrink-0">Failed</span>
+            {% endif %}
+            {% for p in c.players %}
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">+</span>{% endif %}
+            {% endfor %}
+            {% if c.stack %}
+            <span class="text-xs text-gray-500">(stack {{ c.stack }})</span>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.stranded %}
+        <div class="text-xs text-gray-600 pt-2 mt-2 border-t border-gray-800">
+          Stranded (no collision at all):
+          {% for p in occ.stranded %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if occ.dead %}
+        <div class="text-xs text-gray-600 pt-2 mt-2 border-t border-gray-800">
+          Already dead before this intermission:
+          {% for p in occ.dead %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if entombed_protovenom_pairs %}
+  {% call collapsible_section('Shifting Protovenom pairs') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Mythic only. 8 players are marked each set, usually 4 per side, and have to find a
+      same-side partner and clear together &mdash; unlike Helical Toxins this debuff never
+      expires or re-stacks on its own, it just sits until cleared. Sets are this mechanic's own
+      marking cadence, not real boss intermissions. A player rarely gets marked with the other
+      side's circle by mistake (5/3 instead of 4/4); when that happens the pair is grouped with
+      the side that was short a partner, and the stray player's real side is shown in
+      <span class="text-yellow-500">yellow</span> next to their name. See Protovenom Eruptions
+      below for the separate, unrelated punishment for getting too close to an unmarked player.
+    </p>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {% for occ in entombed_protovenom_pairs %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-2">Set {{ occ.occurrence }}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {% for label in ['Left', 'Right'] %}
+          {% set side_pairs = occ.pairs | selectattr('side', 'equalto', label) | list %}
+          {% if side_pairs %}
+          <div>
+            <div class="text-xs text-gray-500 uppercase tracking-wide mb-1.5">{{ label }}</div>
+            <div class="space-y-1.5">
+              {% for p in side_pairs %}
+              <div class="flex items-center gap-2 flex-wrap bg-gray-800/60 rounded px-2 py-1 text-sm">
+                <span class="font-mono text-xs text-gray-500 shrink-0">{{ mmss(p.timestamp_ms) }}</span>
+                {% for pl in p.players %}
+                <span style="color: {{ class_colors.get(pl.class, '#ffffff') }}">{{ pl.player }}</span>{% if pl.stray_side %}<span class="text-yellow-500 text-xs" title="Marked on {{ pl.stray_side }} by mistake">({{ pl.stray_side }})</span>{% endif %}{% if not loop.last %}<span class="text-gray-500">+</span>{% endif %}
+                {% endfor %}
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+        {% set unlabeled_pairs = occ.pairs | rejectattr('side') | list %}
+        {% if unlabeled_pairs %}
+        <div class="mt-3">
+          <div class="text-xs text-gray-500 uppercase tracking-wide mb-1.5">Unknown side</div>
+          <div class="space-y-1.5">
+            {% for p in unlabeled_pairs %}
+            <div class="flex items-center gap-2 flex-wrap bg-gray-800/60 rounded px-2 py-1 text-sm">
+              <span class="font-mono text-xs text-gray-500 shrink-0">{{ mmss(p.timestamp_ms) }}</span>
+              {% for pl in p.players %}
+              <span style="color: {{ class_colors.get(pl.class, '#ffffff') }}">{{ pl.player }}</span>{% if pl.stray_side %}<span class="text-yellow-500 text-xs" title="Marked on {{ pl.stray_side }} by mistake">({{ pl.stray_side }})</span>{% endif %}{% if not loop.last %}<span class="text-gray-500">+</span>{% endif %}
+              {% endfor %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        {% if occ.unresolved %}
+        <div class="text-xs text-red-400 pt-2 mt-2 border-t border-gray-800">
+          Never cleared (pull ended still marked):
+          {% for p in occ.unresolved %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if entombed_protovenom_eruptions %}
+  {% call collapsible_section('Protovenom Eruptions') %}
+    <p class="text-sm text-gray-400 mb-3">
+      A marked Shifting Protovenom player got too close to an unmarked one, triggering an AoE hit
+      on everyone caught in it. Unrelated to whether the offending player goes on to clear
+      correctly &mdash; this is a separate mistake, not a consequence of failing to pair.
+      Timestamps show tenths of a second, since two separate eruptions can land less than a
+      second apart.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for e in entombed_protovenom_eruptions %}
+      <div class="flex items-center gap-2 flex-wrap px-3 py-1.5 text-sm">
+        <span class="font-mono text-xs text-gray-500 shrink-0">{{ mmss(e.timestamp_ms) }}.{{ '%01d' | format((e.timestamp_ms % 1000) // 100) }}</span>
+        <span class="text-xs uppercase tracking-wide text-red-400 shrink-0">Marked</span>
+        {% for p in e.offenders %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">,</span>{% endif %}
+        {% else %}
+        <span class="text-gray-600">none</span>
+        {% endfor %}
+        <span class="text-gray-600">&middot;</span>
+        <span class="text-xs uppercase tracking-wide text-gray-400 shrink-0">Hit</span>
+        {% for p in e.victims %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">,</span>{% endif %}
+        {% else %}
+        <span class="text-gray-600">none</span>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}

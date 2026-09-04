@@ -1009,6 +1009,12 @@ class FightRawEvents(Base):
     # free reanalyze fodder -- see bot/cogs/logs.py's ingestion for the fetch itself. Empty for
     # pulls ingested before this existed and not backfilled beyond the current season, since
     # WCL archives reports after ~4 weeks (see CLAUDE.md's Warcraft Logs integration section).
+    # Also carries Entombed Sentinels' Vitriolic Stasis self-buff apply/removebuff events (WCL
+    # Buffs dataType, hostilityType=Enemies, cheap since it's name-filtered) folded in at ingest
+    # time rather than given its own column, keeping this list self-contained the same way
+    # source_name is baked in above: entombed_sentinels_mark_violations reads its removebuff as
+    # the intermission's real end (see the comment above ENTOMBED_VITRIOLIC_STASIS_BUFF_ID for
+    # why that's a better anchor than the Concealing Shadows cast).
     boss_casts: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     # Distinct {name, ability_id, icon} derived from boss_casts at ingest time, same small
     # cached-index pattern as damage_ability_names/debuff_ability_names above: lets both the

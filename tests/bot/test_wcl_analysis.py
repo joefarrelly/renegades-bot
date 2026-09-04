@@ -21,6 +21,14 @@ from bot.wcl_analysis import (
     death_usage_entries,
     distinct_ability_names,
     distinct_death_only_ability_names,
+    entombed_sentinels_big_soaks,
+    entombed_sentinels_green_circle_soaks,
+    entombed_sentinels_helical_toxins_collisions,
+    entombed_sentinels_helical_toxins_numbers,
+    entombed_sentinels_mark_violations,
+    entombed_sentinels_protovenom_eruptions,
+    entombed_sentinels_shifting_protovenom_pairs,
+    entombed_sentinels_sides,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
     eternal_venom_stack_cap_deaths_context,
@@ -3293,3 +3301,795 @@ def test_ulatek_team_assignment_tether_order_wins_over_first_slam() -> None:
     )
     assert teams["Ann"] == "Team 1"
     assert teams["Dot"] == "Team 2"
+
+
+ENTOMBED_ACTORS = [
+    {"id": i, "name": n, "subType": "Priest"}
+    for i, n in enumerate(["Al", "Bo", "Cy", "Di", "Ed", "Fi", "Gu", "Ha"], start=1)
+]
+ENTOMBED_ACTOR_LOOKUP = build_actor_lookup(ENTOMBED_ACTORS)
+ENTOMBED_ROSTER = [
+    {"id": a["id"], "name": a["name"], "class": "Priest"} for a in ENTOMBED_ACTORS
+]
+_NO_SIDES = {"left_players": [], "right_players": []}
+
+_MARK_ACID = 1284500
+_MARK_BLOOD = 1284506
+_TOXIC_DROPLETS = 1284451
+_MIASMA_MARK = 1288260
+_MIASMA_HIT = 1288282
+
+
+def _e_mark(target_id: int, ts: int, acid: bool) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _MARK_ACID if acid else _MARK_BLOOD,
+        "type": "applydebuff",
+    }
+
+
+def _e_droplet(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _TOXIC_DROPLETS,
+        "type": "damage",
+    }
+
+
+def _e_miasma_mark(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _MIASMA_MARK,
+        "type": "applydebuff",
+    }
+
+
+def _e_miasma_hit(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _MIASMA_HIT,
+        "type": "damage",
+    }
+
+
+def _e_start_marks() -> list[dict]:
+    # Al/Bo/Cy/Di first get Mark of Acid -> Left; Ed/Fi/Gu/Ha get Mark of Blood -> Right.
+    return [_e_mark(i, 5_000, acid=True) for i in (1, 2, 3, 4)] + [
+        _e_mark(i, 5_000, acid=False) for i in (5, 6, 7, 8)
+    ]
+
+
+def test_entombed_sides_empty_for_non_matching_boss() -> None:
+    assert (
+        entombed_sentinels_sides([], ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+        == _NO_SIDES
+    )
+
+
+def test_entombed_sides_frozen_from_first_mark_despite_later_swap() -> None:
+    # After the intermission the Sentinels swap, so the marks swap too -- but the raid holds
+    # its ground, so a player's side must stay as their first Mark.
+    debuffs = (
+        _e_start_marks()
+        + [_e_mark(i, 72_000, acid=False) for i in (1, 2, 3, 4)]
+        + [_e_mark(i, 72_000, acid=True) for i in (5, 6, 7, 8)]
+    )
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert sides["left_players"] == ["Al", "Bo", "Cy", "Di"]
+    assert sides["right_players"] == ["Ed", "Fi", "Gu", "Ha"]
+
+
+def test_entombed_green_circle_soaks_empty_without_sides() -> None:
+    assert (
+        entombed_sentinels_green_circle_soaks(
+            [_e_droplet(1, 1)], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_green_circle_soaks_empty_when_nobody_soaked() -> None:
+    sides = entombed_sentinels_sides(
+        _e_start_marks(), ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert (
+        entombed_sentinels_green_circle_soaks(
+            [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_green_circle_soaks_lists_whole_side_with_red_zeros() -> None:
+    sides = entombed_sentinels_sides(
+        _e_start_marks(), ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    damage = [
+        _e_droplet(1, 10_000),
+        _e_droplet(1, 11_000),
+        _e_droplet(1, 90_000),
+        _e_droplet(5, 12_000),
+    ]
+    soaks = entombed_sentinels_green_circle_soaks(
+        damage, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    # Every Left and Right player is present, sorted by soak count then name.
+    assert {p["player"] for p in soaks} == {
+        "Al",
+        "Bo",
+        "Cy",
+        "Di",
+        "Ed",
+        "Fi",
+        "Gu",
+        "Ha",
+    }
+    assert soaks[0] == {"player": "Al", "class": "Priest", "side": "Left", "soaked": 3}
+    assert soaks[1] == {"player": "Ed", "class": "Priest", "side": "Right", "soaked": 1}
+    zeros = [p for p in soaks if p["soaked"] == 0]
+    assert [p["player"] for p in zeros] == ["Bo", "Cy", "Di", "Fi", "Gu", "Ha"]
+    assert {p["side"] for p in zeros} == {"Left", "Right"}
+
+
+def test_entombed_big_soaks_empty_without_marks() -> None:
+    assert (
+        entombed_sentinels_big_soaks(
+            [], [], _NO_SIDES, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_big_soaks_reconciles_fixed_side_to_soaked_missed_dead() -> None:
+    debuffs = _e_start_marks() + [_e_miasma_mark(5, 20_000)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    # Right side is Ed/Fi/Gu/Ha. Ed+Fi soak the hit, Gu is dead, Ha whiffs it.
+    damage = [_e_miasma_hit(5, 28_000), _e_miasma_hit(6, 28_100)]
+    soaks = entombed_sentinels_big_soaks(
+        debuffs,
+        damage,
+        sides,
+        {"Gu": {"timestamp_ms": 25_000}},
+        ENTOMBED_ACTOR_LOOKUP,
+        ENTOMBED_ROSTER,
+    )
+    assert len(soaks) == 1
+    occ = soaks[0]
+    assert occ["occurrence"] == 1
+    assert occ["marked_player"] == "Ed"
+    assert occ["side_label"] == "Right"
+    assert occ["complete"] is True
+    assert [p["player"] for p in occ["soaked"]] == ["Ed", "Fi"]
+    assert [p["player"] for p in occ["missed"]] == ["Ha"]
+    assert [p["player"] for p in occ["dead"]] == ["Gu"]
+    assert len(occ["soaked"]) + len(occ["missed"]) + len(occ["dead"]) == 4
+
+
+def test_entombed_big_soaks_side_follows_the_marked_player_not_a_fixed_side() -> None:
+    # One occurrence marks a Left player, the next a Right player: the expected side and label
+    # follow the mark, while Left/Right membership itself never swaps.
+    debuffs = _e_start_marks() + [
+        _e_miasma_mark(1, 20_000),
+        _e_miasma_mark(5, 90_000),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    damage = [_e_miasma_hit(i, 28_000) for i in (1, 2, 3, 4)] + [
+        _e_miasma_hit(i, 98_000) for i in (5, 6, 7, 8)
+    ]
+    soaks = entombed_sentinels_big_soaks(
+        debuffs, damage, sides, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert [o["side_label"] for o in soaks] == ["Left", "Right"]
+    assert [p["player"] for p in soaks[0]["soaked"]] == ["Al", "Bo", "Cy", "Di"]
+    assert soaks[0]["missed"] == []
+    assert [p["player"] for p in soaks[1]["soaked"]] == ["Ed", "Fi", "Gu", "Ha"]
+    assert soaks[1]["missed"] == []
+
+
+def test_entombed_big_soaks_incomplete_when_no_hit_follows() -> None:
+    debuffs = _e_start_marks() + [_e_miasma_mark(5, 20_000)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    occ = entombed_sentinels_big_soaks(
+        debuffs, [], sides, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["complete"] is False
+    assert occ["missed"] == []
+
+
+def _e_vitriolic_stasis_removed(ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "ability_name": "Vitriolic Stasis",
+        "type": "removebuff",
+        "sourceID": 999,
+    }
+
+
+def test_entombed_mark_violations_empty_without_sides() -> None:
+    assert (
+        entombed_sentinels_mark_violations(
+            [], [], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_none_when_marks_stay_correct() -> None:
+    debuffs = _e_start_marks() + [_e_mark(1, 60_000, acid=True)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_violations(
+            debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_flags_wrong_side_mark_with_no_swap() -> None:
+    # Al is Left (first Mark of Acid). Getting Mark of Blood later with no intermission swap in
+    # between is a real mistake -- Left never legitimately owes Blood until the Sentinels swap.
+    debuffs = _e_start_marks() + [_e_mark(1, 60_000, acid=False)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 1
+    v = violations[0]
+    assert v["player"] == "Al"
+    assert v["side"] == "Left"
+    assert v["ability_id"] == _MARK_BLOOD
+    assert v["expected_ability_id"] == _MARK_ACID
+    assert v["timestamp_ms"] == 60_000
+    assert v["count"] == 1
+
+
+def test_entombed_mark_violations_grace_period_excuses_stray_mark_right_after_swap() -> (
+    None
+):
+    # After the swap at 100s, Left owes Mark of Blood -- but the correct-side Mark reapplying
+    # across the whole raid isn't instant, so a stray old (Acid) Mark landing just after the
+    # swap is excused rather than flagged.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [_e_mark(1, 100_500, acid=True)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_violations(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_flags_wrong_mark_after_grace_period() -> None:
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [_e_mark(1, 125_000, acid=True)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 1
+    assert violations[0]["ability_id"] == _MARK_ACID
+    assert violations[0]["expected_ability_id"] == _MARK_BLOOD
+
+
+def test_entombed_mark_violations_correct_mark_after_swap_not_flagged() -> None:
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [_e_mark(1, 125_000, acid=False)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_violations(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_merges_consecutive_gains_into_one_streak() -> None:
+    debuffs = _e_start_marks() + [
+        _e_mark(1, 60_000, acid=False),
+        _e_mark(1, 65_000, acid=False),
+        _e_mark(1, 90_000, acid=False),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 2
+    assert violations[0]["timestamp_ms"] == 60_000
+    assert violations[0]["last_timestamp_ms"] == 65_000
+    assert violations[0]["count"] == 2
+    assert violations[1]["timestamp_ms"] == 90_000
+    assert violations[1]["count"] == 1
+
+
+_HELICAL_TOXINS_DEBUFF = 1284590
+_HELICAL_TOXINS_DAMAGE = 1284813
+
+
+def _e_helical_apply(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _HELICAL_TOXINS_DEBUFF,
+        "type": "applydebuff",
+    }
+
+
+def _e_helical_remove(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _HELICAL_TOXINS_DEBUFF,
+        "type": "removedebuff",
+    }
+
+
+def _e_helical_hit(target_id: int, ts: int, unmit: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _HELICAL_TOXINS_DAMAGE,
+        "type": "damage",
+        "unmitigatedAmount": unmit,
+    }
+
+
+def test_helical_toxins_numbers_empty_when_no_damage_recorded() -> None:
+    debuffs = [_e_helical_apply(1, 10_000), _e_helical_remove(1, 20_000)]
+    assert (
+        entombed_sentinels_helical_toxins_numbers(
+            debuffs, [], {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_helical_toxins_numbers_reads_multiplier_from_smallest_base() -> None:
+    # Al got the "1", Bo the "3" (base amount 10_000, so Bo's hit is 3x it).
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_apply(2, 10_050),
+        _e_helical_remove(1, 20_000),
+        _e_helical_remove(2, 20_000),
+    ]
+    damage = [
+        _e_helical_hit(1, 12_000, 10_000),
+        _e_helical_hit(2, 12_050, 30_000),
+    ]
+    occs = entombed_sentinels_helical_toxins_numbers(
+        debuffs, damage, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(occs) == 1
+    occ = occs[0]
+    assert occ["occurrence"] == 1
+    assert occ["timestamp_ms"] == 10_000
+    assert occ["players"] == [
+        {"player": "Al", "class": "Priest", "number": 1},
+        {"player": "Bo", "class": "Priest", "number": 3},
+    ]
+    assert occ["unmatched"] == []
+
+
+def test_helical_toxins_numbers_splits_into_separate_intermissions() -> None:
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_remove(1, 20_000),
+        _e_helical_apply(1, 150_000),
+        _e_helical_remove(1, 160_000),
+    ]
+    damage = [
+        _e_helical_hit(1, 12_000, 20_000),
+        _e_helical_hit(1, 152_000, 10_000),
+    ]
+    occs = entombed_sentinels_helical_toxins_numbers(
+        debuffs, damage, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert [o["occurrence"] for o in occs] == [1, 2]
+    assert occs[0]["players"][0]["number"] == 2
+    assert occs[1]["players"][0]["number"] == 1
+
+
+def test_helical_toxins_numbers_unmatched_when_no_hit_before_removal() -> None:
+    # Al's own hit never landed (died first / pull ended), but Bo's did -- enough to still
+    # derive a base amount and read Bo's number.
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_remove(1, 15_000),
+        _e_helical_apply(2, 10_050),
+        _e_helical_remove(2, 20_000),
+    ]
+    damage = [_e_helical_hit(2, 12_050, 10_000)]
+    occ = entombed_sentinels_helical_toxins_numbers(
+        debuffs, damage, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["players"] == [{"player": "Bo", "class": "Priest", "number": 1}]
+    assert occ["unmatched"] == [{"player": "Al", "class": "Priest"}]
+
+
+def test_helical_toxins_numbers_lists_players_already_dead_before_the_round() -> None:
+    # Cy died before this intermission even started, so never got the debuff at all --
+    # distinct from Al, who did get it and has a number read normally.
+    debuffs = [_e_helical_apply(1, 10_000), _e_helical_remove(1, 15_000)]
+    damage = [_e_helical_hit(1, 12_050, 10_000)]
+    deaths_by_player = {"Cy": {"timestamp_ms": 9_000}}
+    occ = entombed_sentinels_helical_toxins_numbers(
+        debuffs, damage, deaths_by_player, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["players"] == [{"player": "Al", "class": "Priest", "number": 1}]
+    assert occ["dead"] == [{"player": "Cy", "class": "Priest"}]
+    # A death that happens *after* the round already started doesn't count as "already dead".
+    deaths_by_player = {"Cy": {"timestamp_ms": 12_000}}
+    occ = entombed_sentinels_helical_toxins_numbers(
+        debuffs, damage, deaths_by_player, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["dead"] == []
+
+
+def _e_helical_stack(target_id: int, ts: int, stack: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _HELICAL_TOXINS_DEBUFF,
+        "type": "applydebuffstack",
+        "stack": stack,
+    }
+
+
+def test_helical_toxins_collisions_empty_for_non_matching_boss() -> None:
+    assert (
+        entombed_sentinels_helical_toxins_collisions(
+            [], {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_helical_toxins_collisions_reads_a_resolved_pair() -> None:
+    # Al and Bo's numbers summed to 4 -- both drop the debuff on the same tick, no stack ever.
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_apply(2, 10_050),
+        _e_helical_remove(1, 15_000),
+        _e_helical_remove(2, 15_000),
+    ]
+    occs = entombed_sentinels_helical_toxins_collisions(
+        debuffs, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(occs) == 1
+    assert occs[0]["stranded"] == []
+    assert occs[0]["collisions"] == [
+        {
+            "timestamp_ms": 15_000,
+            "outcome": "resolved",
+            "players": [
+                {"player": "Al", "class": "Priest"},
+                {"player": "Bo", "class": "Priest"},
+            ],
+            "stack": None,
+        }
+    ]
+
+
+def test_helical_toxins_collisions_reads_a_failed_pair_within_a_millisecond() -> None:
+    # WCL's own per-event ordering jitter -- confirmed against a real pull -- can log two
+    # players' synced events a millisecond apart rather than identically.
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_apply(2, 10_050),
+        _e_helical_stack(1, 20_000, 5),
+        _e_helical_stack(2, 20_001, 5),
+    ]
+    occs = entombed_sentinels_helical_toxins_collisions(
+        debuffs, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert occs[0]["collisions"] == [
+        {
+            "timestamp_ms": 20_000,
+            "outcome": "failed",
+            "players": [
+                {"player": "Al", "class": "Priest"},
+                {"player": "Bo", "class": "Priest"},
+            ],
+            "stack": 5,
+        }
+    ]
+    assert occs[0]["stranded"] == []
+
+
+def test_helical_toxins_collisions_tainted_player_can_taint_someone_else_later() -> (
+    None
+):
+    # Al fails with Bo first, then goes on to fail with Cy too -- both collisions are reported,
+    # in order, and Al is never read as resolved.
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_apply(2, 10_050),
+        _e_helical_apply(3, 10_100),
+        _e_helical_stack(1, 20_000, 5),
+        _e_helical_stack(2, 20_000, 5),
+        _e_helical_stack(1, 30_000, 12),
+        _e_helical_stack(3, 30_000, 12),
+        _e_helical_remove(1, 40_000),
+    ]
+    occs = entombed_sentinels_helical_toxins_collisions(
+        debuffs, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    collisions = occs[0]["collisions"]
+    assert [(c["outcome"], c["timestamp_ms"]) for c in collisions] == [
+        ("failed", 20_000),
+        ("failed", 30_000),
+    ]
+    assert [p["player"] for p in collisions[0]["players"]] == ["Al", "Bo"]
+    assert [p["player"] for p in collisions[1]["players"]] == ["Al", "Cy"]
+    # Al's later solo removal is never misread as a resolve, and doesn't strand anyone either.
+    assert occs[0]["stranded"] == []
+
+
+def test_helical_toxins_collisions_stranded_when_never_synced_with_anyone() -> None:
+    debuffs = [_e_helical_apply(1, 10_000), _e_helical_remove(1, 40_000)]
+    occ = entombed_sentinels_helical_toxins_collisions(
+        debuffs, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["collisions"] == []
+    assert occ["stranded"] == [{"player": "Al", "class": "Priest"}]
+
+
+def test_helical_toxins_collisions_same_pair_across_two_rounds_stays_separate() -> None:
+    # Al and Bo resolve together in both intermissions -- confirmed against a real pull that
+    # scoping only by target id (not by which round's own instance an event belongs to) let a
+    # player's second-round removedebuff bleed into the first round's collision list too.
+    debuffs = [
+        _e_helical_apply(1, 10_000),
+        _e_helical_apply(2, 10_050),
+        _e_helical_remove(1, 15_000),
+        _e_helical_remove(2, 15_000),
+        _e_helical_apply(1, 100_000),
+        _e_helical_apply(2, 100_050),
+        _e_helical_remove(1, 105_000),
+        _e_helical_remove(2, 105_000),
+    ]
+    occs = entombed_sentinels_helical_toxins_collisions(
+        debuffs, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(occs) == 2
+    assert [c["timestamp_ms"] for c in occs[0]["collisions"]] == [15_000]
+    assert [c["timestamp_ms"] for c in occs[1]["collisions"]] == [105_000]
+
+
+def test_helical_toxins_collisions_lists_players_already_dead_before_the_round() -> (
+    None
+):
+    # Cy died before this round started, so never got the debuff -- distinct from Al, who did
+    # get it and is stranded (no synced event with anyone).
+    debuffs = [_e_helical_apply(1, 10_000), _e_helical_remove(1, 40_000)]
+    deaths_by_player = {"Cy": {"timestamp_ms": 9_000}}
+    occ = entombed_sentinels_helical_toxins_collisions(
+        debuffs, deaths_by_player, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["stranded"] == [{"player": "Al", "class": "Priest"}]
+    assert occ["dead"] == [{"player": "Cy", "class": "Priest"}]
+
+
+_PROTOVENOM_DEBUFF = 1296880
+_PROTOVENOM_ERUPTION = 1296962
+
+
+def _e_proto_apply(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _PROTOVENOM_DEBUFF,
+        "type": "applydebuff",
+    }
+
+
+def _e_proto_remove(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _PROTOVENOM_DEBUFF,
+        "type": "removedebuff",
+    }
+
+
+def _e_eruption(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _PROTOVENOM_ERUPTION,
+        "type": "damage",
+    }
+
+
+def test_protovenom_pairs_empty_for_non_matching_boss() -> None:
+    assert (
+        entombed_sentinels_shifting_protovenom_pairs(
+            [], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_protovenom_pairs_reads_same_side_pair_clears() -> None:
+    debuffs = [
+        _e_proto_apply(1, 10_000),
+        _e_proto_apply(2, 10_050),
+        _e_proto_remove(1, 15_000),
+        _e_proto_remove(2, 15_000),
+    ]
+    occs = entombed_sentinels_shifting_protovenom_pairs(
+        debuffs, _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(occs) == 1
+    assert occs[0]["unresolved"] == []
+    assert occs[0]["pairs"] == [
+        {
+            "timestamp_ms": 15_000,
+            "side": None,
+            "players": [
+                {"player": "Al", "class": "Priest"},
+                {"player": "Bo", "class": "Priest"},
+            ],
+        }
+    ]
+
+
+def test_protovenom_pairs_unresolved_when_pull_ends_mid_intermission() -> None:
+    debuffs = [_e_proto_apply(1, 10_000)]
+    occ = entombed_sentinels_shifting_protovenom_pairs(
+        debuffs, _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["pairs"] == []
+    assert occ["unresolved"] == [{"player": "Al", "class": "Priest"}]
+
+
+def test_protovenom_pairs_two_intermissions_stay_separate() -> None:
+    debuffs = [
+        _e_proto_apply(1, 10_000),
+        _e_proto_apply(2, 10_050),
+        _e_proto_remove(1, 15_000),
+        _e_proto_remove(2, 15_000),
+        _e_proto_apply(1, 100_000),
+        _e_proto_apply(2, 100_050),
+        _e_proto_remove(1, 105_000),
+        _e_proto_remove(2, 105_000),
+    ]
+    occs = entombed_sentinels_shifting_protovenom_pairs(
+        debuffs, _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(occs) == 2
+    assert [p["timestamp_ms"] for p in occs[0]["pairs"]] == [15_000]
+    assert [p["timestamp_ms"] for p in occs[1]["pairs"]] == [105_000]
+
+
+def test_protovenom_pairs_splits_a_same_tick_four_way_merge_by_side() -> None:
+    # Al+Bo (Left) and Cy+Di (Right) clear at the exact same millisecond -- two genuinely
+    # separate pairs, confirmed against a real pull, that side alone can tell apart.
+    debuffs = [
+        _e_proto_apply(1, 10_000),
+        _e_proto_apply(2, 10_010),
+        _e_proto_apply(3, 10_020),
+        _e_proto_apply(4, 10_030),
+        _e_proto_remove(1, 20_000),
+        _e_proto_remove(2, 20_000),
+        _e_proto_remove(3, 20_000),
+        _e_proto_remove(4, 20_000),
+    ]
+    sides = {"left_players": ["Al", "Bo"], "right_players": ["Cy", "Di"]}
+    occ = entombed_sentinels_shifting_protovenom_pairs(
+        debuffs, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["unresolved"] == []
+    assert len(occ["pairs"]) == 2
+    by_side = {p["side"]: [x["player"] for x in p["players"]] for p in occ["pairs"]}
+    assert by_side == {"Left": ["Al", "Bo"], "Right": ["Cy", "Di"]}
+
+
+def test_protovenom_pairs_trusts_a_clean_two_person_cross_side_pair() -> None:
+    # Confirmed against a real pull: the last two players left over across both sides can
+    # legitimately clear together, so a clean cluster of exactly 2 shouldn't be split by side
+    # the way a bigger merge is.
+    debuffs = [
+        _e_proto_apply(1, 10_000),
+        _e_proto_apply(2, 10_010),
+        _e_proto_remove(1, 20_000),
+        _e_proto_remove(2, 20_000),
+    ]
+    sides = {"left_players": ["Al"], "right_players": ["Bo"]}
+    occ = entombed_sentinels_shifting_protovenom_pairs(
+        debuffs, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["unresolved"] == []
+    assert occ["pairs"] == [
+        {
+            "timestamp_ms": 20_000,
+            "side": None,
+            "players": [
+                {"player": "Al", "class": "Priest"},
+                {"player": "Bo", "class": "Priest"},
+            ],
+        }
+    ]
+
+
+def test_protovenom_pairs_flags_a_stray_mark_in_an_uneven_5_3_split() -> None:
+    # Marking is usually a clean 4-per-side split, but confirmed against a real pull it's
+    # sometimes uneven (5 on one side, 3 on the other) when a player gets marked with the
+    # other side's circle by mistake. Left (Al/Bo/Cy) is short a partner, so Ha (really Right)
+    # pairs with Cy to complete it -- attributed to Left, with Ha flagged as the stray.
+    debuffs = [
+        _e_proto_apply(1, 10_000),  # Al, Left
+        _e_proto_apply(2, 10_010),  # Bo, Left
+        _e_proto_apply(3, 10_020),  # Cy, Left
+        _e_proto_apply(4, 10_030),  # Di, Right
+        _e_proto_apply(5, 10_040),  # Ed, Right
+        _e_proto_apply(6, 10_050),  # Fi, Right
+        _e_proto_apply(7, 10_060),  # Gu, Right
+        _e_proto_apply(8, 10_070),  # Ha, Right (the stray)
+        _e_proto_remove(1, 20_000),
+        _e_proto_remove(2, 20_000),
+        _e_proto_remove(4, 21_000),
+        _e_proto_remove(5, 21_000),
+        _e_proto_remove(6, 22_000),
+        _e_proto_remove(7, 22_000),
+        _e_proto_remove(3, 23_000),
+        _e_proto_remove(8, 23_000),
+    ]
+    sides = {
+        "left_players": ["Al", "Bo", "Cy"],
+        "right_players": ["Di", "Ed", "Fi", "Gu", "Ha"],
+    }
+    occ = entombed_sentinels_shifting_protovenom_pairs(
+        debuffs, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["unresolved"] == []
+    cross_pair = next(p for p in occ["pairs"] if p["timestamp_ms"] == 23_000)
+    assert cross_pair["side"] == "Left"
+    assert cross_pair["players"] == [
+        {"player": "Cy", "class": "Priest"},
+        {"player": "Ha", "class": "Priest", "stray_side": "Right"},
+    ]
+    # The other three pairs are all clean, same-side, and unflagged.
+    for p in occ["pairs"]:
+        if p["timestamp_ms"] != 23_000:
+            assert all("stray_side" not in pl for pl in p["players"])
+
+
+def test_protovenom_eruptions_empty_when_no_hits() -> None:
+    debuffs = [_e_proto_apply(1, 10_000)]
+    assert (
+        entombed_sentinels_protovenom_eruptions(
+            debuffs, [], ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_protovenom_eruptions_splits_marked_offenders_from_unmarked_victims() -> None:
+    # Al is still marked (no remove yet) when the eruption lands on both Al and Bo; Bo was
+    # never marked at all this pull.
+    debuffs = [_e_proto_apply(1, 10_000), _e_proto_remove(1, 20_000)]
+    damage = [_e_eruption(1, 15_000), _e_eruption(2, 15_002)]
+    eruptions = entombed_sentinels_protovenom_eruptions(
+        debuffs, damage, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(eruptions) == 1
+    assert eruptions[0]["timestamp_ms"] == 15_000
+    assert eruptions[0]["offenders"] == [{"player": "Al", "class": "Priest"}]
+    assert eruptions[0]["victims"] == [{"player": "Bo", "class": "Priest"}]
+
+
+def test_protovenom_eruptions_no_offender_after_the_player_already_cleared() -> None:
+    # The eruption lands after Al's own instance already resolved -- Al reads as a bystander,
+    # not an offender, since he wasn't carrying the debuff at that moment.
+    debuffs = [_e_proto_apply(1, 10_000), _e_proto_remove(1, 12_000)]
+    damage = [_e_eruption(1, 15_000)]
+    eruptions = entombed_sentinels_protovenom_eruptions(
+        debuffs, damage, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert eruptions[0]["offenders"] == []
+    assert eruptions[0]["victims"] == [{"player": "Al", "class": "Priest"}]

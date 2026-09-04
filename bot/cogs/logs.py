@@ -507,6 +507,21 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             report["endTime"],
             hostility_type="Enemies",
         )
+        # Entombed Sentinels' Vitriolic Stasis self-buff, one per Sentinel, up on each of them
+        # for the whole intermission: empty for every other boss. hostilityType="Enemies" since
+        # the buff's target is the boss itself (a self-buff), same convention as Corrosive Spit
+        # above. Folded into boss_casts_by_fight below rather than given its own column -- see
+        # FightRawEvents.boss_casts.
+        entombed_vitriolic_stasis_raw = await fetch_report_events(
+            client,
+            token,
+            code,
+            "Buffs",
+            events_start,
+            report["endTime"],
+            filter_expression='ability.name = "Vitriolic Stasis"',
+            hostility_type="Enemies",
+        )
         # Every interrupt landed on an enemy cast, unfiltered by ability/actor -- boss-agnostic,
         # like boss_casts_raw above. hostilityType scopes an Interrupts event by its *source*
         # (the interrupting actor), the opposite convention from Debuffs/Casts above: confirmed
@@ -552,6 +567,11 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
     # TrackedAbility's 51052 for Anti-Magic Zone), so it can't be excluded by id here.
     boss_casts_by_fight = _group_by_fight(
         [e for e in boss_casts_raw if e.get("sourceID") in npc_source_ids]
+        + [
+            e
+            for e in entombed_vitriolic_stasis_raw
+            if e.get("sourceID") in npc_source_ids
+        ]
     )
     # No source/target actor-type filtering here (unlike boss_casts_by_fight above): the
     # interrupter (sourceID) is a player, not an NPC, and hostility_type="Enemies" on the fetch

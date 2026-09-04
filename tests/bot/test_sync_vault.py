@@ -97,10 +97,21 @@ def test_merge_mplus_runs_dedupes_same_run_seen_by_both_sources() -> None:
     assert len(merged) == 1
 
 
+def test_merge_mplus_runs_dedupes_same_run_reported_a_second_apart() -> None:
+    # The real bug (Fazzbloom, 2026-09-04): Blizzard and raider.io reported the exact same
+    # Kings' Rest/Temple of Sethraliss completions 1000ms apart, so an exact-timestamp key let
+    # both through as if they were two separate runs.
+    blizzard_runs = [_run("Kings' Rest", 12, 1_788_369_456_000)]
+    raiderio_runs = [_run("Kings' Rest", 12, 1_788_369_457_000)]
+    merged = _merge_mplus_runs(blizzard_runs, raiderio_runs)
+    assert len(merged) == 1
+    assert merged[0]["completed_timestamp"] == 1_788_369_456_000
+
+
 def test_merge_mplus_runs_keeps_separate_completions_of_same_dungeon() -> None:
     # Two real, separate completions of the same dungeon at the same level this week (confirmed
-    # possible live) -- distinguished only by completed_timestamp, so both must survive.
-    blizzard_runs = [_run("Kings' Rest", 10, 1000), _run("Kings' Rest", 10, 2000)]
+    # possible live), minutes apart -- well outside MPLUS_RUN_DEDUPE_WINDOW_MS, so both survive.
+    blizzard_runs = [_run("Kings' Rest", 10, 1_000), _run("Kings' Rest", 10, 400_000)]
     merged = _merge_mplus_runs(blizzard_runs, [])
     assert len(merged) == 2
 
@@ -130,6 +141,22 @@ def test_merge_mplus_runs_stored_row_wins_tie() -> None:
     stored = [_run("Murder Row", 12, 1000)]
     fresh = [_run("Murder Row", 2, 1000)]  # same key, downgraded level
     assert _merge_mplus_runs(stored, fresh) == stored
+
+
+def test_merge_mplus_runs_dedupe_window_is_exclusive_boundary() -> None:
+    from bot.cogs.sync_vault import MPLUS_RUN_DEDUPE_WINDOW_MS
+
+    at_boundary = [
+        _run("Murder Row", 10, 1000),
+        _run("Murder Row", 10, 1000 + MPLUS_RUN_DEDUPE_WINDOW_MS),
+    ]
+    assert len(_merge_mplus_runs(at_boundary, [])) == 1
+
+    past_boundary = [
+        _run("Murder Row", 10, 1000),
+        _run("Murder Row", 10, 1000 + MPLUS_RUN_DEDUPE_WINDOW_MS + 1),
+    ]
+    assert len(_merge_mplus_runs(past_boundary, [])) == 2
 
 
 def test_merge_dungeon_clears_unions_and_dedupes_by_dungeon_and_difficulty() -> None:
