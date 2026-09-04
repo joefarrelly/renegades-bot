@@ -961,6 +961,52 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% if sszorak_mutilate_soaks %}
+  {% call collapsible_section('Mutilate soaks') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Mutilate splits the raid into two groups hit one after the other. Unlike Group Soak the two
+      groups aren't fixed &mdash; who's in which reshuffles every occurrence.
+    </p>
+    <div class="space-y-3">
+      {% for seq in sszorak_mutilate_soaks %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(seq.start_timestamp_ms) }}</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            {% if seq.missed_entirely %}
+            <div class="text-xs text-red-400 uppercase tracking-wide mb-1">Not in either group</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in seq.missed_entirely %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <div class="text-xs text-green-400 uppercase tracking-wide mb-1">Everyone soaked</div>
+            {% endif %}
+            {% if seq.dead %}
+            <div class="text-xs text-gray-300 mt-1">
+              Dead: {% for p in seq.dead %}{{ p.player }}{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+            {% endif %}
+          </div>
+          {% for wave in seq.waves %}
+          <div>
+            <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Group {{ wave.wave_number }}</div>
+            <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
+              {% for p in wave.soaked %}
+              <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+              {% else %}
+              <span class="text-gray-600">none</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if lost_explorers_mighty_thud_soaks %}
   {% call collapsible_section('Mighty Thud soaks') %}
     <p class="text-sm text-gray-400 mb-3">
