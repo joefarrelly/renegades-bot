@@ -4058,6 +4058,224 @@ def coiled_altar_unnerving_fixation_violations(
     return sorted(violations, key=lambda v: v["removed_ts"])
 
 
+# Entombed Sentinels-specific: the encounter splits the raid into two fixed physical sides of
+# 10, one per Sentinel. Side membership is the boss-applied Mark of Acid (id 1284500) / Mark of
+# Blood (id 1284506) debuff, applied in a ~10+10 cluster at the fight start. The two Sentinels
+# swap sides at each intermission (Vashnik's Concealing Shadows cast, id 1297724) and the Mark
+# debuffs swap with them -- but the raid stays put, so a player's PHYSICAL side is fixed for the
+# whole pull. It is read from their first Mark: Mark of Acid -> "Left", Mark of Blood -> "Right",
+# frozen from then on (a later opposite Mark just means the other Sentinel walked over). The Mark
+# is authoritative over position -- at pull start a player often begins on the wrong side and
+# flies across, and a position read would misassign them mid-transition.
+#
+# Two things are surfaced:
+#   - Toxic Droplets (damage id 1284451): lots of small green circles spawn and anyone helps soak
+#     them, taking as many as they can survive. A plain per-player pull-total soak count, tagged
+#     with the soaker's fixed side. No pass/fail.
+#   - Unstable Miasma: the boss marks one player (debuff id 1288260) and ~8s later a hit (damage
+#     id 1288282) lands that the marked player's whole side must stack to split. Reconciled per
+#     occurrence to that side's 10: who soaked, who was alive but didn't (flagged), who was
+#     already dead. Soakers are read from the damage event, NOT the Clinging Murk debuff it
+#     leaves behind -- that debuff is capped at 8 targets, so 10 soakers would leave 2 looking
+#     like misses.
+ENTOMBED_MARK_OF_ACID_DEBUFF_ID = 1284500
+ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID = 1284506
+ENTOMBED_TOXIC_DROPLETS_DAMAGE_ID = 1284451
+ENTOMBED_UNSTABLE_MIASMA_MARK_DEBUFF_ID = 1288260
+ENTOMBED_UNSTABLE_MIASMA_HIT_DAMAGE_ID = 1288282
+ENTOMBED_UNSTABLE_MIASMA_SOAK_WINDOW_MS = 12_000
+
+
+def entombed_sentinels_sides(
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """The fixed Left/Right raid split for an Entombed Sentinels pull. Left = the players whose
+    first Mark was Mark of Acid, Right = first Mark was Mark of Blood; a player's side is frozen
+    from that first Mark since the raid holds its ground while only the Sentinels swap sides.
+    ``{"left_players": [...], "right_players": [...]}`` (each sorted). Both empty for every other
+    boss, since those debuff ids never appear elsewhere.
+    """
+    roster_names = {r["name"] for r in roster}
+    first_side: dict[str, str] = {}
+    for ts, target_id, ability_id in sorted(
+        (e["timestamp"], e["targetID"], e["abilityGameID"])
+        for e in debuffs
+        if e.get("abilityGameID")
+        in (ENTOMBED_MARK_OF_ACID_DEBUFF_ID, ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID)
+        and e.get("type") in ("applydebuff", "refreshdebuff")
+    ):
+        actor = actor_lookup.get(target_id)
+        if (
+            not actor
+            or actor["name"] not in roster_names
+            or actor["name"] in first_side
+        ):
+            continue
+        first_side[actor["name"]] = (
+            "left" if ability_id == ENTOMBED_MARK_OF_ACID_DEBUFF_ID else "right"
+        )
+    return {
+        "left_players": sorted(n for n, s in first_side.items() if s == "left"),
+        "right_players": sorted(n for n, s in first_side.items() if s == "right"),
+    }
+
+
+def _entombed_side_label(sides: dict[str, list[str]], name: str) -> str:
+    """ "Left" / "Right" / "Unknown" for `name` given a fixed `entombed_sentinels_sides` split."""
+    if name in sides["left_players"]:
+        return "Left"
+    if name in sides["right_players"]:
+        return "Right"
+    return "Unknown"
+
+
+def entombed_sentinels_green_circle_soaks(
+    damage_taken: list[dict[str, Any]],
+    sides: dict[str, list[str]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Per-player Toxic Droplets (green circle) soak count for the whole pull, tagged with each
+    player's fixed side. Informational only, no pass/fail.
+
+    Returns ``[{player, class, side, soaked}]`` sorted by soak count descending then name --
+    every Left/Right player is listed (``soaked`` 0 for anyone who never took one, shown red in
+    the UI), plus any sideless player who did soak. Empty when `sides` has no split (non-Entombed
+    boss) or no green circle was soaked at all this pull.
+    """
+    if not (sides["left_players"] or sides["right_players"]):
+        return []
+
+    roster_names = {r["name"] for r in roster}
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+    counts: Counter[str] = Counter()
+    for e in damage_taken:
+        if (
+            e.get("abilityGameID") != ENTOMBED_TOXIC_DROPLETS_DAMAGE_ID
+            or e.get("type") != "damage"
+        ):
+            continue
+        actor = actor_lookup.get(e.get("targetID"))
+        if not actor or actor["name"] not in roster_names:
+            continue
+        counts[actor["name"]] += 1
+
+    if not counts:
+        return []
+
+    names = set(sides["left_players"]) | set(sides["right_players"]) | set(counts)
+    return sorted(
+        (
+            {
+                "player": name,
+                "class": class_by_name.get(name),
+                "side": _entombed_side_label(sides, name),
+                "soaked": counts.get(name, 0),
+            }
+            for name in names
+        ),
+        key=lambda p: (-p["soaked"], p["player"]),
+    )
+
+
+def entombed_sentinels_big_soaks(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    sides: dict[str, list[str]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Unstable Miasma side-stack soak in an Entombed Sentinels pull, one entry per marked
+    player, sorted by hit time. Empty for every other boss (the mark debuff id never appears
+    elsewhere) and when `sides` has no split.
+
+    Each entry is ``{occurrence (1-based), side_label ("Left"/"Right"/"Unknown"), timestamp_ms,
+    marked_player, marked_class, soaked, missed, dead, complete}``. `soaked`/`missed`/`dead` are
+    ``{player, class}`` lists that reconcile to the marked player's whole (fixed) side plus the
+    marked player. `complete` is whether the side-wide hit was found at all -- a pull that ended
+    on the mark yields no `missed`. Soakers come from the damage event, not the 8-capped Clinging
+    Murk debuff the hit leaves behind.
+    """
+    if not (sides["left_players"] or sides["right_players"]):
+        return []
+
+    marks = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == ENTOMBED_UNSTABLE_MIASMA_MARK_DEBUFF_ID
+        and e.get("type") in ("applydebuff", "refreshdebuff")
+    )
+    if not marks:
+        return []
+
+    hits = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in damage_taken
+        if e.get("abilityGameID") == ENTOMBED_UNSTABLE_MIASMA_HIT_DAMAGE_ID
+        and e.get("type") == "damage"
+    )
+    roster_names = {r["name"] for r in roster}
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+    side_roster = {"Left": sides["left_players"], "Right": sides["right_players"]}
+
+    def alive_at(name: str, ts: int) -> bool:
+        death = deaths_by_player.get(name)
+        return not (death and death["timestamp_ms"] <= ts)
+
+    def entry(name: str) -> dict[str, Any]:
+        return {"player": name, "class": class_by_name.get(name)}
+
+    results: list[dict[str, Any]] = []
+    for occurrence, (mark_ts, mark_target) in enumerate(marks, start=1):
+        marked_actor = actor_lookup.get(mark_target)
+        if not marked_actor or marked_actor["name"] not in roster_names:
+            continue
+        marked = marked_actor["name"]
+
+        window = [
+            (ts, tid)
+            for ts, tid in hits
+            if 0 <= ts - mark_ts <= ENTOMBED_UNSTABLE_MIASMA_SOAK_WINDOW_MS
+        ]
+        complete = bool(window)
+        hit_ts = window[0][0] if window else mark_ts
+        soakers = {
+            actor_lookup[tid]["name"]
+            for _ts, tid in window
+            if tid in actor_lookup and actor_lookup[tid]["name"] in roster_names
+        }
+
+        label = _entombed_side_label(sides, marked)
+        expected = set(side_roster.get(label, []))
+        expected.add(marked)
+
+        missed: list[dict[str, Any]] = []
+        dead: list[dict[str, Any]] = []
+        for name in sorted(expected - soakers):
+            if not alive_at(name, hit_ts):
+                dead.append(entry(name))
+            elif complete:
+                missed.append(entry(name))
+
+        results.append(
+            {
+                "occurrence": occurrence,
+                "side_label": label,
+                "timestamp_ms": hit_ts,
+                "marked_player": marked,
+                "marked_class": class_by_name.get(marked),
+                "soaked": [entry(n) for n in sorted(expected & soakers)],
+                "missed": missed,
+                "dead": dead,
+                "complete": complete,
+            }
+        )
+    return sorted(results, key=lambda r: r["timestamp_ms"])
+
+
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
 # mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
 # Boss.name -- same matching convention as _fight_view_context's boss lookup in
@@ -4283,6 +4501,31 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "how many individual fails, orb explosions, and missed Group Soak assignments "
                 "that player racked up since their previous death this pull (stacks reset on "
                 "death), since that's what actually drove them to the cap."
+            ),
+        },
+    ],
+    "entombed sentinels": [
+        {
+            "title": "Green circle soaks",
+            "description": (
+                "Toxic Droplets spawns lots of small circles that anyone helps soak, taking "
+                "as many as they can survive. A plain per-player pull-total soak count with no "
+                "pass/fail, tagged with each player's side. Side is fixed for the whole pull "
+                "from the player's first Mark of Acid (Left) / Mark of Blood (Right): the raid "
+                "holds its ground while only the Sentinels swap sides at each intermission. "
+                "Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Unstable Miasma soaks",
+            "description": (
+                "Unstable Miasma marks one player, then a few seconds later hits that player's "
+                "whole side, splitting the damage across everyone stacked in it. Every "
+                "occurrence reconciles the marked side's 10 (Left or Right, fixed from the "
+                "first marks): who soaked, who was alive but didn't (flagged), and who was "
+                "already dead. Soakers are counted from the damage hit itself, not the Clinging "
+                "Murk debuff it leaves behind (that debuff is capped at 8 targets, so a clean "
+                "10-soak would otherwise show 2 false misses). Shown on the Mechanics tab."
             ),
         },
     ],

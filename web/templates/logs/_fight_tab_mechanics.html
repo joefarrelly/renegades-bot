@@ -641,3 +641,105 @@
     {% endif %}
   {% endcall %}
   {% endif %}
+  {% if entombed_green_circle_soaks %}
+  {% call collapsible_section('Green circle soaks') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Toxic Droplets: lots of small circles spawn and everyone helps soak them, taking as many
+      as they can survive. Pull total per player, no pass or fail. Side is fixed for the pull
+      (Mark of Acid is Left, Mark of Blood is Right); only the Sentinels swap at intermissions.
+    </p>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {% for label in ['Left', 'Right', 'Unknown'] %}
+      {% set side_players = entombed_green_circle_soaks | selectattr('side', 'equalto', label) | list %}
+      {% if side_players %}
+      <div>
+        <div class="text-xs text-gray-400 uppercase tracking-wide mb-1.5">
+          {{ label }} <span class="text-gray-600 normal-case">({{ side_players | sum(attribute='soaked') }} soaked)</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          {% for p in side_players %}
+          <div class="flex items-center justify-between bg-gray-800/60 rounded px-2 py-1 text-sm">
+            <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+            <span class="font-mono text-xs {{ 'text-red-400' if p.soaked == 0 else 'text-gray-300' }}">{{ p.soaked }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% macro entombed_miasma_card(occ, side, number, class_colors) %}
+  <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+      <span class="text-gray-400 uppercase tracking-wide">{{ side }} soak {{ number }}</span>
+      <span class="font-mono text-gray-500">{{ mmss(occ.timestamp_ms) }}</span>
+      {% if not occ.complete %}
+      <span class="text-gray-600">(pull ended before the hit)</span>
+      {% endif %}
+      <span class="text-gray-600">&middot;</span>
+      <span class="text-gray-500">
+        {{ occ.soaked | length }} soaked{% if occ.missed %}, <span class="text-red-400">{{ occ.missed | length }} missed</span>{% endif %}{% if occ.dead %}, {{ occ.dead | length }} dead{% endif %}
+      </span>
+    </div>
+    <div class="text-xs mb-1.5">
+      <span class="text-gray-400">Marked:</span>
+      <span style="color: {{ class_colors.get(occ.marked_class, '#ffffff') }}">{{ occ.marked_player }}</span>
+    </div>
+    <div class="text-xs text-gray-400 uppercase tracking-wide mb-1">Soaked ({{ occ.soaked | length }})</div>
+    <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm mb-1.5">
+      {% for p in occ.soaked %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+      {% else %}
+      <span class="text-gray-600">nobody</span>
+      {% endfor %}
+    </div>
+    <div class="text-xs">
+      <span class="{{ 'text-red-400' if occ.missed else 'text-gray-400' }}">Didn't soak:</span>
+      {% for p in occ.missed %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">,</span>{% endif %}
+      {% else %}
+      <span class="{{ 'text-green-400' if occ.complete else 'text-gray-600' }}">{{ 'everyone soaked' if occ.complete else 'not judged (pull ended at the mark)' }}</span>
+      {% endfor %}
+    </div>
+    <div class="text-xs mt-1">
+      <span class="text-gray-400">Dead:</span>
+      {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-500">,</span>{% endif %}
+      {% else %}
+      <span class="text-gray-600">none</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endmacro %}
+  {% if entombed_big_soaks %}
+  {% call collapsible_section('Unstable Miasma soaks') %}
+    <p class="text-sm text-gray-400 mb-3">
+      Unstable Miasma marks one player, then a few seconds later hits that player's whole side,
+      split across everyone stacked in it. Each occurrence reconciles that side's 10: who soaked,
+      who was alive but didn't, who was already dead. Soakers are read from the hit itself, not
+      the 8-capped Clinging Murk debuff it leaves behind.
+    </p>
+    {% set left_soaks = entombed_big_soaks | selectattr('side_label', 'equalto', 'Left') | list %}
+    {% set right_soaks = entombed_big_soaks | selectattr('side_label', 'equalto', 'Right') | list %}
+    {% set unknown_soaks = entombed_big_soaks | selectattr('side_label', 'equalto', 'Unknown') | list %}
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="space-y-3">
+        {% for occ in left_soaks %}
+        {{ entombed_miasma_card(occ, 'Left', loop.index, class_colors) }}
+        {% endfor %}
+      </div>
+      <div class="space-y-3">
+        {% for occ in right_soaks %}
+        {{ entombed_miasma_card(occ, 'Right', loop.index, class_colors) }}
+        {% endfor %}
+      </div>
+    </div>
+    {% if unknown_soaks %}
+    <div class="space-y-3 mt-3">
+      {% for occ in unknown_soaks %}
+      {{ entombed_miasma_card(occ, 'Unknown', loop.index, class_colors) }}
+      {% endfor %}
+    </div>
+    {% endif %}
+  {% endcall %}
+  {% endif %}

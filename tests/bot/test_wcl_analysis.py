@@ -21,6 +21,9 @@ from bot.wcl_analysis import (
     death_usage_entries,
     distinct_ability_names,
     distinct_death_only_ability_names,
+    entombed_sentinels_big_soaks,
+    entombed_sentinels_green_circle_soaks,
+    entombed_sentinels_sides,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
     eternal_venom_stack_cap_deaths_context,
@@ -3293,3 +3296,200 @@ def test_ulatek_team_assignment_tether_order_wins_over_first_slam() -> None:
     )
     assert teams["Ann"] == "Team 1"
     assert teams["Dot"] == "Team 2"
+
+
+ENTOMBED_ACTORS = [
+    {"id": i, "name": n, "subType": "Priest"}
+    for i, n in enumerate(["Al", "Bo", "Cy", "Di", "Ed", "Fi", "Gu", "Ha"], start=1)
+]
+ENTOMBED_ACTOR_LOOKUP = build_actor_lookup(ENTOMBED_ACTORS)
+ENTOMBED_ROSTER = [
+    {"id": a["id"], "name": a["name"], "class": "Priest"} for a in ENTOMBED_ACTORS
+]
+_NO_SIDES = {"left_players": [], "right_players": []}
+
+_MARK_ACID = 1284500
+_MARK_BLOOD = 1284506
+_TOXIC_DROPLETS = 1284451
+_MIASMA_MARK = 1288260
+_MIASMA_HIT = 1288282
+
+
+def _e_mark(target_id: int, ts: int, acid: bool) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _MARK_ACID if acid else _MARK_BLOOD,
+        "type": "applydebuff",
+    }
+
+
+def _e_droplet(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _TOXIC_DROPLETS,
+        "type": "damage",
+    }
+
+
+def _e_miasma_mark(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _MIASMA_MARK,
+        "type": "applydebuff",
+    }
+
+
+def _e_miasma_hit(target_id: int, ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target_id,
+        "abilityGameID": _MIASMA_HIT,
+        "type": "damage",
+    }
+
+
+def _e_start_marks() -> list[dict]:
+    # Al/Bo/Cy/Di first get Mark of Acid -> Left; Ed/Fi/Gu/Ha get Mark of Blood -> Right.
+    return [_e_mark(i, 5_000, acid=True) for i in (1, 2, 3, 4)] + [
+        _e_mark(i, 5_000, acid=False) for i in (5, 6, 7, 8)
+    ]
+
+
+def test_entombed_sides_empty_for_non_matching_boss() -> None:
+    assert (
+        entombed_sentinels_sides([], ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+        == _NO_SIDES
+    )
+
+
+def test_entombed_sides_frozen_from_first_mark_despite_later_swap() -> None:
+    # After the intermission the Sentinels swap, so the marks swap too -- but the raid holds
+    # its ground, so a player's side must stay as their first Mark.
+    debuffs = (
+        _e_start_marks()
+        + [_e_mark(i, 72_000, acid=False) for i in (1, 2, 3, 4)]
+        + [_e_mark(i, 72_000, acid=True) for i in (5, 6, 7, 8)]
+    )
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert sides["left_players"] == ["Al", "Bo", "Cy", "Di"]
+    assert sides["right_players"] == ["Ed", "Fi", "Gu", "Ha"]
+
+
+def test_entombed_green_circle_soaks_empty_without_sides() -> None:
+    assert (
+        entombed_sentinels_green_circle_soaks(
+            [_e_droplet(1, 1)], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_green_circle_soaks_empty_when_nobody_soaked() -> None:
+    sides = entombed_sentinels_sides(
+        _e_start_marks(), ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert (
+        entombed_sentinels_green_circle_soaks(
+            [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_green_circle_soaks_lists_whole_side_with_red_zeros() -> None:
+    sides = entombed_sentinels_sides(
+        _e_start_marks(), ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    damage = [
+        _e_droplet(1, 10_000),
+        _e_droplet(1, 11_000),
+        _e_droplet(1, 90_000),
+        _e_droplet(5, 12_000),
+    ]
+    soaks = entombed_sentinels_green_circle_soaks(
+        damage, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    # Every Left and Right player is present, sorted by soak count then name.
+    assert {p["player"] for p in soaks} == {
+        "Al",
+        "Bo",
+        "Cy",
+        "Di",
+        "Ed",
+        "Fi",
+        "Gu",
+        "Ha",
+    }
+    assert soaks[0] == {"player": "Al", "class": "Priest", "side": "Left", "soaked": 3}
+    assert soaks[1] == {"player": "Ed", "class": "Priest", "side": "Right", "soaked": 1}
+    zeros = [p for p in soaks if p["soaked"] == 0]
+    assert [p["player"] for p in zeros] == ["Bo", "Cy", "Di", "Fi", "Gu", "Ha"]
+    assert {p["side"] for p in zeros} == {"Left", "Right"}
+
+
+def test_entombed_big_soaks_empty_without_marks() -> None:
+    assert (
+        entombed_sentinels_big_soaks(
+            [], [], _NO_SIDES, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_big_soaks_reconciles_fixed_side_to_soaked_missed_dead() -> None:
+    debuffs = _e_start_marks() + [_e_miasma_mark(5, 20_000)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    # Right side is Ed/Fi/Gu/Ha. Ed+Fi soak the hit, Gu is dead, Ha whiffs it.
+    damage = [_e_miasma_hit(5, 28_000), _e_miasma_hit(6, 28_100)]
+    soaks = entombed_sentinels_big_soaks(
+        debuffs,
+        damage,
+        sides,
+        {"Gu": {"timestamp_ms": 25_000}},
+        ENTOMBED_ACTOR_LOOKUP,
+        ENTOMBED_ROSTER,
+    )
+    assert len(soaks) == 1
+    occ = soaks[0]
+    assert occ["occurrence"] == 1
+    assert occ["marked_player"] == "Ed"
+    assert occ["side_label"] == "Right"
+    assert occ["complete"] is True
+    assert [p["player"] for p in occ["soaked"]] == ["Ed", "Fi"]
+    assert [p["player"] for p in occ["missed"]] == ["Ha"]
+    assert [p["player"] for p in occ["dead"]] == ["Gu"]
+    assert len(occ["soaked"]) + len(occ["missed"]) + len(occ["dead"]) == 4
+
+
+def test_entombed_big_soaks_side_follows_the_marked_player_not_a_fixed_side() -> None:
+    # One occurrence marks a Left player, the next a Right player: the expected side and label
+    # follow the mark, while Left/Right membership itself never swaps.
+    debuffs = _e_start_marks() + [
+        _e_miasma_mark(1, 20_000),
+        _e_miasma_mark(5, 90_000),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    damage = [_e_miasma_hit(i, 28_000) for i in (1, 2, 3, 4)] + [
+        _e_miasma_hit(i, 98_000) for i in (5, 6, 7, 8)
+    ]
+    soaks = entombed_sentinels_big_soaks(
+        debuffs, damage, sides, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert [o["side_label"] for o in soaks] == ["Left", "Right"]
+    assert [p["player"] for p in soaks[0]["soaked"]] == ["Al", "Bo", "Cy", "Di"]
+    assert soaks[0]["missed"] == []
+    assert [p["player"] for p in soaks[1]["soaked"]] == ["Ed", "Fi", "Gu", "Ha"]
+    assert soaks[1]["missed"] == []
+
+
+def test_entombed_big_soaks_incomplete_when_no_hit_follows() -> None:
+    debuffs = _e_start_marks() + [_e_miasma_mark(5, 20_000)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    occ = entombed_sentinels_big_soaks(
+        debuffs, [], sides, {}, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )[0]
+    assert occ["complete"] is False
+    assert occ["missed"] == []

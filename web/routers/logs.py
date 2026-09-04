@@ -319,6 +319,9 @@ from bot.wcl_analysis import (
     coiled_altar_unnerving_fixation_violations,
     coiled_altar_wail_of_terror_interrupts,
     dawn_crystal_violations,
+    entombed_sentinels_big_soaks,
+    entombed_sentinels_green_circle_soaks,
+    entombed_sentinels_sides,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
     eternal_venom_stack_cap_deaths_context,
@@ -979,6 +982,8 @@ async def _fight_mechanics_context(
             "coiled_altar_gravebound_deaths": set(),
             "coiled_altar_wail_of_terror_interrupts": [],
             "coiled_altar_unnerving_fixation_violations": [],
+            "entombed_green_circle_soaks": [],
+            "entombed_big_soaks": [],
             "has_mechanics": False,
         }
 
@@ -1116,6 +1121,20 @@ async def _fight_mechanics_context(
         actor_lookup,
         roster,
     )
+    # Untruncated debuffs/damage_taken -- a missed side stack is a missed stack no matter how
+    # many deaths came before it, same reasoning as Spectral Coils above.
+    entombed_sides = entombed_sentinels_sides(raw.debuffs, actor_lookup, roster)
+    entombed_green_circles = entombed_sentinels_green_circle_soaks(
+        raw.damage_taken, entombed_sides, actor_lookup, roster
+    )
+    entombed_big_soaks = entombed_sentinels_big_soaks(
+        raw.debuffs,
+        raw.damage_taken,
+        entombed_sides,
+        full_deaths_by_player,
+        actor_lookup,
+        roster,
+    )
 
     # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
     # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
@@ -1234,6 +1253,8 @@ async def _fight_mechanics_context(
         or coiled_altar_sequences
         or wail_of_terror_interrupts
         or fixation_violations
+        or entombed_green_circles
+        or entombed_big_soaks
     )
 
     return {
@@ -1270,6 +1291,8 @@ async def _fight_mechanics_context(
         "coiled_altar_gravebound_deaths": gravebound_deaths,
         "coiled_altar_wail_of_terror_interrupts": wail_of_terror_interrupts,
         "coiled_altar_unnerving_fixation_violations": fixation_violations,
+        "entombed_green_circle_soaks": entombed_green_circles,
+        "entombed_big_soaks": entombed_big_soaks,
         "has_mechanics": has_mechanics,
     }
 
