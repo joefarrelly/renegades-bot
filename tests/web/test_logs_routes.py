@@ -139,6 +139,111 @@ async def test_fight_tab_fragments_render(session: AsyncSession) -> None:
             assert resp.status_code == 200, tab
 
 
+async def test_fight_tab_mechanics_renders_entombed_sentinels_sections(
+    session: AsyncSession,
+) -> None:
+    # End-to-end: an Entombed Sentinels pull with real Mark/Toxic Droplets/Unstable Miasma
+    # events must render the two new Mechanics-tab sections without a template or context error.
+    now = datetime.now(UTC)
+    report = WarcraftLogsReport(
+        report_code=f"test{int(now.timestamp() * 1000) % 10**12}",
+        title="Test Report",
+        start_time=now,
+        end_time=now,
+        imported_at=now,
+    )
+    session.add(report)
+    await session.flush()
+
+    fight = Fight(
+        report_id=report.id,
+        wcl_fight_id=1,
+        boss_name="Entombed Sentinels",
+        difficulty="Mythic",
+        pull_number=1,
+        kill=False,
+        duration_ms=120_000,
+        analysis={"deaths": []},
+    )
+    session.add(fight)
+    await session.flush()
+
+    players = [{"id": i, "name": f"P{i}", "type": "Priest"} for i in range(1, 5)]
+    marks = [
+        {
+            "timestamp": 5_000,
+            "targetID": i,
+            "abilityGameID": 1284500,
+            "type": "applydebuff",
+        }
+        for i in (1, 2)
+    ] + [
+        {
+            "timestamp": 5_000,
+            "targetID": i,
+            "abilityGameID": 1284506,
+            "type": "applydebuff",
+        }
+        for i in (3, 4)
+    ]
+    session.add(
+        FightRawEvents(
+            fight_id=fight.id,
+            deaths=[],
+            damage_taken=[
+                {
+                    "timestamp": 10_000,
+                    "targetID": 1,
+                    "abilityGameID": 1284451,
+                    "type": "damage",
+                },
+                {
+                    "timestamp": 11_000,
+                    "targetID": 2,
+                    "abilityGameID": 1284451,
+                    "type": "damage",
+                },
+                {
+                    "timestamp": 28_000,
+                    "targetID": 3,
+                    "abilityGameID": 1288282,
+                    "type": "damage",
+                },
+                {
+                    "timestamp": 28_100,
+                    "targetID": 4,
+                    "abilityGameID": 1288282,
+                    "type": "damage",
+                },
+            ],
+            casts=[],
+            buffs=[],
+            healing=[],
+            player_details={"healers": players},
+            debuffs=marks
+            + [
+                {
+                    "timestamp": 20_000,
+                    "targetID": 3,
+                    "abilityGameID": 1288260,
+                    "type": "applydebuff",
+                }
+            ],
+            boss_casts=[],
+            interrupts=[],
+        )
+    )
+    await session.flush()
+
+    async with _client(session) as client:
+        resp = await client.get(
+            f"/logs/{report.id}/fights/1/tab/mechanics?max_deaths=3"
+        )
+    assert resp.status_code == 200
+    assert "Green circle soaks" in resp.text
+    assert "Unstable Miasma soaks" in resp.text
+
+
 async def test_fight_tab_unknown_tab_404(session: AsyncSession) -> None:
     report = await _make_report_with_pull(session)
     async with _client(session) as client:
