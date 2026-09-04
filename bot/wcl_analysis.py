@@ -4085,6 +4085,31 @@ ENTOMBED_UNSTABLE_MIASMA_MARK_DEBUFF_ID = 1288260
 ENTOMBED_UNSTABLE_MIASMA_HIT_DAMAGE_ID = 1288282
 ENTOMBED_UNSTABLE_MIASMA_SOAK_WINDOW_MS = 12_000
 
+# A player should only ever be gaining stacks of the one Mark that matches their side -- gaining
+# the other side's Mark means they wandered across to stand near the wrong Sentinel. But which
+# Mark is "correct" for a side isn't fixed like the side itself (see entombed_sentinels_sides):
+# it flips at each intermission's Sentinel swap. Each Sentinel carries its own copy of a
+# Vitriolic Stasis self-buff (same name, different ability id per Sentinel -- confirmed against
+# a live report) for as long as the intermission runs; its removebuff, not its apply, is the
+# anchor here, since the intermission's real length varies pull to pull (13.0s vs 9.0s across two
+# swaps in one confirmed pull) and it's only ever interrupted -- never expires -- right as the
+# swap actually happens. See FightRawEvents.boss_casts for how this gets folded into boss_casts
+# at ingest time.
+ENTOMBED_VITRIOLIC_STASIS_BUFF_NAME = "Vitriolic Stasis"
+ENTOMBED_INTERMISSION_CLUSTER_MS = 5_000
+# The correct-side Mark reapplying across the whole raid isn't instant once the Sentinels swap --
+# confirmed against a real pull, the whole raid's actual re-mark landed 5.00s and 4.99s after the
+# two Vitriolic Stasis removebuffs respectively (the Sentinels physically walking to their new
+# side) -- so a stray old-side Mark refresh in that gap is the game catching up, not a real
+# mistake. Give it 8s of grace after every swap before flagging resumes: comfortably past the
+# 5.0s worst case seen, without being so long it swallows a genuine mistake made well into the
+# next phase.
+ENTOMBED_MARK_SWAP_GRACE_MS = 8_000
+# Consecutive wrong-Mark gains from the same player are merged into one violation streak rather
+# than one entry per reapplication tick, so a player who stood on the wrong side for a while
+# shows as one mistake with a count/duration instead of a wall of near-duplicate entries.
+ENTOMBED_MARK_VIOLATION_CLUSTER_MS = 10_000
+
 # Helical Toxins is a raid-wide "number above your head" mechanic: everyone gets a number and
 # has to pair up with someone else so the two numbers sum to a fixed total, or take damage for
 # every point they're short. The number itself is never a real Warcraft Logs stack -- confirmed
@@ -4320,6 +4345,128 @@ def entombed_sentinels_big_soaks(
             }
         )
     return sorted(results, key=lambda r: r["timestamp_ms"])
+
+
+def entombed_sentinels_mark_violations(
+    debuffs: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+    sides: dict[str, list[str]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every time a player gained the wrong Mark for their side -- Mark of Acid while their side
+    currently owes Mark of Blood, or vice versa -- meaning they stood near the wrong Sentinel.
+    Empty for every other boss and when `sides` has no split.
+
+    A player's side is frozen for the whole pull (see ``entombed_sentinels_sides``), but which
+    Mark that side owes isn't: it flips at each intermission, since the raid holds its ground
+    while the two Sentinels swap sides -- read from each Sentinel's own Vitriolic Stasis
+    self-buff (``ENTOMBED_VITRIOLIC_STASIS_BUFF_NAME``) coming off, which only happens right as
+    the swap does. So a Left player owes Mark of Acid before the first swap, Mark of Blood after
+    it, Mark of Acid again after the second, and so on. Events within
+    ``ENTOMBED_MARK_SWAP_GRACE_MS`` of a swap are never flagged (see the comment above that
+    constant), and consecutive wrong-Mark gains from the same player are merged into one streak
+    within ``ENTOMBED_MARK_VIOLATION_CLUSTER_MS`` of each other.
+
+    Returns ``[{player, class, side, timestamp_ms, last_timestamp_ms, count, ability_id, ability,
+    icon, expected_ability_id, expected_ability}]`` sorted by `timestamp_ms`. `ability_id`/
+    `ability`/`icon` are the wrong Mark that was gained; `expected_ability_id`/`expected_ability`
+    are the Mark that was actually owed at the time.
+    """
+    if not (sides["left_players"] or sides["right_players"]):
+        return []
+
+    mark_name = {
+        ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "Mark of Acid",
+        ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "Mark of Blood",
+    }
+
+    swap_ts: list[int] = []
+    for ts in sorted(
+        e["timestamp"]
+        for e in boss_casts
+        if e.get("ability_name") == ENTOMBED_VITRIOLIC_STASIS_BUFF_NAME
+        and e.get("type") == "removebuff"
+    ):
+        if swap_ts and ts - swap_ts[-1] <= ENTOMBED_INTERMISSION_CLUSTER_MS:
+            continue
+        swap_ts.append(ts)
+
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+    base_mark = {
+        name: ENTOMBED_MARK_OF_ACID_DEBUFF_ID for name in sides["left_players"]
+    }
+    base_mark.update(
+        {name: ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID for name in sides["right_players"]}
+    )
+    other_mark = {
+        ENTOMBED_MARK_OF_ACID_DEBUFF_ID: ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
+        ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
+    }
+
+    def expected_mark(name: str, ts: int) -> int:
+        mark = base_mark[name]
+        swaps_passed = sum(1 for s in swap_ts if s <= ts)
+        if swaps_passed % 2:
+            mark = other_mark[mark]
+        return mark
+
+    def in_grace(ts: int) -> bool:
+        return any(0 <= ts - s <= ENTOMBED_MARK_SWAP_GRACE_MS for s in swap_ts)
+
+    wrong_by_player: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for e in debuffs:
+        ability_id = e.get("abilityGameID")
+        if ability_id not in (
+            ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
+            ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
+        ) or e.get("type") not in ("applydebuff", "refreshdebuff"):
+            continue
+        actor = actor_lookup.get(e.get("targetID"))
+        if not actor or actor["name"] not in base_mark:
+            continue
+        name = actor["name"]
+        ts = e["timestamp"]
+        expected = expected_mark(name, ts)
+        if in_grace(ts) or ability_id == expected:
+            continue
+        wrong_by_player[name].append(
+            {
+                "player": name,
+                "class": class_by_name.get(name),
+                "side": _entombed_side_label(sides, name),
+                "timestamp_ms": ts,
+                "ability_id": ability_id,
+                "ability": mark_name[ability_id],
+                "icon": e.get("ability_icon"),
+                "expected_ability_id": expected,
+                "expected_ability": mark_name[expected],
+            }
+        )
+
+    violations: list[dict[str, Any]] = []
+    for events in wrong_by_player.values():
+        events.sort(key=lambda ev: ev["timestamp_ms"])
+        streak: dict[str, Any] | None = None
+        for ev in events:
+            if (
+                streak is not None
+                and ev["ability_id"] == streak["ability_id"]
+                and ev["timestamp_ms"] - streak["last_timestamp_ms"]
+                <= ENTOMBED_MARK_VIOLATION_CLUSTER_MS
+            ):
+                streak["last_timestamp_ms"] = ev["timestamp_ms"]
+                streak["count"] += 1
+                continue
+            if streak is not None:
+                violations.append(streak)
+            streak = dict(ev)
+            streak["last_timestamp_ms"] = ev["timestamp_ms"]
+            streak["count"] = 1
+        if streak is not None:
+            violations.append(streak)
+
+    return sorted(violations, key=lambda v: v["timestamp_ms"])
 
 
 def entombed_sentinels_helical_toxins_numbers(
@@ -5194,6 +5341,21 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
         },
     ],
     "entombed sentinels": [
+        {
+            "title": "Mark violations",
+            "description": (
+                "A player should only ever be gaining stacks of the one Mark their side "
+                "currently owes -- Mark of Acid on the Left, Mark of Blood on the Right -- "
+                "never the other one, since that means they wandered near the wrong Sentinel. "
+                "Which Mark a side owes flips at each intermission's Sentinel swap, read from "
+                "each Sentinel's own Vitriolic Stasis self-buff coming off (its length varies "
+                "pull to pull, but it's only ever interrupted right as the swap happens), so a "
+                "stray old-side Mark right at the swap boundary (the correct-side reapplication "
+                "lands the whole raid ~5s after that, confirmed against a real pull) gets 8s of "
+                "grace and isn't flagged. Consecutive wrong-Mark gains from the same player are "
+                "merged into one streak. Shown on the Mechanics tab."
+            ),
+        },
         {
             "title": "Green circle soaks",
             "description": (

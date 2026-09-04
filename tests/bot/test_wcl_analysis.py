@@ -25,6 +25,7 @@ from bot.wcl_analysis import (
     entombed_sentinels_green_circle_soaks,
     entombed_sentinels_helical_toxins_collisions,
     entombed_sentinels_helical_toxins_numbers,
+    entombed_sentinels_mark_violations,
     entombed_sentinels_protovenom_eruptions,
     entombed_sentinels_shifting_protovenom_pairs,
     entombed_sentinels_sides,
@@ -3497,6 +3498,112 @@ def test_entombed_big_soaks_incomplete_when_no_hit_follows() -> None:
     )[0]
     assert occ["complete"] is False
     assert occ["missed"] == []
+
+
+def _e_vitriolic_stasis_removed(ts: int) -> dict:
+    return {
+        "timestamp": ts,
+        "ability_name": "Vitriolic Stasis",
+        "type": "removebuff",
+        "sourceID": 999,
+    }
+
+
+def test_entombed_mark_violations_empty_without_sides() -> None:
+    assert (
+        entombed_sentinels_mark_violations(
+            [], [], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_none_when_marks_stay_correct() -> None:
+    debuffs = _e_start_marks() + [_e_mark(1, 60_000, acid=True)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_violations(
+            debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_flags_wrong_side_mark_with_no_swap() -> None:
+    # Al is Left (first Mark of Acid). Getting Mark of Blood later with no intermission swap in
+    # between is a real mistake -- Left never legitimately owes Blood until the Sentinels swap.
+    debuffs = _e_start_marks() + [_e_mark(1, 60_000, acid=False)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 1
+    v = violations[0]
+    assert v["player"] == "Al"
+    assert v["side"] == "Left"
+    assert v["ability_id"] == _MARK_BLOOD
+    assert v["expected_ability_id"] == _MARK_ACID
+    assert v["timestamp_ms"] == 60_000
+    assert v["count"] == 1
+
+
+def test_entombed_mark_violations_grace_period_excuses_stray_mark_right_after_swap() -> (
+    None
+):
+    # After the swap at 100s, Left owes Mark of Blood -- but the correct-side Mark reapplying
+    # across the whole raid isn't instant, so a stray old (Acid) Mark landing just after the
+    # swap is excused rather than flagged.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [_e_mark(1, 100_500, acid=True)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_violations(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_flags_wrong_mark_after_grace_period() -> None:
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [_e_mark(1, 125_000, acid=True)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 1
+    assert violations[0]["ability_id"] == _MARK_ACID
+    assert violations[0]["expected_ability_id"] == _MARK_BLOOD
+
+
+def test_entombed_mark_violations_correct_mark_after_swap_not_flagged() -> None:
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [_e_mark(1, 125_000, acid=False)]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_violations(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_violations_merges_consecutive_gains_into_one_streak() -> None:
+    debuffs = _e_start_marks() + [
+        _e_mark(1, 60_000, acid=False),
+        _e_mark(1, 65_000, acid=False),
+        _e_mark(1, 90_000, acid=False),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 2
+    assert violations[0]["timestamp_ms"] == 60_000
+    assert violations[0]["last_timestamp_ms"] == 65_000
+    assert violations[0]["count"] == 2
+    assert violations[1]["timestamp_ms"] == 90_000
+    assert violations[1]["count"] == 1
 
 
 _HELICAL_TOXINS_DEBUFF = 1284590

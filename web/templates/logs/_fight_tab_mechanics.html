@@ -641,6 +641,32 @@
     {% endif %}
   {% endcall %}
   {% endif %}
+  {% if entombed_mark_violations %}
+  {% call collapsible_section('Mark violations') %}
+    <p class="text-sm text-gray-400 mb-3">
+      A player should only ever be gaining Mark of Acid on the Left or Mark of Blood on the
+      Right (see below) -- gaining the other side's Mark means they wandered near the wrong
+      Sentinel. Which Mark a side owes flips at each intermission swap, with 8s of grace after
+      the swap excluded (the Sentinels take a moment to walk across and re-mark everyone).
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+      {% for v in entombed_mark_violations %}
+      <div class="px-3 py-2 text-sm">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span style="color: {{ class_colors.get(v.class, '#ffffff') }}">{{ v.player }}</span>
+          <span class="text-gray-500 text-xs uppercase tracking-wide">{{ v.side }}</span>
+          <span>gained</span>
+          {{ ability_link(v.icon, v.ability_id, v.ability) }}
+          <span>instead of {{ v.expected_ability }}</span>
+        </div>
+        <div class="text-gray-500 text-xs mt-0.5">
+          {{ mmss(v.timestamp_ms) }}{% if v.count > 1 %}, {{ v.count }}x through {{ mmss(v.last_timestamp_ms) }}{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if entombed_green_circle_soaks %}
   {% call collapsible_section('Green circle soaks') %}
     <p class="text-sm text-gray-400 mb-3">
