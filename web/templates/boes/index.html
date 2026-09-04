@@ -176,6 +176,14 @@
   if (showSettled) {
     const rows = document.querySelectorAll('tbody tr[data-settled]');
     const emptyMsg = document.getElementById('all-settled-msg');
+    const STORAGE_KEY = 'boes-show-settled';
+
+    // The toggle has no server-side state, and every mark/delete action swaps <main> wholesale
+    // (the data-fetch pattern), which would otherwise reset the checkbox to unchecked. Persist
+    // it per-browser so the chosen filter survives the swap and later visits.
+    try {
+      showSettled.checked = localStorage.getItem(STORAGE_KEY) === '1';
+    } catch { /* private mode / storage disabled: fall back to the default unchecked state */ }
 
     const applyFilter = () => {
       let visible = 0;
@@ -187,7 +195,12 @@
       emptyMsg.hidden = visible > 0;
     };
 
-    showSettled.addEventListener('change', applyFilter);
+    showSettled.addEventListener('change', () => {
+      try {
+        localStorage.setItem(STORAGE_KEY, showSettled.checked ? '1' : '0');
+      } catch { /* ignore: the filter still works for this page view */ }
+      applyFilter();
+    });
     applyFilter();
   }
 </script>
