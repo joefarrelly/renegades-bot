@@ -14,6 +14,7 @@ were folded in here rather than kept on two different schedules.
 
 import datetime
 import logging
+from collections import defaultdict
 
 import httpx
 from discord.ext import commands, tasks
@@ -363,27 +364,45 @@ def _dungeon_clears_this_week(
     ]
 
 
+MPLUS_RUN_DEDUPE_WINDOW_MS = 5_000
+
+
 def _merge_mplus_runs(*run_lists: list[dict]) -> list[dict]:
-    """Unions any number of keystone-run lists, deduped by (dungeon_name, completed_timestamp),
-    with the first list's entry winning a tie. Used two ways: to combine Blizzard's own API with
-    raider.io within a single sync -- confirmed live (2026-08-21) that neither source alone is
-    reliably complete: Blizzard's `current_period.best_runs` is missing real, confirmed
-    completions raider.io has, and raider.io (which depends on someone in the group having its
-    addon installed) is in turn missing at least one real completion Blizzard's own API has --
-    and to fold that combined list into the WeeklyVault row already on disk so the M+ row only
-    ever grows (see sync_vault below). Two runs of the same dungeon completing in the same second
-    is not realistically possible for one character, so this key is safe without needing a fuzzy
-    time window (contrast bot/wcl_analysis.py's GROUP_SOAK_WAVE_WINDOW_MS-style matching, which
-    needs one because WCL events for a single moment can land a few ms apart across sources --
-    these APIs each report one second-precision timestamp per run, not multiple events to
-    reconcile).
+    """Unions any number of keystone-run lists, deduped by dungeon_name plus a
+    MPLUS_RUN_DEDUPE_WINDOW_MS tolerance on completed_timestamp, with the first list's entry
+    (and, within a list, the first occurrence) winning a tie. Used two ways: to combine
+    Blizzard's own API with raider.io within a single sync -- confirmed live (2026-08-21) that
+    neither source alone is reliably complete: Blizzard's `current_period.best_runs` is missing
+    real, confirmed completions raider.io has, and raider.io (which depends on someone in the
+    group having its addon installed) is in turn missing at least one real completion Blizzard's
+    own API has -- and to fold that combined list into the WeeklyVault row already on disk so the
+    M+ row only ever grows (see sync_vault below).
+
+    An exact-timestamp key isn't enough: confirmed live (2026-09-04) that Blizzard's and
+    raider.io's completed_timestamp for the *same* real run can differ by up to 1s (one source's
+    own rounding, not two separate runs) -- Fazzbloom's Kings' Rest and Temple of Sethraliss
+    runs one week each showed up twice, 1000ms apart, and with the accretive fold above that
+    duplicate then never self-corrected on a later sync the way the old overwrite-every-sync
+    behavior would have. Two runs of the same dungeon completing within
+    MPLUS_RUN_DEDUPE_WINDOW_MS of each other is still not realistically possible for one
+    character, so the wider window is safe (contrast bot/wcl_analysis.py's
+    GROUP_SOAK_WAVE_WINDOW_MS-style matching, which exists for the opposite reason -- reconciling
+    multiple *real*, near-simultaneous WCL events for one moment, not deduping one event reported
+    twice).
     """
-    merged: dict[tuple[str, int], dict] = {}
+    merged: list[dict] = []
+    seen_timestamps_by_dungeon: dict[str, list[int]] = defaultdict(list)
     for runs in run_lists:
         for run in runs:
-            key = (run["dungeon_name"], run["completed_timestamp"])
-            merged.setdefault(key, run)
-    return list(merged.values())
+            seen = seen_timestamps_by_dungeon[run["dungeon_name"]]
+            if any(
+                abs(run["completed_timestamp"] - ts) <= MPLUS_RUN_DEDUPE_WINDOW_MS
+                for ts in seen
+            ):
+                continue
+            seen.append(run["completed_timestamp"])
+            merged.append(run)
+    return merged
 
 
 def _merge_dungeon_clears(*clear_lists: list[dict]) -> list[dict]:
