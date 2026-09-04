@@ -4085,6 +4085,52 @@ ENTOMBED_UNSTABLE_MIASMA_MARK_DEBUFF_ID = 1288260
 ENTOMBED_UNSTABLE_MIASMA_HIT_DAMAGE_ID = 1288282
 ENTOMBED_UNSTABLE_MIASMA_SOAK_WINDOW_MS = 12_000
 
+# Helical Toxins is a raid-wide "number above your head" mechanic: everyone gets a number and
+# has to pair up with someone else so the two numbers sum to a fixed total, or take damage for
+# every point they're short. The number itself is never a real Warcraft Logs stack -- confirmed
+# against a live, completely unfiltered WCL query (no hostilityType, no source filter) for the
+# exact debuff instance a player was carrying at the time: still just one applydebuff followed
+# by one removedebuff, no applydebuffstack, no `stack` field anywhere, on either the debuff
+# (Friendlies-hostility, NPC-sourced) or a self-applied buff. It's rendered client-side only
+# from the aura's effect magnitude, which the combat log's aura-applied events don't carry.
+#
+# The number is recoverable indirectly, though: the periodic Helical Toxins hit (damage id
+# 1284813, separate from the debuff id below) lands in clean bands that are small integer
+# multiples of a per-pull base amount -- confirmed against every ingested Mythic pull, and cross-
+# checked against a raider's own VOD (the x3 -> x1 read for their two intermissions matched what
+# they saw on screen exactly). The multiplier holds constant for the player's whole time carrying
+# the debuff (it doesn't tick down as they move around), so a single hit is enough to read it.
+# The base itself isn't hardcoded: it's read per-pull as the smallest unmitigatedAmount seen on
+# the ability that pull, since the exact figure is encounter tuning that could change with a
+# hotfix (two base values were observed across the two Sentinels, ~15867 and ~16668 -- close
+# enough together that dividing every hit by whichever is smaller and rounding still lands on the
+# right multiplier for both).
+ENTOMBED_HELICAL_TOXINS_DEBUFF_ID = 1284590
+ENTOMBED_HELICAL_TOXINS_DAMAGE_ID = 1284813
+ENTOMBED_HELICAL_TOXINS_ROUND_GAP_MS = 4_000
+ENTOMBED_HELICAL_TOXINS_MAX_NUMBER = 4
+# Two players' events for the same collision aren't always logged at the exact same millisecond
+# -- confirmed against a real pull, two synced applydebuffstack events 1ms apart (WCL's own
+# per-event ordering jitter, not a real gap in game time) -- so collision detection below
+# clusters by proximity rather than exact timestamp equality.
+ENTOMBED_HELICAL_TOXINS_COLLISION_SYNC_MS = 10
+
+# Shifting Protovenom is a separate, Mythic-only Entombed Sentinels mechanic (confirmed absent
+# from ingested Heroic pulls): 8 players are marked with a circle each intermission, 4 per side
+# (confirmed against a real pull's own Left/Right split from Mark of Acid/Blood -- one wave of 4
+# applies to all-Left, the next wave a fraction of a second later to all-Right). Each marked
+# player has to find a same-side partner and clear together; unlike Helical Toxins the debuff
+# never expires or re-stacks on its own -- it just sits until cleared, so an unresolved pair
+# stalls the intermission rather than escalating. Getting too close to an *unmarked* player while
+# still carrying it triggers Protovenom Eruption (damage id 1296962): an AoE hit landing on the
+# marked player and whichever unmarked bystanders were nearby, unrelated to whether that marked
+# player ever goes on to clear correctly.
+ENTOMBED_SHIFTING_PROTOVENOM_DEBUFF_ID = 1296880
+ENTOMBED_PROTOVENOM_ERUPTION_DAMAGE_ID = 1296962
+ENTOMBED_PROTOVENOM_ROUND_GAP_MS = 4_000
+# Same real-time-jitter reasoning as ENTOMBED_HELICAL_TOXINS_COLLISION_SYNC_MS above.
+ENTOMBED_PROTOVENOM_SYNC_MS = 10
+
 
 def entombed_sentinels_sides(
     debuffs: list[dict[str, Any]],
@@ -4274,6 +4320,649 @@ def entombed_sentinels_big_soaks(
             }
         )
     return sorted(results, key=lambda r: r["timestamp_ms"])
+
+
+def entombed_sentinels_helical_toxins_numbers(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Helical Toxins intermission in an Entombed Sentinels pull, with each player's
+    number read from their damage multiplier (see the comment above
+    ``ENTOMBED_HELICAL_TOXINS_DEBUFF_ID`` for why the number itself isn't a real WCL stack).
+    Empty for every other boss (the debuff id never appears elsewhere) and for a pull with no
+    Helical Toxins damage recorded at all (nothing to read a base amount from).
+
+    Returns ``[{occurrence, timestamp_ms, players: [{player, class, number}], unmatched, dead}]``,
+    grouped by intermission (applies within `ENTOMBED_HELICAL_TOXINS_ROUND_GAP_MS` of each other
+    are the same intermission) and sorted by number then name within each. `unmatched` lists
+    anyone who got the debuff but has no matching damage hit to read a number from -- usually
+    because they resolved it (see `entombed_sentinels_helical_toxins_collisions`) faster than
+    the first periodic tick, confirmed against a real pull: applied and removed 1.95s apart, just
+    under the ~2s tick interval, with zero damage hits in between. Can also mean the pull ended
+    before their hit landed. `dead` lists roster members who never appear in this intermission at
+    all because they were already dead before it started (confirmed against a real pull: two
+    players who died a few seconds before an intermission simply never got the debuff that
+    round) -- distinct from `unmatched`, which is for players who did get it.
+    """
+    roster_names = {r["name"] for r in roster}
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+
+    hits_by_target: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for e in damage_taken:
+        if (
+            e.get("abilityGameID") == ENTOMBED_HELICAL_TOXINS_DAMAGE_ID
+            and e.get("type") == "damage"
+            and e.get("unmitigatedAmount")
+        ):
+            hits_by_target[e["targetID"]].append(e)
+    for target_hits in hits_by_target.values():
+        target_hits.sort(key=lambda e: e["timestamp"])
+
+    applies = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == ENTOMBED_HELICAL_TOXINS_DEBUFF_ID
+        and e.get("type") == "applydebuff"
+    )
+    removes_by_target: dict[int, list[int]] = defaultdict(list)
+    for e in debuffs:
+        if (
+            e.get("abilityGameID") == ENTOMBED_HELICAL_TOXINS_DEBUFF_ID
+            and e.get("type") == "removedebuff"
+        ):
+            removes_by_target[e["targetID"]].append(e["timestamp"])
+    for target_removes in removes_by_target.values():
+        target_removes.sort()
+
+    rounds: list[list[tuple[int, int]]] = []
+    for apply_ts, target_id in applies:
+        if (
+            not rounds
+            or apply_ts - rounds[-1][-1][0] > ENTOMBED_HELICAL_TOXINS_ROUND_GAP_MS
+        ):
+            rounds.append([])
+        rounds[-1].append((apply_ts, target_id))
+
+    # Each player's number is read from their *first* Helical Toxins hit only -- a later tick in
+    # the same application can be a partial, prorated one if the debuff is removed mid-interval
+    # (confirmed against real pulls: those partial ticks land at ~75-95% of a full tick's amount,
+    # which would misread as one multiplier band lower). The base amount used to convert an
+    # unmitigatedAmount into a 1-4 number is derived from that same first-hit set, not every raw
+    # hit, for the same reason -- taking the pull's overall minimum would let one of those partial
+    # ticks set a too-small base and throw off every other player's reading.
+    per_instance: list[tuple[int, int, dict[str, Any] | None]] = []
+    for round_applies in rounds:
+        for apply_ts, target_id in round_applies:
+            remove_ts = next(
+                (ts for ts in removes_by_target.get(target_id, []) if ts >= apply_ts),
+                None,
+            )
+            window_end = remove_ts if remove_ts is not None else float("inf")
+            first_hit = next(
+                (
+                    h
+                    for h in hits_by_target.get(target_id, [])
+                    if apply_ts <= h["timestamp"] <= window_end
+                ),
+                None,
+            )
+            per_instance.append((apply_ts, target_id, first_hit))
+
+    first_hit_amounts = [
+        hit["unmitigatedAmount"] for _, _, hit in per_instance if hit is not None
+    ]
+    if not first_hit_amounts:
+        return []
+    # Prefer a base amount seen on more than one first hit -- guards against a single freak
+    # low first hit (e.g. a player who died a tick early) setting the base by itself.
+    amount_counts = Counter(first_hit_amounts)
+    repeated = [amt for amt, count in amount_counts.items() if count > 1]
+    base_amount = min(repeated) if repeated else min(first_hit_amounts)
+
+    def number_for(unmit: float) -> int:
+        n = round(unmit / base_amount)
+        return max(1, min(n, ENTOMBED_HELICAL_TOXINS_MAX_NUMBER))
+
+    results: list[dict[str, Any]] = []
+    instance_idx = 0
+    for occurrence, round_applies in enumerate(rounds, start=1):
+        players: list[dict[str, Any]] = []
+        unmatched: list[dict[str, Any]] = []
+        round_start = round_applies[0][0]
+        present_names: set[str] = set()
+        for _ in round_applies:
+            apply_ts, target_id, hit = per_instance[instance_idx]
+            instance_idx += 1
+            actor = actor_lookup.get(target_id)
+            if not actor or actor["name"] not in roster_names:
+                continue
+            name = actor["name"]
+            present_names.add(name)
+            if hit is None:
+                unmatched.append({"player": name, "class": class_by_name.get(name)})
+            else:
+                players.append(
+                    {
+                        "player": name,
+                        "class": class_by_name.get(name),
+                        "number": number_for(hit["unmitigatedAmount"]),
+                    }
+                )
+        dead = sorted(
+            (
+                {"player": name, "class": class_by_name.get(name)}
+                for name in roster_names - present_names
+                if (death := deaths_by_player.get(name))
+                and death["timestamp_ms"] <= round_start
+            ),
+            key=lambda p: p["player"],
+        )
+        if not (players or unmatched or dead):
+            continue
+        results.append(
+            {
+                "occurrence": occurrence,
+                "timestamp_ms": round_start,
+                "players": sorted(players, key=lambda p: (p["number"], p["player"])),
+                "unmatched": sorted(unmatched, key=lambda p: p["player"]),
+                "dead": dead,
+            }
+        )
+    return results
+
+
+def entombed_sentinels_helical_toxins_collisions(
+    debuffs: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Helical Toxins collision in an Entombed Sentinels pull, in the order it happened.
+    Complements ``entombed_sentinels_helical_toxins_numbers`` (who had what number) with who
+    actually paired with whom, and whether it was right -- order matters here, since an early
+    wrong pairing can strand a player whose only correct partner just got taken by someone else.
+
+    A collision is read from two players' debuff events landing on the exact same WCL
+    timestamp, confirmed against a real pull: a synced ``removedebuff`` on two players who
+    never gained a stack is a resolved pair (their numbers summed to 4 and the debuff just
+    dropped off); a synced ``applydebuffstack`` on two players is a failed pair (their numbers
+    didn't), and either of them can go on to fail again with a *different* partner later in the
+    same round -- the shared stack value they jump to together keeps climbing (and the damage
+    with it) each time. Once a player has failed at least once this round, a later solo removal
+    of theirs is never read as a resolve, even if it happens to land on the same millisecond as
+    someone else's -- no recovery-after-failure case has been seen in a real pull, but this
+    keeps a coincidental clash from being misread as one.
+
+    Empty for every other boss (the debuff id never appears elsewhere) and for a pull with no
+    Helical Toxins debuffs at all.
+
+    Returns ``[{occurrence, collisions: [{timestamp_ms, outcome ("resolved"/"failed"), players:
+    [{player, class}], stack}], dead: [{player, class}], stranded: [{player, class}]}]``,
+    `collisions` sorted chronologically. `stack` is the shared stack value for a failed
+    collision, `None` for a resolved one. `stranded` lists anyone who reached the end of the
+    round carrying the debuff without ever landing a synced event with anyone at all -- no
+    collision, right or wrong, unlike everyone in `collisions` who at least found *a* partner
+    even if the pairing was wrong. `dead` lists roster members who never appear in this round at
+    all because they were already dead before it started (see
+    ``entombed_sentinels_helical_toxins_numbers`` for the confirmed real-pull case) -- distinct
+    from `stranded`, which is for players who did get the debuff.
+    """
+    roster_names = {r["name"] for r in roster}
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+
+    applies = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == ENTOMBED_HELICAL_TOXINS_DEBUFF_ID
+        and e.get("type") == "applydebuff"
+    )
+    if not applies:
+        return []
+
+    rounds: list[list[tuple[int, int]]] = []
+    for apply_ts, target_id in applies:
+        if (
+            not rounds
+            or apply_ts - rounds[-1][-1][0] > ENTOMBED_HELICAL_TOXINS_ROUND_GAP_MS
+        ):
+            rounds.append([])
+        rounds[-1].append((apply_ts, target_id))
+
+    def player_entry(target_id: int) -> dict[str, Any] | None:
+        actor = actor_lookup.get(target_id)
+        if not actor or actor["name"] not in roster_names:
+            return None
+        return {"player": actor["name"], "class": class_by_name.get(actor["name"])}
+
+    def cluster_by_time(
+        events: list[tuple[int, Any]],
+    ) -> list[list[tuple[int, Any]]]:
+        """Group (timestamp, payload) pairs into clusters of events within
+        `ENTOMBED_HELICAL_TOXINS_COLLISION_SYNC_MS` of their cluster's first member -- two
+        players' events for the same real-time collision aren't always logged at the exact
+        same millisecond (confirmed against a real pull: two synced applydebuffstack events
+        1ms apart, WCL's own per-event ordering jitter, not a real gap in game time).
+        """
+        clusters: list[list[tuple[int, Any]]] = []
+        for ts, payload in sorted(events, key=lambda e: e[0]):
+            if (
+                not clusters
+                or ts - clusters[-1][0][0] > ENTOMBED_HELICAL_TOXINS_COLLISION_SYNC_MS
+            ):
+                clusters.append([])
+            clusters[-1].append((ts, payload))
+        return clusters
+
+    # Almost every player carries the debuff in almost every round, so a target id alone can't
+    # scope an event to "this round" -- confirmed against a real pull, where filtering only by
+    # target id pulled a player's next round's removedebuff into the current round's collisions
+    # too. Each (apply_ts, target_id) instance is scoped to its own stack/remove events instead,
+    # the same per-instance windowing entombed_sentinels_helical_toxins_numbers uses.
+    removes_by_target: dict[int, list[int]] = defaultdict(list)
+    stacks_by_target: dict[int, list[tuple[int, int | None]]] = defaultdict(list)
+    for e in debuffs:
+        if e.get("abilityGameID") != ENTOMBED_HELICAL_TOXINS_DEBUFF_ID:
+            continue
+        if e.get("type") == "removedebuff":
+            removes_by_target[e["targetID"]].append(e["timestamp"])
+        elif e.get("type") == "applydebuffstack":
+            stacks_by_target[e["targetID"]].append((e["timestamp"], e.get("stack")))
+    for target_removes in removes_by_target.values():
+        target_removes.sort()
+    for target_stacks in stacks_by_target.values():
+        target_stacks.sort(key=lambda s: s[0])
+
+    results: list[dict[str, Any]] = []
+    for occurrence, round_applies in enumerate(rounds, start=1):
+        target_ids = {tid for _, tid in round_applies}
+        stack_events: list[tuple[int, Any]] = []
+        remove_events: list[tuple[int, Any]] = []
+        for apply_ts, target_id in round_applies:
+            remove_ts = next(
+                (ts for ts in removes_by_target.get(target_id, []) if ts >= apply_ts),
+                None,
+            )
+            window_end = remove_ts if remove_ts is not None else float("inf")
+            instance_stacks = [
+                (ts, stack)
+                for ts, stack in stacks_by_target.get(target_id, [])
+                if apply_ts <= ts <= window_end
+            ]
+            if instance_stacks:
+                stack_events.extend(
+                    (ts, (target_id, stack)) for ts, stack in instance_stacks
+                )
+            elif remove_ts is not None:
+                remove_events.append((remove_ts, target_id))
+
+        stack_clusters = cluster_by_time(stack_events)
+        remove_clusters = cluster_by_time(remove_events)
+
+        collisions: list[dict[str, Any]] = []
+        matched_targets: set[int] = set()
+
+        for cluster in stack_clusters:
+            entries = [payload for _ts, payload in cluster]
+            players = [p for p in (player_entry(tid) for tid, _stack in entries) if p]
+            if len(players) < 2:
+                continue
+            matched_targets.update(tid for tid, _stack in entries)
+            stack_values = {stack for _tid, stack in entries}
+            collisions.append(
+                {
+                    "timestamp_ms": cluster[0][0],
+                    "outcome": "failed",
+                    "players": sorted(players, key=lambda p: p["player"]),
+                    "stack": stack_values.pop() if len(stack_values) == 1 else None,
+                }
+            )
+        for cluster in remove_clusters:
+            target_ids_at_ts = [tid for _ts, tid in cluster]
+            players = [p for p in (player_entry(tid) for tid in target_ids_at_ts) if p]
+            if len(players) < 2:
+                continue
+            matched_targets.update(target_ids_at_ts)
+            collisions.append(
+                {
+                    "timestamp_ms": cluster[0][0],
+                    "outcome": "resolved",
+                    "players": sorted(players, key=lambda p: p["player"]),
+                    "stack": None,
+                }
+            )
+        collisions.sort(key=lambda c: c["timestamp_ms"])
+
+        stranded = sorted(
+            (
+                p
+                for p in (
+                    player_entry(tid)
+                    for tid in target_ids
+                    if tid not in matched_targets
+                )
+                if p
+            ),
+            key=lambda p: p["player"],
+        )
+
+        round_start = round_applies[0][0]
+        present_names = {p["player"] for tid in target_ids if (p := player_entry(tid))}
+        dead = sorted(
+            (
+                {"player": name, "class": class_by_name.get(name)}
+                for name in roster_names - present_names
+                if (death := deaths_by_player.get(name))
+                and death["timestamp_ms"] <= round_start
+            ),
+            key=lambda p: p["player"],
+        )
+
+        if not (collisions or stranded or dead):
+            continue
+        results.append(
+            {
+                "occurrence": occurrence,
+                "collisions": collisions,
+                "dead": dead,
+                "stranded": stranded,
+            }
+        )
+    return results
+
+
+def entombed_sentinels_shifting_protovenom_pairs(
+    debuffs: list[dict[str, Any]],
+    sides: dict[str, list[str]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Shifting Protovenom pair-clear in an Entombed Sentinels pull, per wave (not a real
+    boss intermission -- this mechanic's own marking cadence, confirmed against a real pull to
+    fire more often than the Sentinels' own side-swap). Mythic-only (see the comment above
+    ``ENTOMBED_SHIFTING_PROTOVENOM_DEBUFF_ID``): empty for every other difficulty and boss, since
+    the debuff id never appears elsewhere.
+
+    Unlike Helical Toxins this debuff never re-stacks or expires on its own -- it's read purely
+    from synced ``removedebuff`` events (same real-time-jitter clustering as
+    ``entombed_sentinels_helical_toxins_collisions``), since two players clearing together is the
+    only way it ever drops. `sides` (from ``entombed_sentinels_sides``) splits a same-millisecond
+    cluster of *more than 2* players by side before pairing: confirmed against a real pull that
+    two genuinely separate same-side pairs can clear at the exact same tick (all 4 players
+    landing in one raw timestamp cluster), which side alone can tell apart.
+
+    A clean cluster of exactly 2 is trusted as a pair regardless of side, since marking isn't
+    always a clean 4-per-side split -- confirmed against a real pull that a player can rarely get
+    marked with the other side's circle by mistake (5 on one side, 3 on the other, instead of the
+    usual 4/4). When that happens the pair is attributed to whichever side was short a partner
+    that round (`minority_side` below), and the player who's actually from the other, majority
+    side is flagged with their own true side (`stray_side` in their entry) rather than silently
+    relabelled -- so the mistake stays visible instead of being smoothed over.
+
+    See ``entombed_sentinels_protovenom_eruptions`` for the separate, unrelated punishment (a
+    marked player getting too close to an unmarked one).
+
+    Returns ``[{occurrence, pairs: [{timestamp_ms, side ("Left"/"Right"/None), players:
+    [{player, class, stray_side (optional)}]}], unresolved: [{player, class}]}]``, `pairs` sorted
+    chronologically. `unresolved` lists anyone still marked when the pull ended without ever
+    clearing -- confirmed against a real pull that this mechanic has no expiry, so it should only
+    ever be non-empty on a wipe mid-wave.
+    """
+    roster_names = {r["name"] for r in roster}
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+    side_by_name = {name: "Left" for name in sides.get("left_players", [])}
+    side_by_name.update({name: "Right" for name in sides.get("right_players", [])})
+
+    applies = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == ENTOMBED_SHIFTING_PROTOVENOM_DEBUFF_ID
+        and e.get("type") == "applydebuff"
+    )
+    if not applies:
+        return []
+
+    rounds: list[list[tuple[int, int]]] = []
+    for apply_ts, target_id in applies:
+        if (
+            not rounds
+            or apply_ts - rounds[-1][-1][0] > ENTOMBED_PROTOVENOM_ROUND_GAP_MS
+        ):
+            rounds.append([])
+        rounds[-1].append((apply_ts, target_id))
+
+    removes_by_target: dict[int, list[int]] = defaultdict(list)
+    for e in debuffs:
+        if (
+            e.get("abilityGameID") == ENTOMBED_SHIFTING_PROTOVENOM_DEBUFF_ID
+            and e.get("type") == "removedebuff"
+        ):
+            removes_by_target[e["targetID"]].append(e["timestamp"])
+    for target_removes in removes_by_target.values():
+        target_removes.sort()
+
+    def player_entry(target_id: int) -> dict[str, Any] | None:
+        actor = actor_lookup.get(target_id)
+        if not actor or actor["name"] not in roster_names:
+            return None
+        return {"player": actor["name"], "class": class_by_name.get(actor["name"])}
+
+    def side_of(target_id: int) -> str | None:
+        actor = actor_lookup.get(target_id)
+        return side_by_name.get(actor["name"]) if actor else None
+
+    def cluster_by_time(events: list[tuple[int, int]]) -> list[list[tuple[int, int]]]:
+        clusters: list[list[tuple[int, int]]] = []
+        for ts, tid in sorted(events, key=lambda e: e[0]):
+            if not clusters or ts - clusters[-1][0][0] > ENTOMBED_PROTOVENOM_SYNC_MS:
+                clusters.append([])
+            clusters[-1].append((ts, tid))
+        return clusters
+
+    results: list[dict[str, Any]] = []
+    for occurrence, round_applies in enumerate(rounds, start=1):
+        target_ids = {tid for _, tid in round_applies}
+        # Marking is usually a clean 4-per-side split, but a player can rarely get marked with
+        # the other side's circle by mistake (confirmed against a real pull: 5 marked on one
+        # side, 3 on the other). When that happens, one of the majority side's 5 has to pair
+        # with the minority side's leftover partner to still form two clean pairs on each side
+        # -- `minority_side` is who that leftover pairing functionally belongs to.
+        left_count = sum(1 for tid in target_ids if side_of(tid) == "Left")
+        right_count = sum(1 for tid in target_ids if side_of(tid) == "Right")
+        minority_side = None
+        if left_count and right_count and left_count != right_count:
+            minority_side = "Left" if left_count < right_count else "Right"
+        majority_side = (
+            ("Right" if minority_side == "Left" else "Left") if minority_side else None
+        )
+
+        remove_events: list[tuple[int, int]] = []
+        for apply_ts, target_id in round_applies:
+            remove_ts = next(
+                (ts for ts in removes_by_target.get(target_id, []) if ts >= apply_ts),
+                None,
+            )
+            if remove_ts is not None:
+                remove_events.append((remove_ts, target_id))
+
+        pairs: list[dict[str, Any]] = []
+        matched: set[int] = set()
+        for cluster in cluster_by_time(remove_events):
+            target_ids_at_ts = [tid for _ts, tid in cluster]
+            if len(target_ids_at_ts) > 2:
+                # More than one real pair landed on the same tick -- side is the only way to
+                # tell them apart (confirmed against a real pull: two separate same-side pairs
+                # clearing at the exact same millisecond, all 4 players in one raw cluster).
+                by_side: dict[str | None, list[int]] = defaultdict(list)
+                for tid in target_ids_at_ts:
+                    by_side[side_of(tid)].append(tid)
+                subgroups = [
+                    (side_label, ids, set()) for side_label, ids in by_side.items()
+                ]
+            else:
+                # A clean 2-player cluster is trusted as a pair even if the two are on
+                # different sides -- confirmed against a real pull that the last pair left
+                # over across both sides can legitimately clear together, so "same side" isn't
+                # an invariant to force here the way it's needed to split a bigger merge above.
+                # If this round had a minority side, the pair is attributed to it (that's who
+                # needed the extra partner), and whichever player is actually from the majority
+                # side is flagged as a stray -- their own true side is kept alongside them.
+                cluster_sides = {side_of(tid) for tid in target_ids_at_ts}
+                if len(cluster_sides) == 1:
+                    subgroups = [(cluster_sides.pop(), target_ids_at_ts, set())]
+                elif minority_side:
+                    strays = {
+                        tid for tid in target_ids_at_ts if side_of(tid) == majority_side
+                    }
+                    subgroups = [(minority_side, target_ids_at_ts, strays)]
+                else:
+                    subgroups = [(None, target_ids_at_ts, set())]
+
+            for side_label, side_target_ids, stray_ids in subgroups:
+                players = []
+                for tid in side_target_ids:
+                    entry = player_entry(tid)
+                    if entry is None:
+                        continue
+                    if tid in stray_ids:
+                        entry = {**entry, "stray_side": side_of(tid)}
+                    players.append(entry)
+                if not players:
+                    continue
+                matched.update(side_target_ids)
+                pairs.append(
+                    {
+                        "timestamp_ms": cluster[0][0],
+                        "side": side_label,
+                        "players": sorted(players, key=lambda p: p["player"]),
+                    }
+                )
+        pairs.sort(key=lambda p: p["timestamp_ms"])
+
+        unresolved = sorted(
+            (
+                p
+                for p in (player_entry(tid) for tid in target_ids if tid not in matched)
+                if p
+            ),
+            key=lambda p: p["player"],
+        )
+
+        if not (pairs or unresolved):
+            continue
+        results.append(
+            {
+                "occurrence": occurrence,
+                "pairs": pairs,
+                "unresolved": unresolved,
+            }
+        )
+    return results
+
+
+def entombed_sentinels_protovenom_eruptions(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Protovenom Eruption in an Entombed Sentinels pull -- a marked Shifting Protovenom
+    player getting too close to an unmarked one -- with who was carrying the debuff at the
+    moment it happened. Mythic-only, empty for every other difficulty and boss. Unrelated to
+    whether the offending player goes on to clear correctly (see
+    ``entombed_sentinels_shifting_protovenom_pairs``); this is a separate mistake, not a
+    consequence of failing to pair.
+
+    Every Protovenom Eruption damage hit is grouped with the others landing on (almost) the same
+    WCL timestamp -- same real-time-jitter clustering as the collision detection above -- since
+    it's a single AoE blast hitting everyone nearby at once. Whichever of those players was still
+    carrying the Shifting Protovenom debuff at that instant is the offender who caused it; anyone
+    else caught in the blast (confirmed against a real pull: players who never had the debuff at
+    all that intermission) is a bystander.
+
+    Returns ``[{timestamp_ms, offenders: [{player, class}], victims: [{player, class}]}]``,
+    sorted chronologically across the whole pull (not split by intermission, since only the
+    offender's own marked window matters, not which round happened to be running).
+    """
+    roster_names = {r["name"] for r in roster}
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+
+    applies = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == ENTOMBED_SHIFTING_PROTOVENOM_DEBUFF_ID
+        and e.get("type") == "applydebuff"
+    )
+    hits = [
+        (e["timestamp"], e["targetID"])
+        for e in damage_taken
+        if e.get("abilityGameID") == ENTOMBED_PROTOVENOM_ERUPTION_DAMAGE_ID
+        and e.get("type") == "damage"
+    ]
+    if not applies or not hits:
+        return []
+
+    removes_by_target: dict[int, list[int]] = defaultdict(list)
+    for e in debuffs:
+        if (
+            e.get("abilityGameID") == ENTOMBED_SHIFTING_PROTOVENOM_DEBUFF_ID
+            and e.get("type") == "removedebuff"
+        ):
+            removes_by_target[e["targetID"]].append(e["timestamp"])
+    for target_removes in removes_by_target.values():
+        target_removes.sort()
+
+    # Every marked window a target ever carried the debuff for, across the whole pull -- an
+    # eruption is read against real-time marked status, not scoped to one intermission.
+    marked_windows: dict[int, list[tuple[int, float]]] = defaultdict(list)
+    for apply_ts, target_id in applies:
+        remove_ts = next(
+            (ts for ts in removes_by_target.get(target_id, []) if ts >= apply_ts),
+            None,
+        )
+        marked_windows[target_id].append(
+            (apply_ts, remove_ts if remove_ts is not None else float("inf"))
+        )
+
+    def is_marked(target_id: int, ts: int) -> bool:
+        return any(
+            start <= ts <= end for start, end in marked_windows.get(target_id, [])
+        )
+
+    def player_entry(target_id: int) -> dict[str, Any] | None:
+        actor = actor_lookup.get(target_id)
+        if not actor or actor["name"] not in roster_names:
+            return None
+        return {"player": actor["name"], "class": class_by_name.get(actor["name"])}
+
+    clusters: list[list[tuple[int, int]]] = []
+    for ts, target_id in sorted(hits, key=lambda h: h[0]):
+        if not clusters or ts - clusters[-1][0][0] > ENTOMBED_PROTOVENOM_SYNC_MS:
+            clusters.append([])
+        clusters[-1].append((ts, target_id))
+
+    results: list[dict[str, Any]] = []
+    for cluster in clusters:
+        ts = cluster[0][0]
+        offenders: list[dict[str, Any]] = []
+        victims: list[dict[str, Any]] = []
+        for _ts, target_id in cluster:
+            entry = player_entry(target_id)
+            if entry is None:
+                continue
+            (offenders if is_marked(target_id, ts) else victims).append(entry)
+        if not (offenders or victims):
+            continue
+        results.append(
+            {
+                "timestamp_ms": ts,
+                "offenders": sorted(offenders, key=lambda p: p["player"]),
+                "victims": sorted(victims, key=lambda p: p["player"]),
+            }
+        )
+    return results
 
 
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
@@ -4526,6 +5215,62 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "already dead. Soakers are counted from the damage hit itself, not the Clinging "
                 "Murk debuff it leaves behind (that debuff is capped at 8 targets, so a clean "
                 "10-soak would otherwise show 2 false misses). Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Helical Toxins numbers",
+            "description": (
+                "Helical Toxins gives everyone a number that has to be paired with someone "
+                "else's to reach a fixed total, or they take damage for every point short. The "
+                "number itself is never a real Warcraft Logs stack (confirmed against a live, "
+                "fully unfiltered query), so it's read from the resulting hit instead: its "
+                "damage lands in clean multiples of a per-pull base amount, and the multiplier "
+                "holds constant for as long as the player carries the debuff. Cross-checked "
+                "against a raider's own VOD and confirmed exact. Shown per intermission on the "
+                "Mechanics tab."
+            ),
+        },
+        {
+            "title": "Helical Toxins collisions",
+            "description": (
+                "Who collided with whom, in order. A collision is read from two players' "
+                "debuff events landing on (almost) the same WCL timestamp: a synced "
+                "removedebuff with no stack ever gained is a resolved pair, a synced "
+                "applydebuffstack is a failed one. A failed pair is tainted for the rest of the "
+                "intermission -- they can never resolve themselves, but can go on to taint "
+                "someone else's correct pairing too, so the order collisions happened in "
+                "matters. Cross-checked against a raider's own VOD and confirmed exact. Shown "
+                "per intermission on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Shifting Protovenom pairs",
+            "description": (
+                "Mythic only. 8 players are marked each set (this mechanic's own marking "
+                "cadence, not a real boss intermission), 4 per side (confirmed against a real "
+                "pull's own Left/Right split), and have to find a same-side partner and clear "
+                "together. Unlike Helical Toxins this debuff never expires or re-stacks on its "
+                "own -- it's read purely from synced removedebuff events, since two players "
+                "clearing together is the only way it ever drops. A same-tick cluster of more "
+                "than 2 players is split by side to recover the real separate pairs (confirmed "
+                "against a real pull), but a clean cluster of exactly 2 is trusted as a pair "
+                "even across sides, since the last two players left over can legitimately clear "
+                "together -- confirmed against a real pull, marking is occasionally uneven (5/3 "
+                "instead of 4/4) when a player gets marked with the other side's circle by "
+                "mistake, and that cross pair is attributed to whichever side was short a "
+                "partner, with the stray player's real side shown alongside them. Shown per set "
+                "on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Protovenom Eruptions",
+            "description": (
+                "A marked Shifting Protovenom player getting too close to an unmarked one "
+                "triggers an AoE hit (Protovenom Eruption) on everyone caught in it. Every "
+                "eruption is read against real-time marked status to split offenders (still "
+                "carrying the debuff) from bystanders (never marked, or already cleared) -- "
+                "unrelated to whether the offending player goes on to clear correctly. Shown on "
+                "the Mechanics tab."
             ),
         },
     ],

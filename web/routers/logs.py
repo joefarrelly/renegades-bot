@@ -321,6 +321,10 @@ from bot.wcl_analysis import (
     dawn_crystal_violations,
     entombed_sentinels_big_soaks,
     entombed_sentinels_green_circle_soaks,
+    entombed_sentinels_helical_toxins_collisions,
+    entombed_sentinels_helical_toxins_numbers,
+    entombed_sentinels_protovenom_eruptions,
+    entombed_sentinels_shifting_protovenom_pairs,
     entombed_sentinels_sides,
     eternal_venom_orb_explosions,
     eternal_venom_participation,
@@ -984,6 +988,10 @@ async def _fight_mechanics_context(
             "coiled_altar_unnerving_fixation_violations": [],
             "entombed_green_circle_soaks": [],
             "entombed_big_soaks": [],
+            "entombed_helical_toxins_numbers": [],
+            "entombed_helical_toxins_collisions": [],
+            "entombed_protovenom_pairs": [],
+            "entombed_protovenom_eruptions": [],
             "has_mechanics": False,
         }
 
@@ -1135,6 +1143,30 @@ async def _fight_mechanics_context(
         actor_lookup,
         roster,
     )
+    # Untruncated debuffs/damage_taken, same reasoning as the sides above -- who had what number
+    # is unrelated to how many deaths came before it in the pull. full_deaths_by_player (not the
+    # max_deaths-truncated deaths_by_player) so a player who died well before max_deaths was hit
+    # still shows as dead rather than silently missing from the round.
+    entombed_helical_toxins_numbers = entombed_sentinels_helical_toxins_numbers(
+        raw.debuffs, raw.damage_taken, full_deaths_by_player, actor_lookup, roster
+    )
+    # Untruncated debuffs, same reasoning as above -- who collided with whom, and in what order,
+    # is unrelated to how many deaths came before it in the pull.
+    entombed_helical_toxins_collisions = entombed_sentinels_helical_toxins_collisions(
+        raw.debuffs, full_deaths_by_player, actor_lookup, roster
+    )
+    # Untruncated debuffs, Mythic-only Shifting Protovenom pair-clear mechanic -- unrelated to
+    # how many deaths came before it in the pull, same reasoning as above. entombed_sides (from
+    # earlier) disambiguates a same-tick 4-player merge into its real two same-side pairs.
+    entombed_protovenom_pairs = entombed_sentinels_shifting_protovenom_pairs(
+        raw.debuffs, entombed_sides, actor_lookup, roster
+    )
+    # Untruncated debuffs/damage_taken -- unrelated to Shifting Protovenom pairing itself (a
+    # marked player can trigger this without ever failing to clear), and to how many deaths came
+    # before it.
+    entombed_protovenom_eruptions = entombed_sentinels_protovenom_eruptions(
+        raw.debuffs, raw.damage_taken, actor_lookup, roster
+    )
 
     # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
     # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
@@ -1255,6 +1287,10 @@ async def _fight_mechanics_context(
         or fixation_violations
         or entombed_green_circles
         or entombed_big_soaks
+        or entombed_helical_toxins_numbers
+        or entombed_helical_toxins_collisions
+        or entombed_protovenom_pairs
+        or entombed_protovenom_eruptions
     )
 
     return {
@@ -1293,6 +1329,10 @@ async def _fight_mechanics_context(
         "coiled_altar_unnerving_fixation_violations": fixation_violations,
         "entombed_green_circle_soaks": entombed_green_circles,
         "entombed_big_soaks": entombed_big_soaks,
+        "entombed_helical_toxins_numbers": entombed_helical_toxins_numbers,
+        "entombed_helical_toxins_collisions": entombed_helical_toxins_collisions,
+        "entombed_protovenom_pairs": entombed_protovenom_pairs,
+        "entombed_protovenom_eruptions": entombed_protovenom_eruptions,
         "has_mechanics": has_mechanics,
     }
 
