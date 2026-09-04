@@ -323,6 +323,7 @@ from bot.wcl_analysis import (
     entombed_sentinels_green_circle_soaks,
     entombed_sentinels_helical_toxins_collisions,
     entombed_sentinels_helical_toxins_numbers,
+    entombed_sentinels_mark_violations,
     entombed_sentinels_protovenom_eruptions,
     entombed_sentinels_shifting_protovenom_pairs,
     entombed_sentinels_sides,
@@ -992,6 +993,7 @@ async def _fight_mechanics_context(
             "entombed_helical_toxins_collisions": [],
             "entombed_protovenom_pairs": [],
             "entombed_protovenom_eruptions": [],
+            "entombed_mark_violations": [],
             "has_mechanics": False,
         }
 
@@ -1167,6 +1169,11 @@ async def _fight_mechanics_context(
     entombed_protovenom_eruptions = entombed_sentinels_protovenom_eruptions(
         raw.debuffs, raw.damage_taken, actor_lookup, roster
     )
+    # Untruncated debuffs/boss_casts, same reasoning as the sides above -- a stray wrong-side
+    # Mark is a real mistake no matter how many deaths came before it in the pull.
+    entombed_mark_violations = entombed_sentinels_mark_violations(
+        raw.debuffs, raw.boss_casts or [], entombed_sides, actor_lookup, roster
+    )
 
     # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
     # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
@@ -1291,6 +1298,7 @@ async def _fight_mechanics_context(
         or entombed_helical_toxins_collisions
         or entombed_protovenom_pairs
         or entombed_protovenom_eruptions
+        or entombed_mark_violations
     )
 
     return {
@@ -1333,6 +1341,7 @@ async def _fight_mechanics_context(
         "entombed_helical_toxins_collisions": entombed_helical_toxins_collisions,
         "entombed_protovenom_pairs": entombed_protovenom_pairs,
         "entombed_protovenom_eruptions": entombed_protovenom_eruptions,
+        "entombed_mark_violations": entombed_mark_violations,
         "has_mechanics": has_mechanics,
     }
 
