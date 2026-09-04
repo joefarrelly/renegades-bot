@@ -334,6 +334,7 @@ from bot.wcl_analysis import (
     grasping_fangs_timeline,
     group_soak_death_context,
     group_soak_sequences,
+    lost_explorers_mighty_thud_soaks,
     serpents_bite_soaks,
     spectral_coils_soak_pairs,
     ulatek_caustic_waves_hits,
@@ -1174,6 +1175,11 @@ async def _fight_mechanics_context(
     entombed_mark_violations = entombed_sentinels_mark_violations(
         raw.debuffs, raw.boss_casts or [], entombed_sides, actor_lookup, roster
     )
+    # Untruncated damage_taken/full_deaths_by_player, same reasoning as the entombed mechanics
+    # above -- a missed Mighty Thud soak is a missed soak no matter how many deaths came before it.
+    lost_explorers_mighty_thud = lost_explorers_mighty_thud_soaks(
+        raw.damage_taken, full_deaths_by_player, actor_lookup, roster
+    )
 
     # Avoidable tab: every roster member who took at least one avoidable-damage hit this pull,
     # grouped and sorted by hit count (most-hit first) so it reads as a scan-for-repeat-offenders
@@ -1299,6 +1305,7 @@ async def _fight_mechanics_context(
         or entombed_protovenom_pairs
         or entombed_protovenom_eruptions
         or entombed_mark_violations
+        or lost_explorers_mighty_thud
     )
 
     return {
@@ -1342,6 +1349,7 @@ async def _fight_mechanics_context(
         "entombed_protovenom_pairs": entombed_protovenom_pairs,
         "entombed_protovenom_eruptions": entombed_protovenom_eruptions,
         "entombed_mark_violations": entombed_mark_violations,
+        "lost_explorers_mighty_thud_soaks": lost_explorers_mighty_thud,
         "has_mechanics": has_mechanics,
     }
 

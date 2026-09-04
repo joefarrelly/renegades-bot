@@ -5112,6 +5112,110 @@ def entombed_sentinels_protovenom_eruptions(
     return results
 
 
+# The Lost Explorers-specific: Mighty Thud hits the raid three times in quick succession, and
+# unlike Twin Fangs' Group Soak (which splits the raid into a different subgroup each wave) every
+# wave here expects the whole roster to take the hit -- standing outside is a mistake, not a
+# strategy. Hardcoded rather than officer-configurable via BossFlaggedAbility, same reasoning as
+# Group Soak above.
+LOST_EXPLORERS_MIGHTY_THUD_DAMAGE_ABILITY_ID = 1300237
+# Confirmed against a real ingested pull (fight 1648, "The Lost Explorers"): hits landing on the
+# same wave are 0-32ms apart, the next wave of the same occurrence follows 1887-2053ms later, and
+# separate occurrences of the mechanic are 20000ms+ apart. Set comfortably above the observed
+# intra-wave gap, comfortably below the ~1.9s gap to the next wave.
+LOST_EXPLORERS_MIGHTY_THUD_WAVE_WINDOW_MS = 500
+
+
+def lost_explorers_mighty_thud_soaks(
+    damage_taken: list[dict[str, Any]],
+    deaths_by_player: dict[str, dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every occurrence of The Lost Explorers' Mighty Thud, grouped into three-wave sets (the
+    ability firing three times in quick succession). Empty for every boss but The Lost Explorers,
+    since LOST_EXPLORERS_MIGHTY_THUD_DAMAGE_ABILITY_ID never appears elsewhere.
+
+    Unlike Twin Fangs' Group Soak (see ``group_soak_sequences``), every wave here expects the
+    whole roster to take the hit rather than a different subgroup each time, so each wave is
+    reconciled against the full roster on its own: ``soaked`` (hit), ``missed`` (alive but not
+    hit -- a real mistake), and ``dead`` (already dead when the wave landed, via
+    deaths_by_player keyed by player name, so a wipe/earlier death doesn't read as a missed soak).
+
+    Damage events within LOST_EXPLORERS_MIGHTY_THUD_WAVE_WINDOW_MS of each other are one wave;
+    every three consecutive waves are one occurrence (a wipe mid-mechanic can leave a trailing
+    occurrence with fewer than three).
+
+    Returns ``[{occurrence, start_timestamp_ms, waves: [{wave_number, timestamp_ms, soaked,
+    missed, dead}]}]``.
+    """
+    events = [
+        e
+        for e in damage_taken
+        if e.get("abilityGameID") == LOST_EXPLORERS_MIGHTY_THUD_DAMAGE_ABILITY_ID
+        and e.get("type") == "damage"
+    ]
+    if not events:
+        return []
+    events = sorted(events, key=lambda e: e["timestamp"])
+
+    waves: list[list[dict[str, Any]]] = []
+    for event in events:
+        if (
+            waves
+            and event["timestamp"] - waves[-1][-1]["timestamp"]
+            <= LOST_EXPLORERS_MIGHTY_THUD_WAVE_WINDOW_MS
+        ):
+            waves[-1].append(event)
+        else:
+            waves.append([event])
+
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+
+    def entry(name: str) -> dict[str, Any]:
+        return {"player": name, "class": class_by_name.get(name)}
+
+    wave_summaries: list[dict[str, Any]] = []
+    for wave_events in waves:
+        timestamp_ms = wave_events[0]["timestamp"]
+        soaked_names = {
+            actor_lookup[e["targetID"]]["name"]
+            for e in wave_events
+            if e["targetID"] in actor_lookup
+            and actor_lookup[e["targetID"]]["name"] in class_by_name
+        }
+        not_soaked = [r["name"] for r in roster if r["name"] not in soaked_names]
+        missed: list[dict[str, Any]] = []
+        dead: list[dict[str, Any]] = []
+        for name in sorted(not_soaked):
+            death = deaths_by_player.get(name)
+            if death and death["timestamp_ms"] <= timestamp_ms:
+                dead.append(entry(name))
+            else:
+                missed.append(entry(name))
+        wave_summaries.append(
+            {
+                "timestamp_ms": timestamp_ms,
+                "soaked": [entry(n) for n in sorted(soaked_names)],
+                "missed": missed,
+                "dead": dead,
+            }
+        )
+
+    occurrences: list[dict[str, Any]] = []
+    for i in range(0, len(wave_summaries), 3):
+        chunk = wave_summaries[i : i + 3]
+        for wave_number, wave in enumerate(chunk, start=1):
+            wave["wave_number"] = wave_number
+        occurrences.append(
+            {
+                "occurrence": i // 3 + 1,
+                "start_timestamp_ms": chunk[0]["timestamp_ms"],
+                "waves": chunk,
+            }
+        )
+    return occurrences
+
+
 # Officer-facing summaries of every hardcoded (non-BossFlaggedAbility-configurable) boss
 # mechanic implemented above, keyed by boss name lowercased for a case-insensitive match against
 # Boss.name -- same matching convention as _fight_view_context's boss lookup in
@@ -5433,6 +5537,18 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "carrying the debuff) from bystanders (never marked, or already cleared) -- "
                 "unrelated to whether the offending player goes on to clear correctly. Shown on "
                 "the Mechanics tab."
+            ),
+        },
+    ],
+    "the lost explorers": [
+        {
+            "title": "Mighty Thud soaks",
+            "description": (
+                "Mighty Thud hits the raid three times in quick succession, and unlike Twin "
+                "Fangs' Group Soak every wave expects the whole roster to take the hit rather "
+                "than splitting into subgroups. Each of the three waves is reconciled against "
+                "the full roster on its own: who got hit, who was alive but missed it, and who "
+                "was already dead. Shown per occurrence on the Mechanics tab."
             ),
         },
     ],
