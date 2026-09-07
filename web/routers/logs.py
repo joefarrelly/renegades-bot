@@ -989,6 +989,7 @@ async def _fight_mechanics_context(
             "coiled_altar_gravebound_deaths": set(),
             "coiled_altar_wail_of_terror_interrupts": [],
             "coiled_altar_unnerving_fixation_violations": [],
+            "entombed_sides": {"left_players": [], "right_players": []},
             "entombed_green_circle_soaks": [],
             "entombed_big_soaks": [],
             "entombed_helical_toxins_numbers": [],
@@ -996,6 +997,8 @@ async def _fight_mechanics_context(
             "entombed_protovenom_pairs": [],
             "entombed_protovenom_eruptions": [],
             "entombed_mark_violations": [],
+            "lost_explorers_mighty_thud_soaks": [],
+            "sszorak_mutilate_soaks": [],
             "has_mechanics": False,
         }
 
@@ -1355,6 +1358,7 @@ async def _fight_mechanics_context(
         "coiled_altar_gravebound_deaths": gravebound_deaths,
         "coiled_altar_wail_of_terror_interrupts": wail_of_terror_interrupts,
         "coiled_altar_unnerving_fixation_violations": fixation_violations,
+        "entombed_sides": entombed_sides,
         "entombed_green_circle_soaks": entombed_green_circles,
         "entombed_big_soaks": entombed_big_soaks,
         "entombed_helical_toxins_numbers": entombed_helical_toxins_numbers,
@@ -1508,6 +1512,12 @@ def _aggregate_boss_summary(
     most-first the same way each single-pull section already is (avoidable_by_player,
     venom_violations_by_player, etc. in _fight_mechanics_context) -- this only adds the
     across-pulls summation, not a new sort/grouping convention.
+
+    Because the roll-up sums _fight_mechanics_context's already-truncated output, each mechanic
+    inherits whatever max_deaths truncation that function applied to it: the Entombed Sentinels
+    Mark violations grid is truncated (both Sentinels stack on the whole raid once it's wiping),
+    while Unstable Miasma / green-circle / Mighty Thud / Mutilate soak grids are not (a missed
+    required soak is a real mistake regardless of how many deaths preceded it).
     """
     ability_display_names = ability_display_names or {}
     roster_by_name: dict[str, dict] = {}
@@ -1800,6 +1810,65 @@ def _aggregate_boss_summary(
         stack_cap_by_player.values(), key=lambda e: (-len(e["deaths"]), e["player"])
     )
 
+    def _roster_complete_totals(counts: dict[str, int]) -> list[dict]:
+        return sorted(
+            (
+                {
+                    "player": r["name"],
+                    "class": r["class"],
+                    "count": counts.get(r["name"], 0),
+                }
+                for r in roster_by_name.values()
+            ),
+            key=lambda e: (-e["count"], e["player"]),
+        )
+
+    # Entombed Sentinels. Mark violations are a per-player running sum of wrong-Mark stacks
+    # (already a count per player per pull); Unstable Miasma is a missed-a-required-soak
+    # occurrence count, same shape as Spectral Coils above; Toxic Droplets (green circles) is an
+    # everyone-helps contribution total, same shape as the egg pickups. Mark violations inherit
+    # _fight_mechanics_context's max_deaths truncation (the only Entombed mechanic that does --
+    # see the router comment where it's computed); the other two run untruncated there, since a
+    # missed soak is a real mistake no matter how many deaths came before it.
+    has_entombed = any(
+        m["entombed_sides"]["left_players"] or m["entombed_sides"]["right_players"]
+        for m in mechanics_list
+    )
+    mark_violation_counts: dict[str, int] = defaultdict(int)
+    big_soak_missed_counts: dict[str, int] = defaultdict(int)
+    green_circle_counts: dict[str, int] = defaultdict(int)
+    for m in mechanics_list:
+        for p in m["entombed_mark_violations"]:
+            mark_violation_counts[p["player"]] += p["wrong_stacks"]
+        for occ in m["entombed_big_soaks"]:
+            for p in occ["missed"]:
+                big_soak_missed_counts[p["player"]] += 1
+        for p in m["entombed_green_circle_soaks"]:
+            green_circle_counts[p["player"]] += p["soaked"]
+    entombed_mark_violation_totals = _roster_complete_totals(mark_violation_counts)
+    entombed_big_soak_missed_totals = _roster_complete_totals(big_soak_missed_counts)
+    entombed_green_circle_totals = _roster_complete_totals(green_circle_counts)
+
+    # The Lost Explorers' Mighty Thud and Sszorak's Mutilate: both missed-a-required-soak
+    # occurrence counts (Mighty Thud per wave, Mutilate per two-wave occurrence), same shape and
+    # untruncated reasoning as Unstable Miasma above.
+    has_mighty_thud = any(m["lost_explorers_mighty_thud_soaks"] for m in mechanics_list)
+    has_mutilate = any(m["sszorak_mutilate_soaks"] for m in mechanics_list)
+    mighty_thud_missed_counts: dict[str, int] = defaultdict(int)
+    mutilate_missed_counts: dict[str, int] = defaultdict(int)
+    for m in mechanics_list:
+        for occ in m["lost_explorers_mighty_thud_soaks"]:
+            for wave in occ["waves"]:
+                for p in wave["missed"]:
+                    mighty_thud_missed_counts[p["player"]] += 1
+        for occ in m["sszorak_mutilate_soaks"]:
+            for p in occ["missed_entirely"]:
+                mutilate_missed_counts[p["player"]] += 1
+    lost_explorers_mighty_thud_missed_totals = _roster_complete_totals(
+        mighty_thud_missed_counts
+    )
+    sszorak_mutilate_missed_totals = _roster_complete_totals(mutilate_missed_counts)
+
     has_eternal_venom = any(m["has_eternal_venom"] for m in mechanics_list)
     kill_count = sum(1 for f in fights if f.kill)
 
@@ -1829,6 +1898,14 @@ def _aggregate_boss_summary(
         "eternal_venom_orb_explosion_occurrences": orb_explosion_occurrences,
         "eternal_venom_soak_totals": eternal_venom_soak_totals,
         "eternal_venom_stack_cap_players": eternal_venom_stack_cap_players,
+        "has_entombed": has_entombed,
+        "entombed_mark_violation_totals": entombed_mark_violation_totals,
+        "entombed_big_soak_missed_totals": entombed_big_soak_missed_totals,
+        "entombed_green_circle_totals": entombed_green_circle_totals,
+        "has_mighty_thud": has_mighty_thud,
+        "lost_explorers_mighty_thud_missed_totals": lost_explorers_mighty_thud_missed_totals,
+        "has_mutilate": has_mutilate,
+        "sszorak_mutilate_missed_totals": sszorak_mutilate_missed_totals,
         "has_mechanics_summary": bool(
             dawn_crystal_totals
             or ulatek_egg_totals
@@ -1837,6 +1914,9 @@ def _aggregate_boss_summary(
             or has_serpents_bite
             or has_ulatek_eggs
             or has_eternal_venom
+            or has_entombed
+            or has_mighty_thud
+            or has_mutilate
         ),
     }
 
