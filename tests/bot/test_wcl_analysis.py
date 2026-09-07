@@ -3541,10 +3541,16 @@ def test_entombed_mark_violations_flags_wrong_side_mark_with_no_swap() -> None:
     v = violations[0]
     assert v["player"] == "Al"
     assert v["side"] == "Left"
-    assert v["ability_id"] == _MARK_BLOOD
-    assert v["expected_ability_id"] == _MARK_ACID
-    assert v["timestamp_ms"] == 60_000
-    assert v["count"] == 1
+    assert v["wrong_stacks"] == 1
+    assert len(v["streaks"]) == 1
+    s = v["streaks"][0]
+    assert s["ability_id"] == _MARK_BLOOD
+    assert s["ability_short"] == "blood"
+    assert s["expected_ability_id"] == _MARK_ACID
+    assert s["expected_short"] == "acid"
+    assert s["timestamp_ms"] == 60_000
+    assert s["count"] == 1
+    assert s["gains"] == [{"timestamp_ms": 60_000, "also_correct": False}]
 
 
 def test_entombed_mark_violations_grace_period_excuses_stray_mark_right_after_swap() -> (
@@ -3572,8 +3578,8 @@ def test_entombed_mark_violations_flags_wrong_mark_after_grace_period() -> None:
         debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
     )
     assert len(violations) == 1
-    assert violations[0]["ability_id"] == _MARK_ACID
-    assert violations[0]["expected_ability_id"] == _MARK_BLOOD
+    assert violations[0]["streaks"][0]["ability_id"] == _MARK_ACID
+    assert violations[0]["streaks"][0]["expected_ability_id"] == _MARK_BLOOD
 
 
 def test_entombed_mark_violations_correct_mark_after_swap_not_flagged() -> None:
@@ -3598,12 +3604,103 @@ def test_entombed_mark_violations_merges_consecutive_gains_into_one_streak() -> 
     violations = entombed_sentinels_mark_violations(
         debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
     )
-    assert len(violations) == 2
-    assert violations[0]["timestamp_ms"] == 60_000
-    assert violations[0]["last_timestamp_ms"] == 65_000
-    assert violations[0]["count"] == 2
-    assert violations[1]["timestamp_ms"] == 90_000
-    assert violations[1]["count"] == 1
+    assert len(violations) == 1
+    p = violations[0]
+    assert p["player"] == "Al"
+    assert p["wrong_stacks"] == 3
+    streaks = p["streaks"]
+    assert len(streaks) == 2
+    assert streaks[0]["timestamp_ms"] == 60_000
+    assert streaks[0]["last_timestamp_ms"] == 65_000
+    assert [g["timestamp_ms"] for g in streaks[0]["gains"]] == [60_000, 65_000]
+    assert streaks[0]["count"] == 2
+    assert streaks[1]["timestamp_ms"] == 90_000
+    assert [g["timestamp_ms"] for g in streaks[1]["gains"]] == [90_000]
+    assert streaks[1]["count"] == 1
+
+
+def test_entombed_mark_violations_counts_stack_gains_not_just_first_apply() -> None:
+    # Al is Left (owes Mark of Acid). A wrong Mark of Blood arrives as one applydebuff then
+    # keeps ticking up as applydebuffstack -- every stack is a wrong stack, and WCL's redundant
+    # same-millisecond refreshdebuff must not double-count.
+    debuffs = _e_start_marks() + [
+        {
+            "timestamp": 60_000,
+            "targetID": 1,
+            "abilityGameID": _MARK_BLOOD,
+            "type": "applydebuff",
+        },
+        {
+            "timestamp": 62_000,
+            "targetID": 1,
+            "abilityGameID": _MARK_BLOOD,
+            "type": "applydebuffstack",
+        },
+        {
+            "timestamp": 62_000,
+            "targetID": 1,
+            "abilityGameID": _MARK_BLOOD,
+            "type": "refreshdebuff",
+        },
+        {
+            "timestamp": 64_000,
+            "targetID": 1,
+            "abilityGameID": _MARK_BLOOD,
+            "type": "applydebuffstack",
+        },
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(violations) == 1
+    p = violations[0]
+    assert p["wrong_stacks"] == 3
+    assert [g["timestamp_ms"] for g in p["streaks"][0]["gains"]] == [
+        60_000,
+        62_000,
+        64_000,
+    ]
+
+
+def test_entombed_mark_violations_gain_marks_also_correct_when_owed_mark_gained_too() -> (
+    None
+):
+    # Al is Left (owes Mark of Acid). At 60s Al gains a wrong Mark of Blood while also picking
+    # up their owed Mark of Acid (clipped the wrong Sentinel from inside their own). At 70s only
+    # the wrong Mark of Blood lands.
+    debuffs = _e_start_marks() + [
+        _e_mark(1, 60_000, acid=False),
+        _e_mark(1, 60_050, acid=True),
+        _e_mark(1, 70_000, acid=False),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    gains = violations[0]["streaks"][0]["gains"]
+    assert gains == [
+        {"timestamp_ms": 60_000, "also_correct": True},
+        {"timestamp_ms": 70_000, "also_correct": False},
+    ]
+
+
+def test_entombed_mark_violations_ordered_by_wrong_stacks_desc() -> None:
+    # Bo (Left) gains one wrong Mark; Al (Left) gains three. Al must sort ahead of Bo.
+    debuffs = _e_start_marks() + [
+        _e_mark(2, 60_000, acid=False),
+        _e_mark(1, 60_000, acid=False),
+        _e_mark(1, 61_000, acid=False),
+        _e_mark(1, 62_000, acid=False),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    violations = entombed_sentinels_mark_violations(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert [(v["player"], v["wrong_stacks"]) for v in violations] == [
+        ("Al", 3),
+        ("Bo", 1),
+    ]
 
 
 _HELICAL_TOXINS_DEBUFF = 1284590
