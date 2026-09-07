@@ -214,6 +214,68 @@
     </div>
   </section>
   {% endif %}
+
+  {% if group.has_entombed %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Mark violations</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Wrong-Mark stacks each player gained across every pull -- a stack of the other side's Mark,
+      meaning they were standing near the wrong Sentinel. Counted up to each pull's death cutoff
+      (once the raid is wiping, both Sentinels stack on everyone).
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.entombed_mark_violation_totals, class_colors) }}
+    </div>
+  </section>
+
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Unstable Miasma soaks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Occurrences where a player was alive for their side's Unstable Miasma hit but did not soak
+      it, across every pull.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.entombed_big_soak_missed_totals, class_colors) }}
+    </div>
+  </section>
+
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Green circle soaks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Toxic Droplets circles each player soaked across every pull, an everyone-helps contribution
+      and not an assignment.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.entombed_green_circle_totals, class_colors) }}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if group.has_mighty_thud %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Mighty Thud soaks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Mighty Thud waves each player was alive for but did not soak, across every pull (the
+      ability fires three times per occurrence).
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.lost_explorers_mighty_thud_missed_totals, class_colors) }}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if group.has_mutilate %}
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Mutilate soaks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Mutilate occurrences a player was alive for but was hit by neither wave of, across every
+      pull.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.sszorak_mutilate_missed_totals, class_colors) }}
+    </div>
+  </section>
+  {% endif %}
   {% endif %}
 </div>
 {% endfor %}

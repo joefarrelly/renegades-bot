@@ -3320,12 +3320,12 @@ _MIASMA_MARK = 1288260
 _MIASMA_HIT = 1288282
 
 
-def _e_mark(target_id: int, ts: int, acid: bool) -> dict:
+def _e_mark(target_id: int, ts: int, acid: bool, type_: str = "applydebuff") -> dict:
     return {
         "timestamp": ts,
         "targetID": target_id,
         "abilityGameID": _MARK_ACID if acid else _MARK_BLOOD,
-        "type": "applydebuff",
+        "type": type_,
     }
 
 
@@ -3381,6 +3381,21 @@ def test_entombed_sides_frozen_from_first_mark_despite_later_swap() -> None:
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     assert sides["left_players"] == ["Al", "Bo", "Cy", "Di"]
     assert sides["right_players"] == ["Ed", "Fi", "Gu", "Ha"]
+
+
+def test_entombed_sides_vote_survives_a_stray_first_wrong_mark() -> None:
+    # Al spawns on the wrong side, eats one Mark of Blood tick, then flies across and racks up
+    # Acid stacks. The majority of his opening Marks is Acid, so he's Left despite the first one.
+    debuffs = [
+        _e_mark(1, 5_000, acid=False),
+        _e_mark(1, 6_000, acid=True, type_="applydebuffstack"),
+        _e_mark(1, 7_000, acid=True, type_="applydebuffstack"),
+        _e_mark(1, 8_000, acid=True, type_="applydebuffstack"),
+        _e_mark(2, 5_000, acid=False),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert sides["left_players"] == ["Al"]
+    assert sides["right_players"] == ["Bo"]
 
 
 def test_entombed_green_circle_soaks_empty_without_sides() -> None:

@@ -4063,10 +4063,12 @@ def coiled_altar_unnerving_fixation_violations(
 # Blood (id 1284506) debuff, applied in a ~10+10 cluster at the fight start. The two Sentinels
 # swap sides at each intermission (Vashnik's Concealing Shadows cast, id 1297724) and the Mark
 # debuffs swap with them -- but the raid stays put, so a player's PHYSICAL side is fixed for the
-# whole pull. It is read from their first Mark: Mark of Acid -> "Left", Mark of Blood -> "Right",
-# frozen from then on (a later opposite Mark just means the other Sentinel walked over). The Mark
-# is authoritative over position -- at pull start a player often begins on the wrong side and
-# flies across, and a position read would misassign them mid-transition.
+# whole pull. It is read from the majority of a player's first few Marks: Mark of Acid -> "Left",
+# Mark of Blood -> "Right", frozen from then on (a later opposite Mark just means the other
+# Sentinel walked over). Voting over the opening handful of stacks rather than the single first
+# one absorbs the common pull-start case where a player spawns on the wrong side, eats one stray
+# tick of the wrong Mark, then flies across -- a first-Mark-only read would freeze them on the
+# wrong side and then flag every correct stack after it as a violation.
 #
 # Two things are surfaced:
 #   - Toxic Droplets (damage id 1284451): lots of small green circles spawn and anyone helps soak
@@ -4116,6 +4118,15 @@ ENTOMBED_MARK_VIOLATION_CLUSTER_MS = 10_000
 # standing in their own -- versus only the wrong Mark that tick. 1s comfortably spans the pair
 # without ever reaching the next tick.
 ENTOMBED_MARK_TICK_PAIR_MS = 1_000
+# A player's fixed side is decided by a majority vote over their opening Mark gains (applydebuff
+# + applydebuffstack), not just the single first one -- see the comment block above
+# entombed_sentinels_sides for why. The vote covers gains within
+# ENTOMBED_SIDE_VOTE_WINDOW_MS of the player's first Mark, capped at ENTOMBED_SIDE_VOTE_STACKS;
+# Marks pulse ~every 5s so that's the first few of them, all before anyone has meaningfully
+# drifted. Odd cap so a full vote can't tie; on a tie anyway (an exact split from clipping both
+# Sentinels, or only two gains) it falls back to the earliest stack.
+ENTOMBED_SIDE_VOTE_STACKS = 5
+ENTOMBED_SIDE_VOTE_WINDOW_MS = 20_000
 
 # Helical Toxins is a raid-wide "number above your head" mechanic: everyone gets a number and
 # has to pair up with someone else so the two numbers sum to a fixed total, or take damage for
@@ -4169,34 +4180,53 @@ def entombed_sentinels_sides(
     actor_lookup: dict[int, dict[str, Any]],
     roster: list[dict[str, Any]],
 ) -> dict[str, list[str]]:
-    """The fixed Left/Right raid split for an Entombed Sentinels pull. Left = the players whose
-    first Mark was Mark of Acid, Right = first Mark was Mark of Blood; a player's side is frozen
-    from that first Mark since the raid holds its ground while only the Sentinels swap sides.
+    """The fixed Left/Right raid split for an Entombed Sentinels pull. Each player's side is a
+    majority vote over their opening Mark gains (those within ``ENTOMBED_SIDE_VOTE_WINDOW_MS`` of
+    their first, capped at ``ENTOMBED_SIDE_VOTE_STACKS``): more Mark of Acid -> "Left", more Mark
+    of Blood -> "Right", ties broken by the earliest stack. Frozen from then on, since the raid
+    holds its ground while only the Sentinels swap sides.
     ``{"left_players": [...], "right_players": [...]}`` (each sorted). Both empty for every other
     boss, since those debuff ids never appear elsewhere.
     """
     roster_names = {r["name"] for r in roster}
-    first_side: dict[str, str] = {}
-    for ts, target_id, ability_id in sorted(
-        (e["timestamp"], e["targetID"], e["abilityGameID"])
-        for e in debuffs
-        if e.get("abilityGameID")
-        in (ENTOMBED_MARK_OF_ACID_DEBUFF_ID, ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID)
-        and e.get("type") in ("applydebuff", "refreshdebuff")
-    ):
-        actor = actor_lookup.get(target_id)
-        if (
-            not actor
-            or actor["name"] not in roster_names
-            or actor["name"] in first_side
-        ):
+    # (ts, ability_id) per player, deduped per gain -- WCL emits a redundant refreshdebuff at the
+    # same millisecond as most applydebuff/applydebuffstack events.
+    gains_by_player: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    seen: set[tuple[Any, int, int]] = set()
+    for e in debuffs:
+        ability_id = e.get("abilityGameID")
+        if ability_id not in (
+            ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
+            ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
+        ) or e.get("type") not in ("applydebuff", "applydebuffstack", "refreshdebuff"):
             continue
-        first_side[actor["name"]] = (
-            "left" if ability_id == ENTOMBED_MARK_OF_ACID_DEBUFF_ID else "right"
-        )
+        actor = actor_lookup.get(e.get("targetID"))
+        if not actor or actor["name"] not in roster_names:
+            continue
+        ts = e["timestamp"]
+        key = (e.get("targetID"), ability_id, ts)
+        if key in seen:
+            continue
+        seen.add(key)
+        gains_by_player[actor["name"]].append((ts, ability_id))
+
+    side_by_player: dict[str, str] = {}
+    for name, gains in gains_by_player.items():
+        gains.sort()
+        first_ts = gains[0][0]
+        opening = [g for g in gains if g[0] - first_ts <= ENTOMBED_SIDE_VOTE_WINDOW_MS]
+        window = opening[:ENTOMBED_SIDE_VOTE_STACKS]
+        acid = sum(1 for _, a in window if a == ENTOMBED_MARK_OF_ACID_DEBUFF_ID)
+        blood = len(window) - acid
+        if acid == blood:
+            side_by_player[name] = (
+                "left" if window[0][1] == ENTOMBED_MARK_OF_ACID_DEBUFF_ID else "right"
+            )
+        else:
+            side_by_player[name] = "left" if acid > blood else "right"
     return {
-        "left_players": sorted(n for n, s in first_side.items() if s == "left"),
-        "right_players": sorted(n for n, s in first_side.items() if s == "right"),
+        "left_players": sorted(n for n, s in side_by_player.items() if s == "left"),
+        "right_players": sorted(n for n, s in side_by_player.items() if s == "right"),
     }
 
 
@@ -5634,9 +5664,10 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "Toxic Droplets spawns lots of small circles that anyone helps soak, taking "
                 "as many as they can survive. A plain per-player pull-total soak count with no "
                 "pass/fail, tagged with each player's side. Side is fixed for the whole pull "
-                "from the player's first Mark of Acid (Left) / Mark of Blood (Right): the raid "
-                "holds its ground while only the Sentinels swap sides at each intermission. "
-                "Shown on the Mechanics tab."
+                "from a majority vote over the player's first few Marks, more Mark of Acid "
+                "meaning Left and more Mark of Blood meaning Right: the raid holds its ground "
+                "while only the Sentinels swap sides at each intermission. Shown on the "
+                "Mechanics tab."
             ),
         },
         {
