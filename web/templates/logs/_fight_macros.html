@@ -1,16 +1,29 @@
 {% import "logs/_venom_fails.html" as venom_fails %}
 {% macro mmss(ms) %}{{ (ms // 1000 // 60) }}:{{ '%02d' | format((ms // 1000) % 60) }}{% endmacro %}
-{% macro collapsible_section(title, is_open=True, level='h2') -%}
+{% macro collapsible_section(title, is_open=True, level='h2', truncated=none) -%}
 {# Named group ("group/section") rather than the plain "group" every nested collapsible
    (e.g. _venom_fails.html's per-player stack_cap_cards) already uses -- with two levels of
    plain .group[open], Tailwind's group-open: selector isn't scoped to the nearest ancestor,
    so an inner card's chevron would flip to "open" as soon as this outer section itself opened,
    regardless of its own state. Named groups keep each chevron reacting only to its own
    <details>. #}
+{# `truncated`: pass True on a Mechanics-tab section whose counts stop at the "Ignore after N
+   deaths" cutoff, False on one that always covers the whole pull. The pill only renders while
+   that filter is active (max_deaths > 0, read from context); leave it unset elsewhere. #}
+{% set md = max_deaths | default(0) %}
 <details {{ 'open' if is_open }} class="mb-6 group/section">
   <summary class="flex items-center gap-2 cursor-pointer list-none mb-2">
     <svg class="w-2.5 h-2.5 text-gray-600 shrink-0 transition-transform group-open/section:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
     <{{ level }} class="{{ 'text-base' if level == 'h2' else 'text-sm' }} font-semibold text-gray-300 uppercase tracking-wide">{{ title }}</{{ level }}>
+    {% if truncated is not none and md %}
+    {% if truncated %}
+    <span class="text-[10px] font-medium normal-case tracking-normal px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-900"
+      title="Counts only what happened up to this pull's {{ md }}{{ 'st' if md == 1 else ('nd' if md == 2 else ('rd' if md == 3 else 'th')) }} death; the 'Ignore after' filter applies here.">after {{ md }} death{{ '' if md == 1 else 's' }}</span>
+    {% else %}
+    <span class="text-[10px] normal-case tracking-normal px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 border border-gray-700"
+      title="Covers the whole pull regardless of the 'Ignore after' filter.">full pull</span>
+    {% endif %}
+    {% endif %}
   </summary>
   {{ caller() }}
 </details>

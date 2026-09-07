@@ -1171,10 +1171,16 @@ async def _fight_mechanics_context(
     entombed_protovenom_eruptions = entombed_sentinels_protovenom_eruptions(
         raw.debuffs, raw.damage_taken, actor_lookup, roster
     )
-    # Untruncated debuffs/boss_casts, same reasoning as the sides above -- a stray wrong-side
-    # Mark is a real mistake no matter how many deaths came before it in the pull.
+    # max_deaths-truncated debuffs/boss_casts, unlike the entombed mechanics above: once the raid
+    # is wiping, both Sentinels stack on everyone and Mark stacks rain onto the whole raid, so
+    # every dying player picks up the "wrong" Mark in the final seconds -- noise, not positioning
+    # mistakes. Cutting at the max_deaths-th death keeps this to real mid-pull errors.
     entombed_mark_violations = entombed_sentinels_mark_violations(
-        raw.debuffs, raw.boss_casts or [], entombed_sides, actor_lookup, roster
+        debuffs,
+        _events_at_or_before(raw.boss_casts or [], cutoff_ms),
+        entombed_sides,
+        actor_lookup,
+        roster,
     )
     # Untruncated damage_taken/full_deaths_by_player, same reasoning as the entombed mechanics
     # above -- a missed Mighty Thud soak is a missed soak no matter how many deaths came before it.
@@ -1395,6 +1401,7 @@ async def _fight_view_context(
     if raw is None:
         return {
             **mechanics,
+            "max_deaths": max_deaths,
             "character_data": {},
             "potion_usage": [],
             "position_windows": [],
@@ -1465,6 +1472,7 @@ async def _fight_view_context(
 
     return {
         **mechanics,
+        "max_deaths": max_deaths,
         "wave_hit_totals": single_pull_summary["wave_hit_totals"],
         "untargeted_frontal_totals": single_pull_summary["untargeted_frontal_totals"],
         "beam_hit_totals": single_pull_summary["beam_hit_totals"],

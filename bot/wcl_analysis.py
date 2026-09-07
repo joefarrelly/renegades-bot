@@ -4109,6 +4109,13 @@ ENTOMBED_MARK_SWAP_GRACE_MS = 8_000
 # than one entry per reapplication tick, so a player who stood on the wrong side for a while
 # shows as one mistake with a count/duration instead of a wall of near-duplicate entries.
 ENTOMBED_MARK_VIOLATION_CLUSTER_MS = 10_000
+# Both Marks pulse a stack onto every player near either Sentinel on the same ~5s cadence, and
+# the two land within ~30ms of each other (confirmed against a real pull: 100327 vs 100352,
+# 105314 vs 105345). A wrong gain is tagged "also_correct" when the player picked up a stack of
+# their owed Mark within this window of it -- i.e. they clipped the wrong Sentinel while still
+# standing in their own -- versus only the wrong Mark that tick. 1s comfortably spans the pair
+# without ever reaching the next tick.
+ENTOMBED_MARK_TICK_PAIR_MS = 1_000
 
 # Helical Toxins is a raid-wide "number above your head" mechanic: everyone gets a number and
 # has to pair up with someone else so the two numbers sum to a fixed total, or take damage for
@@ -4354,9 +4361,10 @@ def entombed_sentinels_mark_violations(
     actor_lookup: dict[int, dict[str, Any]],
     roster: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Every time a player gained the wrong Mark for their side -- Mark of Acid while their side
-    currently owes Mark of Blood, or vice versa -- meaning they stood near the wrong Sentinel.
-    Empty for every other boss and when `sides` has no split.
+    """Every wrong-Mark stack a player gained for their side -- a stack of Mark of Acid while
+    their side currently owes Mark of Blood, or vice versa -- meaning they stood near the wrong
+    Sentinel. Both the first application and every stack gained after it count. Empty for every
+    other boss and when `sides` has no split.
 
     A player's side is frozen for the whole pull (see ``entombed_sentinels_sides``), but which
     Mark that side owes isn't: it flips at each intermission, since the raid holds its ground
@@ -4368,10 +4376,17 @@ def entombed_sentinels_mark_violations(
     constant), and consecutive wrong-Mark gains from the same player are merged into one streak
     within ``ENTOMBED_MARK_VIOLATION_CLUSTER_MS`` of each other.
 
-    Returns ``[{player, class, side, timestamp_ms, last_timestamp_ms, count, ability_id, ability,
-    icon, expected_ability_id, expected_ability}]`` sorted by `timestamp_ms`. `ability_id`/
-    `ability`/`icon` are the wrong Mark that was gained; `expected_ability_id`/`expected_ability`
-    are the Mark that was actually owed at the time.
+    Returns ``[{player, class, side, wrong_stacks, streaks}]`` sorted by `wrong_stacks`
+    descending then `player`. `wrong_stacks` is the total count of wrong-Mark gains across the
+    pull. `streaks` is ``[{timestamp_ms, last_timestamp_ms, count, ability_id, ability,
+    ability_short, expected_ability_id, expected_ability, expected_short, gains}]`` sorted by
+    `timestamp_ms`, each a run of consecutive wrong-Mark gains merged within
+    ``ENTOMBED_MARK_VIOLATION_CLUSTER_MS``; `timestamp_ms`/`last_timestamp_ms` are its
+    first/last. `ability`/`ability_short` are the wrong Mark that was gained ("Mark of Acid" /
+    "acid"); `expected_ability`/`expected_short` are the Mark that was actually owed at the time.
+    `gains` is ``[{timestamp_ms, also_correct}]``, one per individual wrong gain; `also_correct`
+    is whether the player also picked up a stack of their owed Mark in the same tick (within
+    ``ENTOMBED_MARK_TICK_PAIR_MS``) -- False means they gained only the wrong Mark that tick.
     """
     if not (sides["left_players"] or sides["right_players"]):
         return []
@@ -4379,6 +4394,10 @@ def entombed_sentinels_mark_violations(
     mark_name = {
         ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "Mark of Acid",
         ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "Mark of Blood",
+    }
+    mark_short = {
+        ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "acid",
+        ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "blood",
     }
 
     swap_ts: list[int] = []
@@ -4414,59 +4433,94 @@ def entombed_sentinels_mark_violations(
     def in_grace(ts: int) -> bool:
         return any(0 <= ts - s <= ENTOMBED_MARK_SWAP_GRACE_MS for s in swap_ts)
 
+    # Each wrong-side stack gain shows up as applydebuff (the first application) or
+    # applydebuffstack (every stack after it); WCL usually also emits a redundant refreshdebuff
+    # at the same millisecond, so events are deduped per (target, Mark, timestamp) to count one
+    # per real gain -- an earlier version watched only applydebuff/refreshdebuff and silently
+    # dropped every applydebuffstack, undercounting anyone who stayed on the wrong side.
     wrong_by_player: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    correct_gain_ts: dict[str, list[int]] = defaultdict(list)
+    seen: set[tuple[Any, int, int]] = set()
     for e in debuffs:
         ability_id = e.get("abilityGameID")
         if ability_id not in (
             ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
             ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
-        ) or e.get("type") not in ("applydebuff", "refreshdebuff"):
+        ) or e.get("type") not in ("applydebuff", "applydebuffstack", "refreshdebuff"):
             continue
         actor = actor_lookup.get(e.get("targetID"))
         if not actor or actor["name"] not in base_mark:
             continue
         name = actor["name"]
         ts = e["timestamp"]
+        key = (e.get("targetID"), ability_id, ts)
+        if key in seen:
+            continue
+        seen.add(key)
         expected = expected_mark(name, ts)
-        if in_grace(ts) or ability_id == expected:
+        if ability_id == expected:
+            correct_gain_ts[name].append(ts)
+            continue
+        if in_grace(ts):
             continue
         wrong_by_player[name].append(
             {
-                "player": name,
-                "class": class_by_name.get(name),
-                "side": _entombed_side_label(sides, name),
                 "timestamp_ms": ts,
                 "ability_id": ability_id,
                 "ability": mark_name[ability_id],
-                "icon": e.get("ability_icon"),
+                "ability_short": mark_short[ability_id],
                 "expected_ability_id": expected,
                 "expected_ability": mark_name[expected],
+                "expected_short": mark_short[expected],
             }
         )
 
-    violations: list[dict[str, Any]] = []
-    for events in wrong_by_player.values():
+    def also_correct(name: str, ts: int) -> bool:
+        return any(
+            abs(ts - c) <= ENTOMBED_MARK_TICK_PAIR_MS
+            for c in correct_gain_ts.get(name, [])
+        )
+
+    players: list[dict[str, Any]] = []
+    for name, events in wrong_by_player.items():
         events.sort(key=lambda ev: ev["timestamp_ms"])
+        streaks: list[dict[str, Any]] = []
         streak: dict[str, Any] | None = None
         for ev in events:
+            gain = {
+                "timestamp_ms": ev["timestamp_ms"],
+                "also_correct": also_correct(name, ev["timestamp_ms"]),
+            }
             if (
                 streak is not None
                 and ev["ability_id"] == streak["ability_id"]
                 and ev["timestamp_ms"] - streak["last_timestamp_ms"]
                 <= ENTOMBED_MARK_VIOLATION_CLUSTER_MS
             ):
+                streak["gains"].append(gain)
                 streak["last_timestamp_ms"] = ev["timestamp_ms"]
                 streak["count"] += 1
                 continue
             if streak is not None:
-                violations.append(streak)
+                streaks.append(streak)
             streak = dict(ev)
+            streak["gains"] = [gain]
             streak["last_timestamp_ms"] = ev["timestamp_ms"]
             streak["count"] = 1
         if streak is not None:
-            violations.append(streak)
+            streaks.append(streak)
 
-    return sorted(violations, key=lambda v: v["timestamp_ms"])
+        players.append(
+            {
+                "player": name,
+                "class": class_by_name.get(name),
+                "side": _entombed_side_label(sides, name),
+                "wrong_stacks": sum(s["count"] for s in streaks),
+                "streaks": streaks,
+            }
+        )
+
+    return sorted(players, key=lambda p: (-p["wrong_stacks"], p["player"]))
 
 
 def entombed_sentinels_helical_toxins_numbers(
@@ -5570,8 +5624,8 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "pull to pull, but it's only ever interrupted right as the swap happens), so a "
                 "stray old-side Mark right at the swap boundary (the correct-side reapplication "
                 "lands the whole raid ~5s after that, confirmed against a real pull) gets 8s of "
-                "grace and isn't flagged. Consecutive wrong-Mark gains from the same player are "
-                "merged into one streak. Shown on the Mechanics tab."
+                "grace and isn't flagged. Shown on the Mechanics tab as a per-player count of wrong "
+                "stacks gained, most to least, each with a collapsible per-occurrence breakdown."
             ),
         },
         {

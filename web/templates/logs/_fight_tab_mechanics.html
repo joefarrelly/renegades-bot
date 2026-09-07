@@ -5,7 +5,7 @@
    venom_hit_chip, no_use_line with context %}
 {% import "logs/_venom_fails.html" as venom_fails %}
   {% if has_eternal_venom %}
-  {% call collapsible_section('Fails') %}
+  {% call collapsible_section('Fails', truncated=true) %}
     {{ venom_fails.fails_cards(
       wave_hit_totals, untargeted_frontal_totals, beam_hit_totals, class_colors,
       group_soak_missed_totals=(group_soak_missed_totals if group_soak_sequences else none),
@@ -16,12 +16,12 @@
     {{ venom_fails.stack_cap_cards(eternal_venom_stack_cap_players, class_colors) }}
     {% endif %}
   {% endcall %}
-  {% call collapsible_section('Orb soaks') %}
+  {% call collapsible_section('Orb soaks', truncated=true) %}
     {{ venom_fails.totals_grid(eternal_venom_soak_totals, class_colors) }}
   {% endcall %}
   {% endif %}
   {% if dawn_crystal_violations %}
-  {% call collapsible_section('Dawn Crystal violations') %}
+  {% call collapsible_section('Dawn Crystal violations', truncated=true) %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
       {% for hit in dawn_crystal_violations %}
       <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
@@ -36,7 +36,7 @@
   {% endcall %}
   {% endif %}
   {% if ulatek_egg_violations %}
-  {% call collapsible_section("Ula'tek egg violations") %}
+  {% call collapsible_section("Ula'tek egg violations", truncated=true) %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
       {% for hit in ulatek_egg_violations %}
       <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
@@ -51,7 +51,7 @@
   {% endcall %}
   {% endif %}
   {% if ulatek_caustic_waves_hits %}
-  {% call collapsible_section('Caustic Waves hits') %}
+  {% call collapsible_section('Caustic Waves hits', truncated=true) %}
     <p class="text-xs text-gray-400 mb-2">
       Every Caustic Waves hit, egg-carrier or not. A continuous stand-in counts once, not once per tick.
     </p>
@@ -59,7 +59,7 @@
   {% endcall %}
   {% endif %}
   {% if spectral_coils_soak_pairs %}
-  {% call collapsible_section('Spectral Coils tail soaks') %}
+  {% call collapsible_section('Spectral Coils tail soaks', truncated=false) %}
     <div class="space-y-3">
       {% for pair in spectral_coils_soak_pairs %}
       <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
@@ -133,7 +133,7 @@
   {% endcall %}
   {% endif %}
   {% if serpents_bite_soaks %}
-  {% call collapsible_section("Serpent's Bite leech soaks") %}
+  {% call collapsible_section("Serpent's Bite leech soaks", truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       P3: three players are marked and a leech pool forms under each; the raid splits into three
       groups to share the damage. There is no soaker debuff, so this counts leech ticks (about
@@ -189,7 +189,7 @@
   {% endcall %}
   {% endif %}
   {% if grasping_fangs_timeline %}
-  {% call collapsible_section('Grasping Fangs tethers') %}
+  {% call collapsible_section('Grasping Fangs tethers', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Each break adds a raid-wide Blight Vein stack (amber ribbon); it falls off the whole raid a
       few seconds after its last stack (dashed line). The aim is a tight batch, wait for the drop,
@@ -287,7 +287,7 @@
   {% endcall %}
   {% endif %}
   {% if ulatek_egg_pickups or ulatek_egg_outside_pickups %}
-  {% call collapsible_section('Egg pickups') %}
+  {% call collapsible_section('Egg pickups', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Eggs are an everyone-helps mechanic, not an assignment. Each intermission the raid splits
       into two teams to grab and deposit eggs; teams are read from where players stood at
@@ -364,7 +364,7 @@
   {% endcall %}
   {% endif %}
   {% if ulatek_venomous_heart_casts %}
-  {% call collapsible_section('Venomous Heart burns') %}
+  {% call collapsible_section('Venomous Heart burns', truncated=false) %}
     <p class="text-xs text-gray-400 mb-3">
       Casts per raider while the Venomous Heart add is up, by target. <span class="text-green-400">Heart</span> is
       the single-target the raid should switch to. Untargeted covers ground-targeted AoE and self cooldowns
@@ -424,7 +424,7 @@
   {% endcall %}
   {% endif %}
   {% if group_soak_sequences %}
-  {% call collapsible_section('Group Soak') %}
+  {% call collapsible_section('Group Soak', truncated=true) %}
     <div class="space-y-3">
       {% for seq in group_soak_sequences %}
       <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
@@ -466,7 +466,7 @@
   {% endcall %}
   {% endif %}
   {% if coiled_altar_soak_sequences %}
-  {% call collapsible_section('Guillotine group soak') %}
+  {% call collapsible_section('Guillotine group soak', truncated=false) %}
     {% macro coiled_altar_soak_occurrence(seq) %}
     <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
       <div class="flex items-center gap-2 mb-2">
@@ -529,7 +529,7 @@
   {% endcall %}
   {% endif %}
   {% if coiled_altar_wail_of_terror_interrupts %}
-  {% call collapsible_section('Wail of Terror interrupts') %}
+  {% call collapsible_section('Wail of Terror interrupts', truncated=false) %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
       {% for entry in coiled_altar_wail_of_terror_interrupts %}
       <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
@@ -544,7 +544,7 @@
   {% endcall %}
   {% endif %}
   {% if coiled_altar_unnerving_fixation_violations %}
-  {% call collapsible_section('Unnerving Fixation ghosts not caught by the frontal') %}
+  {% call collapsible_section('Unnerving Fixation ghosts not caught by the frontal', truncated=false) %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
       {% for entry in coiled_altar_unnerving_fixation_violations %}
       <div class="flex items-center gap-1.5 flex-wrap px-3 py-2 text-sm">
@@ -563,7 +563,7 @@
   {% endcall %}
   {% endif %}
   {% if eternal_venom_violations %}
-  {% call collapsible_section('Fails details', is_open=False) %}
+  {% call collapsible_section('Fails details', is_open=False, truncated=true) %}
     <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
       {% for group in eternal_venom_violations %}
       <div class="px-3 py-2">
@@ -589,7 +589,7 @@
   {% endcall %}
   {% endif %}
   {% if has_eternal_venom %}
-  {% call collapsible_section('Orb soaks details', is_open=False) %}
+  {% call collapsible_section('Orb soaks details', is_open=False, truncated=true) %}
     {% if caustic_globule_orb_explosions %}
     <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4">
       <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
@@ -642,33 +642,41 @@
   {% endcall %}
   {% endif %}
   {% if entombed_mark_violations %}
-  {% call collapsible_section('Mark violations') %}
+  {% call collapsible_section('Mark violations', truncated=true) %}
     <p class="text-sm text-gray-400 mb-3">
       A player should only ever be gaining Mark of Acid on the Left or Mark of Blood on the
       Right (see below) -- gaining the other side's Mark means they wandered near the wrong
       Sentinel. Which Mark a side owes flips at each intermission swap, with 8s of grace after
       the swap excluded (the Sentinels take a moment to walk across and re-mark everyone).
+      Wrong stacks gained per player, most to least; expand a row for the time of each one.
     </p>
-    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
-      {% for v in entombed_mark_violations %}
-      <div class="px-3 py-2 text-sm">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <span style="color: {{ class_colors.get(v.class, '#ffffff') }}">{{ v.player }}</span>
-          <span class="text-gray-500 text-xs uppercase tracking-wide">{{ v.side }}</span>
-          <span>gained</span>
-          {{ ability_link(v.icon, v.ability_id, v.ability) }}
-          <span>instead of {{ v.expected_ability }}</span>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2 items-start">
+      {% for p in entombed_mark_violations %}
+      <details class="bg-gray-900 border border-gray-800 rounded-lg group/mark">
+        <summary class="flex items-center gap-x-2 gap-y-1 flex-wrap px-3 py-2 cursor-pointer list-none text-sm">
+          <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open/mark:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+          <span class="text-gray-500 text-xs uppercase tracking-wide">{{ p.side }}</span>
+          <span class="ml-auto font-mono text-xs text-red-400">{{ p.wrong_stacks }} wrong stack{{ '' if p.wrong_stacks == 1 else 's' }}</span>
+        </summary>
+        <div class="border-t border-gray-800 px-3 py-2 space-y-0.5">
+          {% for s in p.streaks %}
+          {% for g in s.gains %}
+          <div class="text-xs">
+            <span class="font-mono text-gray-500">{{ mmss(g.timestamp_ms) }}</span>
+            <span class="text-gray-400">gained {{ s.ability_short }}
+              ({{ 'and' if g.also_correct else 'not' }} {{ s.expected_short }})</span>
+          </div>
+          {% endfor %}
+          {% endfor %}
         </div>
-        <div class="text-gray-500 text-xs mt-0.5">
-          {{ mmss(v.timestamp_ms) }}{% if v.count > 1 %}, {{ v.count }}x through {{ mmss(v.last_timestamp_ms) }}{% endif %}
-        </div>
-      </div>
+      </details>
       {% endfor %}
     </div>
   {% endcall %}
   {% endif %}
   {% if entombed_green_circle_soaks %}
-  {% call collapsible_section('Green circle soaks') %}
+  {% call collapsible_section('Green circle soaks', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Toxic Droplets: lots of small circles spawn and everyone helps soak them, taking as many
       as they can survive. Pull total per player, no pass or fail. Side is fixed for the pull
@@ -738,7 +746,7 @@
   </div>
   {% endmacro %}
   {% if entombed_big_soaks %}
-  {% call collapsible_section('Unstable Miasma soaks') %}
+  {% call collapsible_section('Unstable Miasma soaks', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Unstable Miasma marks one player, then a few seconds later hits that player's whole side,
       split across everyone stacked in it. Each occurrence reconciles that side's 10: who soaked,
@@ -770,7 +778,7 @@
   {% endcall %}
   {% endif %}
   {% if entombed_helical_toxins_numbers %}
-  {% call collapsible_section('Helical Toxins numbers') %}
+  {% call collapsible_section('Helical Toxins numbers', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Everyone gets a number and has to pair up with someone else's to reach a fixed total, or
       take damage for every point short. The number is never a real Warcraft Logs stack (only a
@@ -814,7 +822,7 @@
   {% endcall %}
   {% endif %}
   {% if entombed_helical_toxins_collisions %}
-  {% call collapsible_section('Helical Toxins collisions') %}
+  {% call collapsible_section('Helical Toxins collisions', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Who collided with whom, in order. A resolved pair's numbers summed to 4 and the debuff
       just dropped off; a failed pair's didn't, and both players are tainted for the rest of the
@@ -866,7 +874,7 @@
   {% endcall %}
   {% endif %}
   {% if entombed_protovenom_pairs %}
-  {% call collapsible_section('Shifting Protovenom pairs') %}
+  {% call collapsible_section('Shifting Protovenom pairs', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Mythic only. 8 players are marked each set, usually 4 per side, and have to find a
       same-side partner and clear together &mdash; unlike Helical Toxins this debuff never
@@ -931,7 +939,7 @@
   {% endcall %}
   {% endif %}
   {% if entombed_protovenom_eruptions %}
-  {% call collapsible_section('Protovenom Eruptions') %}
+  {% call collapsible_section('Protovenom Eruptions', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       A marked Shifting Protovenom player got too close to an unmarked one, triggering an AoE hit
       on everyone caught in it. Unrelated to whether the offending player goes on to clear
@@ -962,7 +970,7 @@
   {% endcall %}
   {% endif %}
   {% if sszorak_mutilate_soaks %}
-  {% call collapsible_section('Mutilate soaks') %}
+  {% call collapsible_section('Mutilate soaks', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Mutilate splits the raid into two groups hit one after the other. Unlike Group Soak the two
       groups aren't fixed &mdash; who's in which reshuffles every occurrence.
@@ -1008,7 +1016,7 @@
   {% endcall %}
   {% endif %}
   {% if lost_explorers_mighty_thud_soaks %}
-  {% call collapsible_section('Mighty Thud soaks') %}
+  {% call collapsible_section('Mighty Thud soaks', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">
       Mighty Thud hits the raid three times in quick succession. Unlike Group Soak, every wave
       expects the whole roster to take the hit &mdash; standing outside is a missed soak, not a
