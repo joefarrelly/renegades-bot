@@ -3743,9 +3743,10 @@ def test_entombed_mark_extensions_empty_without_a_swap() -> None:
     )
 
 
-def _e_stack(target_id: int, ts: int, acid: bool) -> dict:
+def _e_stack(target_id: int, ts: int, acid: bool, stack: int) -> dict:
     # A reapplied stack on a still-present Mark (WCL applydebuffstack), not a fresh application.
-    return _e_mark(target_id, ts, acid, type_="applydebuffstack")
+    # `stack` is WCL's own resulting-count field, which the analysis reads rather than tallying.
+    return _e_mark(target_id, ts, acid, type_="applydebuffstack") | {"stack": stack}
 
 
 def test_entombed_mark_extensions_flags_old_mark_carried_past_the_swap() -> None:
@@ -3754,10 +3755,10 @@ def test_entombed_mark_extensions_flags_old_mark_carried_past_the_swap() -> None
     # removedebuff and no fresh applydebuff -- the count carried over instead of resetting to one.
     boss_casts = [_e_vitriolic_stasis_removed(100_000)]
     debuffs = _e_start_marks() + [
-        _e_stack(1, 90_000, acid=True),
-        _e_stack(1, 95_000, acid=True),
-        _e_stack(1, 104_000, acid=True),
-        _e_stack(1, 109_000, acid=True),
+        _e_stack(1, 90_000, acid=True, stack=2),
+        _e_stack(1, 95_000, acid=True, stack=3),
+        _e_stack(1, 104_000, acid=True, stack=4),
+        _e_stack(1, 109_000, acid=True, stack=5),
     ]
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     extensions = entombed_sentinels_mark_extensions(
@@ -3785,11 +3786,11 @@ def test_entombed_mark_extensions_not_flagged_when_old_mark_dropped_off() -> Non
     # start a fresh run from one stack -- an ordinary violation, not an extension.
     boss_casts = [_e_vitriolic_stasis_removed(100_000)]
     debuffs = _e_start_marks() + [
-        _e_stack(1, 90_000, acid=True),
-        _e_stack(1, 95_000, acid=True),
+        _e_stack(1, 90_000, acid=True, stack=2),
+        _e_stack(1, 95_000, acid=True, stack=3),
         _e_mark(1, 101_000, acid=True, type_="removedebuff"),
         _e_mark(1, 106_000, acid=True),
-        _e_stack(1, 111_000, acid=True),
+        _e_stack(1, 111_000, acid=True, stack=2),
     ]
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     assert (
@@ -3807,10 +3808,10 @@ def test_entombed_mark_extensions_not_flagged_on_a_fresh_application_after_the_s
     # went absent then back to one stack), so it is an ordinary violation, not an extension.
     boss_casts = [_e_vitriolic_stasis_removed(100_000)]
     debuffs = _e_start_marks() + [
-        _e_stack(1, 90_000, acid=True),
-        _e_stack(1, 95_000, acid=True),
+        _e_stack(1, 90_000, acid=True, stack=2),
+        _e_stack(1, 95_000, acid=True, stack=3),
         _e_mark(1, 104_000, acid=True),
-        _e_stack(1, 109_000, acid=True),
+        _e_stack(1, 109_000, acid=True, stack=2),
     ]
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     assert (
@@ -3824,8 +3825,8 @@ def test_entombed_mark_extensions_not_flagged_on_a_fresh_application_after_the_s
 def test_entombed_mark_extensions_not_flagged_without_a_gain_after_the_swap() -> None:
     boss_casts = [_e_vitriolic_stasis_removed(100_000)]
     debuffs = _e_start_marks() + [
-        _e_stack(1, 90_000, acid=True),
-        _e_stack(1, 95_000, acid=True),
+        _e_stack(1, 90_000, acid=True, stack=2),
+        _e_stack(1, 95_000, acid=True, stack=3),
     ]
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     assert (
@@ -3846,12 +3847,12 @@ def test_entombed_mark_extensions_flags_both_marks_across_two_swaps() -> None:
         _e_vitriolic_stasis_removed(200_000),
     ]
     debuffs = _e_start_marks() + [
-        _e_stack(1, 90_000, acid=True),
-        _e_stack(1, 95_000, acid=True),
-        _e_stack(1, 104_000, acid=True),
-        _e_stack(1, 109_000, acid=True),
+        _e_stack(1, 90_000, acid=True, stack=2),
+        _e_stack(1, 95_000, acid=True, stack=3),
+        _e_stack(1, 104_000, acid=True, stack=4),
+        _e_stack(1, 109_000, acid=True, stack=5),
         _e_mark(1, 195_000, acid=False),
-        _e_stack(1, 204_000, acid=False),
+        _e_stack(1, 204_000, acid=False, stack=2),
     ]
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     extensions = entombed_sentinels_mark_extensions(
@@ -3874,12 +3875,12 @@ def test_entombed_mark_extensions_ordered_by_peak_carried_stack_desc() -> None:
     # Al carries Acid to five stacks past the swap; Bo carries it to three. Al sorts first.
     boss_casts = [_e_vitriolic_stasis_removed(100_000)]
     debuffs = _e_start_marks() + [
-        _e_stack(1, 90_000, acid=True),
-        _e_stack(1, 95_000, acid=True),
-        _e_stack(1, 104_000, acid=True),
-        _e_stack(1, 109_000, acid=True),
-        _e_stack(2, 95_000, acid=True),
-        _e_stack(2, 104_000, acid=True),
+        _e_stack(1, 90_000, acid=True, stack=2),
+        _e_stack(1, 95_000, acid=True, stack=3),
+        _e_stack(1, 104_000, acid=True, stack=4),
+        _e_stack(1, 109_000, acid=True, stack=5),
+        _e_stack(2, 95_000, acid=True, stack=2),
+        _e_stack(2, 104_000, acid=True, stack=3),
     ]
     sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
     extensions = entombed_sentinels_mark_extensions(
@@ -3893,10 +3894,11 @@ def test_entombed_mark_extensions_ordered_by_peak_carried_stack_desc() -> None:
 
 def _e_climb(target_id: int, first_ts: int, acid: bool, to_stack: int) -> list[dict]:
     # applydebuffstack events that take the Mark from 2 up to `to_stack`, 1s apart (the caller
-    # supplies the stack-1 applydebuff, e.g. via _e_start_marks).
+    # supplies the stack-1 applydebuff, e.g. via _e_start_marks). Each carries its resulting
+    # stack in WCL's `stack` field.
     return [
-        _e_stack(target_id, first_ts + 1_000 * n, acid=acid)
-        for n in range(to_stack - 1)
+        _e_stack(target_id, first_ts + 1_000 * (s - 2), acid=acid, stack=s)
+        for s in range(2, to_stack + 1)
     ]
 
 

@@ -230,15 +230,19 @@ async def test_fight_tab_mechanics_renders_entombed_sentinels_sections(
                 },
                 # P1 (Left, owes Mark of Acid) stacks Acid past the opener cap (11 > 9), then
                 # carries the run past the swap at 60s -- triggers both the overstack and the
-                # extension sections.
+                # extension sections. `stack` is WCL's resulting-count field, which the analysis
+                # reads directly.
                 *(
                     {
                         "timestamp": ts,
                         "targetID": 1,
                         "abilityGameID": 1284500,
                         "type": "applydebuffstack",
+                        "stack": stack,
                     }
-                    for ts in [*range(10_000, 60_000, 5_000), 64_000, 69_000]
+                    for stack, ts in enumerate(
+                        [*range(10_000, 60_000, 5_000), 64_000, 69_000], start=2
+                    )
                 ),
             ],
             boss_casts=[
