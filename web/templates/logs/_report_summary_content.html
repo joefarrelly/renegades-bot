@@ -229,6 +229,28 @@
   </section>
 
   <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Mark stack extensions</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Highest stack of the old Mark each player carried past an intermission swap without it
+      dropping off, across every pull. Zero means they always let the old Mark reset.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.entombed_mark_extension_peak_totals, class_colors) }}
+    </div>
+  </section>
+
+  <section class="mb-8">
+    <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Mark overstacks</h2>
+    <p class="text-sm text-gray-400 mb-2">
+      Stacks past the phase cap (9 before the first intermission, 17 in any phase after) the
+      player's Mark reached at its worst, across every pull. Zero means they stayed under.
+    </p>
+    <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+      {{ venom_fails.totals_grid(group.entombed_mark_stack_cap_totals, class_colors) }}
+    </div>
+  </section>
+
+  <section class="mb-8">
     <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">Unstable Miasma soaks</h2>
     <p class="text-sm text-gray-400 mb-2">
       Occurrences where a player was alive for their side's Unstable Miasma hit but did not soak

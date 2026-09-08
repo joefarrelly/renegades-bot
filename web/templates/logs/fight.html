@@ -225,6 +225,19 @@
     if (tpl) tpl.replaceWith(tpl.content.cloneNode(true));
   }, true);
 
+  // Prev/Next pull are plain page-to-page links, not the data-fetch pattern (a different
+  // fight/pull_number, not a fragment of this same page): carry the current tab hash on their
+  // hrefs so stepping between pulls keeps whichever tab was open instead of always landing on
+  // Summary. Re-synced on every tab switch, not just at load, and always off the hash-free base
+  // href so repeated switches don't stack up (#mechanics#details).
+  const pullNavLinks = ['prev-pull-link', 'next-pull-link']
+    .map(id => document.getElementById(id))
+    .filter(Boolean);
+  const pullNavBaseHref = new Map(pullNavLinks.map(link => [link, link.getAttribute('href')]));
+  function syncPullNavHash() {
+    pullNavLinks.forEach(link => link.setAttribute('href', pullNavBaseHref.get(link) + location.hash));
+  }
+
   function selectFightTab(tab) {
     const btn = document.querySelector(`.fight-tab[data-tab="${tab}"]`);
     if (!btn) return;
@@ -238,6 +251,7 @@
     document.getElementById('panel-' + tab).classList.remove('hidden');
     abortOtherTabLoads(tab);
     if (LAZY_TABS.has(tab)) loadTab(tab);
+    syncPullNavHash();
   }
 
   document.querySelectorAll('.fight-tab').forEach(btn => {
@@ -248,15 +262,6 @@
   });
 
   selectFightTab(location.hash.slice(1) || 'summary');
-
-  // Prev/Next pull are plain page-to-page links, not the data-fetch pattern (a different
-  // fight/pull_number, not a fragment of this same page): append the current tab hash so
-  // stepping between pulls keeps whichever tab was open instead of always landing on Summary.
-  if (location.hash) {
-    [document.getElementById('prev-pull-link'), document.getElementById('next-pull-link')]
-      .filter(Boolean)
-      .forEach(link => link.setAttribute('href', link.getAttribute('href') + location.hash));
-  }
 
   const CLASS_COLORS = {
     {% for cls, color in class_colors.items() %}"{{ cls }}": "{{ color }}",{% endfor %}

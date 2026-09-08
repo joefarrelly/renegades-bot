@@ -227,9 +227,27 @@ async def test_fight_tab_mechanics_renders_entombed_sentinels_sections(
                     "targetID": 3,
                     "abilityGameID": 1288260,
                     "type": "applydebuff",
+                },
+                # P1 (Left, owes Mark of Acid) stacks Acid past the opener cap (11 > 9), then
+                # carries the run past the swap at 60s -- triggers both the overstack and the
+                # extension sections.
+                *(
+                    {
+                        "timestamp": ts,
+                        "targetID": 1,
+                        "abilityGameID": 1284500,
+                        "type": "applydebuffstack",
+                    }
+                    for ts in [*range(10_000, 60_000, 5_000), 64_000, 69_000]
+                ),
+            ],
+            boss_casts=[
+                {
+                    "timestamp": 60_000,
+                    "ability_name": "Vitriolic Stasis",
+                    "type": "removebuff",
                 }
             ],
-            boss_casts=[],
             interrupts=[],
         )
     )
@@ -242,6 +260,8 @@ async def test_fight_tab_mechanics_renders_entombed_sentinels_sections(
     assert resp.status_code == 200
     assert "Green circle soaks" in resp.text
     assert "Unstable Miasma soaks" in resp.text
+    assert "Mark stack extensions" in resp.text
+    assert "Mark overstacks" in resp.text
 
 
 async def test_summary_data_renders_entombed_sentinels_totals(
@@ -321,9 +341,24 @@ async def test_summary_data_renders_entombed_sentinels_totals(
                     "targetID": 3,
                     "abilityGameID": 1288260,
                     "type": "applydebuff",
+                },
+                *(
+                    {
+                        "timestamp": ts,
+                        "targetID": 1,
+                        "abilityGameID": 1284500,
+                        "type": "applydebuffstack",
+                    }
+                    for ts in (50_000, 55_000, 64_000, 69_000)
+                ),
+            ],
+            boss_casts=[
+                {
+                    "timestamp": 60_000,
+                    "ability_name": "Vitriolic Stasis",
+                    "type": "removebuff",
                 }
             ],
-            boss_casts=[],
             interrupts=[],
         )
     )
@@ -333,6 +368,8 @@ async def test_summary_data_renders_entombed_sentinels_totals(
         resp = await client.get(f"/logs/{report.id}/summary/data")
     assert resp.status_code == 200
     assert "Mark violations" in resp.text
+    assert "Mark stack extensions" in resp.text
+    assert "Mark overstacks" in resp.text
     assert "Unstable Miasma soaks" in resp.text
     assert "Green circle soaks" in resp.text
 
