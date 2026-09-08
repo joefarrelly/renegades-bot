@@ -675,6 +675,70 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% if entombed_mark_extensions %}
+  {% call collapsible_section('Mark stack extensions', truncated=true) %}
+    <p class="text-sm text-gray-400 mb-3">
+      A stricter view of the wrong stacks above, not a separate tally. When the Sentinels swap,
+      the Mark a side owes flips, so a player should let their old Mark drop and pick the new
+      one up from one stack. Anyone who keeps the old Mark reapplying after the swap carries its
+      stack count over from the pre-swap peak, far worse than a single stray re-applied stack. A
+      reapplied stack on a still-present Mark extends the run; the Mark dropping off, or a fresh
+      application from one stack, ends it. Highest carried stack per player, most to least;
+      expand a row for each intermission it happened on.
+    </p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2 items-start">
+      {% for p in entombed_mark_extensions %}
+      <details class="bg-gray-900 border border-gray-800 rounded-lg group/mark">
+        <summary class="flex items-center gap-x-2 gap-y-1 flex-wrap px-3 py-2 cursor-pointer list-none text-sm">
+          <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open/mark:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+          <span class="text-gray-500 text-xs uppercase tracking-wide">{{ p.side }}</span>
+          <span class="ml-auto font-mono text-xs text-red-400">carried to x{{ p.peak_carried_stack }}</span>
+        </summary>
+        <div class="border-t border-gray-800 px-3 py-2 space-y-0.5">
+          {% for i in p.intermissions %}
+          <div class="text-xs">
+            <span class="font-mono text-gray-500">{{ mmss(i.timestamp_ms) }}</span>
+            <span class="text-gray-400">carried {{ i.ability_short }} to x{{ i.peak_stack }}
+              ({{ i.count }} stack{{ '' if i.count == 1 else 's' }} after the swap)</span>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
+  {% if entombed_mark_stack_caps %}
+  {% call collapsible_section('Mark overstacks', truncated=true) %}
+    <p class="text-sm text-gray-400 mb-3">
+      Mark stacks are capped by phase: over 9 before the first intermission, or over 17 in any
+      phase after it, means the player sat in a Sentinel's Mark pulse (about every 5s) too long.
+      Peak stack per player, worst first; expand a row for the phase and time it went over.
+    </p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2 items-start">
+      {% for p in entombed_mark_stack_caps %}
+      <details class="bg-gray-900 border border-gray-800 rounded-lg group/mark">
+        <summary class="flex items-center gap-x-2 gap-y-1 flex-wrap px-3 py-2 cursor-pointer list-none text-sm">
+          <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open/mark:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>
+          <span class="text-gray-500 text-xs uppercase tracking-wide">{{ p.side }}</span>
+          <span class="ml-auto font-mono text-xs text-red-400">hit x{{ p.worst_stack }}</span>
+        </summary>
+        <div class="border-t border-gray-800 px-3 py-2 space-y-0.5">
+          {% for b in p.breaches %}
+          <div class="text-xs">
+            <span class="font-mono text-gray-500">{{ mmss(b.timestamp_ms) }}</span>
+            <span class="text-gray-400">phase {{ b.phase }}: {{ b.ability_short }} reached x{{ b.stack }}
+              (cap {{ b.cap }})</span>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if entombed_green_circle_soaks %}
   {% call collapsible_section('Green circle soaks', truncated=false) %}
     <p class="text-sm text-gray-400 mb-3">

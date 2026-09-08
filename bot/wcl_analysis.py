@@ -4118,6 +4118,13 @@ ENTOMBED_MARK_VIOLATION_CLUSTER_MS = 10_000
 # standing in their own -- versus only the wrong Mark that tick. 1s comfortably spans the pair
 # without ever reaching the next tick.
 ENTOMBED_MARK_TICK_PAIR_MS = 1_000
+# Absolute Mark-stack ceilings, per phase: a player whose Mark climbs over
+# ENTOMBED_MARK_STACK_CAP_OPENER before the first Sentinel swap, or over
+# ENTOMBED_MARK_STACK_CAP_POST_INTERMISSION in any phase after it, sat in a Sentinel's Mark
+# pulse (~every 5s) too long. The opener is shorter, so its ceiling is lower. "Over" is strict:
+# exactly the ceiling is fine.
+ENTOMBED_MARK_STACK_CAP_OPENER = 9
+ENTOMBED_MARK_STACK_CAP_POST_INTERMISSION = 17
 # A player's fixed side is decided by a majority vote over their opening Mark gains (applydebuff
 # + applydebuffstack), not just the single first one -- see the comment block above
 # entombed_sentinels_sides for why. The vote covers gains within
@@ -4384,6 +4391,57 @@ def entombed_sentinels_big_soaks(
     return sorted(results, key=lambda r: r["timestamp_ms"])
 
 
+_ENTOMBED_MARK_NAME = {
+    ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "Mark of Acid",
+    ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "Mark of Blood",
+}
+_ENTOMBED_MARK_SHORT = {
+    ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "acid",
+    ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "blood",
+}
+_ENTOMBED_OTHER_MARK = {
+    ENTOMBED_MARK_OF_ACID_DEBUFF_ID: ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
+    ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
+}
+
+
+def _entombed_swap_timestamps(boss_casts: list[dict[str, Any]]) -> list[int]:
+    """Sentinel side-swap moments for an Entombed Sentinels pull: each intermission's Vitriolic
+    Stasis self-buff coming off (``removebuff``), deduped within
+    ``ENTOMBED_INTERMISSION_CLUSTER_MS`` since the two Sentinels drop it a few seconds apart."""
+    swap_ts: list[int] = []
+    for ts in sorted(
+        e["timestamp"]
+        for e in boss_casts
+        if e.get("ability_name") == ENTOMBED_VITRIOLIC_STASIS_BUFF_NAME
+        and e.get("type") == "removebuff"
+    ):
+        if swap_ts and ts - swap_ts[-1] <= ENTOMBED_INTERMISSION_CLUSTER_MS:
+            continue
+        swap_ts.append(ts)
+    return swap_ts
+
+
+def _entombed_base_marks(sides: dict[str, list[str]]) -> dict[str, int]:
+    """Each on-a-side player's fixed base Mark: Mark of Acid on the Left, Mark of Blood on the
+    Right (see ``entombed_sentinels_sides`` for why side is fixed for the whole pull)."""
+    base = {name: ENTOMBED_MARK_OF_ACID_DEBUFF_ID for name in sides["left_players"]}
+    base.update(
+        {name: ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID for name in sides["right_players"]}
+    )
+    return base
+
+
+def _entombed_expected_mark(
+    base_mark: dict[str, int], swap_ts: list[int], name: str, ts: int
+) -> int:
+    """Which Mark ``name``'s side owes at ``ts``: their base Mark, flipped once per swap passed."""
+    mark = base_mark[name]
+    if sum(1 for s in swap_ts if s <= ts) % 2:
+        mark = _ENTOMBED_OTHER_MARK[mark]
+    return mark
+
+
 def entombed_sentinels_mark_violations(
     debuffs: list[dict[str, Any]],
     boss_casts: list[dict[str, Any]],
@@ -4421,44 +4479,14 @@ def entombed_sentinels_mark_violations(
     if not (sides["left_players"] or sides["right_players"]):
         return []
 
-    mark_name = {
-        ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "Mark of Acid",
-        ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "Mark of Blood",
-    }
-    mark_short = {
-        ENTOMBED_MARK_OF_ACID_DEBUFF_ID: "acid",
-        ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: "blood",
-    }
-
-    swap_ts: list[int] = []
-    for ts in sorted(
-        e["timestamp"]
-        for e in boss_casts
-        if e.get("ability_name") == ENTOMBED_VITRIOLIC_STASIS_BUFF_NAME
-        and e.get("type") == "removebuff"
-    ):
-        if swap_ts and ts - swap_ts[-1] <= ENTOMBED_INTERMISSION_CLUSTER_MS:
-            continue
-        swap_ts.append(ts)
-
+    mark_name = _ENTOMBED_MARK_NAME
+    mark_short = _ENTOMBED_MARK_SHORT
+    swap_ts = _entombed_swap_timestamps(boss_casts)
     class_by_name = {r["name"]: r.get("class") for r in roster}
-    base_mark = {
-        name: ENTOMBED_MARK_OF_ACID_DEBUFF_ID for name in sides["left_players"]
-    }
-    base_mark.update(
-        {name: ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID for name in sides["right_players"]}
-    )
-    other_mark = {
-        ENTOMBED_MARK_OF_ACID_DEBUFF_ID: ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
-        ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID: ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
-    }
+    base_mark = _entombed_base_marks(sides)
 
     def expected_mark(name: str, ts: int) -> int:
-        mark = base_mark[name]
-        swaps_passed = sum(1 for s in swap_ts if s <= ts)
-        if swaps_passed % 2:
-            mark = other_mark[mark]
-        return mark
+        return _entombed_expected_mark(base_mark, swap_ts, name, ts)
 
     def in_grace(ts: int) -> bool:
         return any(0 <= ts - s <= ENTOMBED_MARK_SWAP_GRACE_MS for s in swap_ts)
@@ -4551,6 +4579,292 @@ def entombed_sentinels_mark_violations(
         )
 
     return sorted(players, key=lambda p: (-p["wrong_stacks"], p["player"]))
+
+
+def _entombed_mark_events_by_player(
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    base_mark: dict[str, int],
+) -> tuple[dict[str, list[tuple[int, int, bool]]], dict[str, list[tuple[int, int]]]]:
+    """``(gains_by_player, removes_by_player)`` for every on-a-side player. A gain is
+    ``(timestamp, Mark id, is_fresh)`` -- one per ``(Mark, timestamp)`` (WCL emits a redundant
+    same-ms refreshdebuff alongside most gains), with ``is_fresh`` True when any event at that
+    moment was an ``applydebuff`` (the Mark going from absent to present) rather than an
+    ``applydebuffstack``/``refreshdebuff`` on a still-present one. A remove is
+    ``(timestamp, Mark id)``; kept unfiltered so a run's continuity can be tracked."""
+    fresh_by_key: dict[str, dict[tuple[int, int], bool]] = defaultdict(dict)
+    removes: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for e in debuffs:
+        ability_id = e.get("abilityGameID")
+        if ability_id not in (
+            ENTOMBED_MARK_OF_ACID_DEBUFF_ID,
+            ENTOMBED_MARK_OF_BLOOD_DEBUFF_ID,
+        ):
+            continue
+        actor = actor_lookup.get(e.get("targetID"))
+        if not actor or actor["name"] not in base_mark:
+            continue
+        name = actor["name"]
+        ts = e["timestamp"]
+        etype = e.get("type")
+        if etype == "removedebuff":
+            removes[name].append((ts, ability_id))
+            continue
+        if etype not in ("applydebuff", "applydebuffstack", "refreshdebuff"):
+            continue
+        key = (ts, ability_id)
+        by_key = fresh_by_key[name]
+        by_key[key] = by_key.get(key, False) or etype == "applydebuff"
+
+    gains: dict[str, list[tuple[int, int, bool]]] = {
+        name: sorted((ts, aid, fresh) for (ts, aid), fresh in by_key.items())
+        for name, by_key in fresh_by_key.items()
+    }
+    return gains, removes
+
+
+def _entombed_carried_stack_at_swap(
+    seq: list[tuple[int, bool]],
+    rem: list[int],
+    swap: int,
+    occurrence: int,
+    old_mark: int,
+) -> dict[str, Any] | None:
+    """One ``entombed_sentinels_mark_extensions`` intermission entry, or None when the player's
+    old Mark did not carry an unbroken run from before `swap` into a gain after it. `seq` is
+    ``(timestamp, is_fresh)`` per gain, `rem` its removedebuff timestamps. A run breaks on a
+    removedebuff or a fresh ``applydebuff`` (the Mark had dropped and was reapplied from one
+    stack, an ordinary violation); it continues on a reapplied stack of a still-present Mark."""
+    stacks: list[int] = []
+    run_start: list[int] = []
+    cur = 0
+    start_ts = seq[0][0]
+    prev: int | None = None
+    for ts, is_fresh in seq:
+        broke = prev is not None and (is_fresh or any(prev < r <= ts for r in rem))
+        if prev is None or broke:
+            cur = 1
+            start_ts = ts
+        else:
+            cur += 1
+        stacks.append(cur)
+        run_start.append(start_ts)
+        prev = ts
+
+    post = [i for i, (ts, _fresh) in enumerate(seq) if ts > swap]
+    if not post or run_start[post[0]] >= swap:
+        return None
+    run_after = [i for i in post if run_start[i] == run_start[post[0]]]
+    return {
+        "occurrence": occurrence,
+        "timestamp_ms": seq[run_after[0]][0],
+        "last_timestamp_ms": seq[run_after[-1]][0],
+        "count": len(run_after),
+        "peak_stack": max(stacks[i] for i in run_after),
+        "ability_id": old_mark,
+        "ability": _ENTOMBED_MARK_NAME[old_mark],
+        "ability_short": _ENTOMBED_MARK_SHORT[old_mark],
+    }
+
+
+def entombed_sentinels_mark_extensions(
+    debuffs: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+    sides: dict[str, list[str]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Entombed Sentinels player who carried a pre-intermission Mark past a Sentinel swap
+    without it ever dropping off -- a stricter subset of
+    ``entombed_sentinels_mark_violations``. When the Sentinels swap, the Mark a side owes flips,
+    so a player is meant to let the old Mark expire and pick the new one up from one stack.
+    Standing near the old Sentinel after the swap keeps that Mark reapplying (each Sentinel
+    pulses its Mark onto everyone nearby ~every 5s), so its stack count carries over from its
+    pre-swap peak instead of resetting -- far more damage than a single stray re-applied stack.
+    Empty for every other boss and when `sides` has no split.
+
+    A run of a player's Mark counts as continuous until that Mark logs a ``removedebuff`` or the
+    player takes a fresh ``applydebuff`` of it (the Mark going from absent to present again --
+    that is the ordinary "reapplied from one stack" violation, not an extension); a reapplied
+    stack on a still-present Mark keeps the run going. An intermission is flagged for a player
+    when they gain the now-wrong (old) Mark after the swap on a run that began before it. There
+    is no post-swap grace here (unlike ``entombed_sentinels_mark_violations``): a run that never
+    reset is by definition not the game re-marking the raid from scratch.
+
+    Returns ``[{player, class, side, peak_carried_stack, extension_gains, intermissions}]``
+    sorted by `peak_carried_stack` then `extension_gains` descending, then `player`.
+    `intermissions` is ``[{occurrence (1-based swap index), timestamp_ms, last_timestamp_ms,
+    count, peak_stack, ability_id, ability, ability_short}]`` sorted by `timestamp_ms`:
+    `timestamp_ms`/`last_timestamp_ms` are the first/last post-swap gain of the carried Mark,
+    `count` how many there were, `peak_stack` the highest reconstructed stack the run reached
+    from the swap onward (so it includes the count carried in), and `ability*` the carried (old)
+    Mark. `peak_carried_stack` is the max `peak_stack` across the player's intermissions and
+    `extension_gains` the total `count`.
+    """
+    if not (sides["left_players"] or sides["right_players"]):
+        return []
+
+    swap_ts = _entombed_swap_timestamps(boss_casts)
+    if not swap_ts:
+        return []
+
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+    base_mark = _entombed_base_marks(sides)
+    gains_by_player, removes_by_player = _entombed_mark_events_by_player(
+        debuffs, actor_lookup, base_mark
+    )
+
+    players: list[dict[str, Any]] = []
+    for name in base_mark:
+        gains = sorted(gains_by_player.get(name, []))
+        if not gains:
+            continue
+        removes = sorted(removes_by_player.get(name, []))
+
+        intermissions: list[dict[str, Any]] = []
+        for occurrence, swap in enumerate(swap_ts, start=1):
+            old_mark = _entombed_expected_mark(base_mark, swap_ts, name, swap - 1)
+            seq = [(ts, fresh) for ts, aid, fresh in gains if aid == old_mark]
+            if not seq:
+                continue
+            rem = [ts for ts, aid in removes if aid == old_mark]
+            entry = _entombed_carried_stack_at_swap(
+                seq, rem, swap, occurrence, old_mark
+            )
+            if entry is not None:
+                intermissions.append(entry)
+
+        if not intermissions:
+            continue
+        players.append(
+            {
+                "player": name,
+                "class": class_by_name.get(name),
+                "side": _entombed_side_label(sides, name),
+                "peak_carried_stack": max(i["peak_stack"] for i in intermissions),
+                "extension_gains": sum(i["count"] for i in intermissions),
+                "intermissions": intermissions,
+            }
+        )
+
+    return sorted(
+        players,
+        key=lambda p: (-p["peak_carried_stack"], -p["extension_gains"], p["player"]),
+    )
+
+
+def _entombed_mark_running_stacks(
+    gains: list[tuple[int, int, bool]], removes: list[tuple[int, int]]
+) -> list[tuple[int, int, int]]:
+    """``(timestamp, Mark id, stack)`` for every gain in `gains` (already sorted), the stack
+    being that Mark's running count reset on a removedebuff or a fresh applydebuff -- same run
+    rule as ``_entombed_carried_stack_at_swap``, but per Mark across the whole pull rather than
+    around one swap."""
+    removes_by_mark: dict[int, list[int]] = defaultdict(list)
+    for ts, aid in removes:
+        removes_by_mark[aid].append(ts)
+    stack: dict[int, int] = {}
+    prev_ts: dict[int, int] = {}
+    out: list[tuple[int, int, int]] = []
+    for ts, aid, is_fresh in gains:
+        prev = prev_ts.get(aid)
+        broke = prev is not None and (
+            is_fresh or any(prev < r <= ts for r in removes_by_mark[aid])
+        )
+        stack[aid] = 1 if prev is None or broke else stack[aid] + 1
+        prev_ts[aid] = ts
+        out.append((ts, aid, stack[aid]))
+    return out
+
+
+def entombed_sentinels_mark_stack_caps(
+    debuffs: list[dict[str, Any]],
+    boss_casts: list[dict[str, Any]],
+    sides: dict[str, list[str]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Entombed Sentinels player whose Mark stack went over its phase ceiling at any
+    point -- ``ENTOMBED_MARK_STACK_CAP_OPENER`` before the first Sentinel swap,
+    ``ENTOMBED_MARK_STACK_CAP_POST_INTERMISSION`` in every phase after it. Over the ceiling
+    means the player sat in a Sentinel's Mark pulse too long. Empty for every other boss and
+    when `sides` has no split.
+
+    Stack counts are reconstructed per Mark with the same run rule as
+    ``entombed_sentinels_mark_extensions`` (a removedebuff or a fresh applydebuff resets to one;
+    a reapplied stack climbs). Phase of a gain is the number of swaps before it, +1, so phase 1
+    is the opener.
+
+    Returns ``[{player, class, side, worst_stack, worst_over, breaches}]`` sorted by
+    `worst_over` then `worst_stack` descending, then `player`. `breaches` is ``[{phase,
+    timestamp_ms, stack, cap, over, ability_id, ability, ability_short}]`` -- the single worst
+    (highest-stack) breach per phase, sorted by `phase`; `over` is `stack - cap`. `worst_stack`
+    is the highest `stack` across the breaches and `worst_over` the highest `over` -- both
+    scoped to the moments the player was actually over a cap, not their all-pull peak (which
+    would report a legitimate 17 in a later phase as the headline for a phase-1 breach of 10).
+    Only players with at least one breach are returned.
+    """
+    if not (sides["left_players"] or sides["right_players"]):
+        return []
+
+    swap_ts = _entombed_swap_timestamps(boss_casts)
+    class_by_name = {r["name"]: r.get("class") for r in roster}
+    base_mark = _entombed_base_marks(sides)
+    gains_by_player, removes_by_player = _entombed_mark_events_by_player(
+        debuffs, actor_lookup, base_mark
+    )
+
+    def phase_and_cap(ts: int) -> tuple[int, int]:
+        swaps_before = sum(1 for s in swap_ts if s <= ts)
+        cap = (
+            ENTOMBED_MARK_STACK_CAP_OPENER
+            if swaps_before == 0
+            else ENTOMBED_MARK_STACK_CAP_POST_INTERMISSION
+        )
+        return swaps_before + 1, cap
+
+    players: list[dict[str, Any]] = []
+    for name in base_mark:
+        gains = gains_by_player.get(name, [])
+        if not gains:
+            continue
+        removes = removes_by_player.get(name, [])
+
+        worst_by_phase: dict[int, dict[str, Any]] = {}
+        for ts, aid, stack in _entombed_mark_running_stacks(gains, removes):
+            phase, cap = phase_and_cap(ts)
+            if stack <= cap:
+                continue
+            current = worst_by_phase.get(phase)
+            if current is None or stack > current["stack"]:
+                worst_by_phase[phase] = {
+                    "phase": phase,
+                    "timestamp_ms": ts,
+                    "stack": stack,
+                    "cap": cap,
+                    "over": stack - cap,
+                    "ability_id": aid,
+                    "ability": _ENTOMBED_MARK_NAME[aid],
+                    "ability_short": _ENTOMBED_MARK_SHORT[aid],
+                }
+
+        if not worst_by_phase:
+            continue
+        breaches = sorted(worst_by_phase.values(), key=lambda b: b["phase"])
+        players.append(
+            {
+                "player": name,
+                "class": class_by_name.get(name),
+                "side": _entombed_side_label(sides, name),
+                "worst_stack": max(b["stack"] for b in breaches),
+                "worst_over": max(b["over"] for b in breaches),
+                "breaches": breaches,
+            }
+        )
+
+    return sorted(
+        players, key=lambda p: (-p["worst_over"], -p["worst_stack"], p["player"])
+    )
 
 
 def entombed_sentinels_helical_toxins_numbers(
@@ -5656,6 +5970,30 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "lands the whole raid ~5s after that, confirmed against a real pull) gets 8s of "
                 "grace and isn't flagged. Shown on the Mechanics tab as a per-player count of wrong "
                 "stacks gained, most to least, each with a collapsible per-occurrence breakdown."
+            ),
+        },
+        {
+            "title": "Mark stack extensions",
+            "description": (
+                "A stricter cut of the wrong stacks above. When the Sentinels swap and the Mark "
+                "a side owes flips, a player is meant to let their old Mark expire and pick the "
+                "new one up from one stack. Anyone who instead keeps the old Mark reapplying "
+                "after the swap, standing near the old Sentinel so its stacks never fall off, "
+                "carries the count over from the pre-swap peak, far more damage than a single "
+                "stray re-applied stack. A reapplied stack on a still-present Mark extends the "
+                "run; a removedebuff or a fresh application (from one stack) ends it and counts "
+                "only as an ordinary violation. Listed per player with the highest stack the "
+                "carried Mark reached, most to least. Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Mark overstacks",
+            "description": (
+                "Mark stacks are capped by phase: over 9 before the first intermission, or over "
+                "17 in any phase after it, means the player sat in a Sentinel's Mark pulse "
+                "(~every 5s) too long. Stack counts are reconstructed per Mark the same way as "
+                "the extensions section. Listed per player with their peak stack and the phase "
+                "and time it went over, worst first. Shown on the Mechanics tab."
             ),
         },
         {

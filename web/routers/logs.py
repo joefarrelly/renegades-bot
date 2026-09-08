@@ -323,6 +323,8 @@ from bot.wcl_analysis import (
     entombed_sentinels_green_circle_soaks,
     entombed_sentinels_helical_toxins_collisions,
     entombed_sentinels_helical_toxins_numbers,
+    entombed_sentinels_mark_extensions,
+    entombed_sentinels_mark_stack_caps,
     entombed_sentinels_mark_violations,
     entombed_sentinels_protovenom_eruptions,
     entombed_sentinels_shifting_protovenom_pairs,
@@ -997,6 +999,8 @@ async def _fight_mechanics_context(
             "entombed_protovenom_pairs": [],
             "entombed_protovenom_eruptions": [],
             "entombed_mark_violations": [],
+            "entombed_mark_extensions": [],
+            "entombed_mark_stack_caps": [],
             "lost_explorers_mighty_thud_soaks": [],
             "sszorak_mutilate_soaks": [],
             "has_mechanics": False,
@@ -1185,6 +1189,24 @@ async def _fight_mechanics_context(
         actor_lookup,
         roster,
     )
+    # Same max_deaths-truncated inputs and reasoning as Mark violations above -- extensions are a
+    # strict subset of those wrong stacks.
+    entombed_mark_extensions = entombed_sentinels_mark_extensions(
+        debuffs,
+        _events_at_or_before(raw.boss_casts or [], cutoff_ms),
+        entombed_sides,
+        actor_lookup,
+        roster,
+    )
+    # Same truncated inputs again -- an over-cap Mark stack in the final wiping seconds (both
+    # Sentinels dumping stacks on everyone) is noise, not a positioning mistake.
+    entombed_mark_stack_caps = entombed_sentinels_mark_stack_caps(
+        debuffs,
+        _events_at_or_before(raw.boss_casts or [], cutoff_ms),
+        entombed_sides,
+        actor_lookup,
+        roster,
+    )
     # Untruncated damage_taken/full_deaths_by_player, same reasoning as the entombed mechanics
     # above -- a missed Mighty Thud soak is a missed soak no matter how many deaths came before it.
     lost_explorers_mighty_thud = lost_explorers_mighty_thud_soaks(
@@ -1320,6 +1342,8 @@ async def _fight_mechanics_context(
         or entombed_protovenom_pairs
         or entombed_protovenom_eruptions
         or entombed_mark_violations
+        or entombed_mark_extensions
+        or entombed_mark_stack_caps
         or lost_explorers_mighty_thud
         or sszorak_mutilate
     )
@@ -1366,6 +1390,8 @@ async def _fight_mechanics_context(
         "entombed_protovenom_pairs": entombed_protovenom_pairs,
         "entombed_protovenom_eruptions": entombed_protovenom_eruptions,
         "entombed_mark_violations": entombed_mark_violations,
+        "entombed_mark_extensions": entombed_mark_extensions,
+        "entombed_mark_stack_caps": entombed_mark_stack_caps,
         "lost_explorers_mighty_thud_soaks": lost_explorers_mighty_thud,
         "sszorak_mutilate_soaks": sszorak_mutilate,
         "has_mechanics": has_mechanics,
@@ -1835,17 +1861,32 @@ def _aggregate_boss_summary(
         for m in mechanics_list
     )
     mark_violation_counts: dict[str, int] = defaultdict(int)
+    # Peak, not a running sum: the headline number is the worst single carried stack a player
+    # reached on any pull, so pulls take a max rather than adding up.
+    mark_extension_peaks: dict[str, int] = defaultdict(int)
+    # Also a per-pull max: how far over the phase cap the player's Mark went at its worst.
+    mark_stack_cap_worst_over: dict[str, int] = defaultdict(int)
     big_soak_missed_counts: dict[str, int] = defaultdict(int)
     green_circle_counts: dict[str, int] = defaultdict(int)
     for m in mechanics_list:
         for p in m["entombed_mark_violations"]:
             mark_violation_counts[p["player"]] += p["wrong_stacks"]
+        for p in m["entombed_mark_extensions"]:
+            mark_extension_peaks[p["player"]] = max(
+                mark_extension_peaks[p["player"]], p["peak_carried_stack"]
+            )
+        for p in m["entombed_mark_stack_caps"]:
+            mark_stack_cap_worst_over[p["player"]] = max(
+                mark_stack_cap_worst_over[p["player"]], p["worst_over"]
+            )
         for occ in m["entombed_big_soaks"]:
             for p in occ["missed"]:
                 big_soak_missed_counts[p["player"]] += 1
         for p in m["entombed_green_circle_soaks"]:
             green_circle_counts[p["player"]] += p["soaked"]
     entombed_mark_violation_totals = _roster_complete_totals(mark_violation_counts)
+    entombed_mark_extension_peak_totals = _roster_complete_totals(mark_extension_peaks)
+    entombed_mark_stack_cap_totals = _roster_complete_totals(mark_stack_cap_worst_over)
     entombed_big_soak_missed_totals = _roster_complete_totals(big_soak_missed_counts)
     entombed_green_circle_totals = _roster_complete_totals(green_circle_counts)
 
@@ -1900,6 +1941,8 @@ def _aggregate_boss_summary(
         "eternal_venom_stack_cap_players": eternal_venom_stack_cap_players,
         "has_entombed": has_entombed,
         "entombed_mark_violation_totals": entombed_mark_violation_totals,
+        "entombed_mark_extension_peak_totals": entombed_mark_extension_peak_totals,
+        "entombed_mark_stack_cap_totals": entombed_mark_stack_cap_totals,
         "entombed_big_soak_missed_totals": entombed_big_soak_missed_totals,
         "entombed_green_circle_totals": entombed_green_circle_totals,
         "has_mighty_thud": has_mighty_thud,
