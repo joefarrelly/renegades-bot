@@ -25,6 +25,8 @@ from bot.wcl_analysis import (
     entombed_sentinels_green_circle_soaks,
     entombed_sentinels_helical_toxins_collisions,
     entombed_sentinels_helical_toxins_numbers,
+    entombed_sentinels_mark_extensions,
+    entombed_sentinels_mark_stack_caps,
     entombed_sentinels_mark_violations,
     entombed_sentinels_protovenom_eruptions,
     entombed_sentinels_shifting_protovenom_pairs,
@@ -3716,6 +3718,294 @@ def test_entombed_mark_violations_ordered_by_wrong_stacks_desc() -> None:
         ("Al", 3),
         ("Bo", 1),
     ]
+
+
+def test_entombed_mark_extensions_empty_without_sides() -> None:
+    assert (
+        entombed_sentinels_mark_extensions(
+            [], [], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_extensions_empty_without_a_swap() -> None:
+    debuffs = _e_start_marks() + [
+        _e_mark(1, 90_000, acid=True),
+        _e_mark(1, 95_000, acid=True),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_extensions(
+            debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def _e_stack(target_id: int, ts: int, acid: bool) -> dict:
+    # A reapplied stack on a still-present Mark (WCL applydebuffstack), not a fresh application.
+    return _e_mark(target_id, ts, acid, type_="applydebuffstack")
+
+
+def test_entombed_mark_extensions_flags_old_mark_carried_past_the_swap() -> None:
+    # Al is Left (owes Mark of Acid, first applied at 5s). The Acid stack keeps climbing on
+    # reapplied stacks through the swap at 100s (90s/95s before, 104s/109s after) with no
+    # removedebuff and no fresh applydebuff -- the count carried over instead of resetting to one.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [
+        _e_stack(1, 90_000, acid=True),
+        _e_stack(1, 95_000, acid=True),
+        _e_stack(1, 104_000, acid=True),
+        _e_stack(1, 109_000, acid=True),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    extensions = entombed_sentinels_mark_extensions(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(extensions) == 1
+    p = extensions[0]
+    assert p["player"] == "Al"
+    assert p["side"] == "Left"
+    assert p["peak_carried_stack"] == 5
+    assert p["extension_gains"] == 2
+    assert len(p["intermissions"]) == 1
+    i = p["intermissions"][0]
+    assert i["occurrence"] == 1
+    assert i["ability_id"] == _MARK_ACID
+    assert i["ability_short"] == "acid"
+    assert i["timestamp_ms"] == 104_000
+    assert i["last_timestamp_ms"] == 109_000
+    assert i["count"] == 2
+    assert i["peak_stack"] == 5
+
+
+def test_entombed_mark_extensions_not_flagged_when_old_mark_dropped_off() -> None:
+    # The old Acid Mark logs a removedebuff during the intermission, so the post-swap Acid gains
+    # start a fresh run from one stack -- an ordinary violation, not an extension.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [
+        _e_stack(1, 90_000, acid=True),
+        _e_stack(1, 95_000, acid=True),
+        _e_mark(1, 101_000, acid=True, type_="removedebuff"),
+        _e_mark(1, 106_000, acid=True),
+        _e_stack(1, 111_000, acid=True),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_extensions(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_extensions_not_flagged_on_a_fresh_application_after_the_swap() -> (
+    None
+):
+    # No removedebuff logged, but the first post-swap Acid event is a fresh applydebuff (the Mark
+    # went absent then back to one stack), so it is an ordinary violation, not an extension.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [
+        _e_stack(1, 90_000, acid=True),
+        _e_stack(1, 95_000, acid=True),
+        _e_mark(1, 104_000, acid=True),
+        _e_stack(1, 109_000, acid=True),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_extensions(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_extensions_not_flagged_without_a_gain_after_the_swap() -> None:
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [
+        _e_stack(1, 90_000, acid=True),
+        _e_stack(1, 95_000, acid=True),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_extensions(
+            debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_extensions_flags_both_marks_across_two_swaps() -> None:
+    # swap 1 at 100s: Left flips to owing Blood, so a live Acid run carried past it is flagged.
+    # swap 2 at 200s: Left flips back to owing Acid; the Blood the player picked up correctly
+    # after swap 1 is now wrong, and carrying it past swap 2 is flagged too. peak_carried_stack
+    # is the higher of the two.
+    boss_casts = [
+        _e_vitriolic_stasis_removed(100_000),
+        _e_vitriolic_stasis_removed(200_000),
+    ]
+    debuffs = _e_start_marks() + [
+        _e_stack(1, 90_000, acid=True),
+        _e_stack(1, 95_000, acid=True),
+        _e_stack(1, 104_000, acid=True),
+        _e_stack(1, 109_000, acid=True),
+        _e_mark(1, 195_000, acid=False),
+        _e_stack(1, 204_000, acid=False),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    extensions = entombed_sentinels_mark_extensions(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(extensions) == 1
+    p = extensions[0]
+    assert p["peak_carried_stack"] == 5
+    assert p["extension_gains"] == 3
+    assert [
+        (i["occurrence"], i["ability_short"], i["peak_stack"])
+        for i in p["intermissions"]
+    ] == [
+        (1, "acid", 5),
+        (2, "blood", 2),
+    ]
+
+
+def test_entombed_mark_extensions_ordered_by_peak_carried_stack_desc() -> None:
+    # Al carries Acid to five stacks past the swap; Bo carries it to three. Al sorts first.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = _e_start_marks() + [
+        _e_stack(1, 90_000, acid=True),
+        _e_stack(1, 95_000, acid=True),
+        _e_stack(1, 104_000, acid=True),
+        _e_stack(1, 109_000, acid=True),
+        _e_stack(2, 95_000, acid=True),
+        _e_stack(2, 104_000, acid=True),
+    ]
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    extensions = entombed_sentinels_mark_extensions(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert [(p["player"], p["peak_carried_stack"]) for p in extensions] == [
+        ("Al", 5),
+        ("Bo", 3),
+    ]
+
+
+def _e_climb(target_id: int, first_ts: int, acid: bool, to_stack: int) -> list[dict]:
+    # applydebuffstack events that take the Mark from 2 up to `to_stack`, 1s apart (the caller
+    # supplies the stack-1 applydebuff, e.g. via _e_start_marks).
+    return [
+        _e_stack(target_id, first_ts + 1_000 * n, acid=acid)
+        for n in range(to_stack - 1)
+    ]
+
+
+def test_entombed_mark_stack_caps_empty_without_sides() -> None:
+    assert (
+        entombed_sentinels_mark_stack_caps(
+            [], [], _NO_SIDES, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_stack_caps_flags_over_the_opener_cap() -> None:
+    # Al is Left; their Acid climbs to 12 stacks before any swap. The opener cap is 9, so this
+    # is a phase-1 breach of 3, and the section keeps only the single worst breach for the phase.
+    debuffs = _e_start_marks() + _e_climb(1, 10_000, acid=True, to_stack=12)
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    caps = entombed_sentinels_mark_stack_caps(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(caps) == 1
+    p = caps[0]
+    assert p["player"] == "Al"
+    assert p["side"] == "Left"
+    assert p["worst_stack"] == 12
+    assert p["worst_over"] == 3
+    assert len(p["breaches"]) == 1
+    b = p["breaches"][0]
+    assert b["phase"] == 1
+    assert b["stack"] == 12
+    assert b["cap"] == 9
+    assert b["over"] == 3
+    assert b["ability_short"] == "acid"
+
+
+def test_entombed_mark_stack_caps_headline_is_the_breach_not_a_legit_later_peak() -> (
+    None
+):
+    # Al goes 10 in the opener (a breach of 1, cap 9) then a clean 17 in phase 2 (cap 17, not a
+    # breach). The headline stack must be 10 -- the overstack -- not the legitimate phase-2 17.
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = (
+        _e_start_marks()
+        + _e_climb(1, 10_000, acid=True, to_stack=10)
+        + [_e_mark(1, 101_000, acid=False)]
+        + _e_climb(1, 102_000, acid=False, to_stack=17)
+    )
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    caps = entombed_sentinels_mark_stack_caps(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(caps) == 1
+    p = caps[0]
+    assert p["worst_stack"] == 10
+    assert p["worst_over"] == 1
+    assert [(b["phase"], b["stack"], b["cap"]) for b in p["breaches"]] == [(1, 10, 9)]
+
+
+def test_entombed_mark_stack_caps_not_flagged_at_the_cap() -> None:
+    # Exactly 9 in the opener is fine -- "over" is strict.
+    debuffs = _e_start_marks() + _e_climb(1, 10_000, acid=True, to_stack=9)
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    assert (
+        entombed_sentinels_mark_stack_caps(
+            debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+        )
+        == []
+    )
+
+
+def test_entombed_mark_stack_caps_uses_17_after_the_first_swap() -> None:
+    # 12 Acid stacks in the opener (breach of 3), then after the swap at 100s the player takes a
+    # fresh Blood that climbs to 18 -- phase 2 cap is 17, a breach of 1. Both phases listed,
+    # worst_over is the higher (3), worst_stack the higher (18).
+    boss_casts = [_e_vitriolic_stasis_removed(100_000)]
+    debuffs = (
+        _e_start_marks()
+        + _e_climb(1, 10_000, acid=True, to_stack=12)
+        + [_e_mark(1, 101_000, acid=False)]
+        + _e_climb(1, 102_000, acid=False, to_stack=18)
+    )
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    caps = entombed_sentinels_mark_stack_caps(
+        debuffs, boss_casts, sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert len(caps) == 1
+    p = caps[0]
+    assert p["worst_stack"] == 18
+    assert p["worst_over"] == 3
+    assert [
+        (b["phase"], b["ability_short"], b["stack"], b["cap"]) for b in p["breaches"]
+    ] == [
+        (1, "acid", 12, 9),
+        (2, "blood", 18, 17),
+    ]
+
+
+def test_entombed_mark_stack_caps_ordered_by_worst_over_desc() -> None:
+    # Al goes 3 over the opener cap, Bo goes 1 over. Al sorts first.
+    debuffs = (
+        _e_start_marks()
+        + _e_climb(1, 10_000, acid=True, to_stack=12)
+        + _e_climb(2, 10_000, acid=True, to_stack=10)
+    )
+    sides = entombed_sentinels_sides(debuffs, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER)
+    caps = entombed_sentinels_mark_stack_caps(
+        debuffs, [], sides, ENTOMBED_ACTOR_LOOKUP, ENTOMBED_ROSTER
+    )
+    assert [(p["player"], p["worst_over"]) for p in caps] == [("Al", 3), ("Bo", 1)]
 
 
 _HELICAL_TOXINS_DEBUFF = 1284590
