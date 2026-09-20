@@ -158,6 +158,7 @@
 {% endif %}
 
 <script>
+(function() {
   document.querySelectorAll('input[data-gold]').forEach(display => {
     const hidden = display.previousElementSibling;
 
@@ -203,6 +204,7 @@
     });
     applyFilter();
   }
+})();
 </script>
 
 {% endblock %}
