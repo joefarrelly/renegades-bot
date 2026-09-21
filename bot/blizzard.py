@@ -301,21 +301,14 @@ async def fetch_character_mplus_current_period(
     ]
 
 
-async def fetch_character_delve_clears(
+async def fetch_character_achievement_statistics(
     client: httpx.AsyncClient, token: str, realm: str, name: str
-) -> list[dict]:
-    """Returns this character's lifetime per-delve clear counts for the current expansion's
-    Delves statistics category, as {"name", "quantity"}. Confirmed via achievements/statistics
-    (a distinct endpoint from the plain achievements one): each individual delve has its own
-    lifetime clear count and last_updated_timestamp under a "Delves" statistics category,
-    subdivided by expansion (e.g. "The War Within", "Midnight"); only the newest (last-listed)
-    subcategory is used, since older-expansion delves aren't current-season vault-eligible
-    content. The category also includes a "<expansion> delve completed the most" meta-stat (a
-    duplicate of whichever real delve has the highest count, carrying a `description` field the
-    real per-delve entries don't have): excluded so it doesn't double-count that delve's clears.
-    This is a lifetime running total, not scoped to any period: the caller is responsible for
-    delta-tracking a per-week baseline the same forward-only way Mythic+ vault progress is (see
-    bot/cogs/sync_vault.py), since Blizzard doesn't reset these stats weekly.
+) -> dict:
+    """Returns this character's raw achievements/statistics response (a distinct endpoint from
+    the plain achievements one), or {} if the character isn't found or the request fails. A
+    single ~110KB response feeds several parsers below (`delve_clears_from_statistics`,
+    `crest_totals_from_statistics`), so callers fetch once and parse each. Every statistic in it
+    is a lifetime running total, not scoped to any period: Blizzard doesn't reset these weekly.
     """
     url = _ACHIEVEMENTS_STATISTICS_URL.format(
         region=settings.bnet_region, realm=realm, name=name.lower()
@@ -323,12 +316,28 @@ async def fetch_character_delve_clears(
     try:
         resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
         if resp.status_code == 404:
-            return []
+            return {}
         resp.raise_for_status()
     except httpx.HTTPStatusError:
-        return []
+        return {}
+    return resp.json()
+
+
+def delve_clears_from_statistics(statistics: dict) -> list[dict]:
+    """Returns this character's lifetime per-delve clear counts for the current expansion's
+    Delves statistics category, as {"name", "quantity"}. Confirmed via achievements/statistics:
+    each individual delve has its own lifetime clear count and last_updated_timestamp under a
+    "Delves" statistics category, subdivided by expansion (e.g. "The War Within", "Midnight");
+    only the newest (last-listed) subcategory is used, since older-expansion delves aren't
+    current-season vault-eligible content. The category also includes a "<expansion> delve
+    completed the most" meta-stat (a duplicate of whichever real delve has the highest count,
+    carrying a `description` field the real per-delve entries don't have): excluded so it
+    doesn't double-count that delve's clears. The caller is responsible for delta-tracking a
+    per-week baseline the same forward-only way Mythic+ vault progress is (see
+    bot/cogs/sync_vault.py).
+    """
     delves_category = next(
-        (c for c in resp.json().get("categories", []) if c.get("name") == "Delves"),
+        (c for c in statistics.get("categories", []) if c.get("name") == "Delves"),
         None,
     )
     if not delves_category or not delves_category.get("sub_categories"):
@@ -339,6 +348,41 @@ async def fetch_character_delve_clears(
         for stat in current_expansion.get("statistics", [])
         if "description" not in stat
     ]
+
+
+# Season-specific statistic names, refreshed by hand each season (a new crest set gets new
+# names, and Blizzard has no season-scoped currency endpoint): matched by name rather than
+# statistic id, since the id also changes every season.
+_HERO_CREST_STAT = "Hero Mistcrests earned"
+_MYTH_CREST_STAT = "Myth Mistcrests earned"
+
+
+def crest_totals_from_statistics(statistics: dict) -> dict[str, int]:
+    """Returns this character's lifetime earned count for this season's Hero and Myth crests,
+    as {"hero": int, "myth": int}; a key is omitted if Blizzard didn't list that statistic (e.g.
+    a character with none of it yet, or `statistics` is {} after a failed fetch), so the caller
+    can tell "unknown" from a real 0. Confirmed against a live character that Blizzard has no
+    character currency endpoint at all, but achievements/statistics carries an "X Crests
+    earned" lifetime counter per crest tier: it only ever goes up, so spending crests on
+    upgrades doesn't lower it, and it includes uncapped one-time sources alongside the weekly-
+    capped ones (Blizzard doesn't split the two). The weekly cap itself grows by a fixed amount
+    per season week and unearned allowance carries over, so the caller compares this running
+    total against a cumulative cap rather than tracking a per-week delta. The stat sits directly
+    under the top-level "Character" category, but it's found by walking the whole tree so a
+    Blizzard reshuffle of categories doesn't silently drop it.
+    """
+    wanted = {_HERO_CREST_STAT: "hero", _MYTH_CREST_STAT: "myth"}
+    totals: dict[str, int] = {}
+    pending = [statistics]
+    while pending:
+        node = pending.pop()
+        for child in node.get("categories", []) + node.get("sub_categories", []):
+            pending.append(child)
+        for stat in node.get("statistics", []):
+            key = wanted.get(stat.get("name"))
+            if key is not None:
+                totals[key] = int(stat["quantity"])
+    return totals
 
 
 async def fetch_character_completed_quest_ids(

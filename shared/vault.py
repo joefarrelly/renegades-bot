@@ -131,6 +131,26 @@ WORLD_SLOT_THRESHOLDS = (
 # /checks/'s combined "Options" column only ever distinguishes 0/1/2 from "3 or more".
 OPTIONS_TARGET = 3
 
+# Hero/Myth crests: the weekly earn cap is cumulative (it grows by CREST_WEEKLY_CAP_STEP each
+# season week and unearned allowance carries over), and a few uncapped one-time sources add on
+# top of it. Blizzard's lifetime "earned" statistic (WeeklyVault.hero_crests_earned/
+# myth_crests_earned) includes those uncapped sources and doesn't separate them, so a raider is
+# "capped" once their total reaches the week's cumulative cap plus this season's bonus. The
+# bonuses are hardcoded (Joe's own count of this season's one-time uncapped sources, confirmed
+# against Myth 550 in week 5 = 5 * 100 + 50): they only change per season and stay similar, so
+# update them by hand each season.
+CREST_WEEKLY_CAP_STEP = 100
+MYTH_CREST_UNCAPPED_BONUS = 50
+HERO_CREST_UNCAPPED_BONUS = 80
+
+
+def crest_target(season_week: int, uncapped_bonus: int) -> int:
+    """Lifetime crests a raider needs by the end of `season_week` to be fully capped: the
+    cumulative weekly cap plus the season's uncapped one-time bonus. A preseason week (0 or
+    below) has no cap accrued yet, only the bonus.
+    """
+    return max(season_week, 0) * CREST_WEEKLY_CAP_STEP + uncapped_bonus
+
 
 def world_activity_count(
     world_clears: list[dict] | None,

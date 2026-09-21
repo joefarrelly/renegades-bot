@@ -2127,6 +2127,15 @@ class WeeklyVault(Base):
     # same "wired up for when Blizzard fixes it" reasoning as special_assignment_clears, but a
     # single activity (0 or 1, like abundance_clears/fortify_clears) rather than a per-item count.
     stormarion_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Lifetime "Hero/Myth Mistcrests earned" statistic as of this week's last sync (see
+    # bot/blizzard.py:crest_totals_from_statistics for why this source and what it includes).
+    # Not a per-week delta: this season's crests are new, so the lifetime counter is already the
+    # season total, and the weekly cap is cumulative (grows by a fixed amount per season week,
+    # unearned allowance carries over), so a raider is "capped" when this reaches that week's
+    # cumulative cap plus whatever one-time uncapped sources they've hit. Null until a sync
+    # gets the stat back from Blizzard; weeks synced before this column existed stay null.
+    hero_crests_earned: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    myth_crests_earned: Mapped[int | None] = mapped_column(Integer, nullable=True)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Set once bot/cogs/vault_reminders.py has sent this raider their Tuesday-8am-London gentle
     # nudge for this week (missing the 3-M+-slots-at-+10 requirement): naturally scoped per week
