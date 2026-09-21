@@ -3,6 +3,10 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from shared.vault import (
+    CREST_WEEKLY_CAP_STEP,
+    HERO_CREST_UNCAPPED_BONUS,
+    MYTH_CREST_UNCAPPED_BONUS,
+    crest_target,
     current_week_start,
     meets_mplus_requirement,
     mplus_runs_required,
@@ -203,3 +207,19 @@ def test_current_week_start_at_gmt_reset_is_one_hour_later_in_utc() -> None:
 def test_current_week_start_mid_week_snaps_back_to_last_wednesday() -> None:
     saturday = datetime(2026, 8, 15, 12, 0, tzinfo=UTC)
     assert current_week_start(saturday) == date(2026, 8, 12)
+
+
+def test_crest_target_is_cumulative_cap_plus_uncapped_bonus() -> None:
+    assert crest_target(5, MYTH_CREST_UNCAPPED_BONUS) == 550
+    assert crest_target(5, HERO_CREST_UNCAPPED_BONUS) == 580
+
+
+def test_crest_target_grows_by_step_each_week() -> None:
+    assert crest_target(6, MYTH_CREST_UNCAPPED_BONUS) - crest_target(
+        5, MYTH_CREST_UNCAPPED_BONUS
+    ) == (CREST_WEEKLY_CAP_STEP)
+
+
+def test_crest_target_preseason_week_is_only_the_bonus() -> None:
+    assert crest_target(0, MYTH_CREST_UNCAPPED_BONUS) == MYTH_CREST_UNCAPPED_BONUS
+    assert crest_target(-2, MYTH_CREST_UNCAPPED_BONUS) == MYTH_CREST_UNCAPPED_BONUS

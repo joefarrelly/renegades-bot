@@ -9,7 +9,7 @@
     <table class="text-sm border-collapse table-fixed">
       <colgroup>
         <col class="w-40">
-        <col class="w-20">
+        <col class="w-32">
         {% for i in range(3) %}<col class="w-20">{% endfor %}
         {% for i in range(3) %}<col class="w-20">{% endfor %}
         {% for i in range(3) %}<col class="w-20">{% endfor %}
@@ -77,10 +77,10 @@
         </tr>
         {% endif %}
         <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}">
-          <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b-2 border-b-gray-600">Options</td>
-          {{ vault_cell.render_options_cell(row.current_options, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
-          {{ vault_cell.render_options_cell(row.previous_options, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
-          {{ vault_cell.render_options_cell(row.prev2_options, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
+          <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b-2 border-b-gray-600">Options / Crests</td>
+          {{ vault_cell.render_options_crests_cell(row.current_options, row.current_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
+          {{ vault_cell.render_options_crests_cell(row.previous_options, row.previous_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
+          {{ vault_cell.render_options_crests_cell(row.prev2_options, row.prev2_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
         </tr>
         {% endfor %}
       </tbody>

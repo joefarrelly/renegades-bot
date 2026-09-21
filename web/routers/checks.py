@@ -48,7 +48,11 @@ weekly-repeatable quest back out at reset, so treat it cautiously until that's c
 "Options" row (`_options_cell`) sums how many slots are unlocked in total across Raid, M+ and
 World per week, capped at displaying "3+"/green rather than the exact count once met: any 3
 unlocked anywhere guarantees the max catch-up currency from a bad vault roll regardless of
-category, so distinguishing 3 from 9 isn't useful.
+category, so distinguishing 3 from 9 isn't useful. The same Options row also carries this
+season's Hero/Myth crest totals per week (`_crest_cell`): each week's lifetime "earned" total
+(`WeeklyVault.hero_crests_earned`/`myth_crests_earned`) against `shared.vault.crest_target` for
+that season week (cumulative weekly cap plus a hardcoded uncapped bonus), green once capped. Not
+on `/checks/vault/history`, and not yet part of `meets_requirement`.
 
 Raid and World each default to hidden behind their own "Show Raid"/"Show World" toggle, since M+
 is the only metric with a weekly requirement. The table is factored into a macro
@@ -153,7 +157,7 @@ import json
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -168,12 +172,16 @@ from shared.models import (
     Tier,
     WeeklyVault,
 )
+from shared.season_resolution import current_season
 from shared.vault import (
+    HERO_CREST_UNCAPPED_BONUS,
     MPLUS_REQUIREMENT_LEVEL,
     MPLUS_SLOT_THRESHOLDS,
+    MYTH_CREST_UNCAPPED_BONUS,
     OPTIONS_TARGET,
     RAID_SLOT_THRESHOLDS,
     WORLD_SLOT_THRESHOLDS,
+    crest_target,
     current_week_start,
     meets_mplus_requirement,
     ranked_mplus_row,
@@ -382,6 +390,59 @@ def _options_cell(*slot_cell_groups: list[dict]) -> dict:
     return {"text": str(filled), "filled": False}
 
 
+def _crest_cell(
+    earned: int | None, season_week: int | None, uncapped_bonus: int
+) -> dict:
+    """One crest tier's cell: `earned` lifetime crests against the cumulative target for
+    `season_week`. `known` is False (rendered as a muted "-") when there's no synced total for
+    that week, or no season week to compute a target from.
+    """
+    if earned is None or season_week is None:
+        return {"text": "-", "known": False, "capped": False}
+    target = crest_target(season_week, uncapped_bonus)
+    capped = earned >= target
+    # The target is only worth showing while there's still a gap to close.
+    return {
+        "text": str(earned) if capped else f"{earned}/{target}",
+        "known": True,
+        "capped": capped,
+    }
+
+
+def _crest_cells(vault: WeeklyVault | None, season_week: int | None) -> dict:
+    return {
+        "myth": _crest_cell(
+            vault.myth_crests_earned if vault else None,
+            season_week,
+            MYTH_CREST_UNCAPPED_BONUS,
+        ),
+        "hero": _crest_cell(
+            vault.hero_crests_earned if vault else None,
+            season_week,
+            HERO_CREST_UNCAPPED_BONUS,
+        ),
+    }
+
+
+def _season_week_numbers(
+    weeks: list[datetime.date], first_week: datetime.date | None, season: Season | None
+) -> dict[datetime.date, int]:
+    """Season week number per week: 1 at `first_week` (whichever week is earliest in the
+    season's synced `WeeklyVault` data, no manual "where did this season start" step), shifted
+    down by the number of preseason weeks when `season` has both its dates set, so a patch-
+    launch week that predates the real season start displays as Week 0 (or lower) rather than
+    Week 1. Empty when there's no synced data yet.
+    """
+    if first_week is None:
+        return {}
+    preseason_weeks = 0
+    if season is not None and season.preseason_start_date and season.season_start_date:
+        preseason_weeks = (
+            season.season_start_date - season.preseason_start_date
+        ).days // 7
+    return {week: (week - first_week).days // 7 + 1 - preseason_weeks for week in weeks}
+
+
 def _meets_vault_requirement(
     raider: Raider, vault: WeeklyVault | None, mplus_slots_required: int
 ) -> bool:
@@ -420,6 +481,18 @@ async def _vault_context(session: AsyncSession) -> dict:
     prev_week = this_week - datetime.timedelta(days=7)
     prev2_week = this_week - datetime.timedelta(days=14)
     weeks = [this_week, prev_week, prev2_week]
+
+    season = await current_season(session)
+    first_season_week = (
+        await session.scalar(
+            select(func.min(WeeklyVault.week_start)).where(
+                WeeklyVault.season_id == season.id
+            )
+        )
+        if season is not None
+        else None
+    )
+    season_weeks = _season_week_numbers(weeks, first_season_week, season)
 
     raiders = list(await _active_linked_raiders(session))
     vaults_by_raider_week = {
@@ -476,6 +549,9 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "prev2_options": _options_cell(
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
+                "current_crests": _crest_cells(vaults[0], season_weeks.get(weeks[0])),
+                "previous_crests": _crest_cells(vaults[1], season_weeks.get(weeks[1])),
+                "prev2_crests": _crest_cells(vaults[2], season_weeks.get(weeks[2])),
                 "meets_requirement": _meets_vault_requirement(
                     raider, current, mplus_slots_required
                 ),
@@ -593,32 +669,13 @@ async def _vault_history_context(
             }
         )
 
-    # Week 1 is whichever week is earliest in this season's synced data: no manual "pick where
-    # the season started" step needed, since a season's first WeeklyVault row is, by definition,
-    # its first tracked week. Resets automatically at a season boundary since `weeks` is already
-    # scoped to `selected_season`. Shifted down by `preseason_weeks` (see Season above) when the
-    # season's own Season row has both dates set, so a patch-launch week that predates the real
-    # season start displays as Week 0 (or lower) rather than Week 1.
-    preseason_weeks = 0
-    if (
-        selected_season is not None
-        and selected_season.preseason_start_date
-        and selected_season.season_start_date
-    ):
-        preseason_weeks = (
-            selected_season.season_start_date - selected_season.preseason_start_date
-        ).days // 7
-
-    season_start = min(weeks) if weeks else None
-    week_numbers = (
-        {week: (week - season_start).days // 7 + 1 - preseason_weeks for week in weeks}
-        if season_start
-        else {}
-    )
-
+    # `weeks` is already scoped to `selected_season`, so week numbering resets automatically at
+    # a season boundary.
     return {
         "history_weeks": weeks,
-        "history_week_numbers": week_numbers,
+        "history_week_numbers": _season_week_numbers(
+            weeks, min(weeks) if weeks else None, selected_season
+        ),
         "history_rows": rows,
         "history_all_seasons": all_seasons,
         "history_selected_season": selected_season,
