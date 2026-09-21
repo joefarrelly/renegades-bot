@@ -99,7 +99,7 @@ QeUpgradeFinderRun (one row per /admin/ QE Live-automation run, all-healers or s
 QeGearSnapshot (per raider, last confirmed-run gear signature; lets an unchanged healer's run be skipped)
 WowauditWishlistUpload (per raider, last Heroic/Mythic report_ids /admin/'s wowaudit upload pushed; lets a raider's own more-recent upload be preserved)
 WowauditUploadRun (one row per /admin/ wowaudit upload run, manual or scheduled; per-raider uploaded/preserved/failed/skipped detail, experimental)
-WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists; M+ keystone runs are additionally merged with raider.io's data, see WeeklyVault docstring)
+WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists; M+ keystone runs are additionally merged with raider.io's data, see WeeklyVault docstring; also lifetime Hero/Myth Mistcrest totals from Blizzard statistics)
 RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightly for a future gearing-trend graph)
 ```
 

@@ -5,6 +5,21 @@
 </td>
 {% endmacro %}
 
+{% macro render_crest_cell(label, title, cell) %}
+<span title="{{ title }}" class="ml-2 text-xs font-medium
+  {% if not cell.known %}text-gray-600{% elif cell.capped %}text-green-400{% else %}text-red-400{% endif %}">
+  {{ label }} {{ cell.text }}
+</span>
+{% endmacro %}
+
+{% macro render_options_crests_cell(options_cell, crests, extra_classes="", colspan=1) %}
+<td colspan="{{ colspan }}" class="px-2 py-1.5 text-center whitespace-nowrap border border-gray-800 {{ extra_classes }}">
+  <span class="text-sm font-semibold {{ 'text-green-400' if options_cell.filled else 'text-red-400' }}">{{ options_cell.text }}</span>
+  {{ render_crest_cell("M", "Myth Mistcrests earned / cumulative cap plus uncapped bonus", crests.myth) }}
+  {{ render_crest_cell("H", "Hero Mistcrests earned / cumulative cap plus uncapped bonus", crests.hero) }}
+</td>
+{% endmacro %}
+
 {% macro render_options_cell(cell, extra_classes="", colspan=1) %}
 <td colspan="{{ colspan }}" class="px-2 py-1.5 text-center whitespace-nowrap text-sm font-semibold border border-gray-800 {{ extra_classes }}
   {{ 'text-green-400' if cell.filled else 'text-red-400' }}">

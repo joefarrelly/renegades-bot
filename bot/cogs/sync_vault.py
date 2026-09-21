@@ -22,8 +22,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.blizzard import (
+    crest_totals_from_statistics,
+    delve_clears_from_statistics,
+    fetch_character_achievement_statistics,
     fetch_character_completed_quest_ids,
-    fetch_character_delve_clears,
     fetch_character_dungeon_encounters,
     fetch_character_mplus_current_period,
     fetch_character_raid_encounters,
@@ -549,9 +551,11 @@ async def sync_vault() -> tuple[int, int]:
                 dungeon_clears = _dungeon_clears_this_week(
                     dungeon_encounters, week_start
                 )
-                delve_stats = await fetch_character_delve_clears(
+                statistics = await fetch_character_achievement_statistics(
                     client, token, raider.realm_slug, raider.character_name
                 )
+                delve_stats = delve_clears_from_statistics(statistics)
+                crest_totals = crest_totals_from_statistics(statistics)
                 completed_quest_ids = await fetch_character_completed_quest_ids(
                     client, token, raider.realm_slug, raider.character_name
                 )
@@ -610,6 +614,12 @@ async def sync_vault() -> tuple[int, int]:
                 existing.stormarion_clears = _quest_clears(
                     completed_quest_ids, _STORMARION_ASSAULT_IDS
                 )
+                # Keep the stored total when Blizzard didn't return the stat (failed fetch)
+                # rather than overwriting it with "unknown".
+                if "hero" in crest_totals:
+                    existing.hero_crests_earned = crest_totals["hero"]
+                if "myth" in crest_totals:
+                    existing.myth_crests_earned = crest_totals["myth"]
                 existing.season_id = season_id
                 existing.synced_at = now
                 rows_updated += 1

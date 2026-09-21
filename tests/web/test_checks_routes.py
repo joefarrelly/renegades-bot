@@ -1,0 +1,92 @@
+from datetime import date, timedelta
+from types import SimpleNamespace
+
+from web.routers.checks import _crest_cell, _crest_cells, _season_week_numbers
+
+WEEK_1 = date(2026, 8, 19)
+
+
+def _weeks(count: int) -> list[date]:
+    return [WEEK_1 + timedelta(weeks=i) for i in range(count)]
+
+
+def test_crest_cell_capped_shows_only_the_total() -> None:
+    assert _crest_cell(550, 5, 50) == {"text": "550", "known": True, "capped": True}
+
+
+def test_crest_cell_over_target_is_capped_and_shows_only_the_total() -> None:
+    assert _crest_cell(600, 5, 50) == {"text": "600", "known": True, "capped": True}
+
+
+def test_crest_cell_not_capped_one_short() -> None:
+    assert _crest_cell(549, 5, 50) == {
+        "text": "549/550",
+        "known": True,
+        "capped": False,
+    }
+
+
+def test_crest_cell_zero_earned_is_known_not_capped() -> None:
+    cell = _crest_cell(0, 1, 50)
+    assert cell["known"] is True
+    assert cell["capped"] is False
+
+
+def test_crest_cell_unknown_without_synced_total() -> None:
+    assert _crest_cell(None, 5, 50) == {"text": "-", "known": False, "capped": False}
+
+
+def test_crest_cell_unknown_without_season_week() -> None:
+    assert _crest_cell(550, None, 50) == {"text": "-", "known": False, "capped": False}
+
+
+def test_crest_cells_uses_each_tiers_own_bonus() -> None:
+    vault = SimpleNamespace(myth_crests_earned=550, hero_crests_earned=580)
+    cells = _crest_cells(vault, 5)
+    assert cells["myth"]["text"] == "550"
+    assert cells["hero"]["text"] == "580"
+
+
+def test_crest_cells_uncapped_tier_shows_progress_against_its_own_target() -> None:
+    vault = SimpleNamespace(myth_crests_earned=540, hero_crests_earned=570)
+    cells = _crest_cells(vault, 5)
+    assert cells["myth"]["text"] == "540/550"
+    assert cells["hero"]["text"] == "570/580"
+
+
+def test_crest_cells_all_unknown_without_a_vault_row() -> None:
+    cells = _crest_cells(None, 5)
+    assert cells["myth"]["known"] is False
+    assert cells["hero"]["known"] is False
+
+
+def test_season_week_numbers_count_from_first_synced_week() -> None:
+    weeks = _weeks(5)
+    assert _season_week_numbers(weeks, WEEK_1, None) == {
+        weeks[0]: 1,
+        weeks[1]: 2,
+        weeks[2]: 3,
+        weeks[3]: 4,
+        weeks[4]: 5,
+    }
+
+
+def test_season_week_numbers_shift_down_by_preseason_weeks() -> None:
+    season = SimpleNamespace(
+        preseason_start_date=WEEK_1, season_start_date=WEEK_1 + timedelta(weeks=2)
+    )
+    weeks = _weeks(3)
+    assert _season_week_numbers(weeks, WEEK_1, season) == {
+        weeks[0]: -1,
+        weeks[1]: 0,
+        weeks[2]: 1,
+    }
+
+
+def test_season_week_numbers_ignore_season_missing_a_date() -> None:
+    season = SimpleNamespace(preseason_start_date=WEEK_1, season_start_date=None)
+    assert _season_week_numbers(_weeks(1), WEEK_1, season) == {WEEK_1: 1}
+
+
+def test_season_week_numbers_empty_without_any_synced_week() -> None:
+    assert _season_week_numbers(_weeks(3), None, None) == {}
