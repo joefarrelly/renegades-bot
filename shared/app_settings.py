@@ -39,8 +39,8 @@ async def touch_checks_synced_at(session: AsyncSession) -> None:
 async def reset_vault_toggles_if_new_season(
     session: AsyncSession, season_id: int | None
 ) -> int:
-    """Resets every raider's Raider.vault_mplus_done/vault_fully_done to False the first time
-    this is called for a season different from the one they were last reset for
+    """Resets every raider's Raider.vault_mplus_done/vault_fully_done/vault_crests_done to False
+    the first time this is called for a season different from the one they were last reset for
     (AppSetting.vault_toggles_reset_season_id). Called from bot/cogs/sync_vault.py:sync_vault()
     with each run's resolved current season id, so the reset happens automatically on the first
     vault sync of a new season rather than needing an officer to remember to clear these by hand.
@@ -56,9 +56,13 @@ async def reset_vault_toggles_if_new_season(
     result = await session.execute(
         update(Raider)
         .where(
-            or_(Raider.vault_mplus_done.is_(True), Raider.vault_fully_done.is_(True))
+            or_(
+                Raider.vault_mplus_done.is_(True),
+                Raider.vault_fully_done.is_(True),
+                Raider.vault_crests_done.is_(True),
+            )
         )
-        .values(vault_mplus_done=False, vault_fully_done=False)
+        .values(vault_mplus_done=False, vault_fully_done=False, vault_crests_done=False)
     )
     settings.vault_toggles_reset_season_id = season_id
     return result.rowcount

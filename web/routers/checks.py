@@ -185,6 +185,7 @@ from shared.vault import (
     current_week_start,
     meets_mplus_requirement,
     ranked_mplus_row,
+    season_week_number,
     vault_option_count,
     world_activity_count,
 )
@@ -427,20 +428,16 @@ def _crest_cells(vault: WeeklyVault | None, season_week: int | None) -> dict:
 def _season_week_numbers(
     weeks: list[datetime.date], first_week: datetime.date | None, season: Season | None
 ) -> dict[datetime.date, int]:
-    """Season week number per week: 1 at `first_week` (whichever week is earliest in the
-    season's synced `WeeklyVault` data, no manual "where did this season start" step), shifted
-    down by the number of preseason weeks when `season` has both its dates set, so a patch-
-    launch week that predates the real season start displays as Week 0 (or lower) rather than
-    Week 1. Empty when there's no synced data yet.
+    """Season week number per week (see `shared.vault.season_week_number`). Empty when there's
+    no synced data yet.
     """
     if first_week is None:
         return {}
-    preseason_weeks = 0
-    if season is not None and season.preseason_start_date and season.season_start_date:
-        preseason_weeks = (
-            season.season_start_date - season.preseason_start_date
-        ).days // 7
-    return {week: (week - first_week).days // 7 + 1 - preseason_weeks for week in weeks}
+    return {
+        week: number
+        for week in weeks
+        if (number := season_week_number(week, first_week, season)) is not None
+    }
 
 
 def _meets_vault_requirement(

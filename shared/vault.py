@@ -3,6 +3,8 @@
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from shared.models import Season
+
 # Same timezone used for raid-window scheduling in bot/cogs/logs.py.
 LONDON = ZoneInfo("Europe/London")
 
@@ -150,6 +152,27 @@ def crest_target(season_week: int, uncapped_bonus: int) -> int:
     below) has no cap accrued yet, only the bonus.
     """
     return max(season_week, 0) * CREST_WEEKLY_CAP_STEP + uncapped_bonus
+
+
+def season_week_number(
+    week: date, first_week: date | None, season: Season | None
+) -> int | None:
+    """Season week number for `week`: 1 at `first_week` (whichever week is earliest in the
+    season's synced `WeeklyVault` data, no manual "where did this season start" step), shifted
+    down by the number of preseason weeks when `season` has both its dates set, so a patch-launch
+    week that predates the real season start numbers as Week 0 (or lower) rather than Week 1.
+    None when there's no synced data yet to anchor `first_week` from. Shared by /checks/'s Vault
+    tab week-number columns (web/routers/checks.py) and the Tuesday reminder cog's crest-cap
+    check (bot/cogs/vault_reminders.py), so both agree on the same week number for the same week.
+    """
+    if first_week is None:
+        return None
+    preseason_weeks = 0
+    if season is not None and season.preseason_start_date and season.season_start_date:
+        preseason_weeks = (
+            season.season_start_date - season.preseason_start_date
+        ).days // 7
+    return (week - first_week).days // 7 + 1 - preseason_weeks
 
 
 def world_activity_count(

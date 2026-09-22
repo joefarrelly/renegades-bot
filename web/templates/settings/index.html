@@ -1552,12 +1552,16 @@
   Config for the Tuesday-morning Mythic+ vault reminder (bot/cogs/vault_reminders.py). "M+ slots
   required" is how many of the 3 M+ vault slots (always at a +10 or higher) an untoggled raider
   needs filled before they stop being reminded; set to "Off" to disable that check for everyone.
-  The two message templates below support placeholders, substituted with each raider's live stats
+  The message templates below support placeholders, substituted with each raider's live stats
   when the reminder is sent: the M+ message accepts <code class="text-gray-300">{mplus_slots_required}</code>,
   <code class="text-gray-300">{mplus_done}</code>, <code class="text-gray-300">{mplus_required}</code>,
   <code class="text-gray-300">{mplus_missing}</code>; the vault-options message (used once a raider
   is flagged "Done with M+ vault" below) accepts <code class="text-gray-300">{options_target}</code>,
   <code class="text-gray-300">{options_done}</code>, <code class="text-gray-300">{options_missing}</code>.
+  The crest message accepts <code class="text-gray-300">{myth_missing}</code>, and is appended onto
+  whichever of the two above fires (or sent on its own) for any raider short of this week's Myth
+  Track crest cap, regardless of the "Done with M+ vault"/"Done with vault (fully)" toggles below --
+  crest catch-up is tracked separately from M+ vault slots.
 </p>
 <div class="mb-8 flex flex-wrap items-start gap-6 bg-gray-900 border border-gray-800 rounded-lg p-4">
   {# Auto-saves on change, same pattern as the per-raider toggles below: a single select isn't
@@ -1605,13 +1609,34 @@
       </div>
     </form>
   </div>
+
+  <div id="vault-crest-message-row" class="flex-1 min-w-[280px]">
+    <label class="block text-sm text-gray-400 mb-1">Crest reminder message</label>
+    <div class="view-mode flex items-start gap-2">
+      <p class="text-sm text-gray-300 flex-1">{{ vault_settings.vault_crest_reminder_message }}</p>
+      <button type="button" onclick="toggleEdit('vault-crest-message-row')"
+        class="shrink-0 text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-2 py-1 rounded transition-colors">Edit</button>
+    </div>
+    <form method="post" action="/settings/vault-config/crest-message" data-fetch class="edit-mode hidden flex items-start gap-2">
+      <textarea name="vault_crest_reminder_message" rows="2"
+        class="flex-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm">{{ vault_settings.vault_crest_reminder_message }}</textarea>
+      <div class="shrink-0 flex flex-col gap-1">
+        <button type="submit" data-loading="Saving..."
+          class="bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium px-3 py-1 rounded transition-colors">Save</button>
+        <button type="button" onclick="toggleEdit('vault-crest-message-row')"
+          class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Cancel</button>
+      </div>
+    </form>
+  </div>
 </div>
 
 {# ── Per-raider vault toggles ── #}
 <p class="text-gray-400 text-sm mb-4">
   Per-raider overrides. "Done with M+ vault" relaxes the check above to only remind if a raider
   has fewer than 3 total vault options this week; "Done with vault (fully)" stops the reminder for
-  them altogether. Both persist until unset here.
+  them altogether; "Done with crests" independently stops just the Myth Track crest-cap sentence,
+  for a raider who's decided they're done chasing crest catch-up this season. All three persist
+  until unset here.
 </p>
 <table class="w-full text-sm">
   <thead>
@@ -1619,13 +1644,14 @@
       <th class="px-4 py-2 font-medium">Raider</th>
       <th class="px-4 py-2 font-medium">Done with M+ vault</th>
       <th class="px-4 py-2 font-medium">Done with vault (fully)</th>
+      <th class="px-4 py-2 font-medium">Done with crests</th>
     </tr>
   </thead>
   <tbody>
     {% for raider in vault_raiders %}
     {{ render_vault_row(raider, class_colors) }}
     {% else %}
-    <tr><td colspan="3" class="px-4 py-4 text-gray-500">No active, Discord-linked raiders.</td></tr>
+    <tr><td colspan="4" class="px-4 py-4 text-gray-500">No active, Discord-linked raiders.</td></tr>
     {% endfor %}
   </tbody>
 </table>
