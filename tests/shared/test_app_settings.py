@@ -6,18 +6,22 @@ from shared.models import Expansion, Raider, Season
 
 
 async def _toggled_raider_count(session: AsyncSession) -> int:
-    """Count of raiders with vault_mplus_done/vault_fully_done set, anywhere in the table --
-    not scoped to a single test's own raiders. reset_vault_toggles_if_new_season() itself has no
-    such scoping (it's a genuine reset-everyone side effect), and these tests run against the
-    real dev Postgres (see tests/conftest.py), which can already have real officer-set toggles
-    from actual /settings/ usage independent of any test. Tests below diff against this baseline
-    rather than assuming the table starts empty.
+    """Count of raiders with vault_mplus_done/vault_fully_done/vault_crests_done set, anywhere
+    in the table -- not scoped to a single test's own raiders. reset_vault_toggles_if_new_season()
+    itself has no such scoping (it's a genuine reset-everyone side effect), and these tests run
+    against the real dev Postgres (see tests/conftest.py), which can already have real
+    officer-set toggles from actual /settings/ usage independent of any test. Tests below diff
+    against this baseline rather than assuming the table starts empty.
     """
     return await session.scalar(
         select(func.count())
         .select_from(Raider)
         .where(
-            or_(Raider.vault_mplus_done.is_(True), Raider.vault_fully_done.is_(True))
+            or_(
+                Raider.vault_mplus_done.is_(True),
+                Raider.vault_fully_done.is_(True),
+                Raider.vault_crests_done.is_(True),
+            )
         )
     )
 
@@ -59,7 +63,11 @@ async def test_resets_toggled_raiders_on_first_run_for_a_new_season(
     season = await _make_season(session, "a")
     baseline = await _toggled_raider_count(session)
     raider = await _make_raider(
-        session, "a", vault_mplus_done=True, vault_fully_done=True
+        session,
+        "a",
+        vault_mplus_done=True,
+        vault_fully_done=True,
+        vault_crests_done=True,
     )
 
     count = await reset_vault_toggles_if_new_season(session, season.id)
@@ -67,6 +75,7 @@ async def test_resets_toggled_raiders_on_first_run_for_a_new_season(
     await session.refresh(raider)
     assert raider.vault_mplus_done is False
     assert raider.vault_fully_done is False
+    assert raider.vault_crests_done is False
 
     settings = await get_app_settings(session)
     assert settings.vault_toggles_reset_season_id == season.id
@@ -112,6 +121,17 @@ async def test_resets_again_when_season_changes(session: AsyncSession) -> None:
 
     settings = await get_app_settings(session)
     assert settings.vault_toggles_reset_season_id == season_two.id
+
+
+async def test_resets_crests_done_toggle_on_its_own(session: AsyncSession) -> None:
+    season = await _make_season(session, "e")
+    baseline = await _toggled_raider_count(session)
+    raider = await _make_raider(session, "e", vault_crests_done=True)
+
+    count = await reset_vault_toggles_if_new_season(session, season.id)
+    assert count == baseline + 1
+    await session.refresh(raider)
+    assert raider.vault_crests_done is False
 
 
 async def test_leaves_untoggled_raiders_alone_and_still_updates_marker(

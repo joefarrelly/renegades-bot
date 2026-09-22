@@ -15,9 +15,19 @@ blocks the reminder outright regardless of this week's actual vault state.
 
 The M+-specific bar itself (how many of the 3 slots, at what point does the requirement drop to
 "off" for everyone) is officer-editable via AppSetting.vault_mplus_slots_required, not a code
-constant: /settings/'s Vault tab. Both reminder messages are also stored on AppSetting and
+constant: /settings/'s Vault tab. All three reminder messages are also stored on AppSetting and
 formatted with str.format() against the placeholders documented on AppSetting itself
 (shared/models.py), so wording can change without a redeploy.
+
+A third, independent check rides along in the same weekly message: whether this raider has
+capped this week's Myth Track crests (shared/vault.py:crest_target). Unlike the M+/options
+check above, this one ignores both `vault_fully_done` and `vault_mplus_done` -- those overrides
+are specifically about being done chasing M+ vault gear, not about crest catch-up, which is a
+separate weekly currency -- so a raider who's fully done with vault but still short on crests
+gets a message about just that. It has its own override instead, `vault_crests_done` (same
+/settings/'s Vault tab), for a raider who's decided they're done chasing crests this season.
+When both checks have something to say, the crest sentence is appended onto the vault message
+rather than sent separately, to avoid double-pinging.
 """
 
 import datetime
@@ -27,17 +37,23 @@ import discord
 from discord.ext import commands, tasks
 from sqlalchemy import select
 
+from sqlalchemy import func
+
 from bot.config import settings
 from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
 from shared.models import AppSetting, Raider, WeeklyVault
+from shared.season_resolution import current_season
 from shared.vault import (
     LONDON,
+    MYTH_CREST_UNCAPPED_BONUS,
     OPTIONS_TARGET,
+    crest_target,
     current_week_start,
     meets_mplus_requirement,
     mplus_runs_required,
     qualifying_mplus_run_count,
+    season_week_number,
     vault_option_count,
 )
 
@@ -77,10 +93,13 @@ def _target_channel(
     return fallback, mention
 
 
-def _reminder_message(
+def _vault_slot_message(
     raider: Raider, vault: WeeklyVault, app_settings: AppSetting
 ) -> str | None:
-    """The message to send this raider, or None if they shouldn't be reminded at all."""
+    """The M+-slot/vault-options portion of the reminder, or None if this raider clears that bar
+    (or has an officer override switching it off). Subject to `vault_fully_done`/
+    `vault_mplus_done`, unlike `_crest_message` below.
+    """
     if raider.vault_fully_done:
         return None
     if raider.vault_mplus_done:
@@ -105,6 +124,46 @@ def _reminder_message(
         mplus_required=mplus_required,
         mplus_missing=max(0, mplus_required - mplus_done),
     )
+
+
+def _crest_message(
+    raider: Raider,
+    vault: WeeklyVault,
+    season_week: int | None,
+    app_settings: AppSetting,
+) -> str | None:
+    """The Myth Track crest-cap portion of the reminder, or None when this raider has opted out
+    via `vault_crests_done`, this week's season number or this raider's crest total hasn't synced
+    yet, or they're already capped. Deliberately ignores `Raider.vault_fully_done`/
+    `vault_mplus_done`: those are about being done chasing M+ vault gear, not crest catch-up,
+    which is a separate weekly currency with its own override (see module docstring).
+    """
+    if raider.vault_crests_done:
+        return None
+    if season_week is None or vault.myth_crests_earned is None:
+        return None
+    target = crest_target(season_week, MYTH_CREST_UNCAPPED_BONUS)
+    missing = target - vault.myth_crests_earned
+    if missing <= 0:
+        return None
+    return app_settings.vault_crest_reminder_message.format(myth_missing=missing)
+
+
+def _reminder_message(
+    raider: Raider,
+    vault: WeeklyVault,
+    app_settings: AppSetting,
+    season_week: int | None = None,
+) -> str | None:
+    """The message to send this raider, or None if they shouldn't be reminded at all: the
+    vault-slot message and the crest message combined when both fire, whichever one fires alone
+    otherwise, or None if neither does.
+    """
+    vault_message = _vault_slot_message(raider, vault, app_settings)
+    crest_message = _crest_message(raider, vault, season_week, app_settings)
+    if vault_message and crest_message:
+        return f"{vault_message} {crest_message}"
+    return vault_message or crest_message
 
 
 class VaultReminders(commands.Cog):
@@ -137,6 +196,17 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
     week_start = current_week_start()
     async with AsyncSessionLocal() as session:
         app_settings = await get_app_settings(session)
+        season = await current_season(session)
+        first_season_week = (
+            await session.scalar(
+                select(func.min(WeeklyVault.week_start)).where(
+                    WeeklyVault.season_id == season.id
+                )
+            )
+            if season is not None
+            else None
+        )
+        season_week = season_week_number(week_start, first_season_week, season)
         raiders = list(
             await session.scalars(
                 select(Raider).where(
@@ -157,7 +227,7 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
             vault = vaults_by_raider.get(raider.id)
             if vault is None or vault.mplus_reminder_sent:
                 continue
-            message = _reminder_message(raider, vault, app_settings)
+            message = _reminder_message(raider, vault, app_settings, season_week)
             if message is None:
                 continue
 
