@@ -582,6 +582,13 @@ class Raider(Base):
     vault_fully_done: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # `vault_crests_done`: independently blocks just the Myth Track crest-cap sentence
+    # (bot/cogs/vault_reminders.py:_crest_message) for a raider who's decided they're done
+    # chasing crest catch-up this season -- separate from vault_fully_done/vault_mplus_done,
+    # which are both specifically about M+ vault gear, not crests.
+    vault_crests_done: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     mount_statuses: Mapped[list["MountStatus"]] = relationship(back_populates="raider")
     boss_kills: Mapped[list["RaiderKill"]] = relationship(back_populates="raider")
@@ -661,11 +668,11 @@ class AppSetting(Base):
     has ever failed before reaching that point (e.g. no Blizzard token).
 
     `vault_toggles_reset_season_id` tracks which `Season` every `Raider.vault_mplus_done`/
-    `vault_fully_done` was last bulk-reset for (`shared/app_settings.py:
+    `vault_fully_done`/`vault_crests_done` was last bulk-reset for (`shared/app_settings.py:
     reset_vault_toggles_if_new_season()`, called from `sync_vault()`): the first vault sync that
-    sees a different current season than this clears both flags for every raider and updates this
-    to that season's id, so the reminder cog doesn't carry a prior season's "done chasing this"
-    decision into a new one nobody's made that call for. Backfilled to the current season at
+    sees a different current season than this clears all three flags for every raider and updates
+    this to that season's id, so the reminder cog doesn't carry a prior season's "done chasing
+    this" decision into a new one nobody's made that call for. Backfilled to the current season at
     migration time (rather than left null) so upgrading doesn't itself trigger an immediate reset
     of whatever officers already had set.
 
@@ -677,15 +684,23 @@ class AppSetting(Base):
     Editable in /settings/'s Vault tab rather than a code constant, since the guild expects to
     lower this partway through a season once the initial "all 3" push settles.
 
-    `vault_mplus_reminder_message`/`vault_options_reminder_message` are the two Tuesday reminder
-    templates (see `bot/cogs/vault_reminders.py:_reminder_message`), editable in /settings/'s
-    Vault tab so wording can change without a redeploy. Formatted with `str.format`;
-    `vault_mplus_reminder_message` accepts `{mplus_slots_required}`, `{mplus_done}`,
+    `vault_mplus_reminder_message`/`vault_options_reminder_message`/`vault_crest_reminder_message`
+    are the Tuesday reminder templates (see `bot/cogs/vault_reminders.py:_reminder_message`),
+    editable in /settings/'s Vault tab so wording can change without a redeploy. Formatted with
+    `str.format`; `vault_mplus_reminder_message` accepts `{mplus_slots_required}`, `{mplus_done}`,
     `{mplus_required}`, `{mplus_missing}`; `vault_options_reminder_message` accepts
     `{options_target}`, `{options_done}`, `{options_missing}` (see `shared/vault.py`'s
-    `qualifying_mplus_run_count`/`mplus_runs_required`/`vault_option_count`/`OPTIONS_TARGET`).
-    Validated at edit time (`web/routers/settings.py:update_vault_settings`) against those exact
-    placeholders so a typo can't blow up the reminder loop for every raider at send time.
+    `qualifying_mplus_run_count`/`mplus_runs_required`/`vault_option_count`/`OPTIONS_TARGET`);
+    `vault_crest_reminder_message` accepts `{myth_missing}` (see `shared/vault.py`'s
+    `crest_target`/`MYTH_CREST_UNCAPPED_BONUS`). Unlike the other two, the crest message is
+    appended onto whichever (if either) of them fires rather than being its own exclusive branch,
+    and fires on its own for a raider who's otherwise fully done for the week (including one with
+    `vault_fully_done` set) as long as they're short of this week's Myth Track crest cap -- crest
+    catch-up is a separate weekly currency from M+ vault slots, so being "done with vault" doesn't
+    mean done with crests. It has its own override, `Raider.vault_crests_done`, rather than
+    reusing `vault_fully_done`, for exactly that reason. Validated at edit time
+    (`web/routers/settings.py: update_vault_settings`) against those exact placeholders so a typo
+    can't blow up the reminder loop for every raider at send time.
 
     `wowaudit_wishlist_preserve_days` is the officer-editable freshness window /admin/'s "Upload
     to wowaudit" button checks before overwriting a character's wowaudit wishlist (see
@@ -744,6 +759,10 @@ class AppSetting(Base):
             "Just a friendly reminder: you don't currently have "
             "{options_target} vault options this week."
         ),
+    )
+    vault_crest_reminder_message: Mapped[str] = mapped_column(
+        String(500),
+        default=("You're missing {myth_missing} Myth Track crests this week."),
     )
 
 

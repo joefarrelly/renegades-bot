@@ -1700,6 +1700,7 @@ async def update_vault_flags(
     raider_id: int,
     vault_mplus_done: str = Form(""),
     vault_fully_done: str = Form(""),
+    vault_crests_done: str = Form(""),
     fragment: str = Form(""),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse | JSONResponse:
@@ -1708,6 +1709,7 @@ async def update_vault_flags(
         raise HTTPException(status_code=404, detail="Raider not found")
     raider.vault_mplus_done = bool(vault_mplus_done)
     raider.vault_fully_done = bool(vault_fully_done)
+    raider.vault_crests_done = bool(vault_crests_done)
     await session.commit()
     if fragment:
         html = templates.get_template(
@@ -1727,6 +1729,9 @@ _OPTIONS_MESSAGE_PLACEHOLDERS = {
     "options_target": 0,
     "options_done": 0,
     "options_missing": 0,
+}
+_CREST_MESSAGE_PLACEHOLDERS = {
+    "myth_missing": 0,
 }
 
 
@@ -1771,6 +1776,22 @@ async def update_vault_options_message(
         return RedirectResponse(url=_err("/settings/", error), status_code=303)
     app_settings = await get_app_settings(session)
     app_settings.vault_options_reminder_message = vault_options_reminder_message
+    await session.commit()
+    return RedirectResponse(url="/settings/", status_code=303)
+
+
+@router.post("/vault-config/crest-message", response_model=None)
+async def update_vault_crest_message(
+    vault_crest_reminder_message: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+) -> RedirectResponse:
+    error = _validate_message_template(
+        vault_crest_reminder_message, _CREST_MESSAGE_PLACEHOLDERS
+    )
+    if error:
+        return RedirectResponse(url=_err("/settings/", error), status_code=303)
+    app_settings = await get_app_settings(session)
+    app_settings.vault_crest_reminder_message = vault_crest_reminder_message
     await session.commit()
     return RedirectResponse(url="/settings/", status_code=303)
 
