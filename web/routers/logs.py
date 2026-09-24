@@ -11,9 +11,10 @@ the next), not `Fight.pull_number` itself, which counts every pull in the report
 boss and still backs the actual `/logs/<report_id>/fights/<pull_number>` routing/ordering. The
 per-pull header also has Prev/Next pull buttons stepping through `Fight.pull_number` (the whole
 report's pull order, not scoped to one boss), disabled at pull 1 or the report's latest pull:
-`fight_detail`/`latest_pull` compute `prev_pull_number`/`next_pull_number` from `pull_number` and
-`latest_pull_number` directly, relying on pull numbers staying contiguous per report (see the
-reclassified-fight renumbering in bot/cogs/logs.py) rather than querying for neighbouring rows.
+`_render_fight_page` (shared by `fight_detail`/`latest_pull`) computes
+`prev_pull_number`/`next_pull_number` from `pull_number` and `latest_pull_number` directly,
+relying on pull numbers staying contiguous per report (see the reclassified-fight renumbering in
+bot/cogs/logs.py) rather than querying for neighbouring rows.
 The header additionally shows combat duration, wipe % (on a wipe), and the deepest phase reached
 (no separate elapsed time: combat duration already covers that), live-fetched per page view from
 WCL (`_fight_phase_transitions`, using `bot.wcl_client.fetch_fight_phase_data`) rather than
@@ -2466,6 +2467,48 @@ async def delete_assignment_note(
     )
 
 
+async def _render_fight_page(
+    request: Request,
+    user: dict,
+    session: AsyncSession,
+    fight: Fight,
+    max_deaths: int,
+    *,
+    is_latest_route: bool,
+) -> HTMLResponse:
+    """Full pull page, shared by latest_pull and fight_detail so /latest renders exactly what
+    /fights/{pull_number} does for the same pull (per-boss pull number, phase badge, prev/next).
+    `fight` must have raw_events and report eager-loaded."""
+    latest_pull_number = await session.scalar(
+        select(func.max(Fight.pull_number)).where(Fight.report_id == fight.report_id)
+    )
+    all_fights = list(
+        await session.scalars(select(Fight).where(Fight.report_id == fight.report_id))
+    )
+    pull_number = fight.pull_number
+    return templates.TemplateResponse(
+        request,
+        "logs/fight.html",
+        {
+            "user": user,
+            "class_colors": CLASS_COLORS,
+            "fight": fight,
+            "latest_pull_number": latest_pull_number,
+            "is_latest_route": is_latest_route,
+            "boss_pull_number": _boss_pull_numbers(all_fights)[fight.id],
+            "phase_transitions": await _fight_phase_transitions(
+                fight, fight.report.report_code
+            ),
+            "prev_pull_number": pull_number - 1 if pull_number > 1 else None,
+            "next_pull_number": pull_number + 1
+            if pull_number < latest_pull_number
+            else None,
+            "max_deaths": max_deaths,
+            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
+        },
+    )
+
+
 @router.get("/{report_id}/latest", response_class=HTMLResponse)
 async def latest_pull(
     request: Request,
@@ -2491,22 +2534,8 @@ async def latest_pull(
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="No pulls ingested yet")
-    return templates.TemplateResponse(
-        "logs/fight.html",
-        {
-            "request": request,
-            "user": user,
-            "class_colors": CLASS_COLORS,
-            "fight": fight,
-            "latest_pull_number": fight.pull_number,
-            "is_latest_route": True,
-            "prev_pull_number": fight.pull_number - 1
-            if fight.pull_number > 1
-            else None,
-            "next_pull_number": None,
-            "max_deaths": max_deaths,
-            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
-        },
+    return await _render_fight_page(
+        request, user, session, fight, max_deaths, is_latest_route=True
     )
 
 
@@ -2592,32 +2621,8 @@ async def fight_detail(
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
-    latest_pull_number = await session.scalar(
-        select(func.max(Fight.pull_number)).where(Fight.report_id == report_id)
-    )
-    report_code = await session.scalar(
-        select(WarcraftLogsReport.report_code).where(WarcraftLogsReport.id == report_id)
-    )
-    all_fights = list(
-        await session.scalars(select(Fight).where(Fight.report_id == report_id))
-    )
-    return templates.TemplateResponse(
-        "logs/fight.html",
-        {
-            "request": request,
-            "user": user,
-            "class_colors": CLASS_COLORS,
-            "fight": fight,
-            "latest_pull_number": latest_pull_number,
-            "boss_pull_number": _boss_pull_numbers(all_fights)[fight.id],
-            "phase_transitions": await _fight_phase_transitions(fight, report_code),
-            "prev_pull_number": pull_number - 1 if pull_number > 1 else None,
-            "next_pull_number": pull_number + 1
-            if pull_number < latest_pull_number
-            else None,
-            "max_deaths": max_deaths,
-            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
-        },
+    return await _render_fight_page(
+        request, user, session, fight, max_deaths, is_latest_route=False
     )
 
 
