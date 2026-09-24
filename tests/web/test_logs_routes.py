@@ -455,6 +455,39 @@ async def test_fight_page_renders_group_soak_death_note(
             assert "soaked with" in resp.text, path
 
 
+async def test_latest_shows_per_boss_pull_number(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # /latest must show the same per-boss+difficulty pull number as /fights/{pull_number}, not
+    # a bare "Pull": report pull 3 here is the second Ula'tek pull, with another boss in between.
+    report = await _make_report_with_pull(session, with_raw_events=False)
+    for pull_number, boss_name in ((2, "The Twin Fangs"), (3, "Ula'tek")):
+        session.add(
+            Fight(
+                report_id=report.id,
+                wcl_fight_id=pull_number,
+                boss_name=boss_name,
+                difficulty="Heroic",
+                pull_number=pull_number,
+                kill=False,
+                duration_ms=120_000,
+                analysis={"deaths": []},
+            )
+        )
+    await session.flush()
+
+    async def no_phase_transitions(*_args: object) -> None:
+        return None
+
+    monkeypatch.setattr(logs, "_fight_phase_transitions", no_phase_transitions)
+
+    async with _client(session) as client:
+        for path in ("fights/3", "latest"):
+            resp = await client.get(f"/logs/{report.id}/{path}")
+            assert resp.status_code == 200, path
+            assert "Pull 2 &middot; Heroic" in resp.text, path
+
+
 async def test_fight_tab_unknown_tab_404(session: AsyncSession) -> None:
     report = await _make_report_with_pull(session)
     async with _client(session) as client:
