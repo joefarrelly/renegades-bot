@@ -13,11 +13,13 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.models import Fight, FightRawEvents, WarcraftLogsReport
 from web.deps import get_session, require_officer, require_super_admin
 from web.main import app
+from web.routers import logs
 
 
 async def _make_report_with_pull(
@@ -376,6 +378,81 @@ async def test_summary_data_renders_entombed_sentinels_totals(
     assert "Mark overstacks" in resp.text
     assert "Unstable Miasma soaks" in resp.text
     assert "Green circle soaks" in resp.text
+
+
+async def test_fight_page_renders_group_soak_death_note(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A Group Soak death on the Summary tab's "First deaths" list renders co-soakers through
+    # _fight_macros.html's group_soak_death_note, which reads class_colors from the macro import's
+    # context -- i.e. the route's own dict, not base.html's {% set %}. Both full-page routes must
+    # pass it, or this 500s only on pulls where a first-six death was a Group Soak death.
+    now = datetime.now(UTC)
+    report = WarcraftLogsReport(
+        report_code=f"test{int(now.timestamp() * 1000) % 10**12}",
+        title="Test Report",
+        start_time=now,
+        end_time=now,
+        imported_at=now,
+    )
+    session.add(report)
+    await session.flush()
+
+    fight = Fight(
+        report_id=report.id,
+        wcl_fight_id=1,
+        boss_name="The Twin Fangs",
+        difficulty="Mythic",
+        pull_number=1,
+        kill=False,
+        duration_ms=120_000,
+        analysis={
+            "deaths": [
+                {
+                    "player": "P1",
+                    "class": "Priest",
+                    "timestamp_ms": 12_000,
+                    "killing_ability_id": 1290662,
+                    "killing_ability_name": "Group Soak",
+                }
+            ]
+        },
+    )
+    session.add(fight)
+    await session.flush()
+
+    players = [{"id": i, "name": f"P{i}", "type": "Priest"} for i in range(1, 4)]
+    soak_hits = [
+        {"timestamp": ts, "targetID": tid, "abilityGameID": 1290662, "type": "damage"}
+        for ts, tid in ((10_000, 1), (12_000, 1), (12_000, 2), (14_000, 3))
+    ]
+    session.add(
+        FightRawEvents(
+            fight_id=fight.id,
+            deaths=[],
+            damage_taken=soak_hits,
+            casts=[],
+            buffs=[],
+            healing=[],
+            player_details={"healers": players},
+            debuffs=[],
+            boss_casts=[],
+            interrupts=[],
+        )
+    )
+    await session.flush()
+
+    async def no_phase_transitions(*_args: object) -> None:
+        return None
+
+    # fight_detail live-fetches phase transitions from WCL; keep the test off the network.
+    monkeypatch.setattr(logs, "_fight_phase_transitions", no_phase_transitions)
+
+    async with _client(session) as client:
+        for path in ("fights/1", "latest"):
+            resp = await client.get(f"/logs/{report.id}/{path}")
+            assert resp.status_code == 200, path
+            assert "soaked with" in resp.text, path
 
 
 async def test_fight_tab_unknown_tab_404(session: AsyncSession) -> None:

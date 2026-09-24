@@ -2496,6 +2496,7 @@ async def latest_pull(
         {
             "request": request,
             "user": user,
+            "class_colors": CLASS_COLORS,
             "fight": fight,
             "latest_pull_number": fight.pull_number,
             "is_latest_route": True,
@@ -2605,6 +2606,7 @@ async def fight_detail(
         {
             "request": request,
             "user": user,
+            "class_colors": CLASS_COLORS,
             "fight": fight,
             "latest_pull_number": latest_pull_number,
             "boss_pull_number": _boss_pull_numbers(all_fights)[fight.id],
