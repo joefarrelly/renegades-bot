@@ -4,6 +4,48 @@
    venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
    venom_hit_chip, no_use_line with context %}
 {% import "logs/_venom_fails.html" as venom_fails %}
+{#- One player's chip in an orb set card. With a stack history (Mythic only, see
+    caustic_globule_set_stack_histories) it expands into every stack gained/removed up to the
+    set's end and its cause, red if they came out over the set's cap; without one it's a plain
+    chip. -#}
+{% macro orb_set_chip(player, class, detail, history) %}
+{% set labels = {
+  'orb_soak': 'Orb soak', 'snake_aoe': 'Snake spawn', 'targeted_frontal': 'Targeted add line',
+  'untargeted_frontal': 'Untargeted add line', 'orb_exploded': 'Orb explosion',
+  'beam_hit': 'Intermission beam', 'wave': 'Wave hit', 'group_soak': 'Group Soak',
+  'cleared': 'Cleared', 'unknown': 'Unknown cause'} %}
+{% set mistake_kinds = ['untargeted_frontal', 'orb_exploded', 'beam_hit', 'wave', 'unknown'] %}
+{% set chip_bg = 'bg-red-950/60 ring-1 ring-red-700' if history and history.over_cap else 'bg-gray-800/60' %}
+{% if history %}
+<details class="rounded text-sm group/chip {{ chip_bg }}">
+  <summary class="flex items-center gap-1.5 px-2 py-1 cursor-pointer list-none">
+    <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open/chip:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+    <span style="color: {{ class_colors.get(class, '#ffffff') }}">{{ player }}</span>
+    <span class="ml-auto text-gray-400 text-xs shrink-0">{{ detail }}</span>
+  </summary>
+  <div class="border-t border-gray-700 px-2 py-1.5 space-y-0.5 text-xs">
+    {% for e in history.events %}
+    <div class="flex items-center gap-1.5">
+      <span class="font-mono text-gray-400 shrink-0">{{ mmss(e.timestamp_ms) }}</span>
+      <span class="font-mono w-4 shrink-0 {{ 'text-green-400' if e.delta < 0 else ('text-red-400' if e.kind in mistake_kinds else 'text-gray-300') }}">{{ '+' if e.delta > 0 }}{{ e.delta }}</span>
+      <span class="flex items-center gap-1 min-w-0 {{ 'text-red-300' if e.kind in mistake_kinds else 'text-gray-300' }}">
+        {% if e.ability_id %}{{ ability_link(e.icon, e.ability_id, labels[e.kind]) }}{% else %}{{ labels[e.kind] }}{% endif %}
+        {% if e.rode_wave %}<span class="text-orange-400">(rode it)</span>{% endif %}
+      </span>
+      <span class="ml-auto font-mono shrink-0 {{ 'text-red-400' if loop.last and history.over_cap else 'text-gray-400' }}">{{ e.stacks }}</span>
+    </div>
+    {% else %}
+    <div class="text-gray-400">No stacks</div>
+    {% endfor %}
+  </div>
+</details>
+{% else %}
+<div class="flex items-center justify-between gap-2 rounded px-2 py-1 text-sm {{ chip_bg }}">
+  <span style="color: {{ class_colors.get(class, '#ffffff') }}">{{ player }}</span>
+  <span class="text-gray-400 text-xs shrink-0">{{ detail }}</span>
+</div>
+{% endif %}
+{% endmacro %}
   {% if has_eternal_venom %}
   {% call collapsible_section('Fails', truncated=true) %}
     {{ venom_fails.fails_cards(
@@ -16,8 +58,88 @@
     {{ venom_fails.stack_cap_cards(eternal_venom_stack_cap_players, class_colors) }}
     {% endif %}
   {% endcall %}
+  {% if eternal_venom_violations %}
+  {% call collapsible_section('Fails details', is_open=False, truncated=true) %}
+    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
+      {% for group in eternal_venom_violations %}
+      <div class="px-3 py-2">
+        <div class="flex items-center gap-2 mb-1.5">
+          <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
+          <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }} ({{ venom_fails.venom_breakdown(group.kind_counts) }})</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          {% for hit in group.hits %}
+          {{ venom_hit_chip(hit) }}
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% if eternal_venom_clean_players %}
+    <p class="text-xs text-gray-400">Not hit:
+      {% for p in eternal_venom_clean_players %}
+      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
+      {% endfor %}
+    </p>
+    {% endif %}
+  {% endcall %}
+  {% endif %}
   {% call collapsible_section('Orb soaks', truncated=true) %}
     {{ venom_fails.totals_grid(eternal_venom_soak_totals, class_colors) }}
+  {% endcall %}
+  {% call collapsible_section('Orb soaks details', is_open=False, truncated=true) %}
+    {% if caustic_globule_orb_explosions %}
+    <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4">
+      <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
+      {% for exp in caustic_globule_orb_explosions %}
+      <div class="text-sm {{ 'mb-1' if not loop.last }}">
+        <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
+        hit everyone alive ({{ exp.players | length }}), stacks before the hit, lowest first:
+        {% for p in exp.players %}
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span> ({{ p.stacks_before }}){% if not loop.last %}, {% endif %}
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if not caustic_globule_soak_waves %}
+    <p class="text-gray-400 text-sm mb-4">No orb spawns this pull.</p>
+    {% else %}
+    <div class="space-y-3 mb-4">
+      {% for wave in caustic_globule_soak_waves %}
+      {% set histories = caustic_globule_set_stack_histories.get(wave.number, {}) %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="text-xs mb-2">
+          <span class="text-gray-200 font-semibold">Orb set {{ wave.number }}</span>
+          <span class="font-mono text-gray-400 ml-1">{{ mmss(wave.timestamp_ms) }}</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 mb-2 items-start">
+          {% for s in wave.soaks %}
+          {{ orb_set_chip(s.player, s.class, 'started ' ~ s.stacks_before ~ ', soaked ' ~ s.count, histories.get(s.player)) }}
+          {% endfor %}
+        </div>
+        {% if wave.not_soaked %}
+        <div class="pt-2 mt-1 mb-2 border-t border-gray-800">
+          <div class="text-xs text-gray-400 mb-1.5">Didn't soak (lowest stacks first)</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 items-start">
+            {% for p in wave.not_soaked %}
+            {{ orb_set_chip(p.player, p.class, 'started ' ~ p.stacks_before ~ ', soaked 0', histories.get(p.player)) }}
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+        {% if wave.dead %}
+        <div class="text-xs text-gray-600 pt-2 mt-1 border-t border-gray-800">
+          Dead:
+          {% for p in wave.dead %}
+          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
   {% endcall %}
   {% endif %}
   {% if dawn_crystal_violations %}
@@ -560,85 +682,6 @@
       </div>
       {% endfor %}
     </div>
-  {% endcall %}
-  {% endif %}
-  {% if eternal_venom_violations %}
-  {% call collapsible_section('Fails details', is_open=False, truncated=true) %}
-    <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800 mb-2">
-      {% for group in eternal_venom_violations %}
-      <div class="px-3 py-2">
-        <div class="flex items-center gap-2 mb-1.5">
-          <span class="text-sm font-medium" style="color: {{ class_colors.get(group.class, '#ffffff') }}">{{ group.player }}</span>
-          <span class="text-xs text-gray-500">{{ group.hits | length }} hit{{ 's' if group.hits | length != 1 }} ({{ venom_fails.venom_breakdown(group.kind_counts) }})</span>
-        </div>
-        <div class="flex flex-wrap gap-1.5">
-          {% for hit in group.hits %}
-          {{ venom_hit_chip(hit) }}
-          {% endfor %}
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-    {% if eternal_venom_clean_players %}
-    <p class="text-xs text-gray-400">Not hit:
-      {% for p in eternal_venom_clean_players %}
-      <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>{% if not loop.last %}, {% endif %}
-      {% endfor %}
-    </p>
-    {% endif %}
-  {% endcall %}
-  {% endif %}
-  {% if has_eternal_venom %}
-  {% call collapsible_section('Orb soaks details', is_open=False, truncated=true) %}
-    {% if caustic_globule_orb_explosions %}
-    <div class="bg-red-950/30 border border-red-900 rounded-lg p-3 mb-4">
-      <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb explosions (raid-wide, not an individual fail)</div>
-      {% for exp in caustic_globule_orb_explosions %}
-      <div class="text-sm {{ 'mb-1' if not loop.last }}">
-        <span class="font-mono text-gray-400">{{ mmss(exp.timestamp_ms) }}</span>
-        hit everyone alive ({{ exp.players | length }}), stacks before the hit, lowest first:
-        {% for p in exp.players %}
-        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span> ({{ p.stacks_before }}){% if not loop.last %}, {% endif %}
-        {% endfor %}
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
-    {% if not caustic_globule_soak_waves %}
-    <p class="text-gray-400 text-sm mb-4">No orb spawns this pull.</p>
-    {% else %}
-    <div class="space-y-3 mb-4">
-      {% for wave in caustic_globule_soak_waves %}
-      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
-        <div class="text-xs font-mono text-gray-500 mb-2">{{ mmss(wave.timestamp_ms) }}</div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 mb-2">
-          {% for s in wave.soaks %}
-          <div class="flex items-center justify-between gap-2 bg-gray-800/60 rounded px-2 py-1 text-sm">
-            <span style="color: {{ class_colors.get(s.class, '#ffffff') }}">{{ s.player }}</span>
-            <span class="text-gray-400 text-xs shrink-0">started {{ s.stacks_before }}, soaked {{ s.count }}</span>
-          </div>
-          {% endfor %}
-        </div>
-        {% if wave.not_soaked %}
-        <div class="text-xs text-gray-400 {{ 'pt-2 mt-1 border-t border-gray-800' if not wave.dead }}">
-          Didn't soak (lowest stacks first):
-          {% for p in wave.not_soaked %}
-          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }} ({{ p.stacks_before }})</span>{% if not loop.last %}, {% endif %}
-          {% endfor %}
-        </div>
-        {% endif %}
-        {% if wave.dead %}
-        <div class="text-xs text-gray-600 pt-2 mt-1 border-t border-gray-800">
-          Dead:
-          {% for p in wave.dead %}
-          <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}
-          {% endfor %}
-        </div>
-        {% endif %}
-      </div>
-      {% endfor %}
-    </div>
-    {% endif %}
   {% endcall %}
   {% endif %}
   {% if entombed_mark_violations %}

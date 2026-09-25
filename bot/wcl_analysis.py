@@ -2963,6 +2963,17 @@ ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID = 1292348
 # players, so an explosion that actually hit the whole raid over several seconds was never
 # detected as one (every real ingested pull showed zero explosions until this was fixed).
 ORB_WAVE_GAP_MS = 8_000
+# Fewest soak hits a cluster needs to start a new spawn wave. On Mythic a dying player drops 3
+# orbs of their own (same Caustic Globule ability), which get soaked as a small separate cluster
+# and would otherwise read as an extra wave. Confirmed across every ingested Twin Fangs pull:
+# real waves are 11-12 soaks on Heroic and 13-29 on Mythic (15 almost every time), while the
+# death-orb clusters are 1-9, landing right after 1-9 deaths (6 after two deaths, 9 after a
+# nine-player wipe). 7 is one more than two deaths' worth: three or more deaths close together
+# is a wipe anyway, so a death-orb cluster that big showing as its own wave doesn't matter. The
+# only real waves under this are first waves on pulls where most of the raid was already dead
+# in the opening seconds, which have nothing useful to show as a wave either. Only the wave
+# grouping drops these: their soaks still count in caustic_globule_soak_counts.
+ORB_WAVE_MIN_SOAKS = 7
 
 
 def _stir_the_depths_span(
@@ -2980,6 +2991,11 @@ def _stir_the_depths_span(
     return None
 
 
+# Stack-gain causes eternal_venom_stack_causes attributes that are part of the fight rather than
+# a mistake: eternal_venom_violations is everything else.
+ETERNAL_VENOM_EXPECTED_KINDS = frozenset({"orb_soak", "snake_aoe", "targeted_frontal"})
+
+
 def eternal_venom_violations(
     debuffs: list[dict[str, Any]],
     damage_taken: list[dict[str, Any]],
@@ -2988,21 +3004,44 @@ def eternal_venom_violations(
     actor_lookup: dict[int, dict[str, Any]],
     roster: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Every Eternal Venom stack gain that shouldn't have happened, for Twin Fangs. Empty for
-    every other boss, since ETERNAL_VENOM_ABILITY_ID never appears elsewhere.
+    """Every Eternal Venom stack gain that shouldn't have happened, for Twin Fangs: every
+    eternal_venom_stack_causes entry whose kind isn't in ETERNAL_VENOM_EXPECTED_KINDS, i.e. kind
+    one of "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave". Empty for every other boss.
+    """
+    return [
+        c
+        for c in eternal_venom_stack_causes(
+            debuffs, damage_taken, corrosive_spit_casts, actor_lookup
+        )
+        if c["kind"] not in ETERNAL_VENOM_EXPECTED_KINDS
+    ]
+
+
+def eternal_venom_stack_causes(
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    corrosive_spit_casts: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Eternal Venom stack gain on Twin Fangs attributed to its cause, expected or not.
+    Empty for every other boss, since ETERNAL_VENOM_ABILITY_ID never appears elsewhere.
 
     Each stack-gain event (applydebuff or applydebuffstack) is matched, in priority order, to
-    the nearest cause within ETERNAL_VENOM_MATCH_WINDOW_MS for the same player: an orb-explode
-    cluster, a solo orb soak, a snake-spawn AoE tick, or a Corrosive Spit hit (split into
+    the nearest cause within ETERNAL_VENOM_MATCH_WINDOW_MS for the same player: a solo orb soak,
+    an orb-explode cluster, a snake-spawn AoE tick, or a Corrosive Spit hit (split into
     correctly-targeted vs. not, using corrosive_spit_casts). Vile Flood hits are checked
-    directly rather than via matching (see VILE_FLOOD_ABILITY_ID) and always flagged. Whatever
+    directly rather than via matching (see VILE_FLOOD_ABILITY_ID) and always included. Whatever
     stack-gain events remain unmatched after all of that are "wave" hits, confirmed against an
     active Stir the Depths debuff span (see STIR_THE_DEPTHS_DEBUFF_ABILITY_ID) rather than by
-    elimination alone. Returns one entry per flagged player-hit: {player, class, kind, ability,
-    ability_id, icon, timestamp_ms, rode_wave}, kind one of
-    "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave". rode_wave is only ever True for a
-    "wave" hit that shares its Stir the Depths span with another stack gain -- i.e. the player
-    stayed inside a wave through more than one push instead of moving out after the first.
+    elimination alone. Returns one entry per player-hit: {player, class, kind, ability,
+    ability_id, icon, timestamp_ms, gained, rode_wave (wave only)}, kind one of
+    "orb_soak"/"snake_aoe"/"targeted_frontal" (ETERNAL_VENOM_EXPECTED_KINDS) or
+    "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave". gained is whether a stack-gain event
+    was actually matched to the hit (timestamp_ms is then the gain's): an explosion or Vile
+    Flood hit at the stack cap has none, and expected kinds are only ever included when gained.
+    rode_wave is True for a "wave" hit that shares its Stir the Depths span with another stack
+    gain -- i.e. the player stayed inside a wave through more than one push instead of moving
+    out after the first.
     """
     stack_gains = sorted(
         (
@@ -3051,9 +3090,15 @@ def eternal_venom_violations(
             "ability_id": cause.get("abilityGameID"),
             "icon": cause.get("ability_icon"),
             "timestamp_ms": gain["timestamp"] if gain else cause["timestamp"],
+            "gained": gain is not None,
         }
 
-    violations: list[dict[str, Any]] = []
+    causes: list[dict[str, Any]] = []
+
+    def add_expected(kind: str, hit: dict[str, Any], gain: dict | None) -> None:
+        actor = actor_lookup.get(hit["targetID"])
+        if gain and actor:
+            causes.append(entry(kind, actor, hit, gain))
 
     # Orb soaks: a deliberate soak (CAUSTIC_GLOBULE_ABILITY_ID) is always expected, just consume
     # the matching stack-gain event. An unsoaked orb going off (CAUSTIC_GLOBULE_EXPLOSION_
@@ -3063,19 +3108,19 @@ def eternal_venom_violations(
     # itself already distinguishes a soak from an explosion.
     for hit in damage_taken:
         if hit.get("abilityGameID") == CAUSTIC_GLOBULE_ABILITY_ID:
-            consume(hit["targetID"], hit["timestamp"])
+            add_expected("orb_soak", hit, consume(hit["targetID"], hit["timestamp"]))
     for hit in damage_taken:
         if hit.get("abilityGameID") != CAUSTIC_GLOBULE_EXPLOSION_ABILITY_ID:
             continue
         gain = consume(hit["targetID"], hit["timestamp"])
         actor = actor_lookup.get(hit["targetID"])
         if actor:
-            violations.append(entry("orb_exploded", actor, hit, gain))
+            causes.append(entry("orb_exploded", actor, hit, gain))
 
     # Snake-spawn AoE: always expected, just consume the matching stack-gain event.
     for hit in damage_taken:
         if hit.get("abilityGameID") == VENOMOUS_EMERGENCE_ABILITY_ID:
-            consume(hit["targetID"], hit["timestamp"])
+            add_expected("snake_aoe", hit, consume(hit["targetID"], hit["timestamp"]))
 
     # Corrosive Spit: expected only if a same-(sourceID, sourceInstance) cast event actually
     # targeted this player.
@@ -3098,10 +3143,11 @@ def eternal_venom_violations(
         )
         gain = consume(hit["targetID"], hit["timestamp"])
         if nearest is not None and nearest["targetID"] == hit["targetID"]:
+            add_expected("targeted_frontal", hit, gain)
             continue
         actor = actor_lookup.get(hit["targetID"])
         if actor:
-            violations.append(entry("untargeted_frontal", actor, hit, gain))
+            causes.append(entry("untargeted_frontal", actor, hit, gain))
 
     # Vile Flood: always a mistake, checked directly rather than via stack matching (a capped
     # stack count means not every hit produces its own stack-gain event).
@@ -3111,7 +3157,7 @@ def eternal_venom_violations(
         gain = consume(hit["targetID"], hit["timestamp"])
         actor = actor_lookup.get(hit["targetID"])
         if actor:
-            violations.append(entry("beam_hit", actor, hit, gain))
+            causes.append(entry("beam_hit", actor, hit, gain))
 
     # Whatever's left over is a wave hit: confirmed against an active Stir the Depths span (see
     # STIR_THE_DEPTHS_DEBUFF_ABILITY_ID's comment) rather than assumed by elimination alone.
@@ -3130,10 +3176,10 @@ def eternal_venom_violations(
         for gain, span in zip(pool, matched_spans):
             v = entry("wave", actor, gain, gain)
             v["rode_wave"] = span is not None and span_counts[span] > 1
-            violations.append(v)
+            causes.append(v)
 
-    violations.sort(key=lambda v: v["timestamp_ms"])
-    return violations
+    causes.sort(key=lambda v: v["timestamp_ms"])
+    return causes
 
 
 def _eternal_venom_stack_count_before(
@@ -3183,9 +3229,15 @@ def caustic_globule_soak_waves(
     Hits are clustered into waves within ORB_WAVE_GAP_MS of the previous hit in the same
     cluster: a spawn wave plays out over several seconds as orbs are soaked one at a time, not
     all in an instant, so this needs a much wider window than the debuff-gain matching in
-    eternal_venom_violations. Returns one entry per wave, sorted by time: {timestamp_ms, soaks:
-    [{player, class, count, stacks_before}, ...], not_soaked: [{player, class, stacks_before},
-    ...], dead: [{player, class}, ...]}. soaks sorted by count descending then player name.
+    eternal_venom_violations. A cluster with fewer than ORB_WAVE_MIN_SOAKS hits is death-dropped
+    orbs, not a spawn wave (see that constant), so it's left out of the waves entirely. Those
+    orbs are still soaked like any other, so per-player soak totals come from
+    caustic_globule_soak_counts (every hit) instead of summing these waves. Returns one entry
+    per wave, sorted by time: {number, timestamp_ms, end_ms, soaks: [{player, class, count,
+    stacks_before}, ...], not_soaked: [{player, class, stacks_before}, ...], dead: [{player,
+    class}, ...]}. number is the 1-based wave number within the pull, matching the real spawn
+    count; end_ms is the wave's last soak hit. soaks sorted by count descending then player
+    name.
     stacks_before is the stack count from _eternal_venom_stack_count_before at the player's
     *first* hit in the wave (not each individual hit), since that's "what they walked into this
     wave with" -- the thing worth flagging if it's already high. not_soaked/dead splits everyone
@@ -3215,9 +3267,10 @@ def caustic_globule_soak_waves(
             clusters[-1].append(hit)
         else:
             clusters.append([hit])
+    wave_clusters = [c for c in clusters if len(c) >= ORB_WAVE_MIN_SOAKS]
 
     waves = []
-    for cluster in clusters:
+    for number, cluster in enumerate(wave_clusters, start=1):
         counts: dict[str, dict[str, Any]] = {}
         for hit in cluster:
             actor = actor_lookup.get(hit["targetID"])
@@ -3267,7 +3320,9 @@ def caustic_globule_soak_waves(
         )
         waves.append(
             {
+                "number": number,
                 "timestamp_ms": wave_start,
+                "end_ms": cluster[-1]["timestamp"],
                 "soaks": soaks,
                 "not_soaked": not_soaked,
                 "dead": dead,
@@ -3276,109 +3331,121 @@ def caustic_globule_soak_waves(
     return waves
 
 
-def _eternal_venom_max_stack(debuffs: list[dict[str, Any]], target_id: int) -> int:
-    """The highest Eternal Venom stack target_id reached anywhere in the pull, from every stack
-    source (orb soaks, orb explosions, snake AoE, Corrosive Spit, Vile Flood, wave hits) --
-    unlike _eternal_venom_stack_count_before, this isn't scoped to a moment in time.
+def caustic_globule_soak_counts(
+    damage_taken: list[dict[str, Any]], actor_lookup: dict[int, dict[str, Any]]
+) -> dict[str, int]:
+    """Every Caustic Globule orb each player soaked all pull, by player name: spawn-wave orbs
+    and death-dropped orbs alike, since both have to be soaked. Unlike
+    caustic_globule_soak_waves, which leaves death-orb clusters out of its wave grouping, this
+    is the source for every per-player soak total.
     """
-    stack = 0
-    highest = 0
-    events = sorted(
-        (
-            e
-            for e in debuffs
-            if e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID
-            and e.get("targetID") == target_id
-        ),
-        key=lambda e: e["timestamp"],
-    )
-    for e in events:
-        if e["type"] == "applydebuff":
-            stack = 1
-        elif e["type"] == "applydebuffstack":
-            stack += 1
-        elif e["type"] == "removedebuffstack":
-            stack = max(0, stack - 1)
-        elif e["type"] == "removedebuff":
-            stack = 0
-        highest = max(highest, stack)
-    return highest
+    counts: dict[str, int] = defaultdict(int)
+    for e in damage_taken:
+        if e.get("abilityGameID") != CAUSTIC_GLOBULE_ABILITY_ID:
+            continue
+        actor = actor_lookup.get(e["targetID"])
+        if actor:
+            counts[actor["name"]] += 1
+    return dict(counts)
 
 
-def eternal_venom_participation(
+def caustic_globule_set_stack_histories(
     soak_waves: list[dict[str, Any]],
     debuffs: list[dict[str, Any]],
-    deaths_by_player: dict[str, dict[str, Any]],
+    stack_causes: list[dict[str, Any]],
     roster: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Per-player orb-soak participation summary for Twin Fangs, built from
-    caustic_globule_soak_waves' output -- the headline "is everyone pulling their weight" view
-    for officers. Raw soak totals alone are skewed by who died early (fewer waves alive means
-    fewer chances to soak) and say nothing about who's actually approaching the stack-cap death,
-    so this pairs a survival-normalized participation rate with each player's peak stack count.
+) -> dict[int, dict[str, dict[str, Any]]]:
+    """Every player's Eternal Venom stack history at the end of each orb set, checked against
+    Mythic Twin Fangs' per-set stack budget: nobody should come out of orb set N carrying more
+    than N + 1 stacks. Covers every player alive for the set (a caustic_globule_soak_waves
+    wave's soaks + not_soaked), with their stack count at the set's end (end_ms, plus
+    ETERNAL_VENOM_MATCH_WINDOW_MS so the last soak's own stack lands).
 
-    For each roster member who was alive for at least one wave (a wave's soaks/not_soaked both
-    count as "alive for it", dead doesn't): waves_alive, waves_soaked, participation_pct
-    (round(waves_soaked / waves_alive * 100)), total_soaked (every orb they soaked all pull,
-    summed across waves -- participation_pct alone can't distinguish someone who solo-soaks
-    multiple orbs every wave from someone who only ever grabs one, so this carries the volume
-    side of the story), max_stacks, and died_to_stack_cap. Deliberately doesn't carry a fails
-    count of its own -- that's eternal_venom_violations' job (grouped/broken-down by kind in
-    web/routers/logs.py's venom_violations_by_player), shown right alongside this in the
-    Mechanics tab, so this stays scoped to soak participation rather than duplicating it.
+    Start count + orbs soaked isn't enough to get there: stacks also come from snake spawns,
+    add lines, beams and waves, including in the middle of a set, and each Group Soak takes one
+    stack off. So this replays the player's whole Eternal Venom history up to the set's end,
+    labelling each gain with its stack_causes (eternal_venom_stack_causes) kind -- "unknown" if
+    none matched -- and each removedebuffstack as "group_soak". removedebuff resets the count to
+    0: from exactly 1 stack it's also "group_soak" (a Group Soak taking the last stack logs as
+    removedebuff, not removedebuffstack -- confirmed across every ingested Mythic pull, 99 of 154
+    such removals had a Group Soak hit on that player within 300ms and the rest were deaths,
+    which never matter here since a dead player's count at the set's end is 0), otherwise
+    "cleared" (a death).
 
-    max_stacks is _eternal_venom_max_stack's real reconstructed peak (every stack source, not
-    just orb soaks) plus one when died_to_stack_cap is True: the stack that actually kills a
-    player is never logged as its own applydebuffstack (see
-    ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID's comment -- the debuff's removal is logged instead,
-    simultaneous with the death), so the reconstructed peak alone always undercounts the real
-    cap by exactly one for a stack-cap death. died_to_stack_cap itself is this player's stored
-    death, if any, being via ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID.
-
-    Sorted by participation_pct ascending -- lowest first, since that's the actionable "who's
-    under-soaking" list -- ties broken by player name. Players never alive for any wave (didn't
-    exist yet, e.g. a very early death before the first spawn) are omitted rather than shown
-    with a meaningless 0%.
+    Returns {wave number: {player name: {stacks, cap, over_cap, events: [{timestamp_ms, kind,
+    ability, ability_id, icon, rode_wave, delta, stacks}, ...]}}}. over_cap is stacks > cap.
+    delta is +1/-1 (or the drop to 0 for "cleared"), stacks the running count after the event.
     """
-    waves_alive: dict[str, int] = defaultdict(int)
-    waves_soaked: dict[str, int] = defaultdict(int)
-    total_soaked: dict[str, int] = defaultdict(int)
-    for wave in soak_waves:
-        soaked_names = {s["player"] for s in wave["soaks"]}
-        alive_names = soaked_names | {p["player"] for p in wave["not_soaked"]}
-        for name in alive_names:
-            waves_alive[name] += 1
-        for s in wave["soaks"]:
-            waves_soaked[s["player"]] += 1
-            total_soaked[s["player"]] += s["count"]
+    cause_by_gain = {
+        (c["player"], c["timestamp_ms"]): c for c in stack_causes if c["gained"]
+    }
+    history_by_id: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for e in sorted(debuffs, key=lambda e: e["timestamp"]):
+        if e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID:
+            history_by_id[e["targetID"]].append(e)
 
-    summary = []
-    for r in roster:
-        alive = waves_alive.get(r["name"], 0)
-        if alive == 0:
+    histories: dict[int, dict[str, dict[str, Any]]] = {}
+    for wave in soak_waves:
+        cap = wave["number"] + 1
+        set_end = wave["end_ms"] + ETERNAL_VENOM_MATCH_WINDOW_MS
+        alive = {s["player"] for s in wave["soaks"]} | {
+            p["player"] for p in wave["not_soaked"]
+        }
+        by_player = {}
+        for r in roster:
+            if r["name"] not in alive:
+                continue
+            history = [e for e in history_by_id[r["id"]] if e["timestamp"] <= set_end]
+            events = _eternal_venom_stack_events(history, r["name"], cause_by_gain)
+            stacks = events[-1]["stacks"] if events else 0
+            by_player[r["name"]] = {
+                "stacks": stacks,
+                "cap": cap,
+                "over_cap": stacks > cap,
+                "events": events,
+            }
+        histories[wave["number"]] = by_player
+    return histories
+
+
+def _eternal_venom_stack_events(
+    history: list[dict[str, Any]],
+    player: str,
+    cause_by_gain: dict[tuple[str, int], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """player's time-sorted Eternal Venom debuff events replayed into
+    caustic_globule_set_stack_histories' labelled {timestamp_ms, kind, ability, ability_id, icon,
+    rode_wave, delta, stacks} entries, with the same stack transition rules as _eternal_venom_stack_count_before.
+    """
+    stack = 0
+    events = []
+    for e in history:
+        cause: dict[str, Any] = {}
+        if e["type"] in ("applydebuff", "applydebuffstack"):
+            cause = cause_by_gain.get((player, e["timestamp"]), {})
+            kind = cause.get("kind", "unknown")
+            new_stack = 1 if e["type"] == "applydebuff" else stack + 1
+        elif e["type"] == "removedebuffstack":
+            kind, new_stack = "group_soak", max(0, stack - 1)
+        elif e["type"] == "removedebuff":
+            # A Group Soak taking the last stack logs as removedebuff, not removedebuffstack.
+            kind, new_stack = ("group_soak" if stack == 1 else "cleared"), 0
+        else:
             continue
-        soaked = waves_soaked.get(r["name"], 0)
-        death = deaths_by_player.get(r["name"])
-        died_to_stack_cap = bool(
-            death
-            and death.get("killing_ability_id")
-            == ETERNAL_VENOM_STACK_CAP_KILL_ABILITY_ID
-        )
-        max_stacks = _eternal_venom_max_stack(debuffs, r["id"])
-        summary.append(
+        events.append(
             {
-                "player": r["name"],
-                "class": r["class"],
-                "waves_alive": alive,
-                "waves_soaked": soaked,
-                "participation_pct": round(soaked / alive * 100),
-                "total_soaked": total_soaked.get(r["name"], 0),
-                "max_stacks": max_stacks + 1 if died_to_stack_cap else max_stacks,
-                "died_to_stack_cap": died_to_stack_cap,
+                "timestamp_ms": e["timestamp"],
+                "kind": kind,
+                "ability": cause.get("ability"),
+                "ability_id": cause.get("ability_id"),
+                "icon": cause.get("icon"),
+                "rode_wave": cause.get("rode_wave", False),
+                "delta": new_stack - stack,
+                "stacks": new_stack,
             }
         )
-    summary.sort(key=lambda s: (s["participation_pct"], s["player"]))
-    return summary
+        stack = new_stack
+    return events
 
 
 def eternal_venom_orb_explosions(
