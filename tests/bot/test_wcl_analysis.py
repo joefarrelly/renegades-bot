@@ -41,10 +41,12 @@ from bot.wcl_analysis import (
     fight_ability_usage,
     grasping_fangs_timeline,
     group_soak_death_context,
+    group_soak_sequences,
     player_actor_ids,
     serpents_bite_soaks,
     spaced_class_name,
     spectral_coils_soak_pairs,
+    twin_fangs_font_soaks,
     ulatek_caustic_waves_hits,
     ulatek_egg_outside_pickups,
     ulatek_egg_pickups,
@@ -4630,3 +4632,126 @@ def test_protovenom_eruptions_no_offender_after_the_player_already_cleared() -> 
     )
     assert eruptions[0]["offenders"] == []
     assert eruptions[0]["victims"] == [{"player": "Al", "class": "Priest"}]
+
+
+FONT_ACTORS = [
+    {"id": 1, "name": "Alice", "subType": "DeathKnight"},
+    {"id": 2, "name": "Bob", "subType": "Priest"},
+    {"id": 3, "name": "Carol", "subType": "Mage"},
+    {"id": 4, "name": "Dave", "subType": "Druid"},
+    {"id": 5, "name": "Erin", "subType": "Rogue"},
+    {"id": 6, "name": "Frank", "subType": "Paladin"},
+]
+FONT_SPOTS = {"Left": (-2000, 0), "Right": (2000, 0), "Middle": (0, 2000)}
+
+
+def _font_roster() -> tuple[dict, list[dict]]:
+    lookup = build_actor_lookup(FONT_ACTORS)
+    roster = [
+        {"id": actor_id, "name": info["name"], "class": info["class"]}
+        for actor_id, info in lookup.items()
+    ]
+    return lookup, roster
+
+
+def _feast_hits(waves: list[list[int]], start: int = 1000) -> list[dict]:
+    """Ravenous Feast hits, one wave per inner list, 1.5s apart like the real mechanic."""
+    return [
+        {"targetID": tid, "abilityGameID": 1290662, "timestamp": start + i * 1500}
+        for i, wave in enumerate(waves)
+        for tid in wave
+    ]
+
+
+def _font_ticks(target_id: int, spot: str, count: int, start: int = 5000):
+    """count Tainted Blood ticks 500ms apart (an apply, then refreshes), each paired with a
+    position sample at that font spot."""
+    x, y = FONT_SPOTS[spot]
+    debuffs, positions = [], []
+    for i in range(count):
+        ts = start + i * 500
+        debuffs.append(
+            {
+                "targetID": target_id,
+                "abilityGameID": 1310102,
+                "type": "applydebuff" if i == 0 else "refreshdebuff",
+                "timestamp": ts,
+            }
+        )
+        positions.append(
+            {"targetID": target_id, "abilityGameID": 1, "timestamp": ts, "x": x, "y": y}
+        )
+    return debuffs, positions
+
+
+def test_twin_fangs_font_soaks_columns_ticks_and_wrong_font() -> None:
+    lookup, roster = _font_roster()
+    # Left: Alice, Erin, Frank. Right: Bob. Middle: Carol. Dave isn't hit by the Feast but
+    # soaks the Right font anyway. Frank soaks the Middle font despite being knocked Left, and
+    # Erin never soaks. Alice's 3 ticks outweigh Frank's 2, so Left's spot stays on the left.
+    damage_taken = _feast_hits([[1, 5, 6], [2], [3]])
+    debuffs: list[dict] = []
+    for tid, spot, count in [
+        (1, "Left", 3),
+        (6, "Middle", 2),
+        (2, "Right", 4),
+        (3, "Middle", 5),
+        (4, "Right", 2),
+    ]:
+        d, pos = _font_ticks(tid, spot, count)
+        debuffs += d
+        damage_taken += pos
+    sequences = group_soak_sequences(damage_taken, {}, lookup, roster)
+    [feast] = twin_fangs_font_soaks(sequences, debuffs, damage_taken, lookup, roster)
+
+    assert (feast["occurrence"], feast["timestamp_ms"], feast["total_ticks"]) == (
+        1,
+        1000,
+        16,
+    )
+    columns = {
+        c["side"]: [
+            (p["player"], p["ticks"], p["soaked_side"], p["knocked"])
+            for p in c["players"]
+        ]
+        for c in feast["sides"]
+    }
+    assert columns == {
+        "Left": [
+            ("Alice", 3, "Left", True),
+            ("Frank", 2, "Middle", True),
+            ("Erin", 0, None, True),
+        ],
+        "Right": [("Bob", 4, "Right", True), ("Dave", 2, "Right", False)],
+        "Middle": [("Carol", 5, "Middle", True)],
+    }
+
+
+def test_twin_fangs_font_soaks_ignores_ticks_outside_the_window() -> None:
+    lookup, roster = _font_roster()
+    damage_taken = _feast_hits([[1], [2], [3]])
+    d_in, pos_in = _font_ticks(1, "Left", 2)
+    d_late, pos_late = _font_ticks(1, "Left", 2, start=1000 + 20_000 + 500)
+    damage_taken += pos_in + pos_late
+    sequences = group_soak_sequences(damage_taken, {}, lookup, roster)
+    [feast] = twin_fangs_font_soaks(
+        sequences, d_in + d_late, damage_taken, lookup, roster
+    )
+    assert feast["total_ticks"] == 2
+
+
+def test_twin_fangs_font_soaks_skips_incomplete_feasts() -> None:
+    lookup, roster = _font_roster()
+    # A wipe mid-Feast leaves only two waves: no Middle group to place, so it's skipped.
+    damage_taken = _feast_hits([[1], [2]])
+    debuffs, positions = _font_ticks(1, "Left", 2)
+    damage_taken += positions
+    sequences = group_soak_sequences(damage_taken, {}, lookup, roster)
+    assert twin_fangs_font_soaks(sequences, debuffs, damage_taken, lookup, roster) == []
+
+
+def test_twin_fangs_font_soaks_empty_without_tainted_blood() -> None:
+    lookup, roster = _font_roster()
+    damage_taken = _feast_hits([[1], [2], [3]])
+    sequences = group_soak_sequences(damage_taken, {}, lookup, roster)
+    assert twin_fangs_font_soaks(sequences, [], damage_taken, lookup, roster) == []

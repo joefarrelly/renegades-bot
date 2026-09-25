@@ -9,6 +9,7 @@ Events only carry `abilityGameID`/`killingAbilityGameID`, not a resolved name, s
 import re
 from bisect import bisect_left
 from collections import Counter, defaultdict
+from statistics import median
 from typing import Any
 
 DEATH_WINDOW_MS = 10_000
@@ -2850,6 +2851,144 @@ def group_soak_sequences(
             }
         )
     return sequences
+
+
+# Twin Fangs Mythic-only: right after each Ravenous Feast (GROUP_SOAK_ABILITY_ID) knocks its three
+# groups away -- 1st wave Left, 2nd Right, 3rd Middle -- each group soaks healing from a font at
+# its spot until it disappears. Standing in a font applies/refreshes the Tainted Blood debuff about
+# every 500ms, so each apply/refresh is counted as one soak tick. Tainted Blood always comes from
+# the same source actor, so it can't say which font was soaked; that's read from positions
+# instead. Confirmed across every ingested Mythic pull: every tick lands within ~15s of the
+# Feast's first hit, and Tainted Blood never appears on Heroic.
+TAINTED_BLOOD_DEBUFF_ID = 1310102
+FONT_SOAK_WINDOW_MS = 20_000
+# A tick can land a moment before the Feast's first hit is logged.
+FONT_SOAK_LEAD_MS = 1_000
+FONT_SIDES = ("Left", "Right", "Middle")
+
+
+def _font_side_centroids(
+    tick_positions: list[tuple[int, tuple[float, float]]], side_by_id: dict[int, str]
+) -> dict[str, tuple[float, float]]:
+    """Each side's soak spot for one Feast: the median position of the ticks taken by players
+    knocked to that side. Sides whose players have no positioned tick are left out."""
+    by_side: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    for target_id, xy in tick_positions:
+        if target_id in side_by_id:
+            by_side[side_by_id[target_id]].append(xy)
+    return {
+        side: (median(p[0] for p in points), median(p[1] for p in points))
+        for side, points in by_side.items()
+    }
+
+
+def _nearest_font_side(
+    centroids: dict[str, tuple[float, float]], xy: tuple[float, float]
+) -> str:
+    return min(
+        centroids,
+        key=lambda s: (centroids[s][0] - xy[0]) ** 2 + (centroids[s][1] - xy[1]) ** 2,
+    )
+
+
+def twin_fangs_font_soaks(
+    soak_sequences: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    roster: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Per Ravenous Feast, who soaked which font and for how many Tainted Blood ticks. Empty
+    unless Tainted Blood is present (Mythic Twin Fangs only).
+
+    Built on group_soak_sequences: a player's assigned side is the wave that hit them (see
+    FONT_SIDES). Where they actually soaked is read from positions: each tick is placed at their
+    nearest position sample (_nearest_position_sample), each side's soak spot is the median of
+    its own players' tick positions (_font_side_centroids), and every tick counts toward the
+    nearest spot. Spots are recomputed per Feast because the fight moves: the same side sits at
+    different coordinates later in the pull. Someone knocked Middle who soaked at the Right font
+    shows up as soaked_side differing from their column's side (this happened repeatedly for one
+    player across the ingested pulls, so it's a real pattern, not position noise).
+
+    Returns one entry per complete (three-wave) Feast: {occurrence, timestamp_ms, total_ticks,
+    sides: [{side, players: [{player, class, ticks, soaked_side, knocked}, ...]}, ...], dead}.
+    A player sits in the column of the side they were knocked to; someone who wasn't hit by
+    this Feast but still soaked (knocked False) sits in the column of the font they soaked at.
+    soaked_side is the side most of their ticks landed at, None with no positioned tick; a
+    knocked player with 0 ticks still appears (they didn't soak). Players sorted by ticks
+    descending then name. dead is group_soak_sequences' own dead list for that Feast.
+    """
+    ticks = sorted(
+        (e["timestamp"], e["targetID"])
+        for e in debuffs
+        if e.get("abilityGameID") == TAINTED_BLOOD_DEBUFF_ID
+        and e.get("type") in ("applydebuff", "refreshdebuff")
+    )
+    if not ticks:
+        return []
+
+    samples_by_id = _position_samples_by_id(damage_taken)
+    id_by_name = {r["name"]: r["id"] for r in roster}
+    roster_by_id = {r["id"]: r for r in roster}
+    feasts = [seq for seq in soak_sequences if len(seq["waves"]) == 3]
+
+    entries = []
+    for occurrence, seq in enumerate(feasts, start=1):
+        t0 = seq["start_timestamp_ms"]
+        side_by_id = {
+            id_by_name[p["player"]]: FONT_SIDES[wave["wave_number"] - 1]
+            for wave in seq["waves"]
+            for p in wave["soaked"]
+            if p["player"] in id_by_name
+        }
+        window = [
+            (ts, tid)
+            for ts, tid in ticks
+            if t0 - FONT_SOAK_LEAD_MS <= ts <= t0 + FONT_SOAK_WINDOW_MS
+            and tid in roster_by_id
+        ]
+        tick_positions = [
+            (tid, xy)
+            for ts, tid in window
+            if (xy := _nearest_position_sample(samples_by_id.get(tid), ts)) is not None
+        ]
+        centroids = _font_side_centroids(tick_positions, side_by_id)
+        ticks_by_id = Counter(tid for _, tid in window)
+        sides_by_id: dict[int, Counter] = defaultdict(Counter)
+        if centroids:
+            for tid, xy in tick_positions:
+                sides_by_id[tid][_nearest_font_side(centroids, xy)] += 1
+
+        columns: dict[str, list[dict[str, Any]]] = {side: [] for side in FONT_SIDES}
+        for tid in set(side_by_id) | set(ticks_by_id):
+            soaked = sides_by_id[tid].most_common(1)
+            soaked_side = soaked[0][0] if soaked else None
+            column = side_by_id.get(tid, soaked_side)
+            if column is None:
+                continue
+            columns[column].append(
+                {
+                    "player": roster_by_id[tid]["name"],
+                    "class": roster_by_id[tid]["class"],
+                    "ticks": ticks_by_id[tid],
+                    "soaked_side": soaked_side,
+                    "knocked": tid in side_by_id,
+                }
+            )
+        for players in columns.values():
+            players.sort(key=lambda p: (-p["ticks"], p["player"]))
+        entries.append(
+            {
+                "occurrence": occurrence,
+                "timestamp_ms": t0,
+                "total_ticks": len(window),
+                "sides": [
+                    {"side": side, "players": columns[side]} for side in FONT_SIDES
+                ],
+                "dead": seq["dead"],
+            }
+        )
+    return entries
 
 
 def group_soak_death_context(

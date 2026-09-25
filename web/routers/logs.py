@@ -146,7 +146,10 @@ Soak" section shows every occurrence of Twin Fangs' three-wave soak from `group_
 grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
 when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
-waves' class-colored player lists.
+waves' class-colored player lists. (Group Soak is Ravenous Feast's knockback.) On Mythic, a "Font
+soaks" section follows it (`twin_fangs_font_soaks()`, gated on Tainted Blood being present): per
+Feast, Left/Right/Middle columns of each knocked group's Tainted Blood tick counts, flagging anyone
+whose position put them at a different group's font or who soaked without being knocked.
 
 An "Eternal Venom" group of sections (gated on the debuff actually being present in this fight's
 `FightRawEvents.debuffs` -- data-driven, not a boss-name string match, so it's absent on any boss
@@ -344,6 +347,7 @@ from bot.wcl_analysis import (
     group_soak_sequences,
     lost_explorers_mighty_thud_soaks,
     serpents_bite_soaks,
+    twin_fangs_font_soaks,
     spectral_coils_soak_pairs,
     sszorak_mutilate_soaks,
     ulatek_caustic_waves_hits,
@@ -979,6 +983,7 @@ async def _fight_mechanics_context(
             "grasping_fangs_timeline": [],
             "group_soak_sequences": [],
             "group_soak_death_context": {},
+            "twin_fangs_font_soaks": [],
             "coiled_altar_soak_sequences": [],
             "coiled_altar_soak_participation": {},
             "coiled_altar_soak_death_context": {},
@@ -1123,6 +1128,9 @@ async def _fight_mechanics_context(
         damage_taken, deaths_by_player, actor_lookup, roster
     )
     soak_death_context = group_soak_death_context(soak_sequences, deaths_by_player)
+    font_soaks = twin_fangs_font_soaks(
+        soak_sequences, debuffs, damage_taken, actor_lookup, roster
+    )
     # Unlike the max_deaths-truncated mechanics above (whose per-hit/violation counts really do
     # turn into noise once a pull is already being called), a wrongly-labeled death is still
     # wrongly labeled no matter how many deaths came before it, and the Summary tab's "First
@@ -1380,6 +1388,7 @@ async def _fight_mechanics_context(
         "ulatek_egg_outside_pickups": egg_outside_pickups,
         "group_soak_sequences": soak_sequences,
         "group_soak_death_context": soak_death_context,
+        "twin_fangs_font_soaks": font_soaks,
         "coiled_altar_soak_sequences": coiled_altar_sequences,
         "coiled_altar_soak_participation": coiled_altar_participation,
         "coiled_altar_soak_death_context": coiled_altar_death_context,
