@@ -146,26 +146,32 @@ Soak" section shows every occurrence of Twin Fangs' three-wave soak from `group_
 grouped by occurrence, as four columns: "Not in any soak" (roster members hit by none of the
 occurrence's three waves, split into a real assignment miss and, separately, anyone already dead
 when the occurrence began so a wipe/earlier death doesn't read as a miss) followed by the three
-waves' class-colored player lists.
+waves' class-colored player lists. (Group Soak is Ravenous Feast's knockback.) On Mythic, a "Font
+soaks" section follows it (`twin_fangs_font_soaks()`, gated on Tainted Blood being present): per
+Feast, Left/Right/Middle columns of each knocked group's Tainted Blood tick counts, flagging anyone
+whose position put them at a different group's font or who soaked without being knocked.
 
-An "Eternal Venom" section (gated on the debuff actually being present in this fight's
+An "Eternal Venom" group of sections (gated on the debuff actually being present in this fight's
 `FightRawEvents.debuffs` -- data-driven, not a boss-name string match, so it's absent on any boss
-but Twin Fangs) leads with an "Orb explosions" callout (`caustic_globule_orb_explosions` -- an
-explosion is the raid collectively failing to soak an orb in time, not an individual mistake, so
-it's never attributed to any one player), followed by the soak-participation view
-(`caustic_globule_soak_participation`: per-player waves-soaked/waves-alive rate, total orbs
-soaked, and peak stack count, lowest participation first) and the raw per-wave breakdown
-(`caustic_globule_soak_waves`). Below that, every flagged stack gain from
-`eternal_venom_violations()` grouped by player (orb_exploded excluded), same grouped/sorted-by-
-hit-count shape as the Avoidable tab's `avoidable_by_player`, each group additionally carrying
-`kind_counts` (a `Counter` of that player's hits by `kind`, rendered as "wave"/"add line"
-(untargeted_frontal)/"intermission beam" (beam_hit) counts next to the hit total) so a repeat
-offender's failure pattern is visible without opening every chip, with each hit shown as a
-`venom_hit_chip` (timestamp + a short label that varies by `kind` -- see that function's
-docstring for how each is distinguished), followed by a "Not hit" line listing every roster
-member with zero flagged hits (`eternal_venom_clean_players`). This is deliberately the only place
-Eternal Venom fails are counted: `eternal_venom_participation()` itself carries no fails field, to
-avoid showing the same count two different ways on the same tab.
+but Twin Fangs), each summary followed by its collapsed-by-default details:
+
+- "Fails": per-player fail totals by kind, plus stack-cap death cards.
+- "Fails details": every flagged stack gain from `eternal_venom_violations()` grouped by player
+  (orb_exploded excluded), same grouped/sorted-by-hit-count shape as the Avoidable tab's
+  `avoidable_by_player`, each group additionally carrying `kind_counts` (a `Counter` of that
+  player's hits by `kind`, rendered as "wave"/"add line" (untargeted_frontal)/"intermission beam"
+  (beam_hit) counts next to the hit total) so a repeat offender's failure pattern is visible
+  without opening every chip, with each hit shown as a `venom_hit_chip`, followed by a "Not hit"
+  line (`eternal_venom_clean_players`).
+- "Orb soaks": per-player total orbs soaked (`caustic_globule_soak_counts`, death-dropped orbs
+  included).
+- "Orb soaks details": an "Orb explosions" callout (`caustic_globule_orb_explosions` -- an
+  explosion is the raid collectively failing to soak an orb in time, not an individual mistake,
+  so it's never attributed to any one player), then one card per orb set
+  (`caustic_globule_soak_waves`, numbered "Orb set N", death-orb clusters excluded). On Mythic
+  only, every player chip in a set card expands into that player's history of every stack
+  gained/removed and its cause, and anyone who came out of the set over N + 1 stacks is
+  highlighted (`caustic_globule_set_stack_histories`).
 
 Positions tab
 -------------
@@ -309,6 +315,8 @@ from bot.wcl_analysis import (
     build_actor_lookup,
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
+    caustic_globule_set_stack_histories,
+    caustic_globule_soak_counts,
     caustic_globule_soak_waves,
     character_ability_timeline,
     coiled_altar_deathguard_deaths,
@@ -331,14 +339,15 @@ from bot.wcl_analysis import (
     entombed_sentinels_shifting_protovenom_pairs,
     entombed_sentinels_sides,
     eternal_venom_orb_explosions,
-    eternal_venom_participation,
     eternal_venom_stack_cap_deaths_context,
+    eternal_venom_stack_causes,
     eternal_venom_violations,
     grasping_fangs_timeline,
     group_soak_death_context,
     group_soak_sequences,
     lost_explorers_mighty_thud_soaks,
     serpents_bite_soaks,
+    twin_fangs_font_soaks,
     spectral_coils_soak_pairs,
     sszorak_mutilate_soaks,
     ulatek_caustic_waves_hits,
@@ -974,6 +983,7 @@ async def _fight_mechanics_context(
             "grasping_fangs_timeline": [],
             "group_soak_sequences": [],
             "group_soak_death_context": {},
+            "twin_fangs_font_soaks": [],
             "coiled_altar_soak_sequences": [],
             "coiled_altar_soak_participation": {},
             "coiled_altar_soak_death_context": {},
@@ -981,9 +991,9 @@ async def _fight_mechanics_context(
             "eternal_venom_clean_players": [],
             "has_eternal_venom": False,
             "caustic_globule_soak_waves": [],
+            "caustic_globule_set_stack_histories": {},
             "caustic_globule_soak_totals": [],
             "caustic_globule_soak_zero_players": [],
-            "caustic_globule_soak_participation": [],
             "caustic_globule_orb_explosions": [],
             "eternal_venom_stack_cap_context": {},
             "coiled_altar_mind_control_deaths": set(),
@@ -1118,6 +1128,9 @@ async def _fight_mechanics_context(
         damage_taken, deaths_by_player, actor_lookup, roster
     )
     soak_death_context = group_soak_death_context(soak_sequences, deaths_by_player)
+    font_soaks = twin_fangs_font_soaks(
+        soak_sequences, debuffs, damage_taken, actor_lookup, roster
+    )
     # Unlike the max_deaths-truncated mechanics above (whose per-hit/violation counts really do
     # turn into noise once a pull is already being called), a wrongly-labeled death is still
     # wrongly labeled no matter how many deaths came before it, and the Summary tab's "First
@@ -1239,8 +1252,7 @@ async def _fight_mechanics_context(
 
     # Same grouped-by-player, most-hit-first shape as avoidable_by_player above, so repeat
     # offenders across pulls are easy to spot at a glance. orb_exploded is excluded here (and
-    # from eternal_venom_clean_players below) the same way it's excluded from
-    # eternal_venom_participation's fails count: an explosion is a raid-wide failure to soak an
+    # from eternal_venom_clean_players below): an explosion is a raid-wide failure to soak an
     # orb in time, not an individual mistake, so it gets its own callout instead (see
     # caustic_globule_orb_explosions below).
     venom_hits_by_player: dict[str, list[dict]] = defaultdict(list)
@@ -1273,22 +1285,33 @@ async def _fight_mechanics_context(
     orb_soak_waves = caustic_globule_soak_waves(
         damage_taken, debuffs, deaths_by_player, actor_lookup, roster
     )
-    orb_soak_totals_by_player: dict[str, dict] = {}
-    for wave in orb_soak_waves:
-        for s in wave["soaks"]:
-            total = orb_soak_totals_by_player.setdefault(
-                s["player"], {"player": s["player"], "class": s["class"], "count": 0}
-            )
-            total["count"] += s["count"]
+    # The N + 1 stacks-per-set budget is a Mythic strategy; Heroic has no such budget.
+    orb_set_stack_histories = (
+        caustic_globule_set_stack_histories(
+            orb_soak_waves,
+            debuffs,
+            eternal_venom_stack_causes(
+                debuffs, damage_taken, corrosive_spit_casts, actor_lookup
+            ),
+            roster,
+        )
+        if fight.difficulty == "Mythic"
+        else {}
+    )
+    orb_soak_counts = caustic_globule_soak_counts(damage_taken, actor_lookup)
     orb_soak_totals = sorted(
-        orb_soak_totals_by_player.values(), key=lambda t: (-t["count"], t["player"])
+        (
+            {
+                "player": r["name"],
+                "class": r["class"],
+                "count": orb_soak_counts[r["name"]],
+            }
+            for r in roster
+            if r["name"] in orb_soak_counts
+        ),
+        key=lambda t: (-t["count"], t["player"]),
     )
-    orb_soak_zero_players = [
-        r for r in roster if r["name"] not in orb_soak_totals_by_player
-    ]
-    orb_soak_participation = eternal_venom_participation(
-        orb_soak_waves, debuffs, deaths_by_player, roster
-    )
+    orb_soak_zero_players = [r for r in roster if r["name"] not in orb_soak_counts]
     orb_explosions = eternal_venom_orb_explosions(venom_violations, debuffs, name_to_id)
     venom_stack_cap_context = eternal_venom_stack_cap_deaths_context(
         deaths, venom_violations, soak_sequences
@@ -1365,6 +1388,7 @@ async def _fight_mechanics_context(
         "ulatek_egg_outside_pickups": egg_outside_pickups,
         "group_soak_sequences": soak_sequences,
         "group_soak_death_context": soak_death_context,
+        "twin_fangs_font_soaks": font_soaks,
         "coiled_altar_soak_sequences": coiled_altar_sequences,
         "coiled_altar_soak_participation": coiled_altar_participation,
         "coiled_altar_soak_death_context": coiled_altar_death_context,
@@ -1372,9 +1396,9 @@ async def _fight_mechanics_context(
         "eternal_venom_clean_players": venom_clean_players,
         "has_eternal_venom": has_eternal_venom,
         "caustic_globule_soak_waves": orb_soak_waves,
+        "caustic_globule_set_stack_histories": orb_set_stack_histories,
         "caustic_globule_soak_totals": orb_soak_totals,
         "caustic_globule_soak_zero_players": orb_soak_zero_players,
-        "caustic_globule_soak_participation": orb_soak_participation,
         "caustic_globule_orb_explosions": orb_explosions,
         "eternal_venom_stack_cap_context": venom_stack_cap_context,
         "coiled_altar_mind_control_deaths": mind_control_deaths,
