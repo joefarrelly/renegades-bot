@@ -8,6 +8,9 @@ from bot.wcl_analysis import (
     build_actor_lookup,
     build_debuff_intervals_by_id,
     build_hp_samples_by_actor,
+    ORB_WAVE_MIN_SOAKS,
+    caustic_globule_set_stack_histories,
+    caustic_globule_soak_counts,
     caustic_globule_soak_waves,
     coiled_altar_deathguard_deaths,
     coiled_altar_gravebound_deaths,
@@ -32,8 +35,8 @@ from bot.wcl_analysis import (
     entombed_sentinels_shifting_protovenom_pairs,
     entombed_sentinels_sides,
     eternal_venom_orb_explosions,
-    eternal_venom_participation,
     eternal_venom_stack_cap_deaths_context,
+    eternal_venom_stack_causes,
     eternal_venom_violations,
     fight_ability_usage,
     grasping_fangs_timeline,
@@ -1391,12 +1394,24 @@ def test_eternal_venom_violations_empty_with_no_debuff_data() -> None:
     assert eternal_venom_violations([], [], [], {}, actor_lookup, roster) == []
 
 
+def _orb_filler_hits(target_id: int, start: int, count: int) -> list[dict]:
+    """count orb-soak hits on target_id, 100ms apart from start: pads a test wave up to
+    ORB_WAVE_MIN_SOAKS so it isn't dropped as a death-orb cluster. target_id should be absent
+    from the roster, so the padding doesn't change any asserted player's counts.
+    """
+    return [
+        {"targetID": target_id, "abilityGameID": 1289201, "timestamp": start + i * 100}
+        for i in range(count)
+    ]
+
+
 def test_caustic_globule_soak_waves_groups_by_spawn_and_counts_per_player() -> None:
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     # Wave 1 (13064-19258, matching a real ingested pull): Alice already carries 2 stacks going
     # in and solo-soaks two orbs several seconds apart, Bob soaks one from 0 stacks -- still one
     # wave, since orbs are soaked one at a time over several seconds, not all at once. Wave 2
-    # (80948, well past ORB_WAVE_GAP_MS later): Carol soaks one, already at 1 stack.
+    # (80948, well past ORB_WAVE_GAP_MS later): Carol soaks one, already at 1 stack. Both waves
+    # padded with off-roster soaks (actor 99) to a real wave's size.
     debuffs = [
         _venom_gain(1, 5000),
         _venom_gain(1, 8000, stack=2),
@@ -1411,10 +1426,12 @@ def test_caustic_globule_soak_waves_groups_by_spawn_and_counts_per_player() -> N
         {"targetID": 2, "abilityGameID": 1289201, "timestamp": 14471},
         {"targetID": 1, "abilityGameID": 1289201, "timestamp": 19258},
         {"targetID": 3, "abilityGameID": 1289201, "timestamp": 80948},
+        *_orb_filler_hits(99, 14000, ORB_WAVE_MIN_SOAKS - 3),
+        *_orb_filler_hits(99, 81000, ORB_WAVE_MIN_SOAKS - 1),
     ]
     roster = _venom_roster()
     waves = caustic_globule_soak_waves(damage_taken, debuffs, {}, actor_lookup, roster)
-    assert len(waves) == 2
+    assert [w["number"] for w in waves] == [1, 2]
     assert waves[0]["timestamp_ms"] == 13064
     assert waves[0]["soaks"] == [
         {"player": "Alice", "class": "Death Knight", "count": 2, "stacks_before": 2},
@@ -1443,7 +1460,10 @@ def test_caustic_globule_soak_waves_splits_dead_from_not_soaked() -> None:
     # Carol died before this wave started -- her not soaking isn't a miss, so she belongs in
     # "dead", not "not_soaked".
     deaths_by_player = {"Carol": {"timestamp_ms": 10000}}
-    damage_taken = [{"targetID": 1, "abilityGameID": 1289201, "timestamp": 13064}]
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 13064},
+        *_orb_filler_hits(99, 13100, ORB_WAVE_MIN_SOAKS - 1),
+    ]
     waves = caustic_globule_soak_waves(
         damage_taken, [], deaths_by_player, actor_lookup, roster
     )
@@ -1453,50 +1473,232 @@ def test_caustic_globule_soak_waves_splits_dead_from_not_soaked() -> None:
     assert waves[0]["dead"] == [{"player": "Carol", "class": "Mage"}]
 
 
+def test_caustic_globule_soak_waves_drops_death_orb_clusters() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Two real waves with a small cluster between them: the 3 orbs a dying Mythic player drops,
+    # soaked 30s after wave 1 -- far enough to be its own cluster, too small to be a real wave.
+    # It's dropped entirely, and the real wave after it is still numbered 2, not 3.
+    damage_taken = [
+        *_orb_filler_hits(99, 13000, ORB_WAVE_MIN_SOAKS),
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 43000},
+        {"targetID": 2, "abilityGameID": 1289201, "timestamp": 43500},
+        {"targetID": 3, "abilityGameID": 1289201, "timestamp": 44000},
+        *_orb_filler_hits(99, 74000, ORB_WAVE_MIN_SOAKS),
+    ]
+    waves = caustic_globule_soak_waves(damage_taken, [], {}, actor_lookup, roster)
+    assert [(w["number"], w["timestamp_ms"]) for w in waves] == [(1, 13000), (2, 74000)]
+    assert all(w["soaks"] == [] for w in waves)
+
+
+def test_caustic_globule_soak_waves_keeps_cluster_at_exactly_min_soaks() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    damage_taken = _orb_filler_hits(99, 13000, ORB_WAVE_MIN_SOAKS)
+    short_by_one = _orb_filler_hits(99, 13000, ORB_WAVE_MIN_SOAKS - 1)
+    roster = _venom_roster()
+    assert (
+        len(caustic_globule_soak_waves(damage_taken, [], {}, actor_lookup, roster)) == 1
+    )
+    assert caustic_globule_soak_waves(short_by_one, [], {}, actor_lookup, roster) == []
+
+
 def test_caustic_globule_soak_waves_empty_with_no_orb_hits() -> None:
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     assert caustic_globule_soak_waves([], [], {}, actor_lookup, _venom_roster()) == []
 
 
-def test_eternal_venom_participation_rates_and_sort_order() -> None:
+def test_caustic_globule_soak_counts_include_death_orbs_outside_any_wave() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     roster = _venom_roster()
-    # Wave 1: Alice soaks, Bob and Carol don't. Wave 2: Alice and Bob soak, Carol already dead.
-    soak_waves = [
+    # A real wave Alice soaks one orb in, then a 3-orb death cluster 30s later: no wave for the
+    # cluster, but Alice's and Bob's soaks in it still count.
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 13000},
+        *_orb_filler_hits(99, 13100, ORB_WAVE_MIN_SOAKS - 1),
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 43000},
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 43500},
+        {"targetID": 2, "abilityGameID": 1289201, "timestamp": 44000},
+        # Not an orb soak -- ignored.
+        {"targetID": 3, "abilityGameID": 1, "timestamp": 44000},
+    ]
+    waves = caustic_globule_soak_waves(damage_taken, [], {}, actor_lookup, roster)
+    assert len(waves) == 1
+    assert caustic_globule_soak_counts(damage_taken, actor_lookup) == {
+        "Alice": 3,
+        "Bob": 1,
+    }
+
+
+def test_eternal_venom_stack_causes_labels_expected_gains_too() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    # Alice: an orb soak, a snake spawn, then a gain with no damage cause (a wave hit). Bob: a
+    # Corrosive Spit that was cast at him. Only the wave is a violation, but every gain is
+    # attributed.
+    debuffs = [
+        _venom_gain(1, 1000),
+        _venom_gain(1, 2000, stack=2),
+        _venom_gain(1, 3000, stack=3),
+        _venom_gain(2, 4000),
+    ]
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 1000},
+        {"targetID": 1, "abilityGameID": 1308122, "timestamp": 2000},
         {
-            "timestamp_ms": 1000,
-            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
-            "not_soaked": [
-                {"player": "Bob", "class": "Priest"},
-                {"player": "Carol", "class": "Mage"},
-            ],
-            "dead": [],
-        },
-        {
-            "timestamp_ms": 2000,
-            "soaks": [
-                {"player": "Alice", "class": "Death Knight", "count": 1},
-                {"player": "Bob", "class": "Priest", "count": 1},
-            ],
-            "not_soaked": [],
-            "dead": [{"player": "Carol", "class": "Mage"}],
+            "targetID": 2,
+            "abilityGameID": 1293295,
+            "timestamp": 4000,
+            "sourceID": 50,
+            "sourceInstance": 1,
         },
     ]
-    summary = eternal_venom_participation(soak_waves, [], {}, roster)
-    by_player = {s["player"]: s for s in summary}
-    assert by_player["Alice"]["waves_alive"] == 2
-    assert by_player["Alice"]["waves_soaked"] == 2
-    assert by_player["Alice"]["participation_pct"] == 100
-    assert by_player["Alice"]["total_soaked"] == 2
-    assert by_player["Bob"]["waves_alive"] == 2
-    assert by_player["Bob"]["waves_soaked"] == 1
-    assert by_player["Bob"]["participation_pct"] == 50
-    assert by_player["Bob"]["total_soaked"] == 1
-    assert by_player["Carol"]["waves_alive"] == 1
-    assert by_player["Carol"]["waves_soaked"] == 0
-    assert by_player["Carol"]["participation_pct"] == 0
-    assert by_player["Carol"]["total_soaked"] == 0
-    # Lowest participation first.
-    assert [s["player"] for s in summary] == ["Carol", "Bob", "Alice"]
+    casts = [
+        {
+            "type": "cast",
+            "sourceID": 50,
+            "sourceInstance": 1,
+            "targetID": 2,
+            "timestamp": 3970,
+        }
+    ]
+    causes = eternal_venom_stack_causes(debuffs, damage_taken, casts, actor_lookup)
+    assert [(c["player"], c["kind"], c["gained"]) for c in causes] == [
+        ("Alice", "orb_soak", True),
+        ("Alice", "snake_aoe", True),
+        ("Alice", "wave", True),
+        ("Bob", "targeted_frontal", True),
+    ]
+    violations = eternal_venom_violations(
+        debuffs, damage_taken, casts, {}, actor_lookup, _venom_roster()
+    )
+    assert [v["kind"] for v in violations] == ["wave"]
+
+
+def _venom_stack_removed(target_id: int, timestamp: int) -> dict:
+    return {
+        "targetID": target_id,
+        "abilityGameID": 1290336,
+        "type": "removedebuffstack",
+        "timestamp": timestamp,
+    }
+
+
+def test_caustic_globule_set_stack_histories_flags_players_over_set_number_plus_one() -> (
+    None
+):
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Set 1 (cap 2). Alice: orb soak, snake spawn, then a wave hit mid-set -> 3, over.
+    # Bob: two orb soaks -> 2, at the cap. Carol: three gains but a Group Soak took one off
+    # -> 2, at the cap. A gain after the set's end doesn't count toward it.
+    debuffs = [
+        _venom_gain(1, 13000),
+        _venom_gain(1, 13500, stack=2),
+        _venom_gain(1, 14000, stack=3),
+        _venom_gain(1, 30000, stack=4),
+        _venom_gain(2, 13000),
+        _venom_gain(2, 14500, stack=2),
+        _venom_gain(3, 5000),
+        _venom_gain(3, 6000, stack=2),
+        _venom_stack_removed(3, 8000),
+        _venom_gain(3, 13200, stack=2),
+    ]
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1289201, "timestamp": 13000},
+        {"targetID": 1, "abilityGameID": 1308122, "timestamp": 13500},
+        {"targetID": 2, "abilityGameID": 1289201, "timestamp": 13000},
+        {"targetID": 2, "abilityGameID": 1289201, "timestamp": 14500},
+        {"targetID": 3, "abilityGameID": 1308122, "timestamp": 5000},
+        {"targetID": 3, "abilityGameID": 1308122, "timestamp": 6000},
+        {"targetID": 3, "abilityGameID": 1289201, "timestamp": 13200},
+    ]
+    waves = [
+        {
+            "number": 1,
+            "timestamp_ms": 13000,
+            "end_ms": 14500,
+            "soaks": [{"player": "Alice"}, {"player": "Bob"}, {"player": "Carol"}],
+            "not_soaked": [],
+            "dead": [],
+        }
+    ]
+    causes = eternal_venom_stack_causes(debuffs, damage_taken, [], actor_lookup)
+    histories = caustic_globule_set_stack_histories(waves, debuffs, causes, roster)[1]
+    assert {name: (h["stacks"], h["over_cap"]) for name, h in histories.items()} == {
+        "Alice": (3, True),
+        "Bob": (2, False),
+        "Carol": (2, False),
+    }
+    alice = histories["Alice"]
+    assert alice["cap"] == 2
+    assert [(e["kind"], e["delta"], e["stacks"]) for e in alice["events"]] == [
+        ("orb_soak", 1, 1),
+        ("snake_aoe", 1, 2),
+        ("wave", 1, 3),
+    ]
+
+
+def test_caustic_globule_set_stack_histories_labels_group_soak_removals() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Set 2 (cap 3), Bob alive but didn't soak: 5 gains, one Group Soak removal -> 4, over.
+    debuffs = [
+        _venom_gain(2, 1000),
+        _venom_gain(2, 2000, stack=2),
+        _venom_gain(2, 3000, stack=3),
+        _venom_stack_removed(2, 4000),
+        _venom_gain(2, 5000, stack=3),
+        _venom_gain(2, 6000, stack=4),
+    ]
+    waves = [
+        {
+            "number": 2,
+            "timestamp_ms": 5500,
+            "end_ms": 6000,
+            "soaks": [],
+            "not_soaked": [{"player": "Bob"}],
+            "dead": [],
+        }
+    ]
+    causes = eternal_venom_stack_causes(debuffs, [], [], actor_lookup)
+    histories = caustic_globule_set_stack_histories(waves, debuffs, causes, roster)[2]
+    # Only players alive for the set (soaks + not_soaked) get a history.
+    assert list(histories) == ["Bob"]
+    bob = histories["Bob"]
+    assert (bob["stacks"], bob["cap"], bob["over_cap"]) == (4, 3, True)
+    assert [(e["kind"], e["delta"]) for e in bob["events"]][3] == ("group_soak", -1)
+
+
+def test_caustic_globule_set_stack_histories_last_stack_removal_is_group_soak() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # A Group Soak taking Alice's only stack logs as removedebuff, not removedebuffstack; she
+    # then picks up two orbs and a wave hit in set 1 -> 3, over the cap of 2.
+    debuffs = [
+        _venom_gain(1, 1000),
+        {**_venom_stack_removed(1, 2000), "type": "removedebuff"},
+        _venom_gain(1, 13000),
+        _venom_gain(1, 13500, stack=2),
+        _venom_gain(1, 14000, stack=3),
+    ]
+    waves = [
+        {
+            "number": 1,
+            "timestamp_ms": 13000,
+            "end_ms": 14000,
+            "soaks": [{"player": "Alice"}],
+            "not_soaked": [],
+            "dead": [],
+        }
+    ]
+    causes = eternal_venom_stack_causes(debuffs, [], [], actor_lookup)
+    alice = caustic_globule_set_stack_histories(waves, debuffs, causes, roster)[1][
+        "Alice"
+    ]
+    assert [(e["kind"], e["delta"], e["stacks"]) for e in alice["events"]][1] == (
+        "group_soak",
+        -1,
+        0,
+    )
 
 
 def test_eternal_venom_orb_explosions_groups_nearby_hits_into_one_occurrence() -> None:
@@ -1567,75 +1769,6 @@ def test_eternal_venom_orb_explosions_empty_with_no_explosions() -> None:
         )
         == []
     )
-
-
-def test_eternal_venom_participation_total_soaked_reflects_volume_not_just_presence() -> (
-    None
-):
-    """Two players with identical participation_pct (soaked every wave they were alive for)
-    can still differ wildly in how much of the raid's soaking they actually carried -- Alice
-    solo-double-soaks every wave, Bob only ever grabs one. total_soaked is what distinguishes
-    them; participation_pct alone would make them look identical."""
-    roster = _venom_roster()
-    soak_waves = [
-        {
-            "timestamp_ms": 1000,
-            "soaks": [
-                {"player": "Alice", "class": "Death Knight", "count": 2},
-                {"player": "Bob", "class": "Priest", "count": 1},
-            ],
-            "not_soaked": [],
-            "dead": [],
-        }
-    ]
-    summary = eternal_venom_participation(soak_waves, [], {}, roster)
-    by_player = {s["player"]: s for s in summary}
-    assert by_player["Alice"]["participation_pct"] == 100
-    assert by_player["Bob"]["participation_pct"] == 100
-    assert by_player["Alice"]["total_soaked"] == 2
-    assert by_player["Bob"]["total_soaked"] == 1
-
-
-def test_eternal_venom_participation_max_stacks_and_death_flag() -> None:
-    roster = _venom_roster()
-    soak_waves = [
-        {
-            "timestamp_ms": 1000,
-            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
-            "not_soaked": [],
-            "dead": [],
-        }
-    ]
-    debuffs = [
-        _venom_gain(1, 1000),
-        _venom_gain(1, 2000, stack=2),
-        _venom_gain(1, 3000, stack=3),
-    ]
-    deaths_by_player = {"Alice": {"killing_ability_id": 1292348}}
-    summary = eternal_venom_participation(soak_waves, debuffs, deaths_by_player, roster)
-    alice = next(s for s in summary if s["player"] == "Alice")
-    # The real reconstructed peak (3) plus one: the stack that actually kills a player is
-    # never logged as its own applydebuffstack, so the reconstructed value always undercounts
-    # a stack-cap death's true cap by exactly one.
-    assert alice["max_stacks"] == 4
-    assert alice["died_to_stack_cap"] is True
-
-
-def test_eternal_venom_participation_omits_players_never_alive_for_a_wave() -> None:
-    roster = _venom_roster()
-    soak_waves = [
-        {
-            "timestamp_ms": 1000,
-            "soaks": [{"player": "Alice", "class": "Death Knight", "count": 1}],
-            "not_soaked": [],
-            "dead": [
-                {"player": "Bob", "class": "Priest"},
-                {"player": "Carol", "class": "Mage"},
-            ],
-        }
-    ]
-    summary = eternal_venom_participation(soak_waves, [], {}, roster)
-    assert [s["player"] for s in summary] == ["Alice"]
 
 
 def test_eternal_venom_stack_cap_deaths_context_counts_fails_explosions_and_missed_soaks() -> (
