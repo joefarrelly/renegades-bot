@@ -587,6 +587,54 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% if twin_fangs_font_soaks %}
+  {% call collapsible_section('Font soaks', truncated=false) %}
+    <p class="text-sm text-gray-400 mb-3">
+      Mythic: after each Ravenous Feast the three knocked groups (1st Left, 2nd Right, 3rd Middle)
+      soak healing from their font. Each Tainted Blood apply or refresh (about every half second)
+      counts as one tick. Which font someone soaked at is read from their position at each tick.
+    </p>
+    <div class="space-y-3">
+      {% for occ in twin_fangs_font_soaks %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 mb-2 text-xs">
+          <span class="font-mono text-gray-400">{{ mmss(occ.timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">Feast {{ occ.occurrence }}</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-400">{{ occ.total_ticks }} ticks</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {% for column in occ.sides %}
+          <div>
+            <div class="text-xs uppercase tracking-wide mb-1 text-gray-400">{{ column.side }}</div>
+            <div class="flex flex-col gap-y-0.5 text-sm">
+              {% for p in column.players %}
+              <span>
+                <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span><span class="{{ 'text-red-400' if p.ticks == 0 else 'text-gray-400' }}">: {{ p.ticks }} tick{{ 's' if p.ticks != 1 }}</span>
+                {% if not p.knocked %}
+                <span class="text-gray-400">(not knocked)</span>
+                {% elif p.soaked_side and p.soaked_side != column.side %}
+                <span class="text-red-400">(soaked {{ p.soaked_side }})</span>
+                {% endif %}
+              </span>
+              {% else %}
+              <span class="text-gray-600">nobody</span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% if occ.dead %}
+        <div class="text-xs mt-2">
+          <span class="text-gray-400">Dead before this Feast:</span>
+          {% for p in occ.dead %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-400">, </span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if coiled_altar_soak_sequences %}
   {% call collapsible_section('Guillotine group soak', truncated=false) %}
     {% macro coiled_altar_soak_occurrence(seq) %}
