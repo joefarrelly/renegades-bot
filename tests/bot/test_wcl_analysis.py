@@ -5080,6 +5080,8 @@ def test_twin_fangs_broodling_waves_kicks_bursts_and_deaths() -> None:
     assert (wave["kicked"], wave["missed"]) == (1, 1)
     assert kicked["kick"]["player"] == "Alice"
     assert kicked["kick"]["elapsed_ms"] == 800
+    assert kicked["kick"]["remaining_ms"] == 2200
+    assert kicked["kick"]["remaining_ms"] == 2200
     assert kicked["bursts"] == 0
     assert kicked["killed"] == []
     assert missed["kick"] is None

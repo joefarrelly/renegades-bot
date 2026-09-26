@@ -646,7 +646,7 @@
       are from the raid's view facing the bosses. An add kicked before anyone hit it has no
       position of its own, so its spot is worked out from where its kicker stood and may list
       more than one. Phases follow the bosses: phase 1 is the starting position, and each move
-      to a new corner starts the next. Kick times are how far into the cast it landed.
+      to a new corner starts the next. Kick times are how much of the 3 second cast was left when the kick landed.
     </p>
     <div class="space-y-4">
       {% for phase, phase_waves in twin_fangs_broodling_waves | groupby('phase') %}
@@ -682,7 +682,7 @@
             {% if add.kick %}
             <span style="color: {{ class_colors.get(add.kick.class, '#ffffff') }}">{{ add.kick.player }}</span>
             {{ ability_link(add.kick.ability_icon, add.kick.ability_id, add.kick.ability_name or 'Unknown Ability') }}
-            <span class="text-gray-400 font-mono text-xs">{{ '%.1f' | format(add.kick.elapsed_ms / 1000) }}s</span>
+            <span class="text-gray-400 text-xs">{{ '%.1f' | format(add.kick.remaining_ms / 1000) }}s left on cast</span>
             {% elif add.kick_status == 'pull_ended' %}
             <span class="text-gray-400">Pull ended mid-cast</span>
             {% else %}
