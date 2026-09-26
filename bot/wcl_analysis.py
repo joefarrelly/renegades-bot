@@ -7,8 +7,9 @@ Events only carry `abilityGameID`/`killingAbilityGameID`, not a resolved name, s
 """
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from statistics import median
 from typing import Any
 
@@ -3034,6 +3035,644 @@ def group_soak_death_context(
             ),
         }
     return context
+
+
+# Twin Fangs Mythic-only: each Rouse the Brood (Ithraz) spawns 10 Broodling of Ithraz adds, one
+# per second, each begin-casting Visceral Burst until interrupted. A kick despawns the add;
+# an unkicked one completes the cast (raid-wide damage, a separate ability id, carrying the
+# add's own sourceInstance) and starts another. Confirmed across every ingested Mythic pull: no
+# kicked Broodling ever cast again, and the order of first begincasts (not WCL's instance
+# numbering, which is off by a swap here and there) is the spawn order.
+ROUSE_THE_BROOD_ABILITY_ID = 1308356
+VISCERAL_BURST_ABILITY_ID = 1308385
+VISCERAL_BURST_DAMAGE_ABILITY_ID = 1308386
+BROODLING_NAME = "Broodling of Ithraz"
+# WCL's resourceActor: which side of the event its x/y belong to.
+_RESOURCE_ACTOR_SOURCE = 1
+_RESOURCE_ACTOR_TARGET = 2
+
+
+def broodling_position_events(
+    damage_events: list[dict[str, Any]],
+    cast_events: list[dict[str, Any]],
+    interrupts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Trims one pull's Broodling-targeted DamageDone and Casts events (fetched with
+    includeResources) down to what FightRawEvents.broodling_position_events stores: the first
+    position-sampled hit on each Broodling instance, plus, for each Visceral Burst interrupt,
+    the kicker's own cast at that same instance (its latest at or before the interrupt, since
+    a travelling kick like Avenger's Shield lands a moment after it's cast).
+
+    The kicker's cast is matched by source and target instance rather than ability id, since
+    the interrupt event's ability id can differ from the cast's (Solar Beam's interrupt is
+    97547, its cast 78675). All three lists must share one time base.
+    """
+    stored: list[dict[str, Any]] = []
+    seen: set[tuple[Any, Any]] = set()
+    for e in sorted(damage_events, key=lambda e: e["timestamp"]):
+        key = (e.get("targetID"), e.get("targetInstance"))
+        if (
+            key in seen
+            or "x" not in e
+            or e.get("resourceActor") != _RESOURCE_ACTOR_TARGET
+        ):
+            continue
+        seen.add(key)
+        stored.append(
+            {
+                "timestamp": e["timestamp"],
+                "type": "damage",
+                "targetID": key[0],
+                "targetInstance": key[1],
+                "x": e["x"],
+                "y": e["y"],
+            }
+        )
+
+    positioned_casts = [
+        e
+        for e in cast_events
+        if e.get("type") == "cast"
+        and "x" in e
+        and e.get("resourceActor") == _RESOURCE_ACTOR_SOURCE
+    ]
+    for interrupt in interrupts:
+        if interrupt.get("extraAbilityGameID") != VISCERAL_BURST_ABILITY_ID:
+            continue
+        cast = max(
+            (
+                c
+                for c in positioned_casts
+                if c["timestamp"] <= interrupt["timestamp"]
+                and c.get("sourceID") == interrupt.get("sourceID")
+                and c.get("targetID") == interrupt.get("targetID")
+                and c.get("targetInstance") == interrupt.get("targetInstance")
+            ),
+            key=lambda c: c["timestamp"],
+            default=None,
+        )
+        if cast is None:
+            continue
+        stored.append(
+            {
+                "timestamp": cast["timestamp"],
+                "type": "cast",
+                "sourceID": cast["sourceID"],
+                "abilityGameID": cast.get("abilityGameID"),
+                "targetID": cast["targetID"],
+                "targetInstance": cast["targetInstance"],
+                "x": cast["x"],
+                "y": cast["y"],
+            }
+        )
+    return sorted(stored, key=lambda e: e["timestamp"])
+
+
+# Every spot a Broodling can spawn at (raw WCL x, y), by zone. The bosses stand rooted in one of
+# the triangular room's three corners (north for phase 1, then south-west or south-east, either
+# way round), and each corner has the same fixed 10 spots, any of which can be reused within a
+# wave: 2 between the bosses (front left/right, one each side of the midpoint), then 4 on each
+# side running out from that side's boss, the front 2 of which the raid assigns to melee and the
+# back 2 to ranged. The front spots belong to their side's melee too (BROODLING_ZONE_GROUPS).
+# Left/right is from the raid's view, facing the bosses from the room's middle -- north in
+# phase 1, south-east or south-west after. Confirmed across every ingested Mythic pull: all 502 position-sampled adds
+# landed within ~1 yard of one of these, and a VOD check of phase 1 matched left to the west side.
+# Rank, not distance, splits melee from ranged: the south-west corner's back spots sit ~28 yards
+# out, where the other corners still have melee spots.
+TWIN_FANGS_BROODLING_SPOTS: dict[str, tuple[tuple[int, int, str], ...]] = {
+    "north": (
+        (-608, 69235, "front_left"),
+        (568, 69204, "front_right"),
+        (-2628, 68403, "left_melee"),
+        (-3054, 67686, "left_melee"),
+        (-3240, 66221, "left_ranged"),
+        (-3718, 65474, "left_ranged"),
+        (2541, 68315, "right_melee"),
+        (3008, 67596, "right_melee"),
+        (3315, 66202, "right_ranged"),
+        (3822, 65371, "right_ranged"),
+    ),
+    "south_west": (
+        (-7312, 57339, "front_right"),
+        (-6847, 56550, "front_left"),
+        (-4881, 55675, "left_melee"),
+        (-4100, 55711, "left_melee"),
+        (-3245, 55634, "left_ranged"),
+        (-2373, 55645, "left_ranged"),
+        (-7210, 59551, "right_melee"),
+        (-6771, 60306, "right_melee"),
+        (-6387, 60956, "right_ranged"),
+        (-5944, 61724, "right_ranged"),
+    ),
+    "south_east": (
+        (7344, 57214, "front_left"),
+        (6962, 56608, "front_right"),
+        (7212, 59536, "left_melee"),
+        (6661, 60478, "left_melee"),
+        (6113, 61442, "left_ranged"),
+        (5602, 62441, "left_ranged"),
+        (5054, 55634, "right_melee"),
+        (3892, 55573, "right_melee"),
+        (2931, 55590, "right_ranged"),
+        (1951, 55533, "right_ranged"),
+    ),
+}
+BROODLING_ZONE_LABELS = {
+    "front_left": "Front left melee",
+    "left_melee": "Left melee",
+    "left_ranged": "Left ranged",
+    "front_right": "Front right melee",
+    "right_melee": "Right melee",
+    "right_ranged": "Right ranged",
+}
+# Which assignment each zone's adds count toward: the raid numbers a side's melee adds together
+# whether they spawn at the front spot or the melee spots (front left, then two left melee, reads
+# Front left melee #1, Left melee #2, Left melee #3).
+BROODLING_ZONE_GROUPS = {
+    "front_left": "left_melee",
+    "left_melee": "left_melee",
+    "left_ranged": "left_ranged",
+    "front_right": "right_melee",
+    "right_melee": "right_melee",
+    "right_ranged": "right_ranged",
+}
+WCL_UNITS_PER_YARD = 100
+# Interrupt tooltip range in yards, keyed by the interrupt event's own abilityGameID (not always
+# the cast's -- see broodling_position_events), for every kick seen on a Broodling so far. An add
+# kicked before anything damaged it has only its kicker's position to go on; it must have been
+# within reach of that. A kick missing from here just leaves that add's zone unresolved.
+#
+# Reach runs well past tooltip range (Rebuke lands from up to 16 yards away): the margin was
+# tuned against the 476 kicks in the ingested Mythic pulls whose add also had an exact position.
+# At 12 yards the true spot's zone was in reach for all but one (a 47-yard Silence, which is
+# also the one wrong answer among the 71 kicks narrowed to a single zone, so the Mechanics tab
+# marks these "from kick range"); 10 yards dropped two true spots, 15 left most kicks ambiguous.
+BROODLING_KICK_RANGE_YD = {
+    31935: 30,  # Avenger's Shield
+    2139: 40,  # Counterspell
+    96231: 5,  # Rebuke
+    351338: 25,  # Quell
+    97547: 40,  # Solar Beam
+    220543: 30,  # Silence
+    147362: 40,  # Counter Shot
+    6552: 5,  # Pummel
+    1766: 5,  # Kick
+    57994: 30,  # Wind Shear
+    183752: 10,  # Disrupt
+}
+BROODLING_KICK_RANGE_MARGIN_YD = 12
+# How far back from a death to look for the Visceral Burst hit that caused it.
+BROODLING_DEATH_HIT_WINDOW_MS = 3_000
+# Visceral Burst's cast time: every completed cast in the ingested Mythic pulls took 2.97-3.02s.
+# An add still inside its first cast when the pull ended never gave anyone a real chance to kick
+# it, so it's "pull_ended" rather than a missed kick.
+VISCERAL_BURST_CAST_MS = 3_000
+
+
+def _nearest_broodling_spot(x: float, y: float) -> tuple[str, str]:
+    """(corner, zone) of the spawn spot nearest (x, y)."""
+    return min(
+        (
+            (corner, zone, (sx - x) ** 2 + (sy - y) ** 2)
+            for corner, spots in TWIN_FANGS_BROODLING_SPOTS.items()
+            for sx, sy, zone in spots
+        ),
+        key=lambda s: s[2],
+    )[:2]
+
+
+def _broodling_kick_range_zones(
+    cast: dict[str, Any], interrupt_ability_id: int, corner: str | None
+) -> list[str]:
+    """Zones of every spawn spot within kick reach of where the kicker stood, sorted. Limited to
+    the wave's own corner when known: the room is small enough that a long kick from one corner
+    also reaches another corner's spots, which aren't in use that wave."""
+    range_yd = BROODLING_KICK_RANGE_YD.get(interrupt_ability_id)
+    if range_yd is None:
+        return []
+    reach = (range_yd + BROODLING_KICK_RANGE_MARGIN_YD) * WCL_UNITS_PER_YARD
+    corners = [corner] if corner else list(TWIN_FANGS_BROODLING_SPOTS)
+    return sorted(
+        {
+            zone
+            for c in corners
+            for sx, sy, zone in TWIN_FANGS_BROODLING_SPOTS[c]
+            if (sx - cast["x"]) ** 2 + (sy - cast["y"]) ** 2 <= reach**2
+        }
+    )
+
+
+def _broodling_zones(
+    key: tuple[Any, Any],
+    exact: dict[tuple[Any, Any], dict[str, Any]],
+    kick_casts: dict[tuple[Any, Any], dict[str, Any]],
+    interrupt: dict[str, Any] | None,
+    corner: str | None,
+) -> tuple[list[str], str | None]:
+    """(candidate zones, position source) for one Broodling: its exact spot's zone if any hit
+    on it carried its position, else every zone in kick reach of its kicker, else nothing."""
+    if key in exact:
+        return [_nearest_broodling_spot(exact[key]["x"], exact[key]["y"])[1]], "exact"
+    cast = kick_casts.get(key)
+    if cast is not None and interrupt is not None:
+        zones = _broodling_kick_range_zones(cast, interrupt["abilityGameID"], corner)
+        if zones:
+            return zones, "kick_range"
+    return [], None
+
+
+def _broodling_deaths_by_add(
+    deaths: list[dict[str, Any]],
+    damage_taken: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> dict[tuple[Any, Any], list[dict[str, Any]]]:
+    """Every Visceral Burst death, keyed by the Broodling whose Burst landed the killing hit:
+    the latest Burst hit on that player at or before their death."""
+    hits = sorted(
+        (
+            e
+            for e in damage_taken
+            if e.get("abilityGameID") == VISCERAL_BURST_DAMAGE_ABILITY_ID
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    killed: dict[tuple[Any, Any], list[dict[str, Any]]] = defaultdict(list)
+    for death in deaths:
+        if death.get("killingAbilityGameID") != VISCERAL_BURST_DAMAGE_ABILITY_ID:
+            continue
+        hit = max(
+            (
+                h
+                for h in hits
+                if h.get("targetID") == death.get("targetID")
+                and 0
+                <= death["timestamp"] - h["timestamp"]
+                <= BROODLING_DEATH_HIT_WINDOW_MS
+            ),
+            key=lambda h: h["timestamp"],
+            default=None,
+        )
+        actor = actor_lookup.get(death.get("targetID"))
+        if hit is None or actor is None:
+            continue
+        killed[(hit.get("sourceID"), hit.get("sourceInstance"))].append(
+            {"player": actor["name"], "class": actor["class"]}
+        )
+    return killed
+
+
+def _broodling_kick_entry(
+    interrupt: dict[str, Any] | None,
+    begincasts: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> dict[str, Any] | None:
+    if interrupt is None:
+        return None
+    started = max(
+        (
+            b["timestamp"]
+            for b in begincasts
+            if b["timestamp"] <= interrupt["timestamp"]
+        ),
+        default=interrupt["timestamp"],
+    )
+    actor = actor_lookup.get(interrupt.get("sourceID"), {})
+    return {
+        "player": actor.get("name"),
+        "class": actor.get("class"),
+        "ability_id": interrupt.get("abilityGameID"),
+        "ability_name": interrupt.get("ability_name"),
+        "ability_icon": interrupt.get("ability_icon"),
+        "timestamp_ms": interrupt["timestamp"],
+        "elapsed_ms": interrupt["timestamp"] - started,
+        "remaining_ms": max(
+            0, started + VISCERAL_BURST_CAST_MS - interrupt["timestamp"]
+        ),
+    }
+
+
+def _number_broodling_adds(adds: list[dict[str, Any]]) -> None:
+    """Numbers each add within its group (BROODLING_ZONE_GROUPS), in spawn order. An add whose
+    group is unknown could have been in any of its candidates' groups (or anywhere, with no
+    candidates), so every later add in one of those groups gets number_uncertain: its number
+    may be one too low."""
+    counts: Counter = Counter()
+    maybe_shifted: set[str] = set()
+    for add in adds:
+        group = add["group"]
+        if group is None:
+            candidates = add["candidate_zones"] or BROODLING_ZONE_GROUPS
+            maybe_shifted.update(BROODLING_ZONE_GROUPS[z] for z in candidates)
+            add["zone_number"] = None
+            add["number_uncertain"] = False
+            continue
+        counts[group] += 1
+        add["zone_number"] = counts[group]
+        add["number_uncertain"] = group in maybe_shifted
+
+
+BroodlingKey = tuple[Any, Any]
+
+
+@dataclass
+class _BroodlingIndex:
+    """One pull's Broodling-relevant events, each keyed by (actor id, instance)."""
+
+    begincasts: dict[BroodlingKey, list[dict[str, Any]]]
+    completed_casts: dict[BroodlingKey, list[dict[str, Any]]]
+    kicks: dict[BroodlingKey, dict[str, Any]]
+    exact: dict[BroodlingKey, dict[str, Any]]
+    kick_casts: dict[BroodlingKey, dict[str, Any]]
+    killed: dict[BroodlingKey, list[dict[str, Any]]]
+    actor_lookup: dict[int, dict[str, Any]]
+    fight_duration_ms: int | None
+    player_deaths: list[dict[str, Any]]
+    hit_times: dict[int, list[int]]
+
+
+def _index_broodling_events(
+    boss_casts: list[dict[str, Any]],
+    interrupts: list[dict[str, Any]],
+    position_events: list[dict[str, Any]],
+    *,
+    damage_taken: list[dict[str, Any]],
+    deaths: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    fight_duration_ms: int | None,
+) -> _BroodlingIndex:
+    begincasts: dict[BroodlingKey, list[dict[str, Any]]] = defaultdict(list)
+    completed_casts: dict[BroodlingKey, list[dict[str, Any]]] = defaultdict(list)
+    for e in sorted(boss_casts, key=lambda e: e["timestamp"]):
+        if e.get("abilityGameID") != VISCERAL_BURST_ABILITY_ID:
+            continue
+        key = (e.get("sourceID"), e.get("sourceInstance"))
+        if e.get("type") == "begincast":
+            begincasts[key].append(e)
+        elif e.get("type") == "cast":
+            completed_casts[key].append(e)
+    kicks: dict[BroodlingKey, dict[str, Any]] = {}
+    for i in sorted(interrupts, key=lambda e: e["timestamp"]):
+        if i.get("extraAbilityGameID") == VISCERAL_BURST_ABILITY_ID:
+            kicks.setdefault((i.get("targetID"), i.get("targetInstance")), i)
+    by_type: dict[str, dict[BroodlingKey, dict[str, Any]]] = defaultdict(dict)
+    for e in position_events:
+        by_type[e["type"]][(e["targetID"], e["targetInstance"])] = e
+    hit_times: dict[int, list[int]] = defaultdict(list)
+    for e in sorted(damage_taken, key=lambda e: e["timestamp"]):
+        hit_times[e.get("targetID")].append(e["timestamp"])
+    return _BroodlingIndex(
+        begincasts=begincasts,
+        completed_casts=completed_casts,
+        kicks=kicks,
+        exact=by_type["damage"],
+        kick_casts=by_type["cast"],
+        killed=_broodling_deaths_by_add(deaths, damage_taken, actor_lookup),
+        actor_lookup=actor_lookup,
+        fight_duration_ms=fight_duration_ms,
+        player_deaths=sorted(
+            (d for d in deaths if d.get("targetID") in actor_lookup),
+            key=lambda d: d["timestamp"],
+        ),
+        hit_times=hit_times,
+    )
+
+
+def _broodling_wave_end(
+    start: int, keys: list[BroodlingKey], index: _BroodlingIndex
+) -> int:
+    """When a wave's last add was dealt with: its latest kick, completed Burst, or cast still
+    running (capped at the pull's end). An unkicked add keeps recasting, so this can run well
+    past the last spawn."""
+    times = [start]
+    for key in keys:
+        times += [e["timestamp"] for e in index.completed_casts[key]]
+        times += [
+            e["timestamp"] + VISCERAL_BURST_CAST_MS for e in index.begincasts[key]
+        ]
+        if key in index.kicks:
+            times.append(index.kicks[key]["timestamp"])
+    end = max(times)
+    if index.fight_duration_ms is not None:
+        end = min(end, index.fight_duration_ms)
+    return end
+
+
+def _broodling_dead_before(start: int, index: _BroodlingIndex) -> list[dict[str, Any]]:
+    """Players dead when a wave began. Battle rezzes aren't logged, so a player whose last
+    death before start is followed by any damage taken before start counts as rezzed."""
+    last_death: dict[int, int] = {}
+    for d in index.player_deaths:
+        if d["timestamp"] <= start:
+            last_death[d["targetID"]] = d["timestamp"]
+    dead = []
+    for target, died_at in last_death.items():
+        hits = index.hit_times.get(target, [])
+        i = bisect_right(hits, died_at)
+        if i == len(hits) or hits[i] > start:
+            actor = index.actor_lookup[target]
+            dead.append({"player": actor["name"], "class": actor["class"]})
+    return sorted(dead, key=lambda p: p["player"])
+
+
+def _broodling_died_during(
+    start: int, end: int, index: _BroodlingIndex
+) -> list[dict[str, Any]]:
+    """Every player death while a wave was live, in time order, with what killed them."""
+    return [
+        {
+            "player": index.actor_lookup[d["targetID"]]["name"],
+            "class": index.actor_lookup[d["targetID"]]["class"],
+            "timestamp_ms": d["timestamp"],
+            "ability_id": d.get("killingAbilityGameID"),
+            "ability_name": d.get("killing_ability_name"),
+            "ability_icon": d.get("killing_ability_icon"),
+        }
+        for d in index.player_deaths
+        if start <= d["timestamp"] <= end
+    ]
+
+
+def _broodling_wave_corner(
+    keys: list[BroodlingKey], index: _BroodlingIndex
+) -> str | None:
+    """The corner the bosses stood in for one wave: where most of its exactly-placed adds
+    spawned. None if no add in the wave has an exact position."""
+    corners = Counter(
+        _nearest_broodling_spot(index.exact[k]["x"], index.exact[k]["y"])[0]
+        for k in keys
+        if k in index.exact
+    )
+    return corners.most_common(1)[0][0] if corners else None
+
+
+def _broodling_phases(corners: list[str | None]) -> list[int]:
+    """Each wave's phase: 1 to start, up one whenever the bosses' corner changes. A wave whose
+    corner is unknown stays in the current phase."""
+    phases = []
+    phase = 1
+    previous = None
+    for corner in corners:
+        if corner is not None:
+            if previous is not None and corner != previous:
+                phase += 1
+            previous = corner
+        phases.append(phase)
+    return phases
+
+
+def _broodling_kick_status(
+    interrupt: dict[str, Any] | None,
+    bursts: int,
+    last_begincast_ms: int,
+    index: _BroodlingIndex,
+) -> str:
+    """ "kicked", "missed", or "pull_ended" for an add that never got a Burst off because the
+    pull ended partway through its first cast (see VISCERAL_BURST_CAST_MS)."""
+    if interrupt is not None:
+        return "kicked"
+    cast_would_end = last_begincast_ms + VISCERAL_BURST_CAST_MS
+    if (
+        bursts == 0
+        and index.fight_duration_ms is not None
+        and cast_would_end > index.fight_duration_ms
+    ):
+        return "pull_ended"
+    return "missed"
+
+
+def _broodling_add(
+    order: int, key: BroodlingKey, index: _BroodlingIndex, corner: str | None
+) -> dict[str, Any]:
+    """One Broodling's entry, minus zone_number/number_uncertain (see
+    _number_broodling_adds). Bursts only count completed casts before any kick, so a kick
+    landing on the same tick as a cast's completion isn't also counted as a Burst."""
+    interrupt = index.kicks.get(key)
+    zones, source = _broodling_zones(
+        key, index.exact, index.kick_casts, interrupt, corner
+    )
+    kicked_at = interrupt["timestamp"] if interrupt else float("inf")
+    bursts = sum(1 for e in index.completed_casts[key] if e["timestamp"] < kicked_at)
+    groups = {BROODLING_ZONE_GROUPS[z] for z in zones}
+    return {
+        "spawn_order": order,
+        "begincast_ms": index.begincasts[key][0]["timestamp"],
+        "zone": zones[0] if len(zones) == 1 else None,
+        "group": groups.pop() if len(groups) == 1 else None,
+        "zone_label": " or ".join(BROODLING_ZONE_LABELS[z] for z in zones) or "Unknown",
+        "candidate_zones": zones,
+        "position_source": source,
+        "kick": _broodling_kick_entry(
+            interrupt, index.begincasts[key], index.actor_lookup
+        ),
+        "kick_status": _broodling_kick_status(
+            interrupt, bursts, index.begincasts[key][-1]["timestamp"], index
+        ),
+        "bursts": bursts,
+        "killed": index.killed.get(key, []),
+    }
+
+
+def twin_fangs_broodling_waves(
+    boss_casts: list[dict[str, Any]],
+    interrupts: list[dict[str, Any]],
+    position_events: list[dict[str, Any]],
+    *,
+    damage_taken: list[dict[str, Any]],
+    deaths: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    fight_duration_ms: int | None,
+) -> list[dict[str, Any]]:
+    """Every Rouse the Brood wave on Mythic Twin Fangs: each Broodling in spawn order, which
+    zone it spawned in (TWIN_FANGS_BROODLING_SPOTS) and its number within that zone's group
+    (BROODLING_ZONE_GROUPS) this wave, who kicked it and how far into the cast, how many
+    Visceral Bursts it got off, and who those killed. Empty for every other boss and difficulty.
+
+    position_events is FightRawEvents.broodling_position_events; deaths and damage_taken are
+    the raw WCL lists (deaths keyed by targetID/killingAbilityGameID). An add's zone comes from
+    its own position when any hit on it carried one (position_source "exact"), else from the
+    spots in reach of its kicker ("kick_range"), limited to the corner the wave's other adds
+    spawned in. candidate_zones always lists every zone that leaves (empty when nothing's
+    known); zone is set only when there's exactly one, group whenever they share one (a kick
+    that can't tell Front left from Left melee still counts toward left melee).
+
+    phase counts boss positions: 1 for the starting corner, going up each time a wave's adds
+    spawn around a different corner than the wave before (a wave with no exactly-placed add
+    can't tell, so it stays in the current phase). The encounter's own phase transitions
+    aren't stored per pull, and the bosses moving is what changes the spots anyway.
+
+    kick carries elapsed_ms (into the cast) and remaining_ms (left of VISCERAL_BURST_CAST_MS).
+
+    kick_status is "kicked", "missed", or "pull_ended" for an unkicked add still inside its
+    first cast when the pull ended at fight_duration_ms (a wipe mid-wave, not a missed kick; an
+    add that already got a Burst off still counts as missed). kick is None unless kicked.
+
+    dead_before lists players already dead at the Rouse the Brood cast (see
+    _broodling_dead_before for battle rezzes); died_during every player death from then until
+    the wave's last add was dealt with (_broodling_wave_end), whatever killed them.
+
+    Returns [{wave, phase, timestamp_ms, kicked, missed, pull_ended, roster_size (every player
+    in the pull, alive or not, for an "alive/total" count), dead_before, died_during,
+    adds: [{spawn_order, begincast_ms, zone, group, zone_label, candidate_zones,
+    position_source, zone_number, number_uncertain, kick_status, kick, bursts, killed}, ...]},
+    ...], the three counts tallying kick_status. dead_before is [{player, class}];
+    died_during is [{player, class, timestamp_ms, ability_id, ability_name, ability_icon}].
+    """
+    rouses = sorted(
+        e["timestamp"]
+        for e in boss_casts
+        if e.get("abilityGameID") == ROUSE_THE_BROOD_ABILITY_ID
+        and e.get("type") == "cast"
+    )
+    if not rouses:
+        return []
+    index = _index_broodling_events(
+        boss_casts,
+        interrupts,
+        position_events,
+        damage_taken=damage_taken,
+        deaths=deaths,
+        actor_lookup=actor_lookup,
+        fight_duration_ms=fight_duration_ms,
+    )
+    first_begincast = {
+        key: begincasts[0]["timestamp"] for key, begincasts in index.begincasts.items()
+    }
+    ends = [*rouses[1:], float("inf")]
+    keys_by_wave = [
+        sorted(
+            (k for k, ts in first_begincast.items() if start <= ts < end),
+            key=lambda k: first_begincast[k],
+        )
+        for start, end in zip(rouses, ends)
+    ]
+    corners = [_broodling_wave_corner(keys, index) for keys in keys_by_wave]
+    waves = []
+    for number, (start, keys, corner, phase) in enumerate(
+        zip(rouses, keys_by_wave, corners, _broodling_phases(corners)), start=1
+    ):
+        adds = [
+            _broodling_add(order, key, index, corner)
+            for order, key in enumerate(keys, start=1)
+        ]
+        _number_broodling_adds(adds)
+        statuses = Counter(a["kick_status"] for a in adds)
+        waves.append(
+            {
+                "wave": number,
+                "phase": phase,
+                "timestamp_ms": start,
+                "kicked": statuses["kicked"],
+                "missed": statuses["missed"],
+                "pull_ended": statuses["pull_ended"],
+                "adds": adds,
+                "roster_size": len(actor_lookup),
+                "dead_before": _broodling_dead_before(start, index),
+                "died_during": _broodling_died_during(
+                    start, _broodling_wave_end(start, keys, index), index
+                ),
+            }
+        )
+    return waves
 
 
 # Twin Fangs-specific: Eternal Venom (debuff ability id 1290336) stacks up from several
@@ -6139,6 +6778,24 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "how many individual fails, orb explosions, and missed Group Soak assignments "
                 "that player racked up since their previous death this pull (stacks reset on "
                 "death), since that's what actually drove them to the cap."
+            ),
+        },
+        {
+            "title": "Broodling interrupts",
+            "description": (
+                "Mythic only. Each Rouse the Brood spawns 10 Broodlings, one a second, each "
+                "casting Visceral Burst until kicked. Every add is listed per set in spawn "
+                "order with the spot it spawned at, left/right from the raid's view facing the "
+                "bosses: each corner of the room has the same fixed 10 spots, a front left and "
+                "front right spot between the bosses, then 2 melee and 2 ranged running out on "
+                "each side. Adds are numbered per set within their assignment, the front spots "
+                "counting toward their side's melee (Front left melee #1, Left melee #2, ...), "
+                "with who kicked each and how far into the cast, and any Bursts it got off "
+                "and who they killed. Each set's footer counts who was alive at its start and "
+                "who died during it, expandable to names when either isn't clean. An add "
+                "kicked before anyone hit it "
+                "has no logged position of its own, so its spot is narrowed down from where its "
+                "kicker stood and the kick's reach. Shown on the Mechanics tab."
             ),
         },
     ],

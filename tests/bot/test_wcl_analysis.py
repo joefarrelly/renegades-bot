@@ -46,6 +46,8 @@ from bot.wcl_analysis import (
     serpents_bite_soaks,
     spaced_class_name,
     spectral_coils_soak_pairs,
+    broodling_position_events,
+    twin_fangs_broodling_waves,
     twin_fangs_font_soaks,
     ulatek_caustic_waves_hits,
     ulatek_egg_outside_pickups,
@@ -4755,3 +4757,491 @@ def test_twin_fangs_font_soaks_empty_without_tainted_blood() -> None:
     damage_taken = _feast_hits([[1], [2], [3]])
     sequences = group_soak_sequences(damage_taken, {}, lookup, roster)
     assert twin_fangs_font_soaks(sequences, [], damage_taken, lookup, roster) == []
+
+
+# Broodling of Ithraz (Mythic Twin Fangs): actor 189, with real north-corner spawn spots.
+BROODLING = 189
+LEFT_MELEE_SPOT = (-2628, 68403)
+RIGHT_MELEE_SPOT = (2541, 68315)
+RIGHT_RANGED_SPOT = (3822, 65371)
+FRONT_LEFT_SPOT = (-608, 69235)
+FRONT_RIGHT_SPOT = (568, 69204)
+# Standing between the bosses, a Counterspell reaches spots in several zones.
+BETWEEN_BOSSES = (0, 66000)
+BROODLING_LOOKUP = {
+    1: {"name": "Alice", "class": "Paladin"},
+    2: {"name": "Bob", "class": "Mage"},
+}
+
+
+def _rouse(ts: int) -> dict:
+    return {"timestamp": ts, "type": "cast", "abilityGameID": 1308356, "sourceID": 172}
+
+
+def _burst(ts: int, instance: int, kind: str = "begincast") -> dict:
+    return {
+        "timestamp": ts,
+        "type": kind,
+        "abilityGameID": 1308385,
+        "sourceID": BROODLING,
+        "sourceInstance": instance,
+    }
+
+
+def _broodling_kick(
+    ts: int, instance: int, source: int = 1, ability: int = 96231
+) -> dict:
+    return {
+        "timestamp": ts,
+        "type": "interrupt",
+        "sourceID": source,
+        "targetID": BROODLING,
+        "targetInstance": instance,
+        "abilityGameID": ability,
+        "ability_name": "Rebuke",
+        "ability_icon": "spell_holy_rebuke.jpg",
+        "extraAbilityGameID": 1308385,
+    }
+
+
+def _broodling_at(instance: int, spot: tuple[int, int]) -> dict:
+    return {
+        "timestamp": 0,
+        "type": "damage",
+        "targetID": BROODLING,
+        "targetInstance": instance,
+        "x": spot[0],
+        "y": spot[1],
+    }
+
+
+def _kicker_cast(
+    instance: int, spot: tuple[int, int], source: int = 1, ability: int = 96231
+) -> dict:
+    return {
+        "timestamp": 2500,
+        "type": "cast",
+        "sourceID": source,
+        "abilityGameID": ability,
+        "targetID": BROODLING,
+        "targetInstance": instance,
+        "x": spot[0],
+        "y": spot[1],
+    }
+
+
+def _broodling_waves(
+    boss_casts: list[dict],
+    interrupts: list[dict] | None = None,
+    positions: list[dict] | None = None,
+    damage: list[dict] | None = None,
+    deaths: list[dict] | None = None,
+    duration_ms: int = 600_000,
+) -> list[dict]:
+    return twin_fangs_broodling_waves(
+        boss_casts,
+        interrupts or [],
+        positions or [],
+        damage_taken=damage or [],
+        deaths=deaths or [],
+        actor_lookup=BROODLING_LOOKUP,
+        fight_duration_ms=duration_ms,
+    )
+
+
+def test_twin_fangs_broodling_waves_pull_ending_mid_cast_is_not_a_miss() -> None:
+    boss_casts = [
+        _rouse(1000),
+        _burst(2000, 1),  # kicked
+        _burst(
+            3000, 2
+        ),  # never kicked, finished a Burst, then the pull ended mid-recast
+        _burst(6000, 2, "cast"),
+        _burst(6000, 2),
+        _burst(7000, 3),  # still inside its first cast when the pull ended
+    ]
+    [wave] = _broodling_waves(
+        boss_casts, interrupts=[_broodling_kick(2500, 1)], duration_ms=8000
+    )
+    kicked, missed, cut_off = wave["adds"]
+    assert kicked["kick_status"] == "kicked"
+    assert missed["kick_status"] == "missed"
+    assert cut_off["kick_status"] == "pull_ended"
+    assert (wave["kicked"], wave["missed"], wave["pull_ended"]) == (1, 1, 1)
+
+
+def _player_death(ts: int, target: int) -> dict:
+    return {
+        "timestamp": ts,
+        "targetID": target,
+        "killingAbilityGameID": 1290336,
+        "killing_ability_name": "Eternal Venom",
+        "killing_ability_icon": "venom.jpg",
+    }
+
+
+def test_twin_fangs_broodling_waves_dead_before_and_died_during() -> None:
+    boss_casts = [_rouse(10_000), _burst(11_000, 1), _burst(12_000, 2)]
+    damage = [
+        # Bob died at 2s, then took damage at 5s: battle rezzed, alive for the set.
+        {"timestamp": 5000, "targetID": 2, "abilityGameID": 1},
+    ]
+    deaths = [
+        _player_death(1000, 1),  # Alice, never back up
+        _player_death(2000, 2),
+        _player_death(13_000, 2),  # Bob again, while the adds are still casting
+        _player_death(40_000, 1),  # long after the set: not in it
+        _player_death(12_500, 999),  # not a roster player
+    ]
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(11_500, 1), _broodling_kick(14_000, 2)],
+        damage=damage,
+        deaths=deaths,
+    )
+    assert wave["roster_size"] == 2
+    assert wave["dead_before"] == [{"player": "Alice", "class": "Paladin"}]
+    assert wave["died_during"] == [
+        {
+            "player": "Bob",
+            "class": "Mage",
+            "timestamp_ms": 13_000,
+            "ability_id": 1290336,
+            "ability_name": "Eternal Venom",
+            "ability_icon": "venom.jpg",
+        }
+    ]
+
+
+def test_twin_fangs_broodling_waves_died_during_runs_until_last_add_is_dealt_with() -> (
+    None
+):
+    # Instance 1 is never kicked and keeps recasting, so the set stays live until its last
+    # cast finishes at 20s.
+    boss_casts = [
+        _rouse(1000),
+        _burst(2000, 1),
+        _burst(5000, 1, "cast"),
+        _burst(17_000, 1),
+        _burst(20_000, 1, "cast"),
+    ]
+    deaths = [_player_death(19_000, 1), _player_death(24_000, 2)]
+    [wave] = _broodling_waves(boss_casts, deaths=deaths)
+    assert [d["player"] for d in wave["died_during"]] == ["Alice"]
+
+
+def test_twin_fangs_broodling_waves_cast_that_would_have_finished_is_a_miss() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1)]
+    # A full 3s cast fits before the pull ends at 5.5s, even if no completed cast was logged.
+    [wave] = _broodling_waves(boss_casts, duration_ms=5500)
+    assert wave["adds"][0]["kick_status"] == "missed"
+    assert (wave["missed"], wave["pull_ended"]) == (1, 0)
+
+
+def test_broodling_position_events_keeps_first_positioned_hit_per_add() -> None:
+    def hit(ts: int, resource_actor: int | None, xy: tuple[int, int] | None) -> dict:
+        event = {"timestamp": ts, "targetID": BROODLING, "targetInstance": 1}
+        if resource_actor is not None:
+            event["resourceActor"] = resource_actor
+        if xy is not None:
+            event["x"], event["y"] = xy
+        return event
+
+    damage = [
+        hit(50, 1, (1, 1)),  # resources belong to the attacker, not the add
+        hit(90, None, None),  # no position sampled
+        hit(100, 2, (10, 20)),
+        hit(200, 2, (99, 99)),
+    ]
+    assert broodling_position_events(damage, [], []) == [
+        {
+            "timestamp": 100,
+            "type": "damage",
+            "targetID": BROODLING,
+            "targetInstance": 1,
+            "x": 10,
+            "y": 20,
+        }
+    ]
+
+
+def test_broodling_position_events_matches_kicker_cast_by_source_and_instance() -> None:
+    def cast(ts: int, source: int, instance: int) -> dict:
+        return {
+            "timestamp": ts,
+            "type": "cast",
+            "sourceID": source,
+            "targetID": BROODLING,
+            "targetInstance": instance,
+            "abilityGameID": 78675,
+            "resourceActor": 1,
+            "x": ts,
+            "y": 0,
+        }
+
+    casts = [
+        cast(100, 1, 2),  # an earlier cast by the same kicker at the same add
+        cast(400, 1, 2),  # the kick itself
+        cast(450, 2, 2),  # someone else's cast at that add
+        cast(460, 1, 3),  # the kicker's cast at a different add
+        cast(900, 1, 2),  # after the interrupt
+    ]
+    interrupts = [
+        # The interrupt's ability id (Solar Beam's 97547) differs from its cast's.
+        _broodling_kick(500, 2, source=1, ability=97547),
+        {**_broodling_kick(500, 3), "extraAbilityGameID": 1286399},
+    ]
+    assert broodling_position_events([], casts, interrupts) == [
+        {
+            "timestamp": 400,
+            "type": "cast",
+            "sourceID": 1,
+            "abilityGameID": 78675,
+            "targetID": BROODLING,
+            "targetInstance": 2,
+            "x": 400,
+            "y": 0,
+        }
+    ]
+
+
+def test_twin_fangs_broodling_waves_empty_without_rouse_the_brood() -> None:
+    assert _broodling_waves([_burst(1000, 1)]) == []
+
+
+def test_twin_fangs_broodling_waves_orders_by_first_begincast_and_numbers_per_zone() -> (
+    None
+):
+    boss_casts = [
+        _rouse(1000),
+        # Instance 2 starts casting before instance 1: spawn order follows the casts.
+        _burst(2000, 2),
+        _burst(3000, 1),
+        _burst(4000, 3),
+        _burst(5000, 4),
+        _rouse(60_000),
+        _burst(61_000, 5),
+    ]
+    positions = [
+        _broodling_at(1, LEFT_MELEE_SPOT),
+        _broodling_at(2, FRONT_LEFT_SPOT),
+        _broodling_at(3, FRONT_RIGHT_SPOT),
+        # A yard off the spot still counts as it.
+        _broodling_at(4, (LEFT_MELEE_SPOT[0] + 100, LEFT_MELEE_SPOT[1])),
+        _broodling_at(5, LEFT_MELEE_SPOT),
+    ]
+    first, second = _broodling_waves(boss_casts, positions=positions)
+    # The front spots count toward their side's melee.
+    assert [(a["zone_label"], a["zone_number"]) for a in first["adds"]] == [
+        ("Front left melee", 1),
+        ("Left melee", 2),
+        ("Front right melee", 1),
+        ("Left melee", 3),
+    ]
+    assert first["adds"][0]["begincast_ms"] == 2000
+    assert first["adds"][0]["position_source"] == "exact"
+    # Numbering restarts every wave.
+    assert second["timestamp_ms"] == 60_000
+    assert [(a["zone_label"], a["zone_number"]) for a in second["adds"]] == [
+        ("Left melee", 1)
+    ]
+
+
+def test_twin_fangs_broodling_waves_kicks_bursts_and_deaths() -> None:
+    boss_casts = [
+        _rouse(1000),
+        _burst(2000, 1),
+        _burst(3000, 2),
+        _burst(5000, 2, "cast"),
+        _burst(5000, 2),
+        _burst(8000, 2, "cast"),
+    ]
+    damage = [
+        {
+            "timestamp": 5010,
+            "abilityGameID": 1308386,
+            "sourceID": BROODLING,
+            "sourceInstance": 2,
+            "targetID": 2,
+        }
+    ]
+    deaths = [{"timestamp": 5100, "targetID": 2, "killingAbilityGameID": 1308386}]
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(2800, 1)],
+        positions=[
+            _broodling_at(1, RIGHT_MELEE_SPOT),
+            _broodling_at(2, RIGHT_RANGED_SPOT),
+        ],
+        damage=damage,
+        deaths=deaths,
+    )
+    kicked, missed = wave["adds"]
+    assert (wave["kicked"], wave["missed"]) == (1, 1)
+    assert kicked["kick"]["player"] == "Alice"
+    assert kicked["kick"]["elapsed_ms"] == 800
+    assert kicked["kick"]["remaining_ms"] == 2200
+    assert kicked["kick"]["remaining_ms"] == 2200
+    assert kicked["bursts"] == 0
+    assert kicked["killed"] == []
+    assert missed["kick"] is None
+    assert missed["bursts"] == 2
+    assert missed["killed"] == [{"player": "Bob", "class": "Mage"}]
+
+
+def test_twin_fangs_broodling_waves_ignores_deaths_long_after_a_burst() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1), _burst(5000, 1, "cast")]
+    damage = [
+        {
+            "timestamp": 5010,
+            "abilityGameID": 1308386,
+            "sourceID": BROODLING,
+            "sourceInstance": 1,
+            "targetID": 2,
+        }
+    ]
+    deaths = [{"timestamp": 9000, "targetID": 2, "killingAbilityGameID": 1308386}]
+    [wave] = _broodling_waves(boss_casts, damage=damage, deaths=deaths)
+    assert wave["adds"][0]["killed"] == []
+
+
+def test_twin_fangs_broodling_waves_burst_not_counted_once_kicked() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1), _burst(5000, 1, "cast")]
+    [wave] = _broodling_waves(boss_casts, interrupts=[_broodling_kick(5000, 1)])
+    assert wave["adds"][0]["bursts"] == 0
+
+
+def test_twin_fangs_broodling_waves_phase_follows_the_bosses_corner() -> None:
+    boss_casts = [
+        _rouse(1000),
+        _burst(2000, 1),
+        _rouse(60_000),
+        _burst(61_000, 2),
+        _rouse(120_000),
+        _burst(121_000, 3),
+        _rouse(180_000),
+        _burst(181_000, 4),
+        _rouse(240_000),
+        _burst(241_000, 5),
+    ]
+    south_east_spot = (7212, 59536)
+    south_west_spot = (-4881, 55675)
+    positions = [
+        _broodling_at(1, LEFT_MELEE_SPOT),
+        _broodling_at(2, LEFT_MELEE_SPOT),
+        _broodling_at(3, south_east_spot),
+        # Instance 4 has no position: its wave stays in the current phase.
+        _broodling_at(5, south_west_spot),
+    ]
+    waves = _broodling_waves(boss_casts, positions=positions)
+    assert [w["phase"] for w in waves] == [1, 1, 2, 2, 3]
+
+
+def test_twin_fangs_broodling_waves_numbers_kick_range_add_when_group_is_known() -> (
+    None
+):
+    boss_casts = [_rouse(1000), _burst(1500, 2), _burst(2000, 1), _burst(3000, 3)]
+    # A melee kicker between the front left and left melee spots reaches both, and nothing
+    # else: which spot is unknown, but it's left melee either way.
+    between = (-1618, 68819)
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(2500, 1)],
+        positions=[
+            _broodling_at(2, LEFT_MELEE_SPOT),
+            _kicker_cast(1, between),
+            _broodling_at(3, LEFT_MELEE_SPOT),
+        ],
+    )
+    first, ambiguous, third = wave["adds"]
+    assert ambiguous["candidate_zones"] == ["front_left", "left_melee"]
+    assert ambiguous["zone"] is None
+    assert ambiguous["group"] == "left_melee"
+    assert ambiguous["zone_label"] == "Front left melee or Left melee"
+    assert ambiguous["zone_number"] == 2
+    assert (third["zone_number"], third["number_uncertain"]) == (3, False)
+
+
+def test_twin_fangs_broodling_waves_falls_back_to_kick_range() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1)]
+    # A melee kicker standing on the right melee spots can only reach right melee.
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(2500, 1)],
+        positions=[_kicker_cast(1, RIGHT_MELEE_SPOT)],
+    )
+    [add] = wave["adds"]
+    assert add["zone"] == "right_melee"
+    assert add["zone_label"] == "Right melee"
+    assert add["position_source"] == "kick_range"
+
+
+def test_twin_fangs_broodling_waves_long_range_kick_stays_ambiguous() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1)]
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(2500, 1, source=2, ability=2139)],
+        positions=[_kicker_cast(1, BETWEEN_BOSSES, source=2, ability=2139)],
+    )
+    [add] = wave["adds"]
+    assert add["zone"] is None
+    assert add["zone_number"] is None
+    assert len(add["candidate_zones"]) > 1
+    assert add["zone_label"].count(" or ") == len(add["candidate_zones"]) - 1
+
+
+def test_twin_fangs_broodling_waves_unlisted_kick_leaves_spot_unknown() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1)]
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(2500, 1, ability=12345)],
+        positions=[_kicker_cast(1, RIGHT_MELEE_SPOT, ability=12345)],
+    )
+    [add] = wave["adds"]
+    assert add["zone_label"] == "Unknown"
+    assert add["position_source"] is None
+    assert add["kick"]["player"] == "Alice"
+
+
+def test_twin_fangs_broodling_waves_unknown_spot_flags_every_later_number() -> None:
+    boss_casts = [_rouse(1000), _burst(2000, 1), _burst(3000, 2), _burst(4000, 3)]
+    # Instance 1 was never hit or kicked, so it has no position at all.
+    positions = [_broodling_at(2, LEFT_MELEE_SPOT), _broodling_at(3, RIGHT_RANGED_SPOT)]
+    [wave] = _broodling_waves(boss_casts, positions=positions)
+    unknown, left, right = wave["adds"]
+    assert unknown["zone_label"] == "Unknown"
+    assert unknown["zone_number"] is None
+    assert (left["zone_number"], left["number_uncertain"]) == (1, True)
+    assert (right["zone_number"], right["number_uncertain"]) == (1, True)
+
+
+def test_twin_fangs_broodling_waves_ambiguous_spot_only_flags_its_candidate_zones() -> (
+    None
+):
+    boss_casts = [
+        _rouse(1000),
+        _burst(1500, 4),
+        _burst(2000, 1),
+        _burst(3000, 2),
+        _burst(4000, 3),
+    ]
+    # Counterspell from out past the left ranged spots reaches only left spots.
+    far_left = (-5500, 64000)
+    positions = [
+        _kicker_cast(1, far_left, source=2, ability=2139),
+        _broodling_at(4, LEFT_MELEE_SPOT),
+        _broodling_at(2, LEFT_MELEE_SPOT),
+        _broodling_at(3, RIGHT_MELEE_SPOT),
+    ]
+    [wave] = _broodling_waves(
+        boss_casts,
+        interrupts=[_broodling_kick(2500, 1, source=2, ability=2139)],
+        positions=positions,
+    )
+    earlier, ambiguous, left, right = wave["adds"]
+    assert ambiguous["candidate_zones"] == ["left_melee", "left_ranged"]
+    # Only adds after the ambiguous one can have been shifted.
+    assert earlier["number_uncertain"] is False
+    assert (left["zone_number"], left["number_uncertain"]) == (2, True)
+    assert right["zone"] not in ambiguous["candidate_zones"]
+    assert right["number_uncertain"] is False
