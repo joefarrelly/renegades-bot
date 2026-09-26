@@ -3345,6 +3345,9 @@ def _broodling_kick_entry(
         "ability_icon": interrupt.get("ability_icon"),
         "timestamp_ms": interrupt["timestamp"],
         "elapsed_ms": interrupt["timestamp"] - started,
+        "remaining_ms": max(
+            0, started + VISCERAL_BURST_CAST_MS - interrupt["timestamp"]
+        ),
     }
 
 
@@ -3596,6 +3599,8 @@ def twin_fangs_broodling_waves(
     spawn around a different corner than the wave before (a wave with no exactly-placed add
     can't tell, so it stays in the current phase). The encounter's own phase transitions
     aren't stored per pull, and the bosses moving is what changes the spots anyway.
+
+    kick carries elapsed_ms (into the cast) and remaining_ms (left of VISCERAL_BURST_CAST_MS).
 
     kick_status is "kicked", "missed", or "pull_ended" for an unkicked add still inside its
     first cast when the pull ended at fight_duration_ms (a wipe mid-wave, not a missed kick; an
