@@ -149,7 +149,14 @@ when the occurrence began so a wipe/earlier death doesn't read as a miss) follow
 waves' class-colored player lists. (Group Soak is Ravenous Feast's knockback.) On Mythic, a "Font
 soaks" section follows it (`twin_fangs_font_soaks()`, gated on Tainted Blood being present): per
 Feast, Left/Right/Middle columns of each knocked group's Tainted Blood tick counts, flagging anyone
-whose position put them at a different group's font or who soaked without being knocked.
+whose position put them at a different group's font or who soaked without being knocked. Also
+Mythic-only, a "Broodling interrupts" section (`twin_fangs_broodling_waves()`, from
+`FightRawEvents.broodling_position_events`): per Rouse the Brood set, every Broodling in spawn
+order labelled with its spot and number within its assignment ("Left ranged #2", with the front
+spots between the bosses counting toward their side's melee), who kicked it, and
+any Visceral Bursts it got off and who they killed, with a footer counting who was alive at
+the set's start and who died during it (a `<details>` with names only when either isn't
+clean). Run over the full, untruncated pull.
 
 An "Eternal Venom" group of sections (gated on the debuff actually being present in this fight's
 `FightRawEvents.debuffs` -- data-driven, not a boss-name string match, so it's absent on any boss
@@ -309,6 +316,7 @@ from bot.tracked_abilities import CONSISTENCY_KINDS, load_tracked_abilities
 from bot.wcl_analysis import (
     COILED_ALTAR_MIND_CONTROL_ABILITY_ID,
     ETERNAL_VENOM_ABILITY_ID,
+    VISCERAL_BURST_ABILITY_ID,
     active_debuffs_at,
     actors_from_player_details,
     avoidable_damage_hits,
@@ -347,6 +355,7 @@ from bot.wcl_analysis import (
     group_soak_sequences,
     lost_explorers_mighty_thud_soaks,
     serpents_bite_soaks,
+    twin_fangs_broodling_waves,
     twin_fangs_font_soaks,
     spectral_coils_soak_pairs,
     sszorak_mutilate_soaks,
@@ -984,6 +993,8 @@ async def _fight_mechanics_context(
             "group_soak_sequences": [],
             "group_soak_death_context": {},
             "twin_fangs_font_soaks": [],
+            "twin_fangs_broodling_waves": [],
+            "twin_fangs_visceral_burst_icon": None,
             "coiled_altar_soak_sequences": [],
             "coiled_altar_soak_participation": {},
             "coiled_altar_soak_death_context": {},
@@ -1335,6 +1346,24 @@ async def _fight_mechanics_context(
     wail_of_terror_interrupts = coiled_altar_wail_of_terror_interrupts(
         raw.interrupts, raw.boss_casts, actor_lookup
     )
+    # Untruncated -- a missed kick is a missed kick no matter how many deaths came before it.
+    broodling_waves = twin_fangs_broodling_waves(
+        raw.boss_casts or [],
+        raw.interrupts or [],
+        raw.broodling_position_events or [],
+        damage_taken=raw.damage_taken,
+        deaths=raw.deaths,
+        actor_lookup=actor_lookup,
+        fight_duration_ms=fight.duration_ms,
+    )
+    visceral_burst_icon = next(
+        (
+            e.get("ability_icon")
+            for e in raw.boss_casts or []
+            if e.get("abilityGameID") == VISCERAL_BURST_ABILITY_ID
+        ),
+        None,
+    )
     # Full, untruncated raw.debuffs, same reasoning as coiled_altar_sequences above -- a missed
     # ghost is a real mistake no matter how many deaths came before.
     fixation_violations = coiled_altar_unnerving_fixation_violations(
@@ -1358,6 +1387,7 @@ async def _fight_mechanics_context(
         or has_eternal_venom
         or coiled_altar_sequences
         or wail_of_terror_interrupts
+        or broodling_waves
         or fixation_violations
         or entombed_green_circles
         or entombed_big_soaks
@@ -1389,6 +1419,8 @@ async def _fight_mechanics_context(
         "group_soak_sequences": soak_sequences,
         "group_soak_death_context": soak_death_context,
         "twin_fangs_font_soaks": font_soaks,
+        "twin_fangs_broodling_waves": broodling_waves,
+        "twin_fangs_visceral_burst_icon": visceral_burst_icon,
         "coiled_altar_soak_sequences": coiled_altar_sequences,
         "coiled_altar_soak_participation": coiled_altar_participation,
         "coiled_altar_soak_death_context": coiled_altar_death_context,

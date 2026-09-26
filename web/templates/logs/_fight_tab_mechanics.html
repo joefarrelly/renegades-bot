@@ -635,6 +635,110 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% if twin_fangs_broodling_waves %}
+  {% call collapsible_section('Broodling interrupts', truncated=false) %}
+    <p class="text-sm text-gray-400 mb-3">
+      Mythic: each Rouse the Brood spawns 10 Broodlings, one a second, each casting Visceral Burst
+      until kicked. Listed in spawn order with the spot each spawned at, numbered within its
+      assignment for the set (Left ranged #2 is the second add to spawn on the left ranged
+      spots). The front spots between the bosses count toward their side's melee, so front left,
+      then two left melee, reads Front left melee #1, Left melee #2, Left melee #3. Left and right
+      are from the raid's view facing the bosses. An add kicked before anyone hit it has no
+      position of its own, so its spot is worked out from where its kicker stood and may list
+      more than one. Phases follow the bosses: phase 1 is the starting position, and each move
+      to a new corner starts the next. Kick times are how far into the cast it landed.
+    </p>
+    <div class="space-y-4">
+      {% for phase, phase_waves in twin_fangs_broodling_waves | groupby('phase') %}
+      <div>
+        <div class="text-xs uppercase tracking-wide text-gray-400 mb-2">Phase {{ phase }}</div>
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+      {% for wave in phase_waves %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg">
+        <div class="flex items-center flex-wrap gap-x-2 gap-y-1 px-3 py-2 text-xs border-b border-gray-800">
+          <span class="font-mono text-gray-400">{{ mmss(wave.timestamp_ms) }}</span>
+          <span class="text-gray-400 uppercase tracking-wide">Set {{ wave.wave }}</span>
+          <span class="text-gray-600">&middot;</span>
+          <span class="text-gray-400">{{ wave.kicked }}/{{ wave.kicked + wave.missed }} kicked</span>
+          {% if wave.missed %}
+          <span class="text-red-400">{{ wave.missed }} missed</span>
+          {% endif %}
+          {% if wave.pull_ended %}
+          <span class="text-gray-400">pull ended mid-set</span>
+          {% endif %}
+        </div>
+        <div class="divide-y divide-gray-800">
+          {% for add in wave.adds %}
+          <div class="flex items-center gap-x-1.5 gap-y-0.5 flex-wrap px-3 py-1.5 text-sm">
+            <span class="text-gray-400 font-mono text-xs w-6 shrink-0">#{{ add.spawn_order }}</span>
+            {% if add.group %}
+            <span class="text-gray-200 {{ 'w-40 shrink-0' if add.zone }}">{{ add.zone_label }} #{{ add.zone_number }}{% if add.number_uncertain %}<span class="text-gray-400" title="An earlier add this set has an unknown spot, so this number may be one too low">?</span>{% endif %}</span>
+            {% else %}
+            <span class="text-gray-400">{{ add.zone_label }}</span>
+            {% endif %}
+            {% if add.position_source == 'kick_range' %}
+            <span class="text-gray-400 text-xs">(from kick range)</span>
+            {% endif %}
+            {% if add.kick %}
+            <span style="color: {{ class_colors.get(add.kick.class, '#ffffff') }}">{{ add.kick.player }}</span>
+            {{ ability_link(add.kick.ability_icon, add.kick.ability_id, add.kick.ability_name or 'Unknown Ability') }}
+            <span class="text-gray-400 font-mono text-xs">{{ '%.1f' | format(add.kick.elapsed_ms / 1000) }}s</span>
+            {% elif add.kick_status == 'pull_ended' %}
+            <span class="text-gray-400">Pull ended mid-cast</span>
+            {% else %}
+            <span class="text-red-400">Not kicked</span>
+            {% endif %}
+            {% if add.bursts %}
+            <span class="text-red-400">{{ add.bursts }}&times;</span>
+            {{ ability_link(twin_fangs_visceral_burst_icon, 1308385, 'Visceral Burst') }}
+            {% endif %}
+            {% if add.killed %}
+            <span class="text-red-400">killed</span>
+            {% for p in add.killed %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-400">, </span>{% endif %}{% endfor %}
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% set alive = wave.roster_size - wave.dead_before | length %}
+        {% set alive_text %}<span class="{{ 'text-red-400' if wave.dead_before else 'text-gray-400' }}">{{ alive }}/{{ wave.roster_size }} alive</span><span class="text-gray-400">, </span><span class="{{ 'text-red-400' if wave.died_during else 'text-gray-400' }}">{{ wave.died_during | length }} died during this set</span>{% endset %}
+        {% if wave.dead_before or wave.died_during %}
+        <details class="border-t border-gray-800 text-xs group/set">
+          <summary class="flex items-center gap-2 px-3 py-2 cursor-pointer list-none">
+            <svg class="w-2 h-2 text-gray-600 shrink-0 transition-transform group-open/set:rotate-90" viewBox="0 0 8 8" fill="currentColor"><path d="M1 0l6 4-6 4z"/></svg>
+            <span>{{ alive_text }}</span>
+          </summary>
+          <div class="border-t border-gray-800 px-3 py-2 space-y-1">
+            {% if wave.dead_before %}
+            <div>
+              <span class="text-gray-400">Dead before this set:</span>
+              {% for p in wave.dead_before %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}<span class="text-gray-400">, </span>{% endif %}{% endfor %}
+            </div>
+            {% endif %}
+            {% if wave.died_during %}
+            <div class="flex items-center gap-x-1.5 gap-y-0.5 flex-wrap">
+              <span class="text-gray-400">Died during this set:</span>
+              {% for d in wave.died_during %}
+              <span class="inline-flex items-center gap-1">
+                <span style="color: {{ class_colors.get(d.class, '#ffffff') }}">{{ d.player }}</span>
+                <span class="text-gray-400">(</span>{{ ability_link(d.ability_icon, d.ability_id, d.ability_name or 'Unknown') }}
+                <span class="font-mono text-gray-400">{{ mmss(d.timestamp_ms) }})</span>{% if not loop.last %}<span class="text-gray-400">,</span>{% endif %}
+              </span>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </div>
+        </details>
+        {% else %}
+        <div class="border-t border-gray-800 px-3 py-2 text-xs">{{ alive_text }}</div>
+        {% endif %}
+      </div>
+      {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if coiled_altar_soak_sequences %}
   {% call collapsible_section('Guillotine group soak', truncated=false) %}
     {% macro coiled_altar_soak_occurrence(seq) %}

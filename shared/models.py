@@ -1053,6 +1053,21 @@ class FightRawEvents(Base):
     # pulls ingested before this existed and not backfilled beyond the current season (WCL
     # archives reports after ~4 weeks, see CLAUDE.md's Warcraft Logs integration section).
     interrupts: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # Mythic Twin Fangs only (empty for every other boss/difficulty): where each Broodling of
+    # Ithraz add spawned, for bot/wcl_analysis.py:twin_fangs_broodling_waves. Two trimmed
+    # event kinds, both carrying x/y: `type == "damage"` is the first position-sampled hit on
+    # each Broodling instance (the add's own position, WCL resourceActor 2), and `type ==
+    # "cast"` is the interrupting player's own cast at a Broodling, matched to a Visceral
+    # Burst interrupt (the *kicker's* position, resourceActor 1). Broodlings never move, so
+    # one sample per add is its spawn spot. The kicker cast is a fallback for an add kicked
+    # before anything damaged it: confirmed against the live API that such an add has no event
+    # carrying its own position at all (its begincast and the interrupt carry none; the combat
+    # log only writes a unit's position on damage/heal/cast-success). Costs two small per-fight
+    # WCL fetches (target-name filtered, windowed from the first Rouse the Brood cast), only
+    # made for pulls that have one.
+    broodling_position_events: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 
