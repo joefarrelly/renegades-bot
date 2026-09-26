@@ -77,8 +77,11 @@ from sqlalchemy.orm import selectinload
 from bot.config import settings
 from bot.tracked_abilities import defensive_buffs_filter_expression
 from bot.wcl_analysis import (
+    BROODLING_NAME,
     DEATH_WINDOW_MS,
+    ROUSE_THE_BROOD_ABILITY_ID,
     analyze_fight,
+    broodling_position_events,
     distinct_ability_names,
     distinct_death_only_ability_names,
 )
@@ -227,6 +230,61 @@ def _annotate_ability_names(
             event["extra_ability_icon"] = extra_ability.get("icon")
         annotated.append(event)
     return annotated
+
+
+async def fetch_broodling_position_events(
+    client: httpx.AsyncClient,
+    token: str,
+    code: str,
+    fight_start: int,
+    fight_end: int,
+    boss_casts: list[dict],
+    interrupts: list[dict],
+) -> list[dict]:
+    """FightRawEvents.broodling_position_events for one pull, or [] (no WCL calls) unless the
+    pull has a Rouse the Brood cast -- Mythic Twin Fangs only. boss_casts/interrupts are the
+    pull's own already fight-relative lists; the result is fight-relative too.
+
+    Fetched per fight, windowed from the first Rouse the Brood to the pull's end, rather than
+    report-wide like the other event types: only Mythic Twin Fangs pulls need it, and
+    Broodlings only exist inside that window. Filtered by target name, so it's only
+    Broodling-targeted events either way (~5 WCL points per wave, confirmed against the live
+    API).
+    """
+    rouse_times = [
+        e["timestamp"]
+        for e in boss_casts
+        if e.get("abilityGameID") == ROUSE_THE_BROOD_ABILITY_ID
+    ]
+    if not rouse_times:
+        return []
+    window_start = fight_start + min(rouse_times)
+    target_filter = f'target.name = "{BROODLING_NAME}"'
+    damage = await fetch_report_events(
+        client,
+        token,
+        code,
+        "DamageDone",
+        window_start,
+        fight_end,
+        filter_expression=target_filter,
+        include_resources=True,
+    )
+    casts = await fetch_report_events(
+        client,
+        token,
+        code,
+        "Casts",
+        window_start,
+        fight_end,
+        filter_expression=target_filter,
+        include_resources=True,
+    )
+    return broodling_position_events(
+        _relative_to_fight_start(damage, fight_start),
+        _relative_to_fight_start(casts, fight_start),
+        interrupts,
+    )
 
 
 async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) -> bool:
@@ -735,6 +793,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                 ),
                 ability_lookup,
             )
+            broodling_positions = await fetch_broodling_position_events(
+                client, token, code, fight_start, fight_end, boss_casts, interrupts
+            )
             # Fetched per-fight rather than batched with the other event types above: an
             # unfiltered whole-report Healing query is 1M+ events (confirmed against the live
             # API), and even filtering by "everyone who died anywhere in the report" barely
@@ -851,6 +912,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     boss_casts=boss_casts,
                     boss_cast_ability_names=distinct_ability_names(boss_casts),
                     interrupts=interrupts,
+                    broodling_position_events=broodling_positions,
                 )
             )
             await _upsert_cast_ability_names(session, casts)
