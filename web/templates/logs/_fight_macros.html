@@ -279,8 +279,10 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   {% if hit.kind == 'untargeted_frontal' %}
   <span>Untargeted</span>
   {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
-  {% elif hit.kind == 'beam_hit' %}
+  {% elif hit.kind in ('beam_hit', 'orb_spawn') %}
   {{ ability_link(hit.icon, hit.ability_id, hit.ability) }}
+  {% elif hit.kind == 'unknown' %}
+  <span>Unknown cause</span>
   {% else %}
   <span>Wave hit</span>
   {% if hit.rode_wave %}
