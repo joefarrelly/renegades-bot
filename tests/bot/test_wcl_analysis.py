@@ -1341,15 +1341,55 @@ def test_eternal_venom_violations_flags_beam_hit_even_without_stack_gain() -> No
     assert violations[0]["timestamp_ms"] == 5000
 
 
-def test_eternal_venom_violations_flags_unexplained_gain_as_wave() -> None:
+def test_eternal_venom_violations_flags_unexplained_gain_outside_a_wave_as_unknown() -> (
+    None
+):
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
     roster = _venom_roster()
+    # No damage cause and no Stir the Depths span: not a wave, just unexplained.
     debuffs = [_venom_gain(1, 5000)]
     violations = eternal_venom_violations(debuffs, [], [], {}, actor_lookup, roster)
     assert len(violations) == 1
     assert violations[0]["player"] == "Alice"
-    assert violations[0]["kind"] == "wave"
-    assert violations[0]["rode_wave"] is False
+    assert violations[0]["kind"] == "unknown"
+
+
+def test_eternal_venom_violations_flags_orb_spawn_hit() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Alice stood where an orb landed (Caustic Deluge) and gained a stack from it.
+    debuffs = [_venom_gain(1, 5001)]
+    damage_taken = [
+        {
+            "targetID": 1,
+            "abilityGameID": 1289994,
+            "timestamp": 5000,
+            "ability_name": "Caustic Deluge",
+            "ability_icon": "deluge.jpg",
+        }
+    ]
+    violations = eternal_venom_violations(
+        debuffs, damage_taken, [], {}, actor_lookup, roster
+    )
+    assert [(v["player"], v["kind"], v["gained"]) for v in violations] == [
+        ("Alice", "orb_spawn", True)
+    ]
+    assert violations[0]["ability"] == "Caustic Deluge"
+
+
+def test_eternal_venom_violations_ignores_beam_hit_the_player_was_immune_to() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Alice (a Death Knight) is immune to the beam via Anti-Magic Shell: hitType 10, 0 damage,
+    # no stack. Bob takes a normal beam hit.
+    damage_taken = [
+        {"targetID": 1, "abilityGameID": 1294605, "timestamp": 5000, "hitType": 10},
+        {"targetID": 2, "abilityGameID": 1294605, "timestamp": 5000, "hitType": 1},
+    ]
+    violations = eternal_venom_violations(
+        [_venom_gain(2, 5000)], damage_taken, [], {}, actor_lookup, roster
+    )
+    assert [(v["player"], v["kind"]) for v in violations] == [("Bob", "beam_hit")]
 
 
 def test_eternal_venom_violations_single_push_is_not_rode_wave() -> None:
@@ -1535,13 +1575,15 @@ def test_caustic_globule_soak_counts_include_death_orbs_outside_any_wave() -> No
 
 def test_eternal_venom_stack_causes_labels_expected_gains_too() -> None:
     actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
-    # Alice: an orb soak, a snake spawn, then a gain with no damage cause (a wave hit). Bob: a
-    # Corrosive Spit that was cast at him. Only the wave is a violation, but every gain is
-    # attributed.
+    # Alice: an orb soak, a snake spawn, then a gain with no damage cause while being pushed by
+    # a wave (a wave hit). Bob: a Corrosive Spit that was cast at him. Only the wave is a
+    # violation, but every gain is attributed.
     debuffs = [
         _venom_gain(1, 1000),
         _venom_gain(1, 2000, stack=2),
+        _stir_event(1, 2980, "applydebuff"),
         _venom_gain(1, 3000, stack=3),
+        _stir_event(1, 3300, "removedebuff"),
         _venom_gain(2, 4000),
     ]
     damage_taken = [
@@ -1597,7 +1639,9 @@ def test_caustic_globule_set_stack_histories_flags_players_over_set_number_plus_
     debuffs = [
         _venom_gain(1, 13000),
         _venom_gain(1, 13500, stack=2),
+        _stir_event(1, 13980, "applydebuff"),
         _venom_gain(1, 14000, stack=3),
+        _stir_event(1, 14300, "removedebuff"),
         _venom_gain(1, 30000, stack=4),
         _venom_gain(2, 13000),
         _venom_gain(2, 14500, stack=2),

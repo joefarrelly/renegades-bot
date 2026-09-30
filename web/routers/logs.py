@@ -166,8 +166,8 @@ but Twin Fangs), each summary followed by its collapsed-by-default details:
 - "Fails details": every flagged stack gain from `eternal_venom_violations()` grouped by player
   (orb_exploded excluded), same grouped/sorted-by-hit-count shape as the Avoidable tab's
   `avoidable_by_player`, each group additionally carrying `kind_counts` (a `Counter` of that
-  player's hits by `kind`, rendered as "wave"/"add line" (untargeted_frontal)/"intermission beam"
-  (beam_hit) counts next to the hit total) so a repeat offender's failure pattern is visible
+  player's hits by `kind`, rendered as "wave"/"orb spawn"/"add line" (untargeted_frontal)/
+  "intermission beam" (beam_hit)/"unknown cause" counts next to the hit total) so a repeat offender's failure pattern is visible
   without opening every chip, with each hit shown as a `venom_hit_chip`, followed by a "Not hit"
   line (`eternal_venom_clean_players`).
 - "Orb soaks": per-player total orbs soaked (`caustic_globule_soak_counts`, death-dropped orbs
@@ -1562,6 +1562,7 @@ async def _fight_view_context(
         **mechanics,
         "max_deaths": max_deaths,
         "wave_hit_totals": single_pull_summary["wave_hit_totals"],
+        "orb_spawn_totals": single_pull_summary["orb_spawn_totals"],
         "untargeted_frontal_totals": single_pull_summary["untargeted_frontal_totals"],
         "beam_hit_totals": single_pull_summary["beam_hit_totals"],
         "group_soak_missed_totals": single_pull_summary["group_soak_missed_totals"],
@@ -1662,10 +1663,11 @@ def _aggregate_boss_summary(
     ]
 
     # Fails: a boss-wide "at a glance" set of cards, not scoped to one mechanic's own section
-    # below -- Wave hits, Untargeted add line, and Intermission beam are Eternal Venom's three
-    # individual-fail kinds (the same ones eternal_venom_fails_totals breaks down together in
-    # detail further down), kept as separate cards rather than one merged count since they're
-    # different mistakes with different fixes (positioning, target awareness, dodging), not
+    # below -- Wave hits, Orb spawn, Untargeted add line, and Intermission beam are Eternal
+    # Venom's individual-fail kinds (the same ones eternal_venom_fails_totals breaks down
+    # together in detail further down; "unknown" is left to that breakdown), kept as separate
+    # cards rather than one merged count since they're different mistakes with different fixes
+    # (positioning, target awareness, dodging), not
     # interchangeable. Missed Soak is Group Soak's "missed all three" count -- a completely
     # separate, required-participation mechanic (every raider must soak one every time it
     # fires), not an avoidable hit, so it does not belong mixed into any of the Eternal Venom
@@ -1690,6 +1692,7 @@ def _aggregate_boss_summary(
         )
 
     wave_hit_totals = _roster_complete_kind_totals("wave")
+    orb_spawn_totals = _roster_complete_kind_totals("orb_spawn")
     untargeted_frontal_totals = _roster_complete_kind_totals("untargeted_frontal")
     beam_hit_totals = _roster_complete_kind_totals("beam_hit")
 
@@ -1982,6 +1985,7 @@ def _aggregate_boss_summary(
         "ulatek_egg_totals": ulatek_egg_totals,
         "has_group_soak": has_group_soak,
         "wave_hit_totals": wave_hit_totals,
+        "orb_spawn_totals": orb_spawn_totals,
         "untargeted_frontal_totals": untargeted_frontal_totals,
         "beam_hit_totals": beam_hit_totals,
         "group_soak_missed_totals": group_soak_missed_totals,

@@ -12,9 +12,10 @@
 {% set labels = {
   'orb_soak': 'Orb soak', 'snake_aoe': 'Snake spawn', 'targeted_frontal': 'Targeted add line',
   'untargeted_frontal': 'Untargeted add line', 'orb_exploded': 'Orb explosion',
+  'orb_spawn': 'Orb spawn',
   'beam_hit': 'Intermission beam', 'wave': 'Wave hit', 'group_soak': 'Group Soak',
   'missed_group_soak': 'Missed group soak', 'cleared': 'Cleared', 'unknown': 'Unknown cause'} %}
-{% set mistake_kinds = ['untargeted_frontal', 'orb_exploded', 'beam_hit', 'wave',
+{% set mistake_kinds = ['untargeted_frontal', 'orb_exploded', 'orb_spawn', 'beam_hit', 'wave',
   'missed_group_soak', 'unknown'] %}
 {% set chip_bg = 'bg-red-950/60 ring-1 ring-red-700' if history and history.over_cap else 'bg-gray-800/60' %}
 {% if history %}
@@ -50,7 +51,8 @@
   {% if has_eternal_venom %}
   {% call collapsible_section('Fails', truncated=true) %}
     {{ venom_fails.fails_cards(
-      wave_hit_totals, untargeted_frontal_totals, beam_hit_totals, class_colors,
+      wave_hit_totals, orb_spawn_totals, untargeted_frontal_totals, beam_hit_totals,
+      class_colors,
       group_soak_missed_totals=(group_soak_missed_totals if group_soak_sequences else none),
       hide_zero=True
     ) }}
