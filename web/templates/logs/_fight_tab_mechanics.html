@@ -13,8 +13,9 @@
   'orb_soak': 'Orb soak', 'snake_aoe': 'Snake spawn', 'targeted_frontal': 'Targeted add line',
   'untargeted_frontal': 'Untargeted add line', 'orb_exploded': 'Orb explosion',
   'beam_hit': 'Intermission beam', 'wave': 'Wave hit', 'group_soak': 'Group Soak',
-  'cleared': 'Cleared', 'unknown': 'Unknown cause'} %}
-{% set mistake_kinds = ['untargeted_frontal', 'orb_exploded', 'beam_hit', 'wave', 'unknown'] %}
+  'missed_group_soak': 'Missed group soak', 'cleared': 'Cleared', 'unknown': 'Unknown cause'} %}
+{% set mistake_kinds = ['untargeted_frontal', 'orb_exploded', 'beam_hit', 'wave',
+  'missed_group_soak', 'unknown'] %}
 {% set chip_bg = 'bg-red-950/60 ring-1 ring-red-700' if history and history.over_cap else 'bg-gray-800/60' %}
 {% if history %}
 <details class="rounded text-sm group/chip {{ chip_bg }}">

@@ -1626,7 +1626,9 @@ def test_caustic_globule_set_stack_histories_flags_players_over_set_number_plus_
         }
     ]
     causes = eternal_venom_stack_causes(debuffs, damage_taken, [], actor_lookup)
-    histories = caustic_globule_set_stack_histories(waves, debuffs, causes, roster)[1]
+    histories = caustic_globule_set_stack_histories(waves, debuffs, causes, roster, [])[
+        1
+    ]
     assert {name: (h["stacks"], h["over_cap"]) for name, h in histories.items()} == {
         "Alice": (3, True),
         "Bob": (2, False),
@@ -1664,7 +1666,9 @@ def test_caustic_globule_set_stack_histories_labels_group_soak_removals() -> Non
         }
     ]
     causes = eternal_venom_stack_causes(debuffs, [], [], actor_lookup)
-    histories = caustic_globule_set_stack_histories(waves, debuffs, causes, roster)[2]
+    histories = caustic_globule_set_stack_histories(waves, debuffs, causes, roster, [])[
+        2
+    ]
     # Only players alive for the set (soaks + not_soaked) get a history.
     assert list(histories) == ["Bob"]
     bob = histories["Bob"]
@@ -1695,7 +1699,7 @@ def test_caustic_globule_set_stack_histories_last_stack_removal_is_group_soak() 
         }
     ]
     causes = eternal_venom_stack_causes(debuffs, [], [], actor_lookup)
-    alice = caustic_globule_set_stack_histories(waves, debuffs, causes, roster)[1][
+    alice = caustic_globule_set_stack_histories(waves, debuffs, causes, roster, [])[1][
         "Alice"
     ]
     assert [(e["kind"], e["delta"], e["stacks"]) for e in alice["events"]][1] == (
@@ -1703,6 +1707,45 @@ def test_caustic_globule_set_stack_histories_last_stack_removal_is_group_soak() 
         -1,
         0,
     )
+
+
+def test_caustic_globule_set_stack_histories_lists_missed_group_soaks() -> None:
+    actor_lookup = build_actor_lookup(VENOM_ROSTER_ACTORS)
+    roster = _venom_roster()
+    # Bob has 2 stacks when a Group Soak comes round at 4000 and he isn't hit by any of its
+    # waves: listed as a 0-delta fail at 4000 carrying his running count. A second missed Group
+    # Soak after the set's end isn't part of this set's history.
+    debuffs = [
+        _venom_gain(2, 1000),
+        _venom_gain(2, 2000, stack=2),
+        _venom_gain(2, 5000, stack=3),
+    ]
+    waves = [
+        {
+            "number": 1,
+            "timestamp_ms": 5000,
+            "end_ms": 6000,
+            "soaks": [{"player": "Bob"}],
+            "not_soaked": [],
+            "dead": [],
+        }
+    ]
+    soak_sequences = [
+        {"start_timestamp_ms": 4000, "missed_entirely": [{"player": "Bob"}]},
+        {"start_timestamp_ms": 60000, "missed_entirely": [{"player": "Bob"}]},
+    ]
+    causes = eternal_venom_stack_causes(debuffs, [], [], actor_lookup)
+    bob = caustic_globule_set_stack_histories(
+        waves, debuffs, causes, roster, soak_sequences
+    )[1]["Bob"]
+    assert [(e["timestamp_ms"], e["delta"], e["stacks"]) for e in bob["events"]] == [
+        (1000, 1, 1),
+        (2000, 1, 2),
+        (4000, 0, 2),
+        (5000, 1, 3),
+    ]
+    assert bob["events"][2]["kind"] == "missed_group_soak"
+    assert (bob["stacks"], bob["over_cap"]) == (3, True)
 
 
 def test_eternal_venom_orb_explosions_groups_nearby_hits_into_one_occurrence() -> None:

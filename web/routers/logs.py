@@ -177,8 +177,8 @@ but Twin Fangs), each summary followed by its collapsed-by-default details:
   so it's never attributed to any one player), then one card per orb set
   (`caustic_globule_soak_waves`, numbered "Orb set N", death-orb clusters excluded). On Mythic
   only, every player chip in a set card expands into that player's history of every stack
-  gained/removed and its cause, and anyone who came out of the set over N + 1 stacks is
-  highlighted (`caustic_globule_set_stack_histories`).
+  gained/removed and its cause (plus any Group Soak they missed entirely, as a red 0), and anyone
+  who came out of the set over N + 1 stacks is highlighted (`caustic_globule_set_stack_histories`).
 
 Positions tab
 -------------
@@ -1305,6 +1305,7 @@ async def _fight_mechanics_context(
                 debuffs, damage_taken, corrosive_spit_casts, actor_lookup
             ),
             roster,
+            soak_sequences,
         )
         if fight.difficulty == "Mythic"
         else {}

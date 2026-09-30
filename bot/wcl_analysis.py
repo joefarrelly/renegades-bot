@@ -4132,6 +4132,7 @@ def caustic_globule_set_stack_histories(
     debuffs: list[dict[str, Any]],
     stack_causes: list[dict[str, Any]],
     roster: list[dict[str, Any]],
+    soak_sequences: list[dict[str, Any]],
 ) -> dict[int, dict[str, dict[str, Any]]]:
     """Every player's Eternal Venom stack history at the end of each orb set, checked against
     Mythic Twin Fangs' per-set stack budget: nobody should come out of orb set N carrying more
@@ -4150,9 +4151,16 @@ def caustic_globule_set_stack_histories(
     which never matter here since a dead player's count at the set's end is 0), otherwise
     "cleared" (a death).
 
+    A Group Soak the player was alive for but got hit by none of its three waves (a
+    group_soak_sequences `missed_entirely` entry, from soak_sequences) is also listed, as a
+    "missed_group_soak" event with delta 0 at that occurrence's first wave: it's the stack they
+    should have had taken off, so it counts as a fail in the timeline even though the count
+    itself doesn't move.
+
     Returns {wave number: {player name: {stacks, cap, over_cap, events: [{timestamp_ms, kind,
     ability, ability_id, icon, rode_wave, delta, stacks}, ...]}}}. over_cap is stacks > cap.
-    delta is +1/-1 (or the drop to 0 for "cleared"), stacks the running count after the event.
+    delta is +1/-1 (or the drop to 0 for "cleared", or 0 for "missed_group_soak"), stacks the
+    running count after the event.
     """
     cause_by_gain = {
         (c["player"], c["timestamp_ms"]): c for c in stack_causes if c["gained"]
@@ -4161,6 +4169,10 @@ def caustic_globule_set_stack_histories(
     for e in sorted(debuffs, key=lambda e: e["timestamp"]):
         if e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID:
             history_by_id[e["targetID"]].append(e)
+    missed_soaks_by_player: dict[str, list[int]] = defaultdict(list)
+    for sequence in soak_sequences:
+        for p in sequence["missed_entirely"]:
+            missed_soaks_by_player[p["player"]].append(sequence["start_timestamp_ms"])
 
     histories: dict[int, dict[str, dict[str, Any]]] = {}
     for wave in soak_waves:
@@ -4176,6 +4188,10 @@ def caustic_globule_set_stack_histories(
             history = [e for e in history_by_id[r["id"]] if e["timestamp"] <= set_end]
             events = _eternal_venom_stack_events(history, r["name"], cause_by_gain)
             stacks = events[-1]["stacks"] if events else 0
+            events = _with_missed_group_soaks(
+                events,
+                [t for t in missed_soaks_by_player[r["name"]] if t <= set_end],
+            )
             by_player[r["name"]] = {
                 "stacks": stacks,
                 "cap": cap,
@@ -4184,6 +4200,37 @@ def caustic_globule_set_stack_histories(
             }
         histories[wave["number"]] = by_player
     return histories
+
+
+def _with_missed_group_soaks(
+    events: list[dict[str, Any]], missed_at: list[int]
+) -> list[dict[str, Any]]:
+    """events with a delta-0 "missed_group_soak" entry merged in at each of missed_at, carrying
+    the running stack count at that moment (see caustic_globule_set_stack_histories).
+    """
+    merged = list(events)
+    for timestamp_ms in missed_at:
+        stacks = next(
+            (
+                e["stacks"]
+                for e in reversed(events)
+                if e["timestamp_ms"] <= timestamp_ms
+            ),
+            0,
+        )
+        merged.append(
+            {
+                "timestamp_ms": timestamp_ms,
+                "kind": "missed_group_soak",
+                "ability": None,
+                "ability_id": None,
+                "icon": None,
+                "rode_wave": False,
+                "delta": 0,
+                "stacks": stacks,
+            }
+        )
+    return sorted(merged, key=lambda e: e["timestamp_ms"])
 
 
 def _eternal_venom_stack_events(
