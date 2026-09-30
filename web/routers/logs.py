@@ -311,7 +311,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer, selectinload
 
 from bot.assignment_notes import parse_assignment_note
-from bot.cogs.logs import ingest_report
+from bot.cogs.logs import delete_fights, ingest_report
 from bot.tracked_abilities import CONSISTENCY_KINDS, load_tracked_abilities
 from bot.wcl_analysis import (
     COILED_ALTAR_MIND_CONTROL_ABILITY_ID,
@@ -2647,10 +2647,7 @@ async def delete_report(
     fight_ids = list(
         await session.scalars(select(Fight.id).where(Fight.report_id == report_id))
     )
-    await session.execute(
-        delete(FightRawEvents).where(FightRawEvents.fight_id.in_(fight_ids))
-    )
-    await session.execute(delete(Fight).where(Fight.report_id == report_id))
+    await delete_fights(session, fight_ids)
     # Marked ignored rather than deleted outright: the report still exists on WCL, so a hard
     # delete would just have the next raid-night poll re-ingest it from scratch.
     report.ignored = True

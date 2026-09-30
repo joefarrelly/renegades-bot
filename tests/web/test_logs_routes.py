@@ -14,9 +14,21 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.models import Fight, FightRawEvents, WarcraftLogsReport
+from shared.models import (
+    Boss,
+    BossPositionWindow,
+    Expansion,
+    Fight,
+    FightAbilityUsage,
+    FightPositionCapture,
+    FightRawEvents,
+    Season,
+    Tier,
+    WarcraftLogsReport,
+)
 from web.deps import get_session, require_officer, require_super_admin
 from web.main import app
 from web.routers import logs
@@ -500,3 +512,69 @@ async def test_fight_tab_unknown_pull_404(session: AsyncSession) -> None:
     async with _client(session) as client:
         resp = await client.get(f"/logs/{report.id}/fights/999/tab/details")
     assert resp.status_code == 404
+
+
+async def _add_position_capture(session: AsyncSession, fight_id: int) -> None:
+    uniq = str(abs(hash(object())) % 10**9)
+    expansion = Expansion(name=f"Exp {uniq}", slug=f"exp-{uniq}")
+    session.add(expansion)
+    await session.flush()
+    season = Season(expansion_id=expansion.id, name="Season 1", slug=f"s1-{uniq}")
+    session.add(season)
+    await session.flush()
+    tier = Tier(
+        expansion_id=expansion.id,
+        name=f"Raid {uniq}",
+        slug=f"raid-{uniq}",
+        season_id=season.id,
+        order=0,
+    )
+    session.add(tier)
+    await session.flush()
+    boss = Boss(tier_id=tier.id, name=f"Boss {uniq}", order=1)
+    session.add(boss)
+    await session.flush()
+    window = BossPositionWindow(
+        boss_id=boss.id, label="Pull", start_phase_id=1, end_phase_id=1
+    )
+    session.add(window)
+    await session.flush()
+    session.add(
+        FightPositionCapture(
+            fight_id=fight_id,
+            window_id=window.id,
+            start_ms=0,
+            end_ms=1000,
+            bounding_box={"minX": 0, "minY": 0, "maxX": 1, "maxY": 1},
+            samples=[],
+        )
+    )
+    await session.flush()
+
+
+async def test_delete_report_removes_pulls_with_positions_and_ability_usage(
+    session: AsyncSession,
+) -> None:
+    # Regression: a pull with a cached position capture (or ability-usage row) made the report
+    # delete 500 on the fight_position_captures -> fights FK, since only FightRawEvents was
+    # cleared before the Fight rows.
+    report = await _make_report_with_pull(session, with_raw_events=True)
+    fight_id = await session.scalar(
+        select(Fight.id).where(Fight.report_id == report.id)
+    )
+    await _add_position_capture(session, fight_id)
+    session.add(FightAbilityUsage(fight_id=fight_id, usage=[]))
+    await session.flush()
+
+    async with _client(session) as client:
+        resp = await client.post(f"/logs/{report.id}/delete")
+    assert resp.status_code == 303
+
+    for model in (Fight, FightRawEvents, FightAbilityUsage, FightPositionCapture):
+        column = model.id if model is Fight else model.fight_id
+        count = await session.scalar(
+            select(func.count()).select_from(model).where(column == fight_id)
+        )
+        assert count == 0, model.__name__
+    await session.refresh(report)
+    assert report.ignored is True

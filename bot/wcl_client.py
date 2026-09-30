@@ -41,6 +41,7 @@ live API, not obvious from the docs:
 """
 
 from base64 import b64encode
+from time import monotonic
 from typing import Any
 
 import httpx
@@ -55,7 +56,23 @@ class ReportArchivedError(RuntimeError):
     """Report content is archived and only accessible via the subscriber /user API."""
 
 
+# Refetch this long before WCL's stated expiry, so a token never lapses mid-poll.
+_TOKEN_EXPIRY_MARGIN_S = 300
+
+_cached_token: str | None = None
+_cached_token_expires_at = 0.0
+
+
 async def get_token() -> str:
+    """Returns a cached client-credentials token, fetching a new one only once it nears expiry.
+
+    The raid-night poller calls this every tick (as often as every 10s while a report is live),
+    and fetching a fresh token each time got WCL's token endpoint to 429 the poller mid-raid.
+    The cache is per process, so the bot and web containers each hold their own.
+    """
+    global _cached_token, _cached_token_expires_at
+    if _cached_token is not None and monotonic() < _cached_token_expires_at:
+        return _cached_token
     credentials = b64encode(
         f"{settings.warcraftlogs_client_id}:{settings.warcraftlogs_client_secret}".encode()
     ).decode()
@@ -66,7 +83,10 @@ async def get_token() -> str:
             data={"grant_type": "client_credentials"},
         )
         resp.raise_for_status()
-        return resp.json()["access_token"]
+    body = resp.json()
+    _cached_token = body["access_token"]
+    _cached_token_expires_at = monotonic() + body["expires_in"] - _TOKEN_EXPIRY_MARGIN_S
+    return _cached_token
 
 
 async def graphql(
