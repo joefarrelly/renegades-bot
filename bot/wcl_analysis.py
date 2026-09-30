@@ -3692,6 +3692,11 @@ CAUSTIC_GLOBULE_ABILITY_ID = 1289201
 CAUSTIC_GLOBULE_EXPLOSION_ABILITY_ID = 1290338
 # Venomous Emergence: a snake add spawning hits and stacks everyone at once, always expected.
 VENOMOUS_EMERGENCE_ABILITY_ID = 1308122
+# Caustic Deluge: an orb landing as it spawns, hitting whoever's standing where it lands -- a
+# mistake. Confirmed against report k6Pfz8KrbwCB3TFQ's 24 Mythic pulls: every one of its 112
+# hits on a player gave a stack, 1-3 players at a time, about 2s before that orb wave's first
+# soak. Before it was matched here, all of these fell through to the leftover "wave" bucket.
+CAUSTIC_DELUGE_ABILITY_ID = 1289994
 # Corrosive Spit: a Spawn of Vexhul add's frontal, expected only for the player it was actually
 # cast at (FightRawEvents.corrosive_spit_casts) -- anyone else caught in the cone is a mistake.
 CORROSIVE_SPIT_DAMAGE_ABILITY_ID = 1293295
@@ -3700,6 +3705,11 @@ CORROSIVE_SPIT_DAMAGE_ABILITY_ID = 1293295
 # doesn't always produce its own stack-gain event (confirmed against a live report: some Vile
 # Flood hits have no nearby stack-gain event at all).
 VILE_FLOOD_ABILITY_ID = 1294605
+# WCL's hitType for a hit the target was immune to. A Death Knight's Anti-Magic Shell makes Vile
+# Flood land as one of these: no damage and no stack (confirmed against report
+# k6Pfz8KrbwCB3TFQ, 26 of 31 Death Knight Vile Flood hits), so it's a correctly-handled beam,
+# not a fail.
+WCL_HIT_TYPE_IMMUNE = 10
 # Stir the Depths: the debuff a player carries while actively being pushed by a wave (damage id
 # 1292806, debuff id below -- same "one display name, two ids" pattern as CAUSTIC_GLOBULE_ABILITY_ID/
 # CAUSTIC_GLOBULE_EXPLOSION_ABILITY_ID). Used to confirm a leftover unmatched stack gain is really
@@ -3784,7 +3794,8 @@ def eternal_venom_violations(
 ) -> list[dict[str, Any]]:
     """Every Eternal Venom stack gain that shouldn't have happened, for Twin Fangs: every
     eternal_venom_stack_causes entry whose kind isn't in ETERNAL_VENOM_EXPECTED_KINDS, i.e. kind
-    one of "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave". Empty for every other boss.
+    one of "orb_exploded"/"orb_spawn"/"untargeted_frontal"/"beam_hit"/"wave"/"unknown". Empty
+    for every other boss.
     """
     return [
         c
@@ -3806,17 +3817,19 @@ def eternal_venom_stack_causes(
 
     Each stack-gain event (applydebuff or applydebuffstack) is matched, in priority order, to
     the nearest cause within ETERNAL_VENOM_MATCH_WINDOW_MS for the same player: a solo orb soak,
-    an orb-explode cluster, a snake-spawn AoE tick, or a Corrosive Spit hit (split into
-    correctly-targeted vs. not, using corrosive_spit_casts). Vile Flood hits are checked
-    directly rather than via matching (see VILE_FLOOD_ABILITY_ID) and always included. Whatever
-    stack-gain events remain unmatched after all of that are "wave" hits, confirmed against an
-    active Stir the Depths debuff span (see STIR_THE_DEPTHS_DEBUFF_ABILITY_ID) rather than by
-    elimination alone. Returns one entry per player-hit: {player, class, kind, ability,
-    ability_id, icon, timestamp_ms, gained, rode_wave (wave only)}, kind one of
-    "orb_soak"/"snake_aoe"/"targeted_frontal" (ETERNAL_VENOM_EXPECTED_KINDS) or
-    "orb_exploded"/"untargeted_frontal"/"beam_hit"/"wave". gained is whether a stack-gain event
-    was actually matched to the hit (timestamp_ms is then the gain's): an explosion or Vile
-    Flood hit at the stack cap has none, and expected kinds are only ever included when gained.
+    an orb-explode cluster, a snake-spawn AoE tick, an orb landing on its spawn (Caustic
+    Deluge), or a Corrosive Spit hit (split into correctly-targeted vs. not, using
+    corrosive_spit_casts). Vile Flood hits are checked directly rather than via matching (see
+    VILE_FLOOD_ABILITY_ID) and always included, except ones the player was immune to (see
+    WCL_HIT_TYPE_IMMUNE). Whatever stack-gain events remain unmatched after all of that are
+    "wave" hits if the player had an active Stir the Depths debuff span at the time (see
+    STIR_THE_DEPTHS_DEBUFF_ABILITY_ID), otherwise "unknown". Returns one entry per player-hit:
+    {player, class, kind, ability, ability_id, icon, timestamp_ms, gained, rode_wave (wave
+    only)}, kind one of "orb_soak"/"snake_aoe"/"targeted_frontal"
+    (ETERNAL_VENOM_EXPECTED_KINDS) or "orb_exploded"/"orb_spawn"/"untargeted_frontal"/
+    "beam_hit"/"wave"/"unknown". gained is whether a stack-gain event was actually matched to
+    the hit (timestamp_ms is then the gain's): an explosion, orb spawn or Vile Flood hit at the
+    stack cap has none, and expected kinds are only ever included when gained.
     rode_wave is True for a "wave" hit that shares its Stir the Depths span with another stack
     gain -- i.e. the player stayed inside a wave through more than one push instead of moving
     out after the first.
@@ -3836,6 +3849,7 @@ def eternal_venom_stack_causes(
             CAUSTIC_GLOBULE_ABILITY_ID,
             CAUSTIC_GLOBULE_EXPLOSION_ABILITY_ID,
             VENOMOUS_EMERGENCE_ABILITY_ID,
+            CAUSTIC_DELUGE_ABILITY_ID,
             CORROSIVE_SPIT_DAMAGE_ABILITY_ID,
             VILE_FLOOD_ABILITY_ID,
         )
@@ -3900,6 +3914,15 @@ def eternal_venom_stack_causes(
         if hit.get("abilityGameID") == VENOMOUS_EMERGENCE_ABILITY_ID:
             add_expected("snake_aoe", hit, consume(hit["targetID"], hit["timestamp"]))
 
+    # Orb landing on its spawn: always a mistake, for every player it hits.
+    for hit in damage_taken:
+        if hit.get("abilityGameID") != CAUSTIC_DELUGE_ABILITY_ID:
+            continue
+        gain = consume(hit["targetID"], hit["timestamp"])
+        actor = actor_lookup.get(hit["targetID"])
+        if actor:
+            causes.append(entry("orb_spawn", actor, hit, gain))
+
     # Corrosive Spit: expected only if a same-(sourceID, sourceInstance) cast event actually
     # targeted this player.
     casts_by_instance: dict[tuple[Any, Any], list[dict[str, Any]]] = defaultdict(list)
@@ -3927,20 +3950,24 @@ def eternal_venom_stack_causes(
         if actor:
             causes.append(entry("untargeted_frontal", actor, hit, gain))
 
-    # Vile Flood: always a mistake, checked directly rather than via stack matching (a capped
-    # stack count means not every hit produces its own stack-gain event).
+    # Vile Flood: always a mistake unless the player was immune, checked directly rather than
+    # via stack matching (a capped stack count means not every hit produces its own stack-gain
+    # event).
     for hit in damage_taken:
-        if hit.get("abilityGameID") != VILE_FLOOD_ABILITY_ID:
+        if (
+            hit.get("abilityGameID") != VILE_FLOOD_ABILITY_ID
+            or hit.get("hitType") == WCL_HIT_TYPE_IMMUNE
+        ):
             continue
         gain = consume(hit["targetID"], hit["timestamp"])
         actor = actor_lookup.get(hit["targetID"])
         if actor:
             causes.append(entry("beam_hit", actor, hit, gain))
 
-    # Whatever's left over is a wave hit: confirmed against an active Stir the Depths span (see
-    # STIR_THE_DEPTHS_DEBUFF_ABILITY_ID's comment) rather than assumed by elimination alone.
-    # rode_wave flags a stack gain that shares its span with another one, i.e. more than one
-    # stack came from a single continuous push.
+    # Whatever's left over is a wave hit if it landed inside a Stir the Depths span (see
+    # STIR_THE_DEPTHS_DEBUFF_ABILITY_ID's comment), otherwise an unknown cause rather than a wave
+    # assumed by elimination. rode_wave flags a stack gain that shares its span with another
+    # one, i.e. more than one stack came from a single continuous push.
     stir_intervals = build_debuff_intervals_by_id(debuffs)
     for target_id, pool in unmatched_by_target.items():
         actor = actor_lookup.get(target_id)
@@ -3952,8 +3979,11 @@ def eternal_venom_stack_causes(
         ]
         span_counts = Counter(s for s in matched_spans if s is not None)
         for gain, span in zip(pool, matched_spans):
+            if span is None:
+                causes.append(entry("unknown", actor, gain, gain))
+                continue
             v = entry("wave", actor, gain, gain)
-            v["rode_wave"] = span is not None and span_counts[span] > 1
+            v["rode_wave"] = span_counts[span] > 1
             causes.append(v)
 
     causes.sort(key=lambda v: v["timestamp_ms"])
@@ -4132,6 +4162,7 @@ def caustic_globule_set_stack_histories(
     debuffs: list[dict[str, Any]],
     stack_causes: list[dict[str, Any]],
     roster: list[dict[str, Any]],
+    soak_sequences: list[dict[str, Any]],
 ) -> dict[int, dict[str, dict[str, Any]]]:
     """Every player's Eternal Venom stack history at the end of each orb set, checked against
     Mythic Twin Fangs' per-set stack budget: nobody should come out of orb set N carrying more
@@ -4150,9 +4181,16 @@ def caustic_globule_set_stack_histories(
     which never matter here since a dead player's count at the set's end is 0), otherwise
     "cleared" (a death).
 
+    A Group Soak the player was alive for but got hit by none of its three waves (a
+    group_soak_sequences `missed_entirely` entry, from soak_sequences) is also listed, as a
+    "missed_group_soak" event with delta 0 at that occurrence's first wave: it's the stack they
+    should have had taken off, so it counts as a fail in the timeline even though the count
+    itself doesn't move.
+
     Returns {wave number: {player name: {stacks, cap, over_cap, events: [{timestamp_ms, kind,
     ability, ability_id, icon, rode_wave, delta, stacks}, ...]}}}. over_cap is stacks > cap.
-    delta is +1/-1 (or the drop to 0 for "cleared"), stacks the running count after the event.
+    delta is +1/-1 (or the drop to 0 for "cleared", or 0 for "missed_group_soak"), stacks the
+    running count after the event.
     """
     cause_by_gain = {
         (c["player"], c["timestamp_ms"]): c for c in stack_causes if c["gained"]
@@ -4161,6 +4199,10 @@ def caustic_globule_set_stack_histories(
     for e in sorted(debuffs, key=lambda e: e["timestamp"]):
         if e.get("abilityGameID") == ETERNAL_VENOM_ABILITY_ID:
             history_by_id[e["targetID"]].append(e)
+    missed_soaks_by_player: dict[str, list[int]] = defaultdict(list)
+    for sequence in soak_sequences:
+        for p in sequence["missed_entirely"]:
+            missed_soaks_by_player[p["player"]].append(sequence["start_timestamp_ms"])
 
     histories: dict[int, dict[str, dict[str, Any]]] = {}
     for wave in soak_waves:
@@ -4176,6 +4218,10 @@ def caustic_globule_set_stack_histories(
             history = [e for e in history_by_id[r["id"]] if e["timestamp"] <= set_end]
             events = _eternal_venom_stack_events(history, r["name"], cause_by_gain)
             stacks = events[-1]["stacks"] if events else 0
+            events = _with_missed_group_soaks(
+                events,
+                [t for t in missed_soaks_by_player[r["name"]] if t <= set_end],
+            )
             by_player[r["name"]] = {
                 "stacks": stacks,
                 "cap": cap,
@@ -4184,6 +4230,37 @@ def caustic_globule_set_stack_histories(
             }
         histories[wave["number"]] = by_player
     return histories
+
+
+def _with_missed_group_soaks(
+    events: list[dict[str, Any]], missed_at: list[int]
+) -> list[dict[str, Any]]:
+    """events with a delta-0 "missed_group_soak" entry merged in at each of missed_at, carrying
+    the running stack count at that moment (see caustic_globule_set_stack_histories).
+    """
+    merged = list(events)
+    for timestamp_ms in missed_at:
+        stacks = next(
+            (
+                e["stacks"]
+                for e in reversed(events)
+                if e["timestamp_ms"] <= timestamp_ms
+            ),
+            0,
+        )
+        merged.append(
+            {
+                "timestamp_ms": timestamp_ms,
+                "kind": "missed_group_soak",
+                "ability": None,
+                "ability_id": None,
+                "icon": None,
+                "rode_wave": False,
+                "delta": 0,
+                "stacks": stacks,
+            }
+        )
+    return sorted(merged, key=lambda e: e["timestamp_ms"])
 
 
 def _eternal_venom_stack_events(
@@ -4302,7 +4379,8 @@ def eternal_venom_stack_cap_deaths_context(
     fails_by_kind is a Counter of eternal_venom_violations entries for that player in the
     window, excluding "orb_exploded" -- same "raid-wide miss, not an individual one" exclusion
     venom_violations_by_player applies in web/routers/logs.py, and the same per-kind breakdown
-    it shows (kind one of "wave"/"untargeted_frontal"/"beam_hit"), so the death note can read
+    it shows (kind one of "wave"/"orb_spawn"/"untargeted_frontal"/"beam_hit"/"unknown"), so the
+    death note can read
     e.g. "5 waves, 1 untargeted add line" instead of a single opaque total. orb_explosions
     counts the excluded "orb_exploded" entries separately: each one is still a stack that landed
     on this player on the way to the cap, just not their own individual mistake (an unsoaked orb
@@ -6746,17 +6824,19 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
             "description": (
                 "The Eternal Venom stack-up debuff has no dedicated hit signature of its own "
                 "-- every stack gain is matched against a nearby cause (an orb soak, an "
-                "unsoaked orb exploding onto everyone alive, the snake-spawn AoE, an "
-                "untargeted Corrosive Spit, a Vile Flood hit) and whatever's left over is "
-                'classed as a "wave" hit, confirmed against an active Stir the Depths debuff '
-                "span (the marker a player carries while being actively pushed by a wave) "
-                "rather than assumed by elimination alone. Orb soaks and the snake AoE are "
+                "unsoaked orb exploding onto everyone alive, an orb landing on someone as it "
+                "spawns, the snake-spawn AoE, an untargeted Corrosive Spit, a Vile Flood hit "
+                "the player wasn't immune to) and whatever's left over is classed as a "
+                '"wave" hit if the player had an active Stir the Depths debuff (the marker a '
+                "player carries while being actively pushed by a wave), otherwise as an "
+                "unknown cause. Orb soaks, the snake AoE and a targeted Corrosive Spit are "
                 "always expected and never flagged; everything else is a mistake. Staying "
                 'inside a wave through more than one push without the debuff falling off ("riding" '
                 'it) is flagged as "(rode it)" on the second and any later stack from the same '
                 "push. Grouped per player, most-hits-first, each player's total additionally "
-                'broken down by kind ("wave" / "add line" for an untargeted Corrosive Spit / '
-                '"intermission beam" for a Vile Flood hit). Shown on the Mechanics tab.'
+                'broken down by kind ("wave" / "orb spawn" / "add line" for an untargeted '
+                'Corrosive Spit / "intermission beam" for a Vile Flood hit / "unknown '
+                'cause"). Shown on the Mechanics tab.'
             ),
         },
         {

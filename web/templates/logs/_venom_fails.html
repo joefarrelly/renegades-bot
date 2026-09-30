@@ -29,18 +29,22 @@
 
 {% macro venom_breakdown(kind_counts) %}
 {% set parts = [] %}
-{% for kind, singular, plural in [('wave', 'wave hit', 'wave hits'), ('untargeted_frontal', 'Untargeted add line', 'Untargeted add lines'), ('beam_hit', 'intermission beam', 'intermission beams')] %}
+{% for kind, singular, plural in [('wave', 'wave hit', 'wave hits'), ('orb_spawn', 'orb spawn', 'orb spawns'), ('untargeted_frontal', 'Untargeted add line', 'Untargeted add lines'), ('beam_hit', 'intermission beam', 'intermission beams'), ('unknown', 'unknown cause', 'unknown causes')] %}
 {% set count = kind_counts.get(kind) %}
 {% if count %}{{ parts.append(count ~ ' ' ~ (singular if count == 1 else plural)) or '' }}{% endif %}
 {% endfor %}
 {{ parts | join(', ') }}
 {% endmacro %}
 
-{% macro fails_cards(wave_hit_totals, untargeted_frontal_totals, beam_hit_totals, class_colors, group_soak_missed_totals=none, hide_zero=False) %}
+{% macro fails_cards(wave_hit_totals, orb_spawn_totals, untargeted_frontal_totals, beam_hit_totals, class_colors, group_soak_missed_totals=none, hide_zero=False) %}
 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
   <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
     <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Wave hits</div>
     {{ totals_grid(wave_hit_totals, class_colors, count_color='text-red-400', zero_green=True, hide_zero=hide_zero) }}
+  </div>
+  <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
+    <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Orb spawn</div>
+    {{ totals_grid(orb_spawn_totals, class_colors, count_color='text-red-400', zero_green=True, hide_zero=hide_zero) }}
   </div>
   <div class="bg-gray-900 border border-gray-800 rounded-lg p-3">
     <div class="text-xs text-red-400 uppercase tracking-wide mb-1.5">Untargeted add line</div>

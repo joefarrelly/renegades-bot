@@ -31,8 +31,8 @@ at first sight: a report that's still live when first polled has no zone yet, so
 classifies it once logging is further along. The same re-check also catches the "boss reset" case,
 where a pull briefly looked like a real attempt (non-zero `encounterID`) at poll time and then got
 reclassified as filler once the report finalized. Previously-stored fights WCL now considers
-filler are deleted (with their FightRawEvents) and `pull_number` is renumbered to stay contiguous
--- /logs/'s Prev/Next pull buttons rely on that contiguity.
+filler are deleted (with their child rows, see delete_fights) and `pull_number` is renumbered to
+stay contiguous -- /logs/'s Prev/Next pull buttons rely on that contiguity.
 
 _poll must never let an unhandled exception escape its coroutine: discord.ext.tasks permanently
 stops a loop on one, silently ending ingestion for the rest of the raid night. This is a real
@@ -101,6 +101,8 @@ from shared.models import (
     Boss,
     CastAbilityName,
     Fight,
+    FightAbilityUsage,
+    FightPositionCapture,
     FightRawEvents,
     RequiredBuffGroup,
     TrackedAbility,
@@ -156,6 +158,18 @@ async def _upsert_cast_ability_names(session: AsyncSession, casts: list[dict]) -
     )
     stmt = stmt.on_conflict_do_nothing(index_elements=["name"])
     await session.execute(stmt)
+
+
+async def delete_fights(session: AsyncSession, fight_ids: list[int]) -> None:
+    """Deletes these fights plus every child row referencing them, without committing.
+
+    None of the child FKs to fights.id cascade at the database level, so each child table has
+    to be cleared here first or Postgres rejects the Fight delete. A new table with a
+    fight_id FK needs adding here too.
+    """
+    for child in (FightRawEvents, FightAbilityUsage, FightPositionCapture):
+        await session.execute(delete(child).where(child.fight_id.in_(fight_ids)))
+    await session.execute(delete(Fight).where(Fight.id.in_(fight_ids)))
 
 
 def _is_raid_polling_time(now: datetime) -> bool:
@@ -446,10 +460,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         # which normally applies it, is only reached when there are new fights to write).
         if stale_ids:
             async with AsyncSessionLocal() as session:
-                await session.execute(
-                    delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
-                )
-                await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
+                await delete_fights(session, stale_ids)
                 remaining_fights = list(
                     await session.scalars(
                         select(Fight)
@@ -649,10 +660,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
         # transaction as the new-fight inserts below, so the two commit together: readers never
         # see the report with the stale pulls gone but their replacements not yet written.
         if stale_ids:
-            await session.execute(
-                delete(FightRawEvents).where(FightRawEvents.fight_id.in_(stale_ids))
-            )
-            await session.execute(delete(Fight).where(Fight.id.in_(stale_ids)))
+            await delete_fights(session, stale_ids)
             remaining_fights = list(
                 await session.scalars(
                     select(Fight)
