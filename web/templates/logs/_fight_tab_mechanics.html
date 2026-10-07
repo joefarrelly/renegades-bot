@@ -754,11 +754,20 @@
         <span class="text-xs text-red-400 uppercase tracking-wide">Not enough ({{ seq.soaked | length }} hit)</span>
         {% endif %}
       </div>
-      <div class="flex flex-wrap gap-x-2 gap-y-1 text-sm">
-        {% for p in seq.soaked %}
+      {% set target_name = seq.target.player if seq.target else none %}
+      {% set target_entry = seq.soaked | selectattr('player', 'equalto', target_name) | first %}
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        {% if seq.target %}
+        <span class="inline-flex items-center gap-1 border border-amber-700 rounded px-1.5" title="Guillotine was aimed at this player">
+          <span class="text-[10px] text-amber-300 uppercase tracking-wide">Target</span>
+          <span style="color: {{ class_colors.get(seq.target.class, '#ffffff') }}">{{ seq.target.player }}</span>{% if target_entry and target_entry.already_marked %}<span class="text-red-400 font-bold" title="Hit again before their Guillotine mark fell off -- always fatal">*</span>{% endif %}
+          {% if not target_entry %}<span class="text-xs text-red-400">(not hit)</span>{% endif %}
+        </span>
+        {% endif %}
+        {% for p in seq.soaked if p.player != target_name %}
         <span style="color: {{ class_colors.get(p.class, '#ffffff') }}" {% if p.already_marked %}title="Hit again before their Guillotine mark fell off -- always fatal"{% endif %}>{{ p.player }}{% if p.already_marked %}<span class="text-red-400 font-bold">*</span>{% endif %}</span>
         {% else %}
-        <span class="text-gray-600">none</span>
+        {% if not seq.target %}<span class="text-gray-600">none</span>{% endif %}
         {% endfor %}
       </div>
       {% if seq.dead %}

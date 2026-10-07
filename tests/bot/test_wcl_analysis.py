@@ -2471,6 +2471,70 @@ def test_coiled_altar_soak_sequences_omits_alive_but_unassigned_from_dead() -> N
     assert sequences[0]["dead"] == []
 
 
+def test_coiled_altar_soak_sequences_identifies_target_per_occurrence() -> None:
+    # Carol carries the Guillotine targeting debuff ~5s before occurrence 1, Erin the Grim
+    # Guillotine one before occurrence 2; Alice's application long before occurrence 1 is out
+    # of the lookback window and must not be picked up.
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": tid, "timestamp": 50_000 + tid}
+        for tid in (1, 2, 3, 4, 5)
+    ] + [
+        {"abilityGameID": 1299296, "targetID": tid, "timestamp": 200_000 + tid}
+        for tid in (2, 3, 4, 5, 6)
+    ]
+    debuffs = [
+        {
+            "type": "applydebuff",
+            "abilityGameID": 1283485,
+            "targetID": 1,
+            "timestamp": 10_000,
+        },
+        {
+            "type": "applydebuff",
+            "abilityGameID": 1283485,
+            "targetID": 3,
+            "timestamp": 45_000,
+        },
+        {
+            "type": "removedebuff",
+            "abilityGameID": 1283485,
+            "targetID": 3,
+            "timestamp": 50_003,
+        },
+        {
+            "type": "applydebuff",
+            "abilityGameID": 1299266,
+            "targetID": 5,
+            "timestamp": 195_000,
+        },
+    ]
+    sequences = coiled_altar_soak_sequences(
+        damage_taken, debuffs, COILED_ALTAR_ACTOR_LOOKUP, {}, COILED_ALTAR_ROSTER
+    )
+    assert sequences[0]["target"] == {"player": "Carol", "class": "Mage"}
+    assert sequences[1]["target"] == {"player": "Erin", "class": "Druid"}
+
+
+def test_coiled_altar_soak_sequences_target_none_without_targeting_debuff() -> None:
+    damage_taken = [
+        {"abilityGameID": 1283594, "targetID": tid, "timestamp": 50_000 + tid}
+        for tid in (1, 2, 3, 4, 5)
+    ]
+    debuffs = [
+        # Applied after the hit lands, so it belongs to no earlier occurrence.
+        {
+            "type": "applydebuff",
+            "abilityGameID": 1283485,
+            "targetID": 2,
+            "timestamp": 60_000,
+        },
+    ]
+    sequences = coiled_altar_soak_sequences(
+        damage_taken, debuffs, COILED_ALTAR_ACTOR_LOOKUP, {}, COILED_ALTAR_ROSTER
+    )
+    assert sequences[0]["target"] is None
+
+
 def test_coiled_altar_soak_participation_empty_before_second_occurrence() -> None:
     sequences = [
         {"timestamp_ms": 1000, "soaked": [{"player": "Alice", "class": "Death Knight"}]}
