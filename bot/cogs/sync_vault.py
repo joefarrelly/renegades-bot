@@ -447,6 +447,43 @@ def _mplus_runs_this_week(runs: list[dict], week_start: datetime.date) -> list[d
     ]
 
 
+async def _fold_previous_week_runs(
+    session: AsyncSession,
+    raider_id: int,
+    week_start: datetime.date,
+    previous_week_runs: list[dict],
+) -> None:
+    """Folds raider.io's previous-week runs into last week's stored WeeklyVault row, so a run
+    raider.io only learned about after last week's final sync (confirmed real 2026-10-07: a pug
+    run with no other raider.io addon users in the group) still lands on the right row. Runs every
+    sync rather than once per reset: raider.io keeps the previous week available until the next
+    reset and may pick up a straggler at any point during it, and the merge is idempotent. Never
+    creates a row: a raider with no row for last week wasn't being tracked then.
+    """
+    previous_week_start = week_start - datetime.timedelta(days=7)
+    in_window = _mplus_runs_this_week(previous_week_runs, previous_week_start)
+    if not in_window:
+        return
+    row = await session.scalar(
+        select(WeeklyVault).where(
+            WeeklyVault.raider_id == raider_id,
+            WeeklyVault.week_start == previous_week_start,
+        )
+    )
+    if row is None:
+        return
+    stored = row.mplus_runs or []
+    merged = _merge_mplus_runs(stored, in_window)
+    if len(merged) > len(stored):
+        log.info(
+            "Recovered %d late M+ run(s) for raider %d, week %s",
+            len(merged) - len(stored),
+            raider_id,
+            previous_week_start,
+        )
+        row.mplus_runs = merged
+
+
 def _world_clears_this_week(
     delve_stats: list[dict], baseline: list[dict]
 ) -> list[dict]:
@@ -538,12 +575,15 @@ async def sync_vault() -> tuple[int, int]:
                 blizzard_mplus_runs = await fetch_character_mplus_current_period(
                     client, token, raider.realm_slug, raider.character_name
                 )
-                raiderio_mplus_runs = await fetch_character_mplus_weekly_runs(
+                raiderio_runs = await fetch_character_mplus_weekly_runs(
                     client, raider.realm_slug, raider.character_name
                 )
                 mplus_runs = _mplus_runs_this_week(
-                    _merge_mplus_runs(blizzard_mplus_runs, raiderio_mplus_runs),
+                    _merge_mplus_runs(blizzard_mplus_runs, raiderio_runs.this_week),
                     week_start,
+                )
+                await _fold_previous_week_runs(
+                    session, raider.id, week_start, raiderio_runs.previous_week
                 )
                 dungeon_encounters = await fetch_character_dungeon_encounters(
                     client, token, raider.realm_slug, raider.character_name
