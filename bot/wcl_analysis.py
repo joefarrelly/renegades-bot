@@ -4612,6 +4612,38 @@ COILED_ALTAR_SOAK_CLUSTER_WINDOW_MS = 100
 # (e.g. Anointedpala) had their mark fall off cleanly ~100s after being applied, well before
 # their group's next turn ~5 minutes later.
 COILED_ALTAR_SOAK_MARKER_DEBUFF_IDS = {1307425, 1307652}
+# The player Guillotine/Grim Guillotine is aimed at gets a targeting debuff (1283485 / 1299266)
+# ~5s before the hit, removed as it lands; the group soaks by standing with them. Confirmed
+# against all 58 stored occurrences (44 Guillotine, 14 Grim Guillotine): exactly one player
+# gets it per occurrence, 4986-5190ms before the hit, always matching the boss's own targeted
+# cast (1283489 / 1299267, ~1.5s before), and that player is always among those hit. The
+# lookback just needs to clear ~5s while staying far below the 85s+ gap between occurrences.
+COILED_ALTAR_SOAK_TARGET_DEBUFF_IDS = {1283485, 1299266}
+COILED_ALTAR_SOAK_TARGET_LOOKBACK_MS = 10_000
+
+
+def _coiled_altar_soak_target(
+    debuffs: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+    timestamp_ms: int,
+) -> dict[str, Any] | None:
+    """{player, class} of whoever carried the targeting debuff (see
+    COILED_ALTAR_SOAK_TARGET_DEBUFF_IDS) for the occurrence landing at timestamp_ms, or None if
+    no application falls in the lookback window (or its target isn't a known actor)."""
+    applications = [
+        e
+        for e in debuffs
+        if e.get("type") == "applydebuff"
+        and e.get("abilityGameID") in COILED_ALTAR_SOAK_TARGET_DEBUFF_IDS
+        and 0 <= timestamp_ms - e["timestamp"] <= COILED_ALTAR_SOAK_TARGET_LOOKBACK_MS
+    ]
+    if not applications:
+        return None
+    latest = max(applications, key=lambda e: e["timestamp"])
+    actor = actor_lookup.get(latest["targetID"])
+    if actor is None:
+        return None
+    return {"player": actor["name"], "class": actor.get("class")}
 
 
 def coiled_altar_soak_sequences(
@@ -4626,8 +4658,10 @@ def coiled_altar_soak_sequences(
     Soak, this fires a single hit each time rather than a fixed pattern). Empty for every boss
     but The Coiled Altar, since COILED_ALTAR_SOAK_ABILITY_IDS never appears elsewhere.
 
-    Each entry is {timestamp_ms, group: 1 | 2, soaked: [{player, class, already_marked}, ...],
-    enough: bool, dead: [{player, class}, ...]}. `soaked` is whoever Guillotine/Grim Guillotine
+    Each entry is {timestamp_ms, group: 1 | 2, target: {player, class} | None,
+    soaked: [{player, class, already_marked}, ...], enough: bool, dead: [{player, class}, ...]}.
+    `target` is who the hit was aimed at (see _coiled_altar_soak_target); they're hit too, so
+    they also appear in `soaked`. `soaked` is whoever Guillotine/Grim Guillotine
     landed on regardless of `enough` (see that field's own docstring in
     COILED_ALTAR_SOAK_ABILITY_IDS' comment for why a too-small group still counts as having
     intercepted it), sorted by name. `already_marked` is whether that player was hit while still
@@ -4707,6 +4741,9 @@ def coiled_altar_soak_sequences(
             {
                 "timestamp_ms": timestamp_ms,
                 "group": 1 if occurrence_number % 2 == 0 else 2,
+                "target": _coiled_altar_soak_target(
+                    debuffs, actor_lookup, timestamp_ms
+                ),
                 "soaked": soaked,
                 "enough": len(soaked) >= COILED_ALTAR_SOAK_MIN_SOAKERS,
                 "dead": dead,
