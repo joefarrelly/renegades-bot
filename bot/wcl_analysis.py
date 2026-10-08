@@ -6,6 +6,7 @@ Events only carry `abilityGameID`/`killingAbilityGameID`, not a resolved name, s
 `analyze_fight`. Verified against a real ingested report on 2026-07-01.
 """
 
+import math
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
@@ -5245,6 +5246,159 @@ def coiled_altar_ghost_collision_deaths(
     return notes
 
 
+# The Coiled Altar-specific, Mythic: a ghost only moves while its fixated player isn't looking
+# at it, so a collision means at least one ghost was moving. WCL never logs a ghost's position
+# while it chases (confirmed against the live API: a ghost carries x/y only on its spawn-time
+# casts, see FightRawEvents.coiled_altar_ghost_spawns), but a ghost whose player kept looking
+# at it never left its spawn point. So each initially-hit player is scored by how far their
+# facing turned away from their own ghost's spawn point at worst in the
+# COILED_ALTAR_MOVER_WINDOW_MS before the collision, and the most turned-away is the likely
+# mover. Confirmed against report Xha3Py1YvWpH9ARG's 12 two-or-more-ghost collisions: every
+# player whose ghost evidently stayed put peaked at <=29 degrees, every evident mover at >=33,
+# and a few pairs both peaked well past COILED_ALTAR_MOVER_ALSO_TURNED_DEG (both ghosts
+# moving). A ghost that had already been fixated on someone else before (it re-targets when its
+# player dies) may have moved since spawning, so that player isn't scored. WCL `facing` is
+# hundredths of a radian, matching atan2(-dy, dx) on raw x/y (y inverted, see
+# bot/wcl_positions.py's module docstring): calibrated against ~1000 running samples, players'
+# facing vs their own direction of travel.
+COILED_ALTAR_GHOST_SPAWN_ABILITY_ID = 1285847
+COILED_ALTAR_MOVER_WINDOW_MS = 3_000
+COILED_ALTAR_MOVER_ALSO_TURNED_DEG = 45
+
+
+def _facing_samples_by_actor(
+    event_lists: list[list[dict[str, Any]]],
+) -> dict[int, list[tuple[int, int, int, int]]]:
+    """(timestamp, x, y, facing) per actor id, from every event carrying a position sample:
+    WCL's resourceActor says whose position it is (1 = source, 2 = target).
+    """
+    samples: dict[int, set[tuple[int, int, int, int]]] = defaultdict(set)
+    for events in event_lists:
+        for e in events:
+            if "facing" not in e or "x" not in e:
+                continue
+            resource_actor = e.get("resourceActor")
+            if resource_actor == 1:
+                actor_id = e.get("sourceID")
+            elif resource_actor == 2:
+                actor_id = e.get("targetID")
+            else:
+                continue
+            samples[actor_id].add((e["timestamp"], e["x"], e["y"], e["facing"]))
+    return {actor_id: sorted(s) for actor_id, s in samples.items()}
+
+
+def _degrees_turned_from(
+    sample: tuple[int, int, int, int], point: tuple[int, int]
+) -> float:
+    """How far (0-180 degrees) a (timestamp, x, y, facing) sample faces away from point."""
+    _, x, y, facing = sample
+    toward = math.atan2(-(point[1] - y), point[0] - x)
+    turned = (facing / 100 - toward + math.pi) % (2 * math.pi) - math.pi
+    return abs(math.degrees(turned))
+
+
+def _coiled_altar_worst_turn(
+    target_id: int,
+    hit_ts: int,
+    collision_ts: int,
+    fixation_spans: dict[int, list[tuple[int, int | None, tuple[Any, Any]]]],
+    spawns: dict[tuple[Any, Any], tuple[int, int]],
+    facing_samples: dict[int, list[tuple[int, int, int, int]]],
+) -> int | None:
+    """Worst degrees target_id turned from their ghost's spawn point in the window before
+    collision_ts, or None if their ghost, its spawn, a still-at-spawn guarantee (no earlier
+    target), or any facing sample in the window is missing.
+    """
+    ghost = _coiled_altar_hit_ghost(fixation_spans, target_id, hit_ts)
+    spawn = spawns.get(ghost) if ghost is not None else None
+    if spawn is None:
+        return None
+    fixated_since = max(
+        start
+        for start, _, span_ghost in fixation_spans[target_id]
+        if span_ghost == ghost and start <= hit_ts
+    )
+    had_earlier_target = any(
+        span_ghost == ghost and start < fixated_since
+        for spans in fixation_spans.values()
+        for start, _, span_ghost in spans
+    )
+    if had_earlier_target:
+        return None
+    window_start = max(fixated_since, collision_ts - COILED_ALTAR_MOVER_WINDOW_MS)
+    turns = [
+        _degrees_turned_from(s, spawn)
+        for s in facing_samples.get(target_id, [])
+        if window_start <= s[0] <= collision_ts
+    ]
+    return round(max(turns)) if turns else None
+
+
+def coiled_altar_ghost_movers(
+    collisions: list[dict[str, Any]],
+    debuffs: list[dict[str, Any]],
+    ghost_spawns: list[dict[str, Any]],
+    position_event_lists: list[list[dict[str, Any]]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> dict[int, dict[str, Any]]:
+    """collision timestamp_ms -> {turns, movers} for each coiled_altar_ghost_collisions entry:
+    which initially-hit player most likely let their ghost move into the other(s) -- see
+    COILED_ALTAR_GHOST_SPAWN_ABILITY_ID's comment for the method.
+
+    `turns` is one {player, class, degrees} per initially-hit player, `degrees` being
+    _coiled_altar_worst_turn's score (None when it can't be scored). `movers` is the
+    highest-scoring player plus anyone else past COILED_ALTAR_MOVER_ALSO_TURNED_DEG, or empty
+    when fewer than two players could be scored (nothing to compare against).
+    position_event_lists is every raw event list that can carry a player's position sample.
+    """
+    if not collisions:
+        return {}
+    fixation_spans = _coiled_altar_fixation_spans(debuffs)
+    spawns = {
+        (e.get("sourceID"), e.get("sourceInstance")): (e["x"], e["y"])
+        for e in ghost_spawns
+    }
+    facing_samples = _facing_samples_by_actor(position_event_lists)
+    name_to_id = {info["name"]: actor_id for actor_id, info in actor_lookup.items()}
+
+    result = {}
+    for collision in collisions:
+        turns = [
+            {
+                "player": hit["player"],
+                "class": hit["class"],
+                "degrees": _coiled_altar_worst_turn(
+                    name_to_id[hit["player"]],
+                    hit["timestamp_ms"],
+                    collision["timestamp_ms"],
+                    fixation_spans,
+                    spawns,
+                    facing_samples,
+                ),
+            }
+            for ghost in collision["ghosts"]
+            for hit in ghost["hits"]
+            if hit["initial"]
+        ]
+        scored = sorted(
+            (t for t in turns if t["degrees"] is not None),
+            key=lambda t: -t["degrees"],
+        )
+        movers = (
+            [scored[0]["player"]]
+            + [
+                t["player"]
+                for t in scored[1:]
+                if t["degrees"] > COILED_ALTAR_MOVER_ALSO_TURNED_DEG
+            ]
+            if len(scored) >= 2
+            else []
+        )
+        result[collision["timestamp_ms"]] = {"turns": turns, "movers": movers}
+    return result
+
+
 # Entombed Sentinels-specific: the encounter splits the raid into two fixed physical sides of
 # 10, one per Sentinel. Side membership is the boss-applied Mark of Acid (id 1284500) / Mark of
 # Blood (id 1284506) debuff, applied in a ~10+10 cluster at the fight start. The two Sentinels
@@ -6978,7 +7132,11 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 "re-fixates someone new and two collided ghosts stay stacked, so the collision "
                 "keeps chaining onto each new target. Shown on the Mechanics tab; a death to it "
                 "notes who else was hit by the same collision (or which earlier collision's "
-                "stacked ghosts it came from) wherever the death is shown."
+                "stacked ghosts it came from) wherever the death is shown. A ghost only moves "
+                "while its player isn't looking at it, and WCL only logs a ghost's position at "
+                "spawn, so each collision also names the likely mover: the player whose facing "
+                "turned furthest from their own ghost's spawn point in the 3s before (anyone "
+                "else past 45 degrees is flagged too)."
             ),
         },
     ],

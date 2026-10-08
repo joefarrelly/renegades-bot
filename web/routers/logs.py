@@ -330,6 +330,7 @@ from bot.wcl_analysis import (
     coiled_altar_deathguard_deaths,
     coiled_altar_ghost_collision_deaths,
     coiled_altar_ghost_collisions,
+    coiled_altar_ghost_movers,
     coiled_altar_gravebound_deaths,
     coiled_altar_mind_control_deaths,
     coiled_altar_soak_death_context,
@@ -961,10 +962,11 @@ async def _fight_mechanics_context(
     report_boss_summary). The default (the sentinel False, not None) means "look it up here";
     pass boss=None explicitly only if the caller has already confirmed no matching Boss exists.
 
-    include_cast_analysis gates the one breakdown that reads FightRawEvents.casts (the Ula'tek
-    "Venomous Heart burns" section). The summary route defers that column (it's the single
-    largest, ~3-4s to load across a big boss's pulls) and doesn't roll this section up, so it
-    passes False; the per-pull views leave it True.
+    include_cast_analysis gates the breakdowns that read FightRawEvents.casts/buffs/healing (the
+    Ula'tek "Venomous Heart burns" section, and Coiled Altar's ghost-collision likely-mover
+    verdict, which reads player facing samples from them). The summary route defers those
+    columns (casts alone is the single largest, ~3-4s to load across a big boss's pulls) and
+    rolls neither section up, so it passes False; the per-pull views leave it True.
     """
     raw = fight.raw_events
 
@@ -1017,6 +1019,7 @@ async def _fight_mechanics_context(
             "coiled_altar_unnerving_fixation_violations": [],
             "coiled_altar_ghost_collisions": [],
             "coiled_altar_ghost_collision_deaths": {},
+            "coiled_altar_ghost_movers": {},
             "entombed_sides": {"left_players": [], "right_players": []},
             "entombed_green_circle_soaks": [],
             "entombed_big_soaks": [],
@@ -1380,6 +1383,20 @@ async def _fight_mechanics_context(
         raw.debuffs, deaths_sorted, actor_lookup
     )
     ghost_collision_deaths = coiled_altar_ghost_collision_deaths(ghost_collisions)
+    # Player facing samples come from every position-carrying event list, casts/buffs/healing
+    # included -- gated like the Venomous Heart section (see include_cast_analysis); the summary
+    # page doesn't show collisions anyway.
+    ghost_movers = (
+        coiled_altar_ghost_movers(
+            ghost_collisions,
+            raw.debuffs,
+            raw.coiled_altar_ghost_spawns,
+            [raw.damage_taken, raw.healing, raw.casts, raw.buffs, raw.debuffs],
+            actor_lookup,
+        )
+        if include_cast_analysis
+        else {}
+    )
     # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
     # output to show, whether or not this particular pull had any violations (has_eternal_venom
     # is data-driven -- the debuff being present -- rather than a violation count, since the
@@ -1453,6 +1470,7 @@ async def _fight_mechanics_context(
         "coiled_altar_unnerving_fixation_violations": fixation_violations,
         "coiled_altar_ghost_collisions": ghost_collisions,
         "coiled_altar_ghost_collision_deaths": ghost_collision_deaths,
+        "coiled_altar_ghost_movers": ghost_movers,
         "entombed_sides": entombed_sides,
         "entombed_green_circle_soaks": entombed_green_circles,
         "entombed_big_soaks": entombed_big_soaks,

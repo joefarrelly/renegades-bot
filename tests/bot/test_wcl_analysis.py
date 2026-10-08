@@ -15,6 +15,7 @@ from bot.wcl_analysis import (
     coiled_altar_deathguard_deaths,
     coiled_altar_ghost_collision_deaths,
     coiled_altar_ghost_collisions,
+    coiled_altar_ghost_movers,
     coiled_altar_gravebound_deaths,
     coiled_altar_mind_control_deaths,
     coiled_altar_soak_death_context,
@@ -2523,6 +2524,107 @@ def test_coiled_altar_ghost_collisions_ignores_death_long_after_resonance() -> N
 def test_coiled_altar_ghost_collisions_empty_without_resonance() -> None:
     debuffs = [_fixation(1000, "applydebuff", 1, 5)]
     assert coiled_altar_ghost_collisions(debuffs, [], GHOST_ACTORS) == []
+
+
+def _facing(ts: int, player: int, facing: int, x: int = 0, y: int = 0) -> dict:
+    return {
+        "timestamp": ts,
+        "type": "damage",
+        "targetID": player,
+        "resourceActor": 2,
+        "x": x,
+        "y": y,
+        "facing": facing,
+    }
+
+
+def _spawn(ghost: int, x: int, y: int) -> dict:
+    return {"timestamp": 900, "sourceID": 123, "sourceInstance": ghost, "x": x, "y": y}
+
+
+TWO_GHOST_COLLISION_DEBUFFS = [
+    _fixation(1000, "applydebuff", 1, 5),
+    _fixation(1000, "applydebuff", 2, 6),
+    _resonance(10000, "applydebuff", 1),
+    _resonance(10000, "applydebuff", 2),
+    _resonance(15000, "removedebuff", 1),
+    _resonance(15000, "removedebuff", 2),
+]
+
+
+def _movers(
+    debuffs: list[dict], spawns: list[dict], position_events: list[dict]
+) -> dict:
+    collisions = coiled_altar_ghost_collisions(debuffs, [], GHOST_ACTORS)
+    return coiled_altar_ghost_movers(
+        collisions, debuffs, spawns, [position_events], GHOST_ACTORS
+    )
+
+
+def test_coiled_altar_ghost_movers_names_player_turned_away_from_their_ghost() -> None:
+    # Both players stand at the origin with their ghost spawned due +x. Alice faces it
+    # (facing 0); Bob turns to face -x (facing pi) in the last 3s.
+    spawns = [_spawn(5, 1000, 0), _spawn(6, 1000, 0)]
+    position_events = [_facing(9000, 1, 0), _facing(9000, 2, 0), _facing(9500, 2, 314)]
+    assert _movers(TWO_GHOST_COLLISION_DEBUFFS, spawns, position_events) == {
+        10000: {
+            "turns": [
+                {"player": "Alice", "class": "Warrior", "degrees": 0},
+                {"player": "Bob", "class": "Priest", "degrees": 180},
+            ],
+            "movers": ["Bob"],
+        }
+    }
+
+
+def test_coiled_altar_ghost_movers_reads_inverted_y_axis() -> None:
+    # Ghost spawned at higher raw y: WCL's y is inverted, so facing it is atan2(-dy, 0) = -pi/2.
+    spawns = [_spawn(5, 0, 1000), _spawn(6, 1000, 0)]
+    position_events = [_facing(9000, 1, -157), _facing(9000, 2, 157)]
+    result = _movers(TWO_GHOST_COLLISION_DEBUFFS, spawns, position_events)
+    assert [t["degrees"] for t in result[10000]["turns"]] == [0, 90]
+    assert result[10000]["movers"] == ["Bob"]
+
+
+def test_coiled_altar_ghost_movers_flags_everyone_well_past_threshold() -> None:
+    spawns = [_spawn(5, 1000, 0), _spawn(6, 1000, 0)]
+    position_events = [_facing(9000, 1, 157), _facing(9000, 2, 314)]
+    result = _movers(TWO_GHOST_COLLISION_DEBUFFS, spawns, position_events)
+    assert result[10000]["movers"] == ["Bob", "Alice"]
+
+
+def test_coiled_altar_ghost_movers_ignores_turns_before_window() -> None:
+    spawns = [_spawn(5, 1000, 0), _spawn(6, 1000, 0)]
+    position_events = [
+        _facing(6999, 1, 314),
+        _facing(9000, 1, 0),
+        _facing(9000, 2, 50),
+    ]
+    result = _movers(TWO_GHOST_COLLISION_DEBUFFS, spawns, position_events)
+    assert [t["degrees"] for t in result[10000]["turns"]] == [0, 29]
+    assert result[10000]["movers"] == ["Bob"]
+
+
+def test_coiled_altar_ghost_movers_skips_ghost_that_had_an_earlier_target() -> None:
+    # Ghost 5 chased Carol first, so it may have moved off its spawn before reaching Alice.
+    debuffs = [
+        _fixation(500, "applydebuff", 3, 5),
+        _fixation(900, "removedebuff", 3, 5),
+        _fixation(1000, "applydebuff", 1, 5),
+        *TWO_GHOST_COLLISION_DEBUFFS[1:],
+    ]
+    spawns = [_spawn(5, 1000, 0), _spawn(6, 1000, 0)]
+    position_events = [_facing(9000, 1, 314), _facing(9000, 2, 0)]
+    result = _movers(debuffs, spawns, position_events)
+    assert [t["degrees"] for t in result[10000]["turns"]] == [None, 0]
+    assert result[10000]["movers"] == []
+
+
+def test_coiled_altar_ghost_movers_needs_spawn_positions() -> None:
+    position_events = [_facing(9000, 1, 314), _facing(9000, 2, 0)]
+    result = _movers(TWO_GHOST_COLLISION_DEBUFFS, [], position_events)
+    assert [t["degrees"] for t in result[10000]["turns"]] == [None, None]
+    assert result[10000]["movers"] == []
 
 
 def test_coiled_altar_unnerving_fixation_violations_skips_ghost_collision_death() -> (

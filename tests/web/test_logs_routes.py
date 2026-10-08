@@ -531,7 +531,18 @@ async def test_fight_page_renders_coiled_altar_ghost_collision(
         FightRawEvents(
             fight_id=fight.id,
             deaths=[],
-            damage_taken=[],
+            damage_taken=[
+                {
+                    "timestamp": 9_000,
+                    "type": "damage",
+                    "targetID": target,
+                    "resourceActor": 2,
+                    "x": 0,
+                    "y": 0,
+                    "facing": facing,
+                }
+                for target, facing in ((1, 0), (2, 314))
+            ],
             casts=[],
             buffs=[],
             healing=[],
@@ -539,6 +550,17 @@ async def test_fight_page_renders_coiled_altar_ghost_collision(
             debuffs=debuffs,
             boss_casts=[],
             interrupts=[],
+            # Both ghosts spawned due +x of the origin: P1 faces theirs, P2 faces away.
+            coiled_altar_ghost_spawns=[
+                {
+                    "timestamp": 900,
+                    "sourceID": 123,
+                    "sourceInstance": i,
+                    "x": 1000,
+                    "y": 0,
+                }
+                for i in (1, 2)
+            ],
         )
     )
     await session.flush()
@@ -557,6 +579,7 @@ async def test_fight_page_renders_coiled_altar_ghost_collision(
     assert mechanics.status_code == 200
     assert "Ghost collisions" in mechanics.text
     assert "survived" in mechanics.text
+    assert "Likely mover" in mechanics.text
 
 
 async def test_latest_shows_per_boss_pull_number(
