@@ -61,6 +61,10 @@ _TOKEN_EXPIRY_MARGIN_S = 300
 
 _cached_token: str | None = None
 _cached_token_expires_at = 0.0
+# The token WCL most recently rejected (see graphql). A caller fetches a token once per poll
+# tick/request and threads it through dozens of calls, so any later call still holding it is
+# swapped for the replacement up front instead of paying a guaranteed 401 each time.
+_rejected_token: str | None = None
 
 
 async def get_token() -> str:
@@ -89,14 +93,42 @@ async def get_token() -> str:
     return _cached_token
 
 
-async def graphql(
+def _forget_token(token: str) -> None:
+    """Marks token as rejected and drops it from the cache, so get_token fetches a new one."""
+    global _cached_token, _cached_token_expires_at, _rejected_token
+    _rejected_token = token
+    if _cached_token == token:
+        _cached_token = None
+        _cached_token_expires_at = 0.0
+
+
+async def _post_graphql(
     client: httpx.AsyncClient, token: str, query: str, variables: dict[str, Any]
-) -> dict[str, Any]:
-    resp = await client.post(
+) -> httpx.Response:
+    return await client.post(
         GRAPHQL_URL,
         headers={"Authorization": f"Bearer {token}"},
         json={"query": query, "variables": variables},
     )
+
+
+async def graphql(
+    client: httpx.AsyncClient, token: str, query: str, variables: dict[str, Any]
+) -> dict[str, Any]:
+    """POSTs one GraphQL query and returns its `data`.
+
+    A 401 means WCL stopped accepting the token before get_token's cached expiry: confirmed in
+    prod, where a token fetched at bot startup (2026-09-30) started getting 401s on 2026-10-07
+    and, with nothing ever discarding it, every poll for that whole raid night reused it and
+    failed. So a 401 drops the token and retries once with a fresh one; a second 401 means the
+    credentials themselves are bad and is raised.
+    """
+    if token == _rejected_token and _cached_token is not None:
+        token = _cached_token
+    resp = await _post_graphql(client, token, query, variables)
+    if resp.status_code == httpx.codes.UNAUTHORIZED:
+        _forget_token(token)
+        resp = await _post_graphql(client, await get_token(), query, variables)
     resp.raise_for_status()
     body = resp.json()
     if "errors" in body:
