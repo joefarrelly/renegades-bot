@@ -579,7 +579,7 @@ async def test_fight_page_renders_coiled_altar_ghost_collision(
     assert mechanics.status_code == 200
     assert "Ghost collisions" in mechanics.text
     assert "survived" in mechanics.text
-    assert "Likely mover" in mechanics.text
+    assert "looking at their ghost" in mechanics.text
 
 
 async def test_latest_shows_per_boss_pull_number(
