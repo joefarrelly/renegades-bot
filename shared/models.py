@@ -1068,6 +1068,18 @@ class FightRawEvents(Base):
     broodling_position_events: Mapped[list] = mapped_column(
         JSON, default=list, server_default="[]"
     )
+    # Mythic The Coiled Altar's Unnerving Fixation ghosts ("Manifestation of Dread"): one
+    # {timestamp, sourceID, sourceInstance, x, y} per ghost, from its spawn-time summon-aura cast
+    # (bot/wcl_analysis.py:COILED_ALTAR_GHOST_SPAWN_ABILITY_ID). Confirmed against the live API
+    # that this (and its Unnerving Fixation cast, at the same spot) is the only time a ghost's
+    # position is ever logged -- nothing while it chases -- so coiled_altar_ghost_movers can only
+    # work from where each ghost started. Spawn casts exist on every difficulty; only Mythic's
+    # collision analysis reads them. Costs one small whole-report WCL fetch (ability-id
+    # filtered, so near-empty for any other boss). Empty for pulls ingested before this existed
+    # and not backfilled (scripts/backfill_coiled_altar_ghost_spawns.py).
+    coiled_altar_ghost_spawns: Mapped[list] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
 
     fight: Mapped["Fight"] = relationship(back_populates="raw_events")
 

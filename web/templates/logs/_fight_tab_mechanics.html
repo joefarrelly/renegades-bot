@@ -848,6 +848,75 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% if coiled_altar_ghost_collisions %}
+  {% call collapsible_section('Ghost collisions', truncated=false) %}
+    <p class="text-sm text-gray-400 mb-3">
+      Two Unnerving Fixation ghosts touching apply Malevolent Resonance to both ghosts' targets,
+      wherever they're standing. One line per ghost: when its target dies it picks a new one,
+      and the stacked ghosts keep hitting each new target in turn. A ghost only moves while its
+      player isn't looking at it, so the player turned furthest from where their ghost spawned
+      in the 3s before the collision most likely let theirs drift into the other.
+    </p>
+    <div class="space-y-3">
+      {% for collision in coiled_altar_ghost_collisions %}
+      {% set hits = collision.ghosts | map(attribute='hits') | sum(start=[]) %}
+      {% set died = hits | rejectattr('death_ts', 'none') | list %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-xs font-mono text-gray-400">{{ mmss(collision.timestamp_ms) }}</span>
+          <span class="text-xs text-gray-400 uppercase tracking-wide">{{ collision.ghosts | length }} ghost{{ '' if collision.ghosts | length == 1 else 's' }}</span>
+          <span class="text-xs {{ 'text-red-400' if died else 'text-gray-400' }}">{{ hits | length }} hit, {{ died | length }} died</span>
+        </div>
+        {% if collision.ghosts | length == 1 %}
+        <div class="text-xs text-gray-400 mb-1.5">Only one ghost's target was hit.</div>
+        {% endif %}
+        <div class="space-y-1">
+          {% for ghost in collision.ghosts %}
+          <div class="flex items-center gap-x-1.5 gap-y-1 flex-wrap text-sm">
+            <span class="text-xs text-gray-400 w-14 shrink-0">Ghost {{ loop.index }}</span>
+            {% for hit in ghost.hits %}
+            {% if not loop.first %}<span class="text-gray-600">&rarr;</span>{% endif %}
+            <span class="inline-flex items-center gap-1">
+              <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+              <span class="text-xs font-mono text-gray-400">{{ mmss(hit.timestamp_ms) }}</span>
+              {% if hit.death_ts is not none %}
+              <span class="text-xs text-red-400">died</span>
+              {% else %}
+              <span class="text-xs text-green-400">survived</span>
+              {% endif %}
+            </span>
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+        {% set mover = coiled_altar_ghost_movers.get(collision.timestamp_ms) %}
+        {% if mover and mover.turns %}
+        <div class="flex items-center gap-x-1.5 gap-y-1 flex-wrap text-xs mt-2 pt-2 border-t border-gray-800">
+          <span class="text-gray-400">Furthest turned from their ghost, 3s before:</span>
+          {% for t in mover.turns %}
+          <span class="inline-flex items-center gap-1">
+            <span style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ t.player }}</span>
+            <span class="font-mono {{ 'text-amber-300' if t.player in mover.movers else 'text-gray-400' }}">{{ '%d°' | format(t.degrees) if t.degrees is not none else 'unknown' }}</span>{% if not loop.last %}<span class="text-gray-400">,</span>{% endif %}
+          </span>
+          {% endfor %}
+          {% if mover.movers %}
+          <span class="inline-flex items-center gap-1 border border-amber-700 rounded px-1.5 ml-1">
+            <span class="text-[10px] text-amber-300 uppercase tracking-wide">{{ 'Likely mover' if mover.movers | length == 1 else ('Both turned away' if mover.movers | length == 2 else 'All turned away') }}</span>
+            {% for name in mover.movers %}
+            {% set t = mover.turns | selectattr('player', 'equalto', name) | first %}
+            <span style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ name }}</span>{% if not loop.last %}<span class="text-gray-400">,</span>{% endif %}
+            {% endfor %}
+          </span>
+          {% else %}
+          <span class="text-gray-400">(not enough data to compare)</span>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if entombed_mark_violations %}
   {% call collapsible_section('Mark violations', truncated=true) %}
     <p class="text-sm text-gray-400 mb-3">
