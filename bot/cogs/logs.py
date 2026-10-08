@@ -78,6 +78,7 @@ from bot.config import settings
 from bot.tracked_abilities import defensive_buffs_filter_expression
 from bot.wcl_analysis import (
     BROODLING_NAME,
+    COILED_ALTAR_GHOST_SPAWN_ABILITY_ID,
     DEATH_WINDOW_MS,
     ROUSE_THE_BROOD_ABILITY_ID,
     analyze_fight,
@@ -189,6 +190,23 @@ def _is_raid_polling_time(now: datetime) -> bool:
 def _relative_to_fight_start(events: list[dict], fight_start: int) -> list[dict]:
     """WCL event timestamps are relative to report start; normalize to relative-to-fight-start."""
     return [{**e, "timestamp": e["timestamp"] - fight_start} for e in events]
+
+
+def _ghost_spawn_points(events: list[dict], fight_start: int) -> list[dict]:
+    """FightRawEvents.coiled_altar_ghost_spawns for one pull: each ghost spawn cast trimmed to
+    its fight-relative timestamp, ghost identity and position.
+    """
+    return [
+        {
+            "timestamp": e["timestamp"],
+            "sourceID": e.get("sourceID"),
+            "sourceInstance": e.get("sourceInstance"),
+            "x": e["x"],
+            "y": e["y"],
+        }
+        for e in _relative_to_fight_start(events, fight_start)
+        if "x" in e
+    ]
 
 
 def _group_by_fight(events: list[dict]) -> dict[int, list[dict]]:
@@ -606,6 +624,24 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             report["endTime"],
             hostility_type="Friendlies",
         )
+        # The Coiled Altar's Unnerving Fixation ghosts spawning: empty for every other boss.
+        # includeResources is what attaches the casting ghost's own x/y -- see
+        # FightRawEvents.coiled_altar_ghost_spawns for why spawn is the only position we get.
+        ghost_spawns_by_fight = _group_by_fight(
+            await fetch_report_events(
+                client,
+                token,
+                code,
+                "Casts",
+                events_start,
+                report["endTime"],
+                filter_expression=(
+                    f"ability.id = {COILED_ALTAR_GHOST_SPAWN_ABILITY_ID}"
+                ),
+                include_resources=True,
+                hostility_type="Enemies",
+            )
+        )
     except ReportArchivedError:
         log.warning(
             "Skipping archived report %s (needs subscriber /user API access)", code
@@ -921,6 +957,9 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
                     boss_cast_ability_names=distinct_ability_names(boss_casts),
                     interrupts=interrupts,
                     broodling_position_events=broodling_positions,
+                    coiled_altar_ghost_spawns=_ghost_spawn_points(
+                        ghost_spawns_by_fight.get(fight["id"], []), fight_start
+                    ),
                 )
             )
             await _upsert_cast_ability_names(session, casts)

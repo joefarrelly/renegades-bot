@@ -1,11 +1,17 @@
 from datetime import date, datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.cogs.sync_vault import (
     _dungeon_clears_this_week,
+    _fold_previous_week_runs,
     _merge_dungeon_clears,
     _merge_mplus_runs,
     _mplus_runs_this_week,
 )
+from shared.models import Raider, WeeklyVault
 
 _WEEK_START = date(2026, 8, 12)  # Wednesday
 _IN_WINDOW_MS = int(
@@ -188,3 +194,87 @@ def test_mplus_runs_this_week_drops_stale_run_from_before_reset() -> None:
     # profile data hasn't refreshed since then.
     runs = [_run("Murder Row", 10, _BEFORE_WINDOW_MS)]
     assert _mplus_runs_this_week(runs, _WEEK_START) == []
+
+
+_PREVIOUS_WEEK_START = date(2026, 8, 5)  # Wednesday before _WEEK_START
+_PREVIOUS_WEEK_RUN_MS = int(
+    datetime(2026, 8, 10, 21, 0, tzinfo=timezone.utc).timestamp() * 1000
+)
+
+
+async def _raider_with_previous_week_row(
+    session: AsyncSession, stored_runs: list[dict]
+) -> Raider:
+    raider = Raider(
+        character_name=f"VaultTest{uuid4().hex[:8]}",
+        realm_slug="shattered-hand",
+        wow_class="Priest",
+    )
+    session.add(raider)
+    await session.flush()
+    session.add(
+        WeeklyVault(
+            raider_id=raider.id,
+            week_start=_PREVIOUS_WEEK_START,
+            mplus_runs=stored_runs,
+            synced_at=datetime(2026, 8, 12, 4, 0, tzinfo=timezone.utc),
+        )
+    )
+    await session.flush()
+    return raider
+
+
+async def _stored_runs(session: AsyncSession, raider: Raider) -> list[dict]:
+    row = await session.scalar(
+        select(WeeklyVault).where(
+            WeeklyVault.raider_id == raider.id,
+            WeeklyVault.week_start == _PREVIOUS_WEEK_START,
+        )
+    )
+    assert row is not None
+    return row.mplus_runs
+
+
+async def test_fold_previous_week_runs_adds_late_run_to_last_weeks_row(
+    session: AsyncSession,
+) -> None:
+    stored = [_run("Murder Row", 10, _PREVIOUS_WEEK_RUN_MS)]
+    late = _run("Voidscar Arena", 10, _PREVIOUS_WEEK_RUN_MS + 3_600_000)
+    raider = await _raider_with_previous_week_row(session, stored)
+
+    await _fold_previous_week_runs(session, raider.id, _WEEK_START, [stored[0], late])
+
+    assert await _stored_runs(session, raider) == [stored[0], late]
+
+
+async def test_fold_previous_week_runs_ignores_run_outside_last_week(
+    session: AsyncSession,
+) -> None:
+    raider = await _raider_with_previous_week_row(session, [])
+
+    await _fold_previous_week_runs(
+        session, raider.id, _WEEK_START, [_run("Murder Row", 10, _IN_WINDOW_MS)]
+    )
+
+    assert await _stored_runs(session, raider) == []
+
+
+async def test_fold_previous_week_runs_never_creates_a_row(
+    session: AsyncSession,
+) -> None:
+    raider = Raider(
+        character_name=f"VaultTest{uuid4().hex[:8]}",
+        realm_slug="shattered-hand",
+        wow_class="Priest",
+    )
+    session.add(raider)
+    await session.flush()
+
+    await _fold_previous_week_runs(
+        session, raider.id, _WEEK_START, [_run("Murder Row", 10, _PREVIOUS_WEEK_RUN_MS)]
+    )
+
+    rows = await session.scalars(
+        select(WeeklyVault).where(WeeklyVault.raider_id == raider.id)
+    )
+    assert list(rows) == []

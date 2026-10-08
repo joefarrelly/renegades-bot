@@ -4,6 +4,7 @@
 {% from "logs/_fight_macros.html" import mmss, collapsible_section, last_used,
    ability_link, death_label, timeline_row, group_soak_death_note,
    coiled_altar_soak_death_note, coiled_altar_gravebound_death_note,
+   coiled_altar_ghost_collision_death_note,
    venom_stack_cap_death_note, death_summary, death_card, avoidable_hit_chip,
    venom_hit_chip, no_use_line with context %}
 {% macro spinner(label='Loading') -%}
@@ -98,6 +99,7 @@
       {{ venom_stack_cap_death_note(death) }}
       {{ coiled_altar_soak_death_note(death) }}
       {{ coiled_altar_gravebound_death_note(death) }}
+      {{ coiled_altar_ghost_collision_death_note(death) }}
       <span class="text-gray-500">({{ mmss(death.timestamp_ms) }})</span>
     </div>
     {% endfor %}

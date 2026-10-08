@@ -131,6 +131,20 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
 <span class="text-xs text-gray-400">(didn't collect all their ghosts in time)</span>
 {% endif %}
 {% endmacro %}
+{% macro coiled_altar_ghost_collision_death_note(death) %}
+{% set ctx = coiled_altar_ghost_collision_deaths.get((death.player, death.timestamp_ms)) %}
+{% if ctx %}
+<span class="text-xs text-gray-400">
+  {% if ctx.partners is none %}
+  (picked up a ghost still stacked from the {{ mmss(ctx.collision_ts) }} collision)
+  {% elif ctx.partners %}
+  (ghost collided with {% for p in ctx.partners %}<span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.player }}</span>{% if not loop.last %}, {% endif %}{% endfor %}'s)
+  {% else %}
+  (ghost collision)
+  {% endif %}
+</span>
+{% endif %}
+{% endmacro %}
 {% macro venom_stack_cap_death_note(death) %}
 {% set ctx = eternal_venom_stack_cap_context.get(death.timestamp_ms) %}
 {% if ctx %}
@@ -160,6 +174,7 @@ Fell off the platform{% if causes %} ({{ causes | join(', ') }}){% endif %}
   {{ venom_stack_cap_death_note(death) }}
   {{ coiled_altar_soak_death_note(death) }}
   {{ coiled_altar_gravebound_death_note(death) }}
+  {{ coiled_altar_ghost_collision_death_note(death) }}
 </span>
 {% set unused = death.cooldown_status | selectattr('available') | list %}
 {% if unused %}
