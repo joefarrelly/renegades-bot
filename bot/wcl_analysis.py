@@ -4947,6 +4947,30 @@ COILED_ALTAR_UNNERVING_FIXATION_DEBUFF_ID = 1285911
 COILED_ALTAR_FIXATION_CLEAR_CLUSTER_WINDOW_MS = 500
 COILED_ALTAR_FIXATION_MC_LINK_WINDOW_MS = 100
 
+# The Coiled Altar-specific, Mythic only: two Unnerving Fixation ghosts touching each other
+# apply Malevolent Resonance (debuff id 1310744; its damage, id 1312132, ticks ~635k unmitigated
+# every ~1s for up to 5s, fatal without a major defensive) to BOTH ghosts' fixated targets,
+# wherever those players are standing. Resonance is cast by the boss, not a ghost, so which ghost
+# caused a hit is read from the Unnerving Fixation the hit player was carrying (each ghost is its
+# own sourceInstance). Confirmed against all 24 Mythic pulls of report Xha3Py1YvWpH9ARG:
+#   - the two halves of one collision don't always land on the same millisecond, but always
+#     within COILED_ALTAR_COLLISION_PAIR_WINDOW_MS of each other (up to 800ms apart seen);
+#   - a ghost whose target dies re-fixates someone new within milliseconds, and two collided
+#     ghosts stay stacked, so each keeps hitting its next target: chains of up to 4 hits per
+#     ghost, each within COILED_ALTAR_COLLISION_CHAIN_WINDOW_MS of the previous (6.0s max gap
+#     seen; the same ghost's next hit after a real break was 19.8s later);
+#   - a hit player's Fixation can fall off up to ~420ms before their Resonance lands
+#     (COILED_ALTAR_COLLISION_GHOST_LOOKBACK_MS covers it);
+#   - Resonance and that player's Fixation fall off within a few ms of each other when the
+#     player dies to it, and the death itself lands within ~50ms after
+#     (COILED_ALTAR_COLLISION_DEATH_WINDOW_MS).
+COILED_ALTAR_MALEVOLENT_RESONANCE_DEBUFF_ID = 1310744
+COILED_ALTAR_COLLISION_PAIR_WINDOW_MS = 1_000
+COILED_ALTAR_COLLISION_CHAIN_WINDOW_MS = 10_000
+COILED_ALTAR_COLLISION_GHOST_LOOKBACK_MS = 1_000
+COILED_ALTAR_COLLISION_DEATH_WINDOW_MS = 250
+COILED_ALTAR_FIXATION_RESONANCE_DEATH_LINK_MS = 100
+
 
 def coiled_altar_unnerving_fixation_violations(
     debuffs: list[dict[str, Any]],
@@ -4962,6 +4986,11 @@ def coiled_altar_unnerving_fixation_violations(
     its own course, with no clustered wave-clear and no Mind Control following). Sorted by
     removed_ts. Empty for every boss but The Coiled Altar, since that debuff id never appears
     elsewhere.
+
+    A Fixation that ends together with its player's Malevolent Resonance (Mythic's ghost
+    collision, see coiled_altar_ghost_collisions) is skipped: the player died to the collision
+    and the ghost moved on to someone else, which coiled_altar_ghost_collisions already shows,
+    rather than the ghost having escaped the frontal.
     """
     intervals = build_debuff_intervals_by_id(debuffs)
     fixation_ends = sorted(
@@ -4994,6 +5023,11 @@ def coiled_altar_unnerving_fixation_violations(
         ):
             mc_apply_timestamps[e["targetID"]].append(e["timestamp"])
 
+    resonance_ends: dict[int, list[int]] = defaultdict(list)
+    for (target_id, ability_id), spans in intervals.items():
+        if ability_id == COILED_ALTAR_MALEVOLENT_RESONANCE_DEBUFF_ID:
+            resonance_ends[target_id].extend(end for _, end in spans if end is not None)
+
     violations = []
     for cluster in clusters:
         if len(cluster) >= 2:
@@ -5001,6 +5035,11 @@ def coiled_altar_unnerving_fixation_violations(
         target_id, start, end = cluster[0]
         actor = actor_lookup.get(target_id)
         if actor is None:
+            continue
+        if any(
+            abs(end - resonance_end) <= COILED_ALTAR_FIXATION_RESONANCE_DEATH_LINK_MS
+            for resonance_end in resonance_ends.get(target_id, [])
+        ):
             continue
         mind_controlled = any(
             abs(end - ts) <= COILED_ALTAR_FIXATION_MC_LINK_WINDOW_MS
@@ -5016,6 +5055,194 @@ def coiled_altar_unnerving_fixation_violations(
             }
         )
     return sorted(violations, key=lambda v: v["removed_ts"])
+
+
+def _coiled_altar_fixation_spans(
+    debuffs: list[dict[str, Any]],
+) -> dict[int, list[tuple[int, int | None, tuple[Any, Any]]]]:
+    """(start, end, ghost) Unnerving Fixation spans per target id, `ghost` being the chasing
+    ghost's (sourceID, sourceInstance). Kept per ghost, unlike build_debuff_intervals_by_id,
+    since a ghost hands off to a new target when its old one dies.
+    """
+    spans: dict[int, list[tuple[int, int | None, tuple[Any, Any]]]] = defaultdict(list)
+    open_applies: dict[tuple[int, tuple[Any, Any]], int] = {}
+    fixation_events = sorted(
+        (
+            e
+            for e in debuffs
+            if e.get("abilityGameID") == COILED_ALTAR_UNNERVING_FIXATION_DEBUFF_ID
+        ),
+        key=lambda e: e["timestamp"],
+    )
+    for event in fixation_events:
+        ghost = (event.get("sourceID"), event.get("sourceInstance"))
+        key = (event["targetID"], ghost)
+        if event["type"] == "applydebuff":
+            open_applies[key] = event["timestamp"]
+        elif event["type"] == "removedebuff":
+            start = open_applies.pop(key, None)
+            if start is not None:
+                spans[event["targetID"]].append((start, event["timestamp"], ghost))
+    for (target_id, ghost), start in open_applies.items():
+        spans[target_id].append((start, None, ghost))
+    return spans
+
+
+def _coiled_altar_hit_ghost(
+    fixation_spans: dict[int, list[tuple[int, int | None, tuple[Any, Any]]]],
+    target_id: int,
+    timestamp_ms: int,
+) -> tuple[Any, Any] | None:
+    """The ghost chasing target_id when their Malevolent Resonance landed at timestamp_ms: the
+    latest-started Fixation still active then, or fallen off no more than
+    COILED_ALTAR_COLLISION_GHOST_LOOKBACK_MS earlier. None if they had no Fixation at all.
+    """
+    candidates = [
+        (start, ghost)
+        for start, end, ghost in fixation_spans.get(target_id, [])
+        if start <= timestamp_ms
+        and (
+            end is None
+            or timestamp_ms - end <= COILED_ALTAR_COLLISION_GHOST_LOOKBACK_MS
+        )
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda c: c[0])[1]
+
+
+def _coiled_altar_matching_collision(
+    collisions: list[dict[str, Any]],
+    ghost: tuple[Any, Any] | None,
+    timestamp_ms: int,
+) -> dict[str, Any] | None:
+    """The in-progress collision a Malevolent Resonance hit at timestamp_ms belongs to: either
+    the other half of a collision that started within COILED_ALTAR_COLLISION_PAIR_WINDOW_MS, or
+    the next link in a chain of `ghost` (already part of that collision) hitting again within
+    COILED_ALTAR_COLLISION_CHAIN_WINDOW_MS of the collision's last hit. None starts a new one.
+    """
+    for collision in reversed(collisions):
+        if (
+            timestamp_ms - collision["timestamp_ms"]
+            <= COILED_ALTAR_COLLISION_PAIR_WINDOW_MS
+        ):
+            return collision
+        if (
+            ghost in collision["ghost_hits"]
+            and timestamp_ms - collision["last_ts"]
+            <= COILED_ALTAR_COLLISION_CHAIN_WINDOW_MS
+        ):
+            return collision
+    return None
+
+
+def coiled_altar_ghost_collisions(
+    debuffs: list[dict[str, Any]],
+    deaths: list[dict[str, Any]],
+    actor_lookup: dict[int, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Every Mythic Coiled Altar ghost collision (Malevolent Resonance), in time order -- see
+    COILED_ALTAR_MALEVOLENT_RESONANCE_DEBUFF_ID's comment for the mechanic and the confirmed
+    timings the grouping relies on.
+
+    Each entry is {timestamp_ms, ghosts}: `ghosts` is one {"hits": [...]} per ghost involved, in
+    order of its first hit, `hits` being every player that ghost's collision hit in turn as it
+    kept re-fixating new targets while still stacked with the other ghost(s). A hit is
+    {player, class, timestamp_ms, death_ts, initial}: `death_ts` is the matching entry of
+    `deaths` (Fight.analysis deaths, so it lines up with the death log) if they died with
+    Resonance on them, else None; `initial` marks the hits from the collision itself rather than
+    the chain after it. A hit whose player had no Fixation to attribute it to is its own ghost.
+    A collision with only one ghost means the other ghost's target took no Resonance at all.
+    Empty for every boss but The Coiled Altar, and for any difficulty below Mythic, since that
+    debuff id never appears there.
+    """
+    fixation_spans = _coiled_altar_fixation_spans(debuffs)
+    resonance_hits = sorted(
+        (start, target_id, end)
+        for (target_id, ability_id), spans in build_debuff_intervals_by_id(
+            debuffs
+        ).items()
+        if ability_id == COILED_ALTAR_MALEVOLENT_RESONANCE_DEBUFF_ID
+        for start, end in spans
+    )
+    death_ts_by_player: dict[str, list[int]] = defaultdict(list)
+    for death in deaths:
+        death_ts_by_player[death["player"]].append(death["timestamp_ms"])
+
+    collisions: list[dict[str, Any]] = []
+    for start, target_id, end in resonance_hits:
+        actor = actor_lookup.get(target_id)
+        if actor is None:
+            continue
+        ghost = _coiled_altar_hit_ghost(fixation_spans, target_id, start)
+        collision = _coiled_altar_matching_collision(collisions, ghost, start)
+        if collision is None:
+            collision = {"timestamp_ms": start, "last_ts": start, "ghost_hits": {}}
+            collisions.append(collision)
+        ghost_key = ghost if ghost is not None else ("unattributed", target_id, start)
+        ghost_hits = collision["ghost_hits"].setdefault(ghost_key, [])
+        ghost_hits.append(
+            {
+                "player": actor["name"],
+                "class": actor.get("class"),
+                "timestamp_ms": start,
+                "death_ts": next(
+                    (
+                        ts
+                        for ts in death_ts_by_player.get(actor["name"], [])
+                        if start <= ts
+                        and (
+                            end is None
+                            or ts - end <= COILED_ALTAR_COLLISION_DEATH_WINDOW_MS
+                        )
+                    ),
+                    None,
+                ),
+                "initial": not ghost_hits
+                and start - collision["timestamp_ms"]
+                <= COILED_ALTAR_COLLISION_PAIR_WINDOW_MS,
+            }
+        )
+        collision["last_ts"] = start
+    return [
+        {
+            "timestamp_ms": c["timestamp_ms"],
+            "ghosts": [{"hits": hits} for hits in c["ghost_hits"].values()],
+        }
+        for c in collisions
+    ]
+
+
+def coiled_altar_ghost_collision_deaths(
+    collisions: list[dict[str, Any]],
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """(player, death timestamp_ms) -> {collision_ts, partners} for every death in
+    coiled_altar_ghost_collisions' output, shown as a note wherever the death is shown
+    (fight.html's coiled_altar_ghost_collision_death_note). `partners` is the other players hit
+    by the collision itself ({player, class} each) for a death from the collision, or None for a
+    death further down the chain (picked up a ghost still stacked from that collision).
+    """
+    notes: dict[tuple[str, int], dict[str, Any]] = {}
+    for collision in collisions:
+        hits = [hit for ghost in collision["ghosts"] for hit in ghost["hits"]]
+        initial_hits = [hit for hit in hits if hit["initial"]]
+        for hit in hits:
+            if hit["death_ts"] is None:
+                continue
+            partners = (
+                [
+                    {"player": other["player"], "class": other["class"]}
+                    for other in initial_hits
+                    if other is not hit
+                ]
+                if hit["initial"]
+                else None
+            )
+            notes[(hit["player"], hit["death_ts"])] = {
+                "collision_ts": collision["timestamp_ms"],
+                "partners": partners,
+            }
+    return notes
 
 
 # Entombed Sentinels-specific: the encounter splits the raid into two fixed physical sides of
@@ -6737,7 +6964,21 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
                 'Fixation falls off outside that cluster is flagged as either "mind_controlled" '
                 "(their ghost actually reached them, confirmed by a Mind Control application "
                 'landing at the same moment) or "not_cleared" (it simply ran its own course). '
-                "Shown on the Mechanics tab."
+                "A Fixation ending because its player died to a Mythic ghost collision isn't "
+                "flagged here (see Ghost collisions). Shown on the Mechanics tab."
+            ),
+        },
+        {
+            "title": "Ghost collisions (Mythic)",
+            "description": (
+                "On Mythic, two Unnerving Fixation ghosts touching each other apply Malevolent "
+                "Resonance to both ghosts' targets, wherever they're standing, usually fatal. "
+                "Grouped per collision by which ghost each hit player was fixated by: one line "
+                "per ghost, listing everyone it hit in turn, since a ghost whose target dies "
+                "re-fixates someone new and two collided ghosts stay stacked, so the collision "
+                "keeps chaining onto each new target. Shown on the Mechanics tab; a death to it "
+                "notes who else was hit by the same collision (or which earlier collision's "
+                "stacked ghosts it came from) wherever the death is shown."
             ),
         },
     ],

@@ -13,6 +13,8 @@ from bot.wcl_analysis import (
     caustic_globule_soak_counts,
     caustic_globule_soak_waves,
     coiled_altar_deathguard_deaths,
+    coiled_altar_ghost_collision_deaths,
+    coiled_altar_ghost_collisions,
     coiled_altar_gravebound_deaths,
     coiled_altar_mind_control_deaths,
     coiled_altar_soak_death_context,
@@ -2351,6 +2353,192 @@ def test_coiled_altar_unnerving_fixation_violations_flags_not_cleared_straggler(
             "kind": "not_cleared",
         }
     ]
+
+
+def _fixation(ts: int, kind: str, target: int, ghost: int) -> dict:
+    return {
+        "timestamp": ts,
+        "type": kind,
+        "targetID": target,
+        "sourceID": 123,
+        "sourceInstance": ghost,
+        "abilityGameID": 1285911,
+    }
+
+
+def _resonance(ts: int, kind: str, target: int) -> dict:
+    return {
+        "timestamp": ts,
+        "type": kind,
+        "targetID": target,
+        "sourceID": 122,
+        "abilityGameID": 1310744,
+    }
+
+
+GHOST_ACTORS = {
+    1: {"name": "Alice", "class": "Warrior"},
+    2: {"name": "Bob", "class": "Priest"},
+    3: {"name": "Carol", "class": "Mage"},
+    4: {"name": "Dave", "class": "Rogue"},
+}
+
+
+def _hit(player: str, cls: str, ts: int, death_ts: int | None, initial: bool) -> dict:
+    return {
+        "player": player,
+        "class": cls,
+        "timestamp_ms": ts,
+        "death_ts": death_ts,
+        "initial": initial,
+    }
+
+
+def test_coiled_altar_ghost_collisions_pairs_two_ghosts_landing_apart() -> None:
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _fixation(1000, "applydebuff", 2, 6),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(10800, "applydebuff", 2),
+        _resonance(11000, "removedebuff", 1),
+        _fixation(11000, "removedebuff", 1, 5),
+        _resonance(15800, "removedebuff", 2),
+    ]
+    deaths = [{"player": "Alice", "timestamp_ms": 11020}]
+    assert coiled_altar_ghost_collisions(debuffs, deaths, GHOST_ACTORS) == [
+        {
+            "timestamp_ms": 10000,
+            "ghosts": [
+                {"hits": [_hit("Alice", "Warrior", 10000, 11020, True)]},
+                {"hits": [_hit("Bob", "Priest", 10800, None, True)]},
+            ],
+        }
+    ]
+
+
+def test_coiled_altar_ghost_collisions_chains_stacked_ghost_onto_new_target() -> None:
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _fixation(1000, "applydebuff", 2, 6),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(10000, "applydebuff", 2),
+        _resonance(11000, "removedebuff", 1),
+        _fixation(11000, "removedebuff", 1, 5),
+        _fixation(11010, "applydebuff", 3, 5),
+        _resonance(11000, "removedebuff", 2),
+        _fixation(11000, "removedebuff", 2, 6),
+        _resonance(16000, "applydebuff", 3),
+        _resonance(17000, "removedebuff", 3),
+    ]
+    deaths = [
+        {"player": "Alice", "timestamp_ms": 11020},
+        {"player": "Bob", "timestamp_ms": 11030},
+        {"player": "Carol", "timestamp_ms": 17020},
+    ]
+    collisions = coiled_altar_ghost_collisions(debuffs, deaths, GHOST_ACTORS)
+    assert collisions == [
+        {
+            "timestamp_ms": 10000,
+            "ghosts": [
+                {
+                    "hits": [
+                        _hit("Alice", "Warrior", 10000, 11020, True),
+                        _hit("Carol", "Mage", 16000, 17020, False),
+                    ]
+                },
+                {"hits": [_hit("Bob", "Priest", 10000, 11030, True)]},
+            ],
+        }
+    ]
+    assert coiled_altar_ghost_collision_deaths(collisions) == {
+        ("Alice", 11020): {
+            "collision_ts": 10000,
+            "partners": [{"player": "Bob", "class": "Priest"}],
+        },
+        ("Bob", 11030): {
+            "collision_ts": 10000,
+            "partners": [{"player": "Alice", "class": "Warrior"}],
+        },
+        ("Carol", 17020): {"collision_ts": 10000, "partners": None},
+    }
+
+
+def test_coiled_altar_ghost_collisions_splits_after_chain_window() -> None:
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(15000, "removedebuff", 1),
+        _resonance(20001, "applydebuff", 1),
+        _resonance(25001, "removedebuff", 1),
+    ]
+    collisions = coiled_altar_ghost_collisions(debuffs, [], GHOST_ACTORS)
+    assert [c["timestamp_ms"] for c in collisions] == [10000, 20001]
+
+
+def test_coiled_altar_ghost_collisions_new_ghosts_after_pair_window_start_new_collision() -> (
+    None
+):
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _fixation(1000, "applydebuff", 2, 6),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(15000, "removedebuff", 1),
+        _resonance(11001, "applydebuff", 2),
+        _resonance(16001, "removedebuff", 2),
+    ]
+    collisions = coiled_altar_ghost_collisions(debuffs, [], GHOST_ACTORS)
+    assert [c["timestamp_ms"] for c in collisions] == [10000, 11001]
+
+
+def test_coiled_altar_ghost_collisions_attributes_recently_fallen_off_fixation() -> (
+    None
+):
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _fixation(9600, "removedebuff", 1, 5),
+        _fixation(9610, "applydebuff", 3, 5),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(15000, "removedebuff", 1),
+        _resonance(14000, "applydebuff", 3),
+        _resonance(19000, "removedebuff", 3),
+    ]
+    collisions = coiled_altar_ghost_collisions(debuffs, [], GHOST_ACTORS)
+    assert [
+        [h["player"] for g in c["ghosts"] for h in g["hits"]] for c in collisions
+    ] == [["Alice", "Carol"]]
+
+
+def test_coiled_altar_ghost_collisions_ignores_death_long_after_resonance() -> None:
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(15000, "removedebuff", 1),
+    ]
+    deaths = [{"player": "Alice", "timestamp_ms": 15251}]
+    collisions = coiled_altar_ghost_collisions(debuffs, deaths, GHOST_ACTORS)
+    assert collisions[0]["ghosts"][0]["hits"][0]["death_ts"] is None
+    assert coiled_altar_ghost_collision_deaths(collisions) == {}
+
+
+def test_coiled_altar_ghost_collisions_empty_without_resonance() -> None:
+    debuffs = [_fixation(1000, "applydebuff", 1, 5)]
+    assert coiled_altar_ghost_collisions(debuffs, [], GHOST_ACTORS) == []
+
+
+def test_coiled_altar_unnerving_fixation_violations_skips_ghost_collision_death() -> (
+    None
+):
+    debuffs = [
+        _fixation(1000, "applydebuff", 1, 5),
+        _fixation(1000, "applydebuff", 2, 6),
+        _fixation(1000, "applydebuff", 3, 7),
+        _resonance(10000, "applydebuff", 1),
+        _resonance(11000, "removedebuff", 1),
+        _fixation(11004, "removedebuff", 1, 5),
+        _fixation(20000, "removedebuff", 2, 6),
+        _fixation(20010, "removedebuff", 3, 7),
+    ]
+    assert coiled_altar_unnerving_fixation_violations(debuffs, GHOST_ACTORS) == []
 
 
 COILED_ALTAR_ACTOR_LOOKUP = {

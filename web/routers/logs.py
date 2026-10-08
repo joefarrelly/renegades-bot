@@ -328,6 +328,8 @@ from bot.wcl_analysis import (
     caustic_globule_soak_waves,
     character_ability_timeline,
     coiled_altar_deathguard_deaths,
+    coiled_altar_ghost_collision_deaths,
+    coiled_altar_ghost_collisions,
     coiled_altar_gravebound_deaths,
     coiled_altar_mind_control_deaths,
     coiled_altar_soak_death_context,
@@ -1013,6 +1015,8 @@ async def _fight_mechanics_context(
             "coiled_altar_gravebound_deaths": set(),
             "coiled_altar_wail_of_terror_interrupts": [],
             "coiled_altar_unnerving_fixation_violations": [],
+            "coiled_altar_ghost_collisions": [],
+            "coiled_altar_ghost_collision_deaths": {},
             "entombed_sides": {"left_players": [], "right_players": []},
             "entombed_green_circle_soaks": [],
             "entombed_big_soaks": [],
@@ -1370,6 +1374,12 @@ async def _fight_mechanics_context(
     fixation_violations = coiled_altar_unnerving_fixation_violations(
         raw.debuffs, actor_lookup
     )
+    # Full, untruncated raw.debuffs/deaths_sorted -- a collision chain often kills several
+    # players in a row, so truncating at the death cutoff would cut a chain off mid-way.
+    ghost_collisions = coiled_altar_ghost_collisions(
+        raw.debuffs, deaths_sorted, actor_lookup
+    )
+    ghost_collision_deaths = coiled_altar_ghost_collision_deaths(ghost_collisions)
     # Gates the Mechanics tab itself: present whenever this boss has any hardcoded-mechanic
     # output to show, whether or not this particular pull had any violations (has_eternal_venom
     # is data-driven -- the debuff being present -- rather than a violation count, since the
@@ -1390,6 +1400,7 @@ async def _fight_mechanics_context(
         or wail_of_terror_interrupts
         or broodling_waves
         or fixation_violations
+        or ghost_collisions
         or entombed_green_circles
         or entombed_big_soaks
         or entombed_helical_toxins_numbers
@@ -1440,6 +1451,8 @@ async def _fight_mechanics_context(
         "coiled_altar_gravebound_deaths": gravebound_deaths,
         "coiled_altar_wail_of_terror_interrupts": wail_of_terror_interrupts,
         "coiled_altar_unnerving_fixation_violations": fixation_violations,
+        "coiled_altar_ghost_collisions": ghost_collisions,
+        "coiled_altar_ghost_collision_deaths": ghost_collision_deaths,
         "entombed_sides": entombed_sides,
         "entombed_green_circle_soaks": entombed_green_circles,
         "entombed_big_soaks": entombed_big_soaks,

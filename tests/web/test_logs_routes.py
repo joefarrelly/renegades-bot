@@ -467,6 +467,98 @@ async def test_fight_page_renders_group_soak_death_note(
             assert "soaked with" in resp.text, path
 
 
+async def test_fight_page_renders_coiled_altar_ghost_collision(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A Mythic Coiled Altar ghost collision must render both its Mechanics-tab section and the
+    # death note on the Summary tab's "First deaths" list (the tuple-keyed
+    # coiled_altar_ghost_collision_deaths lookup in _fight_macros.html) without a template error.
+    now = datetime.now(UTC)
+    report = WarcraftLogsReport(
+        report_code=f"test{int(now.timestamp() * 1000) % 10**12}",
+        title="Test Report",
+        start_time=now,
+        end_time=now,
+        imported_at=now,
+    )
+    session.add(report)
+    await session.flush()
+
+    fight = Fight(
+        report_id=report.id,
+        wcl_fight_id=1,
+        boss_name="The Coiled Altar",
+        difficulty="Mythic",
+        pull_number=1,
+        kill=False,
+        duration_ms=120_000,
+        analysis={
+            "deaths": [
+                {
+                    "player": "P1",
+                    "class": "Priest",
+                    "timestamp_ms": 11_020,
+                    "killing_ability_id": 1312132,
+                    "killing_ability_name": "Malevolent Resonance",
+                }
+            ]
+        },
+    )
+    session.add(fight)
+    await session.flush()
+
+    players = [{"id": i, "name": f"P{i}", "type": "Priest"} for i in range(1, 3)]
+    debuffs = [
+        {
+            "timestamp": ts,
+            "type": kind,
+            "targetID": target,
+            "sourceID": 123 if ability == 1285911 else 122,
+            "sourceInstance": target,
+            "abilityGameID": ability,
+        }
+        for ts, kind, target, ability in (
+            (1_000, "applydebuff", 1, 1285911),
+            (1_000, "applydebuff", 2, 1285911),
+            (10_000, "applydebuff", 1, 1310744),
+            (10_000, "applydebuff", 2, 1310744),
+            (11_000, "removedebuff", 1, 1310744),
+            (11_000, "removedebuff", 1, 1285911),
+            (15_000, "removedebuff", 2, 1310744),
+        )
+    ]
+    session.add(
+        FightRawEvents(
+            fight_id=fight.id,
+            deaths=[],
+            damage_taken=[],
+            casts=[],
+            buffs=[],
+            healing=[],
+            player_details={"healers": players},
+            debuffs=debuffs,
+            boss_casts=[],
+            interrupts=[],
+        )
+    )
+    await session.flush()
+
+    async def no_phase_transitions(*_args: object) -> None:
+        return None
+
+    # fight_detail live-fetches phase transitions from WCL; keep the test off the network.
+    monkeypatch.setattr(logs, "_fight_phase_transitions", no_phase_transitions)
+
+    async with _client(session) as client:
+        page = await client.get(f"/logs/{report.id}/fights/1")
+        mechanics = await client.get(f"/logs/{report.id}/fights/1/tab/mechanics")
+    assert page.status_code == 200
+    assert "ghost collided with" in page.text
+    assert mechanics.status_code == 200
+    assert "Ghost collisions" in mechanics.text
+    assert "survived" in mechanics.text
+
+
 async def test_latest_shows_per_boss_pull_number(
     session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
