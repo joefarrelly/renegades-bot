@@ -742,6 +742,72 @@
     </div>
   {% endcall %}
   {% endif %}
+  {% if coiled_altar_ghost_collisions %}
+  {% call collapsible_section('Ghost collisions', truncated=false) %}
+    <p class="text-sm text-gray-400 mb-3">
+      Two Unnerving Fixation ghosts touching hit both ghosts' targets with Malevolent Resonance.
+      A ghost only moves while its player isn't looking at it, so whoever was turned furthest
+      from their ghost in the 3s before the collision most likely let theirs drift into the
+      other. When a target dies their ghost picks someone new and the stacked ghosts keep
+      hitting, so each ghost's line lists everyone it hit in turn.
+    </p>
+    <div class="space-y-3">
+      {% for collision in coiled_altar_ghost_collisions %}
+      {% set hits = collision.ghosts | map(attribute='hits') | sum(start=[]) %}
+      {% set died = hits | rejectattr('death_ts', 'none') | list %}
+      {% set mover = coiled_altar_ghost_movers.get(collision.timestamp_ms) %}
+      {% set movers = mover.movers if mover else [] %}
+      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-xs font-mono text-gray-400">{{ mmss(collision.timestamp_ms) }}</span>
+          <span class="text-xs {{ 'text-red-400' if died else 'text-gray-400' }}">{{ hits | length }} hit, {{ died | length }} died</span>
+        </div>
+        {% if movers %}
+        <div class="bg-amber-950/40 border border-amber-800 rounded px-2.5 py-1.5 mb-2">
+          <div class="text-sm text-amber-200">
+            {% for name in movers %}{% set t = mover.turns | selectattr('player', 'equalto', name) | first %}<span class="font-semibold" style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ name }}</span>{% if not loop.last %}{{ ' and ' if loop.revindex == 2 else ', ' }}{% endif %}{% endfor %}
+            {{ "wasn't looking at their ghost" if movers | length == 1 else "weren't looking at their ghosts" }}
+          </div>
+          <div class="text-xs text-gray-400 mt-0.5">
+            Turned away from their ghost, worst in the 3s before:
+            {% for t in mover.turns %}{{ t.player }} <span class="font-mono {{ 'text-amber-300' if t.player in movers else 'text-gray-300' }}">{{ '%d°' | format(t.degrees) if t.degrees is not none else 'unknown' }}</span>{% if not loop.last %}, {% endif %}{% endfor %}
+          </div>
+        </div>
+        {% elif mover %}
+        <div class="text-xs text-gray-400 mb-2">
+          Can't tell whose ghost moved:
+          {{ "only one ghost's target was hit, so there's no one to compare against." if collision.ghosts | length == 1 else "not enough facing or spawn data for both players." }}
+        </div>
+        {% endif %}
+        <div class="space-y-1">
+          {% for ghost in collision.ghosts %}
+          {% set moved = ghost.hits[0].initial and ghost.hits[0].player in movers %}
+          <div class="flex items-center gap-x-1.5 gap-y-1 flex-wrap text-sm">
+            {% if moved %}
+            <span class="text-[10px] text-amber-300 uppercase tracking-wide border border-amber-700 rounded px-1 w-14 shrink-0 text-center">Moved</span>
+            {% else %}
+            <span class="text-xs text-gray-400 w-14 shrink-0">Ghost {{ loop.index }}</span>
+            {% endif %}
+            {% for hit in ghost.hits %}
+            {% if not loop.first %}<span class="text-gray-600">&rarr;</span>{% endif %}
+            <span class="inline-flex items-center gap-1">
+              <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
+              <span class="text-xs font-mono text-gray-400">{{ mmss(hit.timestamp_ms) }}</span>
+              {% if hit.death_ts is not none %}
+              <span class="text-xs text-red-400">died</span>
+              {% else %}
+              <span class="text-xs text-green-400">survived</span>
+              {% endif %}
+            </span>
+            {% endfor %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  {% endcall %}
+  {% endif %}
   {% if coiled_altar_soak_sequences %}
   {% call collapsible_section('Guillotine group soak', truncated=false) %}
     {% macro coiled_altar_soak_occurrence(seq) %}
@@ -843,75 +909,6 @@
         <span class="text-gray-400">wasn't cleared with the rest of the wave</span>
         {% endif %}
         <span class="text-gray-500">(fixated for {{ '%.1f' | format((entry.removed_ts - entry.applied_ts) / 1000) }}s)</span>
-      </div>
-      {% endfor %}
-    </div>
-  {% endcall %}
-  {% endif %}
-  {% if coiled_altar_ghost_collisions %}
-  {% call collapsible_section('Ghost collisions', truncated=false) %}
-    <p class="text-sm text-gray-400 mb-3">
-      Two Unnerving Fixation ghosts touching apply Malevolent Resonance to both ghosts' targets,
-      wherever they're standing. One line per ghost: when its target dies it picks a new one,
-      and the stacked ghosts keep hitting each new target in turn. A ghost only moves while its
-      player isn't looking at it, so the player turned furthest from where their ghost spawned
-      in the 3s before the collision most likely let theirs drift into the other.
-    </p>
-    <div class="space-y-3">
-      {% for collision in coiled_altar_ghost_collisions %}
-      {% set hits = collision.ghosts | map(attribute='hits') | sum(start=[]) %}
-      {% set died = hits | rejectattr('death_ts', 'none') | list %}
-      <div class="cv-auto bg-gray-900 border border-gray-800 rounded-lg p-3">
-        <div class="flex items-center gap-2 mb-2">
-          <span class="text-xs font-mono text-gray-400">{{ mmss(collision.timestamp_ms) }}</span>
-          <span class="text-xs text-gray-400 uppercase tracking-wide">{{ collision.ghosts | length }} ghost{{ '' if collision.ghosts | length == 1 else 's' }}</span>
-          <span class="text-xs {{ 'text-red-400' if died else 'text-gray-400' }}">{{ hits | length }} hit, {{ died | length }} died</span>
-        </div>
-        {% if collision.ghosts | length == 1 %}
-        <div class="text-xs text-gray-400 mb-1.5">Only one ghost's target was hit.</div>
-        {% endif %}
-        <div class="space-y-1">
-          {% for ghost in collision.ghosts %}
-          <div class="flex items-center gap-x-1.5 gap-y-1 flex-wrap text-sm">
-            <span class="text-xs text-gray-400 w-14 shrink-0">Ghost {{ loop.index }}</span>
-            {% for hit in ghost.hits %}
-            {% if not loop.first %}<span class="text-gray-600">&rarr;</span>{% endif %}
-            <span class="inline-flex items-center gap-1">
-              <span style="color: {{ class_colors.get(hit.class, '#ffffff') }}">{{ hit.player }}</span>
-              <span class="text-xs font-mono text-gray-400">{{ mmss(hit.timestamp_ms) }}</span>
-              {% if hit.death_ts is not none %}
-              <span class="text-xs text-red-400">died</span>
-              {% else %}
-              <span class="text-xs text-green-400">survived</span>
-              {% endif %}
-            </span>
-            {% endfor %}
-          </div>
-          {% endfor %}
-        </div>
-        {% set mover = coiled_altar_ghost_movers.get(collision.timestamp_ms) %}
-        {% if mover and mover.turns %}
-        <div class="flex items-center gap-x-1.5 gap-y-1 flex-wrap text-xs mt-2 pt-2 border-t border-gray-800">
-          <span class="text-gray-400">Furthest turned from their ghost, 3s before:</span>
-          {% for t in mover.turns %}
-          <span class="inline-flex items-center gap-1">
-            <span style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ t.player }}</span>
-            <span class="font-mono {{ 'text-amber-300' if t.player in mover.movers else 'text-gray-400' }}">{{ '%d°' | format(t.degrees) if t.degrees is not none else 'unknown' }}</span>{% if not loop.last %}<span class="text-gray-400">,</span>{% endif %}
-          </span>
-          {% endfor %}
-          {% if mover.movers %}
-          <span class="inline-flex items-center gap-1 border border-amber-700 rounded px-1.5 ml-1">
-            <span class="text-[10px] text-amber-300 uppercase tracking-wide">{{ 'Likely mover' if mover.movers | length == 1 else ('Both turned away' if mover.movers | length == 2 else 'All turned away') }}</span>
-            {% for name in mover.movers %}
-            {% set t = mover.turns | selectattr('player', 'equalto', name) | first %}
-            <span style="color: {{ class_colors.get(t.class, '#ffffff') }}">{{ name }}</span>{% if not loop.last %}<span class="text-gray-400">,</span>{% endif %}
-            {% endfor %}
-          </span>
-          {% else %}
-          <span class="text-gray-400">(not enough data to compare)</span>
-          {% endif %}
-        </div>
-        {% endif %}
       </div>
       {% endfor %}
     </div>
