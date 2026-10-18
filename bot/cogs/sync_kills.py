@@ -121,9 +121,17 @@ async def sync_kills() -> tuple[int, int]:
         kills_added = 0
         async with httpx.AsyncClient(timeout=15) as client:
             for raider in raiders:
-                killed_names = await _fetch_mythic_kills(
-                    client, token, raider.realm_slug, raider.character_name
-                )
+                try:
+                    killed_names = await _fetch_mythic_kills(
+                        client, token, raider.realm_slug, raider.character_name
+                    )
+                except httpx.TransportError as exc:
+                    log.warning(
+                        "Kill sync: skipped %s, Blizzard request failed: %r",
+                        raider.character_name,
+                        exc,
+                    )
+                    continue
                 for boss_name in killed_names:
                     boss_id = boss_by_name.get(boss_name)
                     if boss_id is None:
@@ -338,7 +346,12 @@ class SyncKills(commands.Cog):
             datetime.datetime.now(tz=datetime.timezone.utc).weekday()
             == TALENT_SYNC_WEEKDAY
         )
-        await run_nightly_sync(include_talents=include_talents)
+        try:
+            await run_nightly_sync(include_talents=include_talents)
+        except Exception:
+            # An unhandled exception stops discord.ext.tasks' loop permanently (see
+            # bot/cogs/sync_vault.py's sync_loop), which would end every later nightly sync.
+            log.exception("Nightly sync failed")
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:
