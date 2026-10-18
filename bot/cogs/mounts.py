@@ -51,9 +51,17 @@ async def sync_mounts() -> tuple[int, int]:
 
         async with httpx.AsyncClient(timeout=15) as client:
             for raider in raiders:
-                collected = await fetch_character_mount_ids(
-                    client, token, raider.realm_slug, raider.character_name
-                )
+                try:
+                    collected = await fetch_character_mount_ids(
+                        client, token, raider.realm_slug, raider.character_name
+                    )
+                except httpx.TransportError as exc:
+                    log.warning(
+                        "Mount sync: skipped %s, Blizzard request failed: %r",
+                        raider.character_name,
+                        exc,
+                    )
+                    continue
                 for mount in mounts:
                     if mount.blizzard_mount_id not in collected:
                         continue

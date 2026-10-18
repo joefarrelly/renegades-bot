@@ -1,17 +1,27 @@
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
+import httpx
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from bot.cogs import sync_vault as sync_vault_module
 from bot.cogs.sync_vault import (
+    SyncVault,
     _dungeon_clears_this_week,
     _fold_previous_week_runs,
     _merge_dungeon_clears,
     _merge_mplus_runs,
     _mplus_runs_this_week,
+    sync_vault,
 )
+from bot.raiderio_client import WeeklyMplusRuns
 from shared.models import Raider, WeeklyVault
+from shared.vault import current_week_start
 
 _WEEK_START = date(2026, 8, 12)  # Wednesday
 _IN_WINDOW_MS = int(
@@ -278,3 +288,126 @@ async def test_fold_previous_week_runs_never_creates_a_row(
         select(WeeklyVault).where(WeeklyVault.raider_id == raider.id)
     )
     assert list(rows) == []
+
+
+def _use_test_session(monkeypatch: pytest.MonkeyPatch, session: AsyncSession) -> None:
+    """Points sync_vault()'s own AsyncSessionLocal at the rolled-back test session."""
+
+    @asynccontextmanager
+    async def _factory() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    monkeypatch.setattr(sync_vault_module, "AsyncSessionLocal", _factory)
+
+
+def _stub_fetches(monkeypatch: pytest.MonkeyPatch, failing_name: str) -> None:
+    """Every Blizzard/raider.io fetch returns an empty result, except the raid encounters fetch
+    for `failing_name`, which drops its connection mid-response like the live incident did.
+    """
+
+    async def _token() -> str:
+        return "token"
+
+    async def _raid_encounters(client, token, realm, name) -> list[dict]:
+        if name == failing_name:
+            raise httpx.RemoteProtocolError("peer closed connection")
+        return []
+
+    async def _empty_list(*args) -> list[dict]:
+        return []
+
+    async def _empty_dict(*args) -> dict:
+        return {}
+
+    async def _empty_set(*args) -> set[int]:
+        return set()
+
+    async def _raiderio(*args) -> WeeklyMplusRuns:
+        return WeeklyMplusRuns(this_week=[], previous_week=[])
+
+    monkeypatch.setattr(sync_vault_module, "get_token", _token)
+    monkeypatch.setattr(
+        sync_vault_module, "fetch_character_raid_encounters", _raid_encounters
+    )
+    monkeypatch.setattr(
+        sync_vault_module, "fetch_character_mplus_current_period", _empty_list
+    )
+    monkeypatch.setattr(
+        sync_vault_module, "fetch_character_mplus_weekly_runs", _raiderio
+    )
+    monkeypatch.setattr(
+        sync_vault_module, "fetch_character_dungeon_encounters", _empty_list
+    )
+    monkeypatch.setattr(
+        sync_vault_module, "fetch_character_achievement_statistics", _empty_dict
+    )
+    monkeypatch.setattr(
+        sync_vault_module, "fetch_character_completed_quest_ids", _empty_set
+    )
+
+
+async def _linked_raider(session: AsyncSession) -> Raider:
+    raider = Raider(
+        character_name=f"VaultTest{uuid4().hex[:8]}",
+        realm_slug="shattered-hand",
+        wow_class="Priest",
+        discord_id=str(uuid4().int)[:18],
+        is_active=True,
+    )
+    session.add(raider)
+    await session.flush()
+    return raider
+
+
+async def test_sync_vault_skips_raider_on_dropped_connection_and_keeps_stored_row(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failing = await _linked_raider(session)
+    healthy = await _linked_raider(session)
+    stored_kills = [{"boss_name": "Some Boss", "difficulty": "MYTHIC"}]
+    stored_synced_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    session.add(
+        WeeklyVault(
+            raider_id=failing.id,
+            week_start=current_week_start(),
+            raid_kills=stored_kills,
+            synced_at=stored_synced_at,
+        )
+    )
+    await session.flush()
+    _use_test_session(monkeypatch, session)
+    _stub_fetches(monkeypatch, failing_name=failing.character_name)
+
+    checked, updated = await sync_vault()
+
+    assert updated == checked - 1
+    failing_row = await session.scalar(
+        select(WeeklyVault).where(
+            WeeklyVault.raider_id == failing.id,
+            WeeklyVault.week_start == current_week_start(),
+        )
+    )
+    assert failing_row is not None
+    assert failing_row.raid_kills == stored_kills
+    assert failing_row.synced_at == stored_synced_at
+    healthy_row = await session.scalar(
+        select(WeeklyVault).where(
+            WeeklyVault.raider_id == healthy.id,
+            WeeklyVault.week_start == current_week_start(),
+        )
+    )
+    assert healthy_row is not None
+
+
+async def test_checks_sync_loop_survives_a_failed_run(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def _boom() -> None:
+        raise httpx.RemoteProtocolError("peer closed connection")
+
+    monkeypatch.setattr(sync_vault_module, "run_checks_sync", _boom)
+
+    with caplog.at_level(logging.ERROR, logger=sync_vault_module.log.name):
+        await SyncVault.sync_loop.coro(None)
+
+    assert "Checks sync failed" in caplog.text
