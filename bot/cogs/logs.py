@@ -238,6 +238,41 @@ def _dedupe_real_fights(fights: list[dict]) -> list[dict]:
     return deduped
 
 
+def _stale_fights(
+    code: str, stored: list[Fight], wcl_fights: list[dict]
+) -> list[Fight]:
+    """Stored fights WCL no longer lists as a real boss pull (the boss-reset case).
+
+    Refuses the cleanup outright when more than one stored fight would go stale and that's
+    every one of them: a boss reset reclassifies one pull, never a whole report's worth at
+    once. Confirmed in production (report pw47WQ8XmZLc1FNy, 2026-10-14) that a single live-poll
+    response can list none of a report's pulls as encounters, which wiped all 7 stored pulls
+    until the next poll re-ingested them; /logs/<report>/latest 404'd in between.
+    """
+    current_by_id = {f["id"]: f for f in wcl_fights}
+    stale = [
+        f
+        for f in stored
+        if not current_by_id.get(f.wcl_fight_id, {}).get("encounterID")
+    ]
+    if len(stale) > 1 and len(stale) == len(stored):
+        log.warning(
+            "Report %s: WCL lists none of its %d stored pulls as encounters, "
+            "skipping stale-fight cleanup this poll",
+            code,
+            len(stored),
+        )
+        return []
+    if stale:
+        log.warning(
+            "Report %s: removing %d pull(s) WCL now considers filler: wcl_fight_id %s",
+            code,
+            len(stale),
+            [f.wcl_fight_id for f in stale],
+        )
+    return stale
+
+
 def _annotate_ability_names(
     events: list[dict], ability_lookup: dict[int, dict[str, str | None]]
 ) -> list[dict]:
@@ -440,12 +475,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             # separate commit here would leave the report visibly missing pulls — to any
             # concurrent web request — for as long as phase 2's WCL event fetches take, since
             # nothing replaces the deleted pulls until phase 3 finishes.
-            current_by_id = {f["id"]: f for f in report["fights"]}
-            stale = [
-                f
-                for f in existing_fights
-                if not current_by_id.get(f.wcl_fight_id, {}).get("encounterID")
-            ]
+            stale = _stale_fights(code, existing_fights, report["fights"])
             if stale:
                 stale_ids = {f.id for f in stale}
                 existing_fights = [f for f in existing_fights if f.id not in stale_ids]

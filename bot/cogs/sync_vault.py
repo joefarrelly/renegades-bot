@@ -536,6 +536,107 @@ def _haranir_clears_this_week(
     return clears
 
 
+async def _sync_raider_vault(
+    client: httpx.AsyncClient,
+    token: str,
+    session: AsyncSession,
+    raider: Raider,
+    *,
+    week_start: datetime.date,
+    now: datetime.datetime,
+    season_id: int | None,
+    season_boss_names: set[str],
+) -> None:
+    """Upserts one raider's WeeklyVault row for `week_start` from fresh Blizzard/raider.io
+    data. Lets an httpx.TransportError (connection dropped mid-response, timeout) propagate
+    rather than treating it as an empty result: the fetch helpers' empty fallback would
+    overwrite this week's raid kills/quest clears with nothing, and on a row's first sync of
+    the week would permanently set world_baseline/haranir_baseline from an empty response.
+    """
+    encounters = await fetch_character_raid_encounters(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    raid_kills = _raid_kills_this_week(encounters, season_boss_names, week_start)
+    blizzard_mplus_runs = await fetch_character_mplus_current_period(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    raiderio_runs = await fetch_character_mplus_weekly_runs(
+        client, raider.realm_slug, raider.character_name
+    )
+    mplus_runs = _mplus_runs_this_week(
+        _merge_mplus_runs(blizzard_mplus_runs, raiderio_runs.this_week),
+        week_start,
+    )
+    await _fold_previous_week_runs(
+        session, raider.id, week_start, raiderio_runs.previous_week
+    )
+    dungeon_encounters = await fetch_character_dungeon_encounters(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    dungeon_clears = _dungeon_clears_this_week(dungeon_encounters, week_start)
+    statistics = await fetch_character_achievement_statistics(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    delve_stats = delve_clears_from_statistics(statistics)
+    crest_totals = crest_totals_from_statistics(statistics)
+    completed_quest_ids = await fetch_character_completed_quest_ids(
+        client, token, raider.realm_slug, raider.character_name
+    )
+
+    existing = await session.scalar(
+        select(WeeklyVault).where(
+            WeeklyVault.raider_id == raider.id,
+            WeeklyVault.week_start == week_start,
+        )
+    )
+    if existing is None:
+        existing = WeeklyVault(raider_id=raider.id, week_start=week_start)
+        session.add(existing)
+    if existing.world_baseline is None:
+        existing.world_baseline = delve_stats
+    if existing.haranir_baseline is None:
+        existing.haranir_baseline = [
+            qid for qid in _HARANIR_ONE_TIME_IDS if qid in completed_quest_ids
+        ]
+    existing.raid_kills = raid_kills
+    # Accrue rather than replace: Blizzard only exposes the *current* M+ period, so
+    # once it rolls at reset there is nothing to re-derive last week's runs from. A
+    # sync that lands after Blizzard's period boundary but before this row stops
+    # being `current_week_start()`'s row (the two are not aligned to the minute)
+    # would otherwise overwrite a full week's `mplus_runs` with the now-empty
+    # source. Folding into what's on disk means the M+ row only ever grows.
+    existing.mplus_runs = _merge_mplus_runs(existing.mplus_runs or [], mplus_runs)
+    existing.dungeon_clears = _merge_dungeon_clears(
+        existing.dungeon_clears or [], dungeon_clears
+    )
+    existing.world_clears = _world_clears_this_week(
+        delve_stats, existing.world_baseline
+    )
+    existing.prey_clears = _quest_clears(completed_quest_ids, _PREY_QUEST_IDS)
+    existing.weekly_quest_clears = _quest_clears(completed_quest_ids, _META_QUEST_IDS)
+    existing.haranir_clears = _haranir_clears_this_week(
+        completed_quest_ids, existing.haranir_baseline
+    )
+    existing.abundance_clears = _quest_clears(completed_quest_ids, _ABUNDANCE_QUEST_IDS)
+    existing.fortify_clears = _quest_clears(
+        completed_quest_ids, _FORTIFY_RUNESTONES_IDS
+    )
+    existing.special_assignment_clears = _quest_clears(
+        completed_quest_ids, _SPECIAL_ASSIGNMENT_IDS
+    )
+    existing.stormarion_clears = _quest_clears(
+        completed_quest_ids, _STORMARION_ASSAULT_IDS
+    )
+    # Keep the stored total when Blizzard didn't return the stat (failed fetch)
+    # rather than overwriting it with "unknown".
+    if "hero" in crest_totals:
+        existing.hero_crests_earned = crest_totals["hero"]
+    if "myth" in crest_totals:
+        existing.myth_crests_earned = crest_totals["myth"]
+    existing.season_id = season_id
+    existing.synced_at = now
+
+
 async def sync_vault() -> tuple[int, int]:
     """Upserts this week's WeeklyVault row for every active, Discord-linked raider, and bulk-
     resets every raider's vault_mplus_done/vault_fully_done toggle the first run of a new season
@@ -566,102 +667,24 @@ async def sync_vault() -> tuple[int, int]:
         rows_updated = 0
         async with httpx.AsyncClient(timeout=15) as client:
             for raider in raiders:
-                encounters = await fetch_character_raid_encounters(
-                    client, token, raider.realm_slug, raider.character_name
-                )
-                raid_kills = _raid_kills_this_week(
-                    encounters, season_boss_names, week_start
-                )
-                blizzard_mplus_runs = await fetch_character_mplus_current_period(
-                    client, token, raider.realm_slug, raider.character_name
-                )
-                raiderio_runs = await fetch_character_mplus_weekly_runs(
-                    client, raider.realm_slug, raider.character_name
-                )
-                mplus_runs = _mplus_runs_this_week(
-                    _merge_mplus_runs(blizzard_mplus_runs, raiderio_runs.this_week),
-                    week_start,
-                )
-                await _fold_previous_week_runs(
-                    session, raider.id, week_start, raiderio_runs.previous_week
-                )
-                dungeon_encounters = await fetch_character_dungeon_encounters(
-                    client, token, raider.realm_slug, raider.character_name
-                )
-                dungeon_clears = _dungeon_clears_this_week(
-                    dungeon_encounters, week_start
-                )
-                statistics = await fetch_character_achievement_statistics(
-                    client, token, raider.realm_slug, raider.character_name
-                )
-                delve_stats = delve_clears_from_statistics(statistics)
-                crest_totals = crest_totals_from_statistics(statistics)
-                completed_quest_ids = await fetch_character_completed_quest_ids(
-                    client, token, raider.realm_slug, raider.character_name
-                )
-
-                existing = await session.scalar(
-                    select(WeeklyVault).where(
-                        WeeklyVault.raider_id == raider.id,
-                        WeeklyVault.week_start == week_start,
+                try:
+                    await _sync_raider_vault(
+                        client,
+                        token,
+                        session,
+                        raider,
+                        week_start=week_start,
+                        now=now,
+                        season_id=season_id,
+                        season_boss_names=season_boss_names,
                     )
-                )
-                if existing is None:
-                    existing = WeeklyVault(raider_id=raider.id, week_start=week_start)
-                    session.add(existing)
-                if existing.world_baseline is None:
-                    existing.world_baseline = delve_stats
-                if existing.haranir_baseline is None:
-                    existing.haranir_baseline = [
-                        qid
-                        for qid in _HARANIR_ONE_TIME_IDS
-                        if qid in completed_quest_ids
-                    ]
-                existing.raid_kills = raid_kills
-                # Accrue rather than replace: Blizzard only exposes the *current* M+ period, so
-                # once it rolls at reset there is nothing to re-derive last week's runs from. A
-                # sync that lands after Blizzard's period boundary but before this row stops
-                # being `current_week_start()`'s row (the two are not aligned to the minute)
-                # would otherwise overwrite a full week's `mplus_runs` with the now-empty
-                # source. Folding into what's on disk means the M+ row only ever grows.
-                existing.mplus_runs = _merge_mplus_runs(
-                    existing.mplus_runs or [], mplus_runs
-                )
-                existing.dungeon_clears = _merge_dungeon_clears(
-                    existing.dungeon_clears or [], dungeon_clears
-                )
-                existing.world_clears = _world_clears_this_week(
-                    delve_stats, existing.world_baseline
-                )
-                existing.prey_clears = _quest_clears(
-                    completed_quest_ids, _PREY_QUEST_IDS
-                )
-                existing.weekly_quest_clears = _quest_clears(
-                    completed_quest_ids, _META_QUEST_IDS
-                )
-                existing.haranir_clears = _haranir_clears_this_week(
-                    completed_quest_ids, existing.haranir_baseline
-                )
-                existing.abundance_clears = _quest_clears(
-                    completed_quest_ids, _ABUNDANCE_QUEST_IDS
-                )
-                existing.fortify_clears = _quest_clears(
-                    completed_quest_ids, _FORTIFY_RUNESTONES_IDS
-                )
-                existing.special_assignment_clears = _quest_clears(
-                    completed_quest_ids, _SPECIAL_ASSIGNMENT_IDS
-                )
-                existing.stormarion_clears = _quest_clears(
-                    completed_quest_ids, _STORMARION_ASSAULT_IDS
-                )
-                # Keep the stored total when Blizzard didn't return the stat (failed fetch)
-                # rather than overwriting it with "unknown".
-                if "hero" in crest_totals:
-                    existing.hero_crests_earned = crest_totals["hero"]
-                if "myth" in crest_totals:
-                    existing.myth_crests_earned = crest_totals["myth"]
-                existing.season_id = season_id
-                existing.synced_at = now
+                except httpx.TransportError as exc:
+                    log.warning(
+                        "Vault sync: skipped %s, Blizzard/raider.io request failed: %r",
+                        raider.character_name,
+                        exc,
+                    )
+                    continue
                 rows_updated += 1
 
         await session.commit()
@@ -705,7 +728,13 @@ class SyncVault(commands.Cog):
 
     @tasks.loop(time=SYNC_TIMES)
     async def sync_loop(self) -> None:
-        await run_checks_sync()
+        try:
+            await run_checks_sync()
+        except Exception:
+            # An unhandled exception here stops discord.ext.tasks' loop permanently: confirmed
+            # live when one dropped Blizzard connection mid-vault-sync silently ended every
+            # later 2-hourly run until the bot was restarted. Log and wait for the next slot.
+            log.exception("Checks sync failed")
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:
