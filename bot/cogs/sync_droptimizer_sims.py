@@ -29,6 +29,7 @@ import logging
 
 from discord.ext import commands, tasks
 
+from bot.loop_guard import keep_loop_alive
 from bot.raidbots_run_control import reserve_raidbots_run, spawn_raidbots_sim_subprocess
 from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
@@ -82,6 +83,7 @@ class SyncDroptimizerSims(commands.Cog):
         self.sim_loop.cancel()
 
     @tasks.loop(time=datetime.time(hour=5, minute=0, tzinfo=datetime.timezone.utc))
+    @keep_loop_alive("Scheduled Droptimizer run")
     async def sim_loop(self) -> None:
         if datetime.datetime.now(tz=datetime.timezone.utc).weekday() not in SIM_DAYS:
             return
