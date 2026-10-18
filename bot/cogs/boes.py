@@ -6,11 +6,12 @@ from datetime import datetime, time, timezone
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
-from sqlalchemy import or_, and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload
 
 from bot.checks import is_officer
 from bot.config import settings
+from bot.loop_guard import keep_loop_alive
 from shared.database import AsyncSessionLocal
 from shared.models import BoeItem, Raider
 from shared.season_resolution import current_season
@@ -155,6 +156,7 @@ class Boes(commands.Cog):
                     )
 
     @tasks.loop(minutes=1)
+    @keep_loop_alive("BoE notification")
     async def notify_loop(self) -> None:
         async with AsyncSessionLocal() as session:
             pending = list(
@@ -259,6 +261,7 @@ class Boes(commands.Cog):
         await self.bot.wait_until_ready()
 
     @tasks.loop(time=OUTSTANDING_REMINDER_TIME)
+    @keep_loop_alive("Outstanding BoE reminder")
     async def outstanding_loop(self) -> None:
         if not settings.discord_boe_outstanding_reminder_user_id:
             return

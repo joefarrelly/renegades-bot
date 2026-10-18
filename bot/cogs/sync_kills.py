@@ -17,6 +17,7 @@ from bot.blizzard import (
     get_token,
 )
 from bot.config import settings
+from bot.loop_guard import keep_loop_alive
 from bot.wcl_phases import sync_boss_example_phases
 from bot.wcl_reanalyze import reanalyze_all_fights
 from bot.wcl_talents import sync_talent_nodes
@@ -340,18 +341,14 @@ class SyncKills(commands.Cog):
         self.sync_loop.cancel()
 
     @tasks.loop(time=datetime.time(hour=1, minute=0, tzinfo=datetime.timezone.utc))
+    @keep_loop_alive("Nightly sync")
     async def sync_loop(self) -> None:
         log.info("Starting daily sync...")
         include_talents = (
             datetime.datetime.now(tz=datetime.timezone.utc).weekday()
             == TALENT_SYNC_WEEKDAY
         )
-        try:
-            await run_nightly_sync(include_talents=include_talents)
-        except Exception:
-            # An unhandled exception stops discord.ext.tasks' loop permanently (see
-            # bot/cogs/sync_vault.py's sync_loop), which would end every later nightly sync.
-            log.exception("Nightly sync failed")
+        await run_nightly_sync(include_talents=include_talents)
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:
