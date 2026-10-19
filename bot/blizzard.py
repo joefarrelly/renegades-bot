@@ -323,6 +323,12 @@ async def fetch_character_achievement_statistics(
     return resp.json()
 
 
+_TOTAL_DELVES_STAT = "Total delves completed"
+_KINDOJAN_KILLS_STAT = "Total Kindo'jan Kills"
+_LABYRINTH_DELVES_NAME = "Kindo'jan's Labyrinth delves"
+_KINDOJAN_KILLS_NAME = "Kindo'jan kills"
+
+
 def delve_clears_from_statistics(statistics: dict) -> list[dict]:
     """Returns this character's lifetime per-delve clear counts for the current expansion's
     Delves statistics category, as {"name", "quantity"}. Confirmed via achievements/statistics:
@@ -335,6 +341,19 @@ def delve_clears_from_statistics(statistics: dict) -> list[dict]:
     doesn't double-count that delve's clears. The caller is responsible for delta-tracking a
     per-week baseline the same forward-only way Mythic+ vault progress is (see
     bot/cogs/sync_vault.py).
+
+    Kindo'jan's Labyrinth (a multi-chamber "mega delve" added 2026-10-14) has no per-delve stat,
+    so two more entries are appended:
+    - `_LABYRINTH_DELVES_NAME`: the category's own "Total delves completed" minus every
+      per-delve stat across all expansions. Per Wowhead, every 3 chambers completed is one
+      delve credit; checked across the whole roster on 2026-10-19 that this gap is exactly
+      that (0 for anyone who hadn't entered, 12 chambers -> 4, 30 -> 10). Preferred over
+      chambers // 3 since it's what Blizzard actually awarded: one raider's 15 chambers only
+      earned 4.
+    - `_KINDOJAN_KILLS_NAME`: the end boss kill (`_KINDOJAN_KILLS_STAT`), its own World credit
+      per Wowhead, not included in "Total delves completed" (that stat stops moving before the
+      kill's timestamp). A full run (12 chambers + the kill) is 5 World credits, matching a
+      raider's in-game World row; Wowhead's "4 per run" assumes 9 chambers, which is wrong.
     """
     delves_category = next(
         (c for c in statistics.get("categories", []) if c.get("name") == "Delves"),
@@ -342,11 +361,27 @@ def delve_clears_from_statistics(statistics: dict) -> list[dict]:
     )
     if not delves_category or not delves_category.get("sub_categories"):
         return []
-    current_expansion = delves_category["sub_categories"][-1]
+    per_delve_by_expansion = [
+        [
+            {"name": stat["name"], "quantity": int(stat["quantity"])}
+            for stat in sub.get("statistics", [])
+            if "description" not in stat
+        ]
+        for sub in delves_category["sub_categories"]
+    ]
+    current_expansion = per_delve_by_expansion[-1]
+    totals = {
+        stat["name"]: int(stat["quantity"])
+        for stat in delves_category.get("statistics", [])
+    }
+    every_per_delve_clear = sum(
+        stat["quantity"] for expansion in per_delve_by_expansion for stat in expansion
+    )
+    labyrinth_delves = totals.get(_TOTAL_DELVES_STAT, 0) - every_per_delve_clear
     return [
-        {"name": stat["name"], "quantity": int(stat["quantity"])}
-        for stat in current_expansion.get("statistics", [])
-        if "description" not in stat
+        *current_expansion,
+        {"name": _LABYRINTH_DELVES_NAME, "quantity": max(labyrinth_delves, 0)},
+        {"name": _KINDOJAN_KILLS_NAME, "quantity": totals.get(_KINDOJAN_KILLS_STAT, 0)},
     ]
 
 

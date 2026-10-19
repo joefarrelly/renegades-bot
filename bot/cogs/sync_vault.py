@@ -264,6 +264,12 @@ _SPECIAL_ASSIGNMENT_IDS = {
 }
 _STORMARION_ASSAULT_IDS = {90962: "Stormarion Assault"}
 
+# Vaults of Atal'Utek's weekly (a "Weekly Meta Quest" on Wowhead, but not one of the
+# _META_QUEST_IDS pick-one reward wrappers: confirmed live 2026-10-19 that completing it leaves
+# every wrapper, including 98232 "Midnight: Vaults of Atal'Utek", uncompleted). Its own World
+# credit, so checked separately rather than folded into weekly_quest_clears' single 0-or-1.
+_PURGING_THE_VAULTS_IDS = {95520: "Purging the Vaults"}
+
 # Current season's Mythic+ rotation dungeons: confirmed real that a Heroic/Normal/Mythic-0
 # (non-keystone) clear of one of these also fills a Great Vault Mythic+ slot (see
 # shared/vault.py:ranked_mplus_row), but Blizzard has no season-scoped dungeon-pool endpoint to
@@ -627,6 +633,9 @@ async def _sync_raider_vault(
     )
     existing.stormarion_clears = _quest_clears(
         completed_quest_ids, _STORMARION_ASSAULT_IDS
+    )
+    existing.purging_the_vaults_clears = _quest_clears(
+        completed_quest_ids, _PURGING_THE_VAULTS_IDS
     )
     # Keep the stored total when Blizzard didn't return the stat (failed fetch)
     # rather than overwriting it with "unknown".

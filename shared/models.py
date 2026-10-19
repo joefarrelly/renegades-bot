@@ -2017,11 +2017,13 @@ class WeeklyVault(Base):
     the *_clears columns below) a partial proxy for the World row. Of the 5 in-game activities
     that count toward World (Delves, Prey Hunts, Zone Events, Weekly Quests, Assignments), most
     now have real per-activity tracking: Delves via a lifetime clear-count stat delta-tracked
-    forward-only (world_baseline/world_clears); Prey Hunts, the "Meta Quest" pick-one-of-several
-    reward choice, Legends of the Haranir, Abundance Weekly and Fortify the Runestones via fixed
-    sets of known quest ids checked against quests/completed (see bot/cogs/sync_vault.py's
-    `_PREY_QUEST_IDS`/`_META_QUEST_IDS`/`_HARANIR_*`/`_ABUNDANCE_QUEST_IDS`/
-    `_FORTIFY_RUNESTONES_IDS`, sourced from the community SavedInstances addon and Joe's own
+    forward-only (world_baseline/world_clears, which also carries Kindo'jan's Labyrinth: see
+    bot/blizzard.py:delve_clears_from_statistics); Prey Hunts, the "Meta Quest"
+    pick-one-of-several reward choice, Legends of the Haranir, Abundance Weekly, Fortify the
+    Runestones and Purging the Vaults via fixed sets of known quest ids checked against
+    quests/completed (see bot/cogs/sync_vault.py's `_PREY_QUEST_IDS`/`_META_QUEST_IDS`/
+    `_HARANIR_*`/`_ABUNDANCE_QUEST_IDS`/`_FORTIFY_RUNESTONES_IDS`/`_PURGING_THE_VAULTS_IDS`,
+    sourced from the community SavedInstances addon and Joe's own
     live in-game testing rather than Blizzard's API, since several real quest ids 404 against
     Blizzard's own quest-data endpoint). Special Assignments and Stormarion Assault are wired up
     the same way but confirmed untrackable right now (see special_assignment_clears/
@@ -2173,6 +2175,10 @@ class WeeklyVault(Base):
     # same "wired up for when Blizzard fixes it" reasoning as special_assignment_clears, but a
     # single activity (0 or 1, like abundance_clears/fortify_clears) rather than a per-item count.
     stormarion_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # [{"quest_id": 95520, "name": "Purging the Vaults"}]: Vaults of Atal'Utek's weekly, a single
+    # activity (0 or 1) separate from weekly_quest_clears' Meta Quest group (see
+    # bot/cogs/sync_vault.py:_PURGING_THE_VAULTS_IDS). Null on rows synced before it existed.
+    purging_the_vaults_clears: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # Lifetime "Hero/Myth Mistcrests earned" statistic as of this week's last sync (see
     # bot/blizzard.py:crest_totals_from_statistics for why this source and what it includes).
     # Not a per-week delta: this season's crests are new, so the lifetime counter is already the
