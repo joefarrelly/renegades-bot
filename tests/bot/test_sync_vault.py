@@ -411,3 +411,19 @@ async def test_checks_sync_loop_survives_a_failed_run(
         await SyncVault.sync_loop.coro(None)
 
     assert "Checks sync failed" in caplog.text
+
+
+def test_world_clears_credits_labyrinth_fully_against_a_pre_labyrinth_baseline() -> (
+    None
+):
+    # This week's baselines were captured before the Labyrinth entries existed.
+    baseline = [{"name": "The Grudge Pit clears", "quantity": 22}]
+    delve_stats = [
+        {"name": "The Grudge Pit clears", "quantity": 22},
+        {"name": "Kindo'jan's Labyrinth delves", "quantity": 4},
+        {"name": "Kindo'jan kills", "quantity": 1},
+    ]
+    assert sync_vault_module._world_clears_this_week(delve_stats, baseline) == [
+        {"delve": "Kindo'jan's Labyrinth delves", "count": 4},
+        {"delve": "Kindo'jan kills", "count": 1},
+    ]

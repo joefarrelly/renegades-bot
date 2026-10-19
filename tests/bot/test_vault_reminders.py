@@ -81,6 +81,7 @@ def test_mplus_done_toggle_switches_to_options_message() -> None:
         fortify_clears=None,
         special_assignment_clears=None,
         stormarion_clears=None,
+        purging_the_vaults_clears=None,
     )
     message = _reminder_message(raider, vault, _settings())
     assert message == (
@@ -101,6 +102,7 @@ def test_mplus_done_toggle_with_enough_options_gets_no_reminder() -> None:
         fortify_clears=None,
         special_assignment_clears=None,
         stormarion_clears=None,
+        purging_the_vaults_clears=None,
     )
     assert _reminder_message(raider, vault, _settings()) is None
 

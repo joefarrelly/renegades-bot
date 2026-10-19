@@ -175,46 +175,37 @@ def season_week_number(
     return (week - first_week).days // 7 + 1 - preseason_weeks
 
 
-def world_activity_count(
-    world_clears: list[dict] | None,
-    prey_clears: list[dict] | None,
-    weekly_quest_clears: list[dict] | None,
-    haranir_clears: list[dict] | None,
-    abundance_clears: list[dict] | None,
-    fortify_clears: list[dict] | None,
-    special_assignment_clears: list[dict] | None,
-    stormarion_clears: list[dict] | None,
-) -> int:
-    """Combined count of World-eligible activities this week, across every tracked source
-    (Delves, Prey Hunts, Weekly Quests, Legends of the Haranir, Abundance Weekly, Fortify the
-    Runestones, Special Assignments, Stormarion Assault: Zone Events has no usable API signal
-    at all beyond Fortify the Runestones, see WeeklyVault's docstring). `prey_clears` and
-    `special_assignment_clears` are the only two where the list length is a genuine count of
-    separate activities; the rest each only ever contribute 0 or 1 regardless of how many entries
-    they hold: completing any single Meta Quest flips every flavor variant to completed
-    simultaneously (confirmed real), and Haranir/Abundance/Fortify/Stormarion are each just one
-    activity with (for Haranir) two different ways of being satisfied, not separate credits.
-    `special_assignment_clears`/`stormarion_clears` currently always resolve empty (a confirmed
-    permanent Blizzard API bug), so they contribute nothing in practice today, but cost nothing to
-    include either.
+def world_activity_count(vault) -> int:
+    """Combined count of World-eligible activities this week for one WeeklyVault row (or None,
+    counted as 0), across every tracked source (Delves incl. Kindo'jan's Labyrinth, Prey Hunts,
+    Weekly Quests, Legends of the Haranir, Abundance Weekly, Fortify the Runestones, Special
+    Assignments, Stormarion Assault, Purging the Vaults: Zone Events has no usable API signal at
+    all beyond Fortify the Runestones, see WeeklyVault's docstring). `world_clears` sums each
+    entry's `count`; `prey_clears` and `special_assignment_clears` are the only lists where the
+    length is a genuine count of separate activities; the rest each only ever contribute 0 or 1
+    regardless of how many entries they hold: completing any single Meta Quest flips every
+    flavor variant to completed simultaneously (confirmed real), and Haranir/Abundance/Fortify/
+    Stormarion/Purging the Vaults are each just one activity with (for Haranir) two different
+    ways of being satisfied, not separate credits. `special_assignment_clears`/
+    `stormarion_clears` currently always resolve empty (a confirmed permanent Blizzard API bug),
+    so they contribute nothing in practice today, but cost nothing to include either.
     """
-    delve_count = sum(entry["count"] for entry in (world_clears or []))
-    prey_count = len(prey_clears or [])
-    weekly_quest_count = 1 if weekly_quest_clears else 0
-    haranir_count = 1 if haranir_clears else 0
-    abundance_count = 1 if abundance_clears else 0
-    fortify_count = 1 if fortify_clears else 0
-    special_assignment_count = len(special_assignment_clears or [])
-    stormarion_count = 1 if stormarion_clears else 0
+    if vault is None:
+        return 0
+    delve_count = sum(entry["count"] for entry in (vault.world_clears or []))
+    counted_lists = [vault.prey_clears, vault.special_assignment_clears]
+    single_credit_lists = [
+        vault.weekly_quest_clears,
+        vault.haranir_clears,
+        vault.abundance_clears,
+        vault.fortify_clears,
+        vault.stormarion_clears,
+        vault.purging_the_vaults_clears,
+    ]
     return (
         delve_count
-        + prey_count
-        + weekly_quest_count
-        + haranir_count
-        + abundance_count
-        + fortify_count
-        + special_assignment_count
-        + stormarion_count
+        + sum(len(clears or []) for clears in counted_lists)
+        + sum(1 for clears in single_credit_lists if clears)
     )
 
 
@@ -230,16 +221,7 @@ def vault_option_count(vault) -> int:
     )
     mplus_row_count = len(vault.mplus_runs or []) + len(vault.dungeon_clears or [])
     mplus_filled = sum(1 for t in MPLUS_SLOT_THRESHOLDS if mplus_row_count >= t)
-    world_count = world_activity_count(
-        vault.world_clears,
-        vault.prey_clears,
-        vault.weekly_quest_clears,
-        vault.haranir_clears,
-        vault.abundance_clears,
-        vault.fortify_clears,
-        vault.special_assignment_clears,
-        vault.stormarion_clears,
-    )
+    world_count = world_activity_count(vault)
     world_filled = sum(1 for t in WORLD_SLOT_THRESHOLDS if world_count >= t)
     return raid_filled + mplus_filled + world_filled
 
