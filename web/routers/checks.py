@@ -509,21 +509,7 @@ async def _vault_context(session: AsyncSession) -> dict:
             )
             for v in vaults
         ]
-        world_cells = [
-            _world_slot_cells(
-                _world_activity_count(
-                    v.world_clears if v else None,
-                    v.prey_clears if v else None,
-                    v.weekly_quest_clears if v else None,
-                    v.haranir_clears if v else None,
-                    v.abundance_clears if v else None,
-                    v.fortify_clears if v else None,
-                    v.special_assignment_clears if v else None,
-                    v.stormarion_clears if v else None,
-                )
-            )
-            for v in vaults
-        ]
+        world_cells = [_world_slot_cells(_world_activity_count(v)) for v in vaults]
         current = vaults[0]
         rows.append(
             {
@@ -638,18 +624,7 @@ async def _vault_history_context(
                 vault.mplus_runs or [] if vault else [],
                 vault.dungeon_clears or [] if vault else [],
             )
-            world_cells = _world_slot_cells(
-                _world_activity_count(
-                    vault.world_clears if vault else None,
-                    vault.prey_clears if vault else None,
-                    vault.weekly_quest_clears if vault else None,
-                    vault.haranir_clears if vault else None,
-                    vault.abundance_clears if vault else None,
-                    vault.fortify_clears if vault else None,
-                    vault.special_assignment_clears if vault else None,
-                    vault.stormarion_clears if vault else None,
-                )
-            )
+            world_cells = _world_slot_cells(_world_activity_count(vault))
             raid_week_cells.append(raid_cells)
             mplus_week_cells.append(mplus_cells)
             world_week_cells.append(world_cells)

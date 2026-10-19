@@ -87,9 +87,67 @@ def test_delve_clears_uses_newest_expansion_and_drops_meta_stat() -> None:
             }
         ]
     }
-    assert delve_clears_from_statistics(statistics) == [
-        {"name": "Fungal Folly", "quantity": 22}
+    per_delve = [
+        c
+        for c in delve_clears_from_statistics(statistics)
+        if c["name"] not in {"Kindo'jan's Labyrinth delves", "Kindo'jan kills"}
     ]
+    assert per_delve == [{"name": "Fungal Folly", "quantity": 22}]
+
+
+def _labyrinth_statistics(total_delves: float, kindojan_kills: float) -> dict:
+    return {
+        "categories": [
+            {
+                "name": "Delves",
+                "statistics": [
+                    _stat("Total delves completed", total_delves),
+                    _stat("Total Kindo'jan's Labyrinth Chambers completed", 12.0),
+                    _stat("Total Kindo'jan Kills", kindojan_kills),
+                ],
+                "sub_categories": [
+                    {"name": "The War Within", "statistics": [_stat("Old Delve", 9.0)]},
+                    {
+                        "name": "Midnight",
+                        "statistics": [
+                            _stat("Fungal Folly", 22.0),
+                            _stat("Delve completed the most", 22.0, description="meta"),
+                        ],
+                    },
+                ],
+            }
+        ]
+    }
+
+
+def test_delve_clears_labyrinth_is_total_minus_every_expansions_per_delve_stats() -> (
+    None
+):
+    # 9 TWW + 22 Midnight per-delve clears; the other 4 completions have no per-delve stat.
+    clears = delve_clears_from_statistics(_labyrinth_statistics(35.0, 1.0))
+    assert clears == [
+        {"name": "Fungal Folly", "quantity": 22},
+        {"name": "Kindo'jan's Labyrinth delves", "quantity": 4},
+        {"name": "Kindo'jan kills", "quantity": 1},
+    ]
+
+
+def test_delve_clears_labyrinth_zero_when_never_entered() -> None:
+    statistics = _labyrinth_statistics(31.0, 0.0)
+    clears = {
+        c["name"]: c["quantity"] for c in delve_clears_from_statistics(statistics)
+    }
+    assert clears["Kindo'jan's Labyrinth delves"] == 0
+    assert clears["Kindo'jan kills"] == 0
+
+
+def test_delve_clears_labyrinth_clamped_when_total_stat_missing() -> None:
+    statistics = _labyrinth_statistics(0.0, 0.0)
+    statistics["categories"][0]["statistics"] = []
+    clears = {
+        c["name"]: c["quantity"] for c in delve_clears_from_statistics(statistics)
+    }
+    assert clears["Kindo'jan's Labyrinth delves"] == 0
 
 
 def test_delve_clears_empty_when_no_delves_category() -> None:

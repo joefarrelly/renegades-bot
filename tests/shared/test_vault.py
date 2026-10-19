@@ -104,32 +104,58 @@ def test_mplus_runs_required_maps_slots_to_run_count() -> None:
     assert mplus_runs_required(0) == 0
 
 
+def _world_vault(**clears: list[dict] | None) -> SimpleNamespace:
+    fields = (
+        "world_clears",
+        "prey_clears",
+        "weekly_quest_clears",
+        "haranir_clears",
+        "abundance_clears",
+        "fortify_clears",
+        "special_assignment_clears",
+        "stormarion_clears",
+        "purging_the_vaults_clears",
+    )
+    return SimpleNamespace(**{field: clears.get(field) for field in fields})
+
+
 def test_world_activity_count_delves_sum_and_prey_count_separately() -> None:
-    count = world_activity_count(
+    vault = _world_vault(
         world_clears=[{"count": 2}, {"count": 1}],
         prey_clears=[{"id": 1}, {"id": 2}],
-        weekly_quest_clears=None,
-        haranir_clears=None,
-        abundance_clears=None,
-        fortify_clears=None,
-        special_assignment_clears=None,
-        stormarion_clears=None,
     )
-    assert count == 5  # 3 delves + 2 prey hunts
+    assert world_activity_count(vault) == 5  # 3 delves + 2 prey hunts
 
 
 def test_world_activity_count_single_credit_sources_cap_at_one() -> None:
-    count = world_activity_count(
-        world_clears=None,
-        prey_clears=None,
+    vault = _world_vault(
         weekly_quest_clears=[{"id": 1}, {"id": 2}, {"id": 3}],
         haranir_clears=[{"id": 1}],
         abundance_clears=[{"id": 1}],
         fortify_clears=[{"id": 1}],
-        special_assignment_clears=None,
-        stormarion_clears=None,
     )
-    assert count == 4  # each source contributes at most 1 regardless of entry count
+    assert (
+        world_activity_count(vault) == 4
+    )  # each contributes at most 1 regardless of entries
+
+
+def test_world_activity_count_purging_the_vaults_separate_from_meta_quest() -> None:
+    # Fazzbloom, 2026-10-19: 4 Labyrinth delves + 1 Kindo'jan kill + Purging + 1 Prey = 7/8.
+    vault = _world_vault(
+        world_clears=[
+            {"delve": "Kindo'jan's Labyrinth delves", "count": 4},
+            {"delve": "Kindo'jan kills", "count": 1},
+        ],
+        prey_clears=[{"quest_id": 95022}],
+        weekly_quest_clears=[{"quest_id": 93766}],
+        purging_the_vaults_clears=[{"quest_id": 95520}],
+    )
+    assert world_activity_count(vault) == 8  # the Meta Quest adds its own 1 on top of 7
+
+
+def test_world_activity_count_no_row_is_zero() -> None:
+    assert world_activity_count(None) == 0
+    assert world_activity_count(_world_vault()) == 0
 
 
 def test_vault_option_count_sums_across_raid_mplus_world() -> None:
@@ -145,6 +171,7 @@ def test_vault_option_count_sums_across_raid_mplus_world() -> None:
         fortify_clears=None,
         special_assignment_clears=None,
         stormarion_clears=None,
+        purging_the_vaults_clears=None,
     )
     assert vault_option_count(vault) == 2 + 2 + 1
 
@@ -164,6 +191,7 @@ def test_vault_option_count_dungeon_clears_count_toward_mplus_slots() -> None:
         fortify_clears=None,
         special_assignment_clears=None,
         stormarion_clears=None,
+        purging_the_vaults_clears=None,
     )
     # 4 total M+ row entries: clears the 1 and 4 thresholds, not 8.
     assert vault_option_count(vault) == 2
@@ -182,6 +210,7 @@ def test_vault_option_count_treats_none_lists_as_empty() -> None:
         fortify_clears=None,
         special_assignment_clears=None,
         stormarion_clears=None,
+        purging_the_vaults_clears=None,
     )
     assert vault_option_count(vault) == 0
 
