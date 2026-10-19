@@ -23,6 +23,7 @@ jobs:
           HOST: ${{ secrets.SERVER_HOST }}
           USER: ${{ secrets.SERVER_USER }}
         run: |
+          set -o pipefail
           ssh "$USER@$HOST" '
             cd ~/apps/renegades-bot && git pull &&
             cd ~/apps &&
