@@ -33,6 +33,7 @@ from bot.blizzard import (
 )
 from bot.cogs.mounts import sync_mounts
 from bot.cogs.sync_kills import sync_kills
+from bot.loop_guard import keep_loop_alive
 from bot.raiderio_client import fetch_character_mplus_weekly_runs
 from shared.app_settings import (
     reset_vault_toggles_if_new_season,
@@ -727,14 +728,9 @@ class SyncVault(commands.Cog):
         self.sync_loop.cancel()
 
     @tasks.loop(time=SYNC_TIMES)
+    @keep_loop_alive("Checks sync")
     async def sync_loop(self) -> None:
-        try:
-            await run_checks_sync()
-        except Exception:
-            # An unhandled exception here stops discord.ext.tasks' loop permanently: confirmed
-            # live when one dropped Blizzard connection mid-vault-sync silently ended every
-            # later 2-hourly run until the bot was restarted. Log and wait for the next slot.
-            log.exception("Checks sync failed")
+        await run_checks_sync()
 
     @sync_loop.before_loop
     async def before_sync(self) -> None:

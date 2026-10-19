@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from bot.blizzard import fetch_character_mount_ids, get_token
 from bot.checks import is_officer
+from bot.loop_guard import keep_loop_alive
 from shared.database import AsyncSessionLocal
 from shared.models import Mount, MountPoll, MountStatus, Raider
 
@@ -193,6 +194,7 @@ class Mounts(commands.Cog):
         self._expire_polls.cancel()
 
     @tasks.loop(hours=1)
+    @keep_loop_alive("Mount poll expiry")
     async def _expire_polls(self) -> None:
         async with AsyncSessionLocal() as session:
             now = datetime.now(tz=timezone.utc)

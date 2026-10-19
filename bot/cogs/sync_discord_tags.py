@@ -8,6 +8,7 @@ import logging
 from discord.ext import commands, tasks
 
 from bot.discord_tags import sync_discord_tags
+from bot.loop_guard import keep_loop_alive
 
 log = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ class SyncDiscordTags(commands.Cog):
         self.sync_loop.cancel()
 
     @tasks.loop(time=datetime.time(hour=1, minute=10, tzinfo=datetime.timezone.utc))
+    @keep_loop_alive("Discord tag sync")
     async def sync_loop(self) -> None:
         checked, updated = await sync_discord_tags(self.bot)
         log.info("Discord tag sync: %d raiders checked, %d updated", checked, updated)

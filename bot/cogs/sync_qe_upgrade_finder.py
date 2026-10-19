@@ -27,6 +27,7 @@ import logging
 
 from discord.ext import commands, tasks
 
+from bot.loop_guard import keep_loop_alive
 from bot.qe_run_control import reserve_qe_run, spawn_qe_sim_subprocess
 from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
@@ -80,6 +81,7 @@ class SyncQeUpgradeFinder(commands.Cog):
         self.sim_loop.cancel()
 
     @tasks.loop(time=datetime.time(hour=5, minute=30, tzinfo=datetime.timezone.utc))
+    @keep_loop_alive("Scheduled QE Live run")
     async def sim_loop(self) -> None:
         if datetime.datetime.now(tz=datetime.timezone.utc).weekday() not in SIM_DAYS:
             return

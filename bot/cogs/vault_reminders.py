@@ -35,11 +35,10 @@ import logging
 
 import discord
 from discord.ext import commands, tasks
-from sqlalchemy import select
-
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from bot.config import settings
+from bot.loop_guard import keep_loop_alive
 from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
 from shared.models import AppSetting, Raider, WeeklyVault
@@ -175,6 +174,7 @@ class VaultReminders(commands.Cog):
         self.reminder_loop.cancel()
 
     @tasks.loop(time=REMINDER_TIME)
+    @keep_loop_alive("Vault reminder")
     async def reminder_loop(self) -> None:
         if datetime.datetime.now(tz=LONDON).weekday() != REMINDER_WEEKDAY:
             return
