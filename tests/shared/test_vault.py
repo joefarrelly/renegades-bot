@@ -7,6 +7,7 @@ from shared.vault import (
     HERO_CREST_UNCAPPED_BONUS,
     MYTH_CREST_UNCAPPED_BONUS,
     crest_target,
+    crests_uncapped,
     current_week_start,
     meets_mplus_requirement,
     mplus_runs_required,
@@ -252,3 +253,26 @@ def test_crest_target_grows_by_step_each_week() -> None:
 def test_crest_target_preseason_week_is_only_the_bonus() -> None:
     assert crest_target(0, MYTH_CREST_UNCAPPED_BONUS) == MYTH_CREST_UNCAPPED_BONUS
     assert crest_target(-2, MYTH_CREST_UNCAPPED_BONUS) == MYTH_CREST_UNCAPPED_BONUS
+
+
+UNCAP_WEEK = date(2026, 10, 21)
+
+
+def _season(crests_uncapped_date: date | None) -> SimpleNamespace:
+    return SimpleNamespace(crests_uncapped_date=crests_uncapped_date)
+
+
+def test_crests_uncapped_from_the_week_containing_the_date() -> None:
+    noticed_thursday = _season(date(2026, 10, 22))
+    assert crests_uncapped(UNCAP_WEEK, noticed_thursday) is True
+    assert crests_uncapped(date(2026, 10, 28), noticed_thursday) is True
+
+
+def test_crests_still_capped_the_week_before() -> None:
+    assert crests_uncapped(date(2026, 10, 14), _season(UNCAP_WEEK)) is False
+    assert crests_uncapped(date(2026, 10, 14), _season(date(2026, 10, 27))) is False
+
+
+def test_crests_capped_without_a_date_or_season() -> None:
+    assert crests_uncapped(UNCAP_WEEK, _season(None)) is False
+    assert crests_uncapped(UNCAP_WEEK, None) is False

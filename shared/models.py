@@ -87,6 +87,12 @@ class Season(Base):
 
     `end_date`: informational only, not consulted by `current_season()` -- typically set once the
     next season's `preseason_start_date` is known, to that same date.
+
+    `crests_uncapped_date`: when Blizzard lifted this season's weekly Hero/Myth crest cap (it
+    always happens late in a season). Null while still capped. From the week containing it onward,
+    `/checks/`'s Vault tab shows every crest total as capped and the Tuesday reminder stops asking
+    about crests (`shared/vault.py:crests_uncapped`). Edit-form only: a brand-new season is always
+    capped.
     """
 
     __tablename__ = "seasons"
@@ -102,6 +108,7 @@ class Season(Base):
     preseason_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     season_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    crests_uncapped_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     expansion: Mapped["Expansion"] = relationship()
 

@@ -130,3 +130,22 @@ def test_venomforged_cell_ignores_slots_that_cannot_be_upgraded() -> None:
 def test_venomforged_cell_none_without_synced_gear() -> None:
     assert _venomforged_cell([]) is None
     assert _venomforged_cell([_gear("head", False)]) is None
+
+
+def test_crest_cell_uncapped_week_is_capped_whatever_the_total() -> None:
+    assert _crest_cell(120, 9, 50, uncapped=True) == {
+        "text": "120",
+        "known": True,
+        "capped": True,
+    }
+
+
+def test_crest_cell_uncapped_week_without_a_synced_total_stays_unknown() -> None:
+    assert _crest_cell(None, 9, 50, uncapped=True)["known"] is False
+
+
+def test_crest_cells_uncapped_applies_to_both_tiers() -> None:
+    vault = SimpleNamespace(myth_crests_earned=10, hero_crests_earned=10)
+    cells = _crest_cells(vault, 9, uncapped=True)
+    assert cells["myth"]["capped"] is True
+    assert cells["hero"]["capped"] is True

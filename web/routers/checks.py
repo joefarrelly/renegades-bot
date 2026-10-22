@@ -51,8 +51,10 @@ unlocked anywhere guarantees the max catch-up currency from a bad vault roll reg
 category, so distinguishing 3 from 9 isn't useful. The same Options row also carries this
 season's Hero/Myth crest totals per week (`_crest_cell`): each week's lifetime "earned" total
 (`WeeklyVault.hero_crests_earned`/`myth_crests_earned`) against `shared.vault.crest_target` for
-that season week (cumulative weekly cap plus a hardcoded uncapped bonus), green once capped. Not
-on `/checks/vault/history`, and not yet part of `meets_requirement`.
+that season week (cumulative weekly cap plus a hardcoded uncapped bonus), green once capped, and
+green regardless from the week the season's `Season.crests_uncapped_date` falls in (set in
+`/settings/`, see `shared.vault.crests_uncapped`). Not on `/checks/vault/history`, and not yet part
+of `meets_requirement`.
 
 Under each raider's name sits a "Venomforged x/5" count (`_venomforged_cell`) of how many of
 their `VENOMFORGED_SLOTS` items have the Venomforged upgrade, from today's `RaiderCurrentGear`
@@ -192,6 +194,7 @@ from shared.vault import (
     RAID_SLOT_THRESHOLDS,
     WORLD_SLOT_THRESHOLDS,
     crest_target,
+    crests_uncapped,
     current_week_start,
     meets_mplus_requirement,
     ranked_mplus_row,
@@ -405,12 +408,18 @@ def _options_cell(*slot_cell_groups: list[dict]) -> dict:
 
 
 def _crest_cell(
-    earned: int | None, season_week: int | None, uncapped_bonus: int
+    earned: int | None,
+    season_week: int | None,
+    uncapped_bonus: int,
+    uncapped: bool = False,
 ) -> dict:
     """One crest tier's cell: `earned` lifetime crests against the cumulative target for
     `season_week`. `known` is False (rendered as a muted "-") when there's no synced total for
-    that week, or no season week to compute a target from.
+    that week, or no season week to compute a target from. An `uncapped` week (see
+    `shared.vault.crests_uncapped`) has no target left to miss, so any synced total is capped.
     """
+    if earned is not None and uncapped:
+        return {"text": str(earned), "known": True, "capped": True}
     if earned is None or season_week is None:
         return {"text": "-", "known": False, "capped": False}
     target = crest_target(season_week, uncapped_bonus)
@@ -423,17 +432,21 @@ def _crest_cell(
     }
 
 
-def _crest_cells(vault: WeeklyVault | None, season_week: int | None) -> dict:
+def _crest_cells(
+    vault: WeeklyVault | None, season_week: int | None, uncapped: bool = False
+) -> dict:
     return {
         "myth": _crest_cell(
             vault.myth_crests_earned if vault else None,
             season_week,
             MYTH_CREST_UNCAPPED_BONUS,
+            uncapped,
         ),
         "hero": _crest_cell(
             vault.hero_crests_earned if vault else None,
             season_week,
             HERO_CREST_UNCAPPED_BONUS,
+            uncapped,
         ),
     }
 
@@ -529,6 +542,7 @@ async def _vault_context(session: AsyncSession) -> dict:
         else None
     )
     season_weeks = _season_week_numbers(weeks, first_season_week, season)
+    uncapped_weeks = [crests_uncapped(week, season) for week in weeks]
 
     raiders = list(await _active_linked_raiders(session))
     vaults_by_raider_week = {
@@ -576,9 +590,15 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "prev2_options": _options_cell(
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
-                "current_crests": _crest_cells(vaults[0], season_weeks.get(weeks[0])),
-                "previous_crests": _crest_cells(vaults[1], season_weeks.get(weeks[1])),
-                "prev2_crests": _crest_cells(vaults[2], season_weeks.get(weeks[2])),
+                "current_crests": _crest_cells(
+                    vaults[0], season_weeks.get(weeks[0]), uncapped_weeks[0]
+                ),
+                "previous_crests": _crest_cells(
+                    vaults[1], season_weeks.get(weeks[1]), uncapped_weeks[1]
+                ),
+                "prev2_crests": _crest_cells(
+                    vaults[2], season_weeks.get(weeks[2]), uncapped_weeks[2]
+                ),
                 "meets_requirement": _meets_vault_requirement(
                     raider, current, mplus_slots_required
                 ),
