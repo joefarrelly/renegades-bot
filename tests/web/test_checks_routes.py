@@ -5,6 +5,7 @@ from web.routers.checks import (
     _crest_cell,
     _crest_cells,
     _season_week_numbers,
+    _upgrade_cell,
     _venomforged_cell,
 )
 
@@ -130,3 +131,41 @@ def test_venomforged_cell_ignores_slots_that_cannot_be_upgraded() -> None:
 def test_venomforged_cell_none_without_synced_gear() -> None:
     assert _venomforged_cell([]) is None
     assert _venomforged_cell([_gear("head", False)]) is None
+
+
+def test_crest_cell_uncapped_week_is_capped_whatever_the_total() -> None:
+    assert _crest_cell(120, 9, 50, uncapped=True) == {
+        "text": "120",
+        "known": True,
+        "capped": True,
+    }
+
+
+def test_crest_cell_uncapped_week_without_a_synced_total_stays_unknown() -> None:
+    assert _crest_cell(None, 9, 50, uncapped=True)["known"] is False
+
+
+def test_crest_cells_uncapped_applies_to_both_tiers() -> None:
+    vault = SimpleNamespace(myth_crests_earned=10, hero_crests_earned=10)
+    cells = _crest_cells(vault, 9, uncapped=True)
+    assert cells["myth"]["capped"] is True
+    assert cells["hero"]["capped"] is True
+
+
+def test_upgrade_cell_names_non_myth_slots_in_paperdoll_order() -> None:
+    cell = _upgrade_cell(
+        [
+            ("finger2", [6652, 13668, 12846]),
+            ("head", [13334, 12854]),
+            ("hands", [6652, 12835]),
+        ]
+    )
+    assert cell == {
+        "upgrades_left": 3,
+        "non_myth": 2,
+        "non_myth_title": "Hands (Champion)\nRing 2 (Hero)",
+    }
+
+
+def test_upgrade_cell_all_myth_has_empty_title() -> None:
+    assert _upgrade_cell([("head", [13334, 12854])])["non_myth_title"] == ""

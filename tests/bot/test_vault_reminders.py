@@ -168,3 +168,24 @@ def test_custom_message_template_is_honored() -> None:
         ),
     )
     assert message == "Need 8, have 0."
+
+
+def test_crest_message_omitted_once_crests_are_uncapped() -> None:
+    raider = Raider(vault_fully_done=True, vault_mplus_done=False)
+    vault = WeeklyVault(mplus_runs=[], myth_crests_earned=100)
+    assert (
+        _reminder_message(
+            raider, vault, _settings(), season_week=1, crests_uncapped=True
+        )
+        is None
+    )
+
+
+def test_uncapped_crests_do_not_suppress_vault_slot_message() -> None:
+    raider = Raider(vault_fully_done=False, vault_mplus_done=False)
+    vault = WeeklyVault(mplus_runs=_runs(10, 10, 15), myth_crests_earned=100)
+    message = _reminder_message(
+        raider, vault, _settings(), season_week=1, crests_uncapped=True
+    )
+    assert message is not None
+    assert "Myth Track crests" not in message

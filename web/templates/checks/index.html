@@ -192,7 +192,7 @@
     Synced every 2 hours from Blizzard. <span class="text-white">White</span> = slot unlocked, <span class="text-yellow-400">yellow</span> = progress toward the next slot, <span class="text-green-400">green</span> = Options requirement met, <span class="text-red-400">red</span> = not yet.
     In the Options / Crests row, M and H are total Myth and Hero Mistcrests earned this season against that week's cap (100 per season week, plus the season's uncapped one-time bonus); green = capped.
     Shows every raider by default; "Show missing only" narrows to raiders who still haven't met the vault requirement configured in /settings/'s Vault tab.
-    Under each name, Venomforged counts upgraded neck, trinket and weapon slots (out of 4 without an off hand); "Missing Venomforged only" narrows to raiders who haven't done them all.
+    Under each name, Venomforged counts upgraded neck, trinket and weapon slots (out of 4 without an off hand). The Gear column shows upgrades left (missing upgrade steps across all non-crafted items) and non-Myth (non-crafted items below the Myth track). "Missing Venomforged only" narrows to raiders who haven't Venomforged every slot.
   </p>
 
   <div class="mb-6 flex items-center gap-6">
@@ -294,7 +294,7 @@
     <div id="gear-tooltip" class="hidden absolute z-10 bg-gray-950 border border-gray-700 rounded px-3 py-2 text-xs text-gray-200 pointer-events-none whitespace-nowrap"></div>
   </div>
 
-  {{ gear_table.render_gear_table(gear_rows, gear_weeks, class_colors) }}
+  {{ gear_table.render_gear_table(gear_rows, gear_weeks, class_colors, gear_show_upgrades) }}
   {% endif %}
 </div>
 
@@ -764,5 +764,37 @@
       subtree: true,
     });
   }
+
+  // Instant hover tooltip for any [data-tip] on this page (the non-Myth slot lists): the
+  // browser's own `title` tooltip waits about a second and can't be styled. Delegated on
+  // document so fragment-swapped rows need no rebinding, and bound only once since this script
+  // re-runs after every ajax swap. #checks-tip sits outside #panel-vault, so writing its text
+  // never trips that panel's MutationObserver above. position: fixed, not absolute, so the
+  // tables' overflow-x-auto wrappers can't clip it.
+  if (!window.checksTipBound) {
+    window.checksTipBound = true;
+    const hideTip = () => document.getElementById('checks-tip')?.classList.add('hidden');
+    document.addEventListener('mouseover', (e) => {
+      const tip = document.getElementById('checks-tip');
+      if (!tip) return;
+      const target = e.target.closest('[data-tip]');
+      if (!target) {
+        tip.classList.add('hidden');
+        return;
+      }
+      tip.textContent = target.dataset.tip;
+      tip.classList.remove('hidden');
+      const rect = target.getBoundingClientRect();
+      const left = Math.min(rect.left, window.innerWidth - tip.offsetWidth - 8);
+      let top = rect.bottom + 6;
+      if (top + tip.offsetHeight > window.innerHeight - 8) {
+        top = rect.top - tip.offsetHeight - 6;
+      }
+      tip.style.left = `${Math.max(8, left)}px`;
+      tip.style.top = `${top}px`;
+    });
+    window.addEventListener('scroll', hideTip, true);
+  }
 </script>
+<div id="checks-tip" class="hidden fixed z-50 bg-gray-950 border border-gray-700 rounded px-3 py-2 text-xs text-gray-200 pointer-events-none whitespace-pre-line shadow-lg"></div>
 {% endblock %}
