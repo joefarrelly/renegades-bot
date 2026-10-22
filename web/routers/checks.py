@@ -160,6 +160,13 @@ mean/stdev (`_gear_z_tint`) rather than an absolute ilvl gap, so the coloring me
 regardless of how far into a season absolute ilvls have climbed. Each cell's ilvl is formatted to
 2 decimal places, since `equipped_item_level` is itself an average of potentially several daily
 readings within the week.
+
+Two current-gear columns sit right after each name, "Upgrades left" (missing upgrade steps summed
+across every upgradeable item) and "Non-Myth" (items on any track below Myth), decoded from
+today's `RaiderCurrentGear.bonus_ids` by `shared/upgrade_tracks.py` (`_upgrade_summaries`), with
+crafted items excluded from both. They only appear when the selected season is the live one
+(`gear_show_upgrades`), since they describe gear as of the last sync rather than any week in the
+table, and would be misleading next to a past season's history.
 """
 
 import datetime
@@ -185,6 +192,7 @@ from shared.models import (
     WeeklyVault,
 )
 from shared.season_resolution import current_season
+from shared.upgrade_tracks import upgrade_summary
 from shared.vault import (
     HERO_CREST_UNCAPPED_BONUS,
     MPLUS_REQUIREMENT_LEVEL,
@@ -840,6 +848,20 @@ def _gear_z_tint(z: float) -> str:
     return "neutral"
 
 
+async def _upgrade_summaries(
+    session: AsyncSession, raider_ids: list[int]
+) -> dict[int, dict]:
+    """raider_id -> `shared.upgrade_tracks.upgrade_summary` of their current gear; a raider with
+    no synced RaiderCurrentGear rows is simply absent (rendered as "-").
+    """
+    bonus_ids_by_raider: dict[int, list[list[int] | None]] = {}
+    for row in await session.scalars(
+        select(RaiderCurrentGear).where(RaiderCurrentGear.raider_id.in_(raider_ids))
+    ):
+        bonus_ids_by_raider.setdefault(row.raider_id, []).append(row.bonus_ids)
+    return {rid: upgrade_summary(ids) for rid, ids in bonus_ids_by_raider.items()}
+
+
 async def _gear_context(
     session: AsyncSession, gear_expansion: str | None, gear_season: str | None
 ) -> dict:
@@ -851,6 +873,7 @@ async def _gear_context(
         "gear_selected_season": selected_season,
         "gear_weeks": [],
         "gear_rows": [],
+        "gear_show_upgrades": False,
         "gear_chart_json_weekly": "{}",
         "gear_chart_json_daily": "{}",
     }
@@ -918,11 +941,19 @@ async def _gear_context(
     # order looks arbitrary rather than meaningful.
     rows.sort(key=lambda row: row["raider"].character_name.lower())
 
+    live_season = await current_season(session)
+    show_upgrades = live_season is not None and live_season.id == selected_season.id
+    if show_upgrades:
+        summaries = await _upgrade_summaries(session, [r.id for r in raiders])
+        for row in rows:
+            row["upgrades"] = summaries.get(row["raider"].id)
+
     return {
         "gear_all_seasons": all_seasons,
         "gear_selected_season": selected_season,
         "gear_weeks": weeks,
         "gear_rows": rows,
+        "gear_show_upgrades": show_upgrades,
         "gear_chart_json_weekly": json.dumps(
             _gear_chart_data(snapshots, raiders, "weekly")
         ),
