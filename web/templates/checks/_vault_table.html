@@ -3,7 +3,7 @@
 {% macro render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) %}
 <div id="vault-table-wrapper">
   {% if not vault_rows %}
-  <p class="text-gray-500">No active, linked raiders to show.</p>
+  <p class="text-gray-500">No active raiders to show.</p>
   {% else %}
   <div class="bg-gray-900 border border-gray-800 rounded-lg overflow-x-auto w-fit max-w-full">
     <table class="text-sm border-collapse table-fixed">

@@ -1915,13 +1915,16 @@ async def _sync_roster(session: AsyncSession, client: httpx.AsyncClient) -> str:
             raider.realm_slug = realm_slug
             raider.wow_class = char["class"]
             raider.is_active = True
+            raider.deactivated_at = None
 
     # wowaudit's tracked characters are the real raid roster: anyone no longer in that
     # list has left the roster, same as clicking Deactivate manually.
     deactivated = 0
+    now = datetime.now(tz=timezone.utc)
     for raider in existing:
         if raider.is_active and raider.character_name not in fetched_names:
             raider.is_active = False
+            raider.deactivated_at = now
             raider.discord_id = None
             raider.discord_tag = None
             raider.feedback_channel_id = None
