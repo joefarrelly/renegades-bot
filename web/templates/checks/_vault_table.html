@@ -31,13 +31,13 @@
       </thead>
       <tbody>
         {% for row in vault_rows %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}">
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
           <td class="px-4 py-2 whitespace-nowrap align-middle border-b-2 border-b-gray-600" rowspan="{{ 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) }}">
             <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
               {{ row.raider.character_name }}
             </span>
             {% if row.venomforged %}
-            <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged.done == row.venomforged.total else 'text-gray-400' }}">
+            <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
               Venomforged {{ row.venomforged.done }}/{{ row.venomforged.total }}
             </span>
             {% endif %}
@@ -54,7 +54,7 @@
           {% endfor %}
         </tr>
         {% if vault_show_raid %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}">
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">Raid</td>
           {% for cell in row.current_raid %}
           {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
@@ -68,7 +68,7 @@
         </tr>
         {% endif %}
         {% if vault_show_world %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}">
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">World</td>
           {% for cell in row.current_world %}
           {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
@@ -81,7 +81,7 @@
           {% endfor %}
         </tr>
         {% endif %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}">
+        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b-2 border-b-gray-600">Options / Crests</td>
           {{ vault_cell.render_options_crests_cell(row.current_options, row.current_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
           {{ vault_cell.render_options_crests_cell(row.previous_options, row.previous_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
