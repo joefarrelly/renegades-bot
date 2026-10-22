@@ -57,8 +57,11 @@ on `/checks/vault/history`, and not yet part of `meets_requirement`.
 Under each raider's name sits a "Venomforged x/5" count (`_venomforged_cell`) of how many of
 their `VENOMFORGED_SLOTS` items have the Venomforged upgrade, from today's `RaiderCurrentGear`
 rather than any weekly data (it's a current gear state, not per-week progress), out of 4 for a
-raider with no off hand. Green once every slot is done. Informational only, not part of
-`meets_requirement`.
+raider with no off hand. Green once every slot is done, red otherwise. Informational only, not
+part of `meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
+way "Show missing only" filters on `meets_requirement` (`data-venomforged-done` on each row); with
+both on, only raiders missing both stay visible. A raider with no synced gear counts as not done,
+so they stay visible under the filter rather than silently dropping out.
 
 Raid and World each default to hidden behind their own "Show Raid"/"Show World" toggle, since M+
 is the only metric with a weekly requirement. The table is factored into a macro
@@ -548,10 +551,13 @@ async def _vault_context(session: AsyncSession) -> dict:
         ]
         world_cells = [_world_slot_cells(_world_activity_count(v)) for v in vaults]
         current = vaults[0]
+        venomforged = venomforged_by_raider[raider.id]
         rows.append(
             {
                 "raider": raider,
-                "venomforged": venomforged_by_raider[raider.id],
+                "venomforged": venomforged,
+                "venomforged_done": venomforged is not None
+                and venomforged["done"] == venomforged["total"],
                 "current_raid": raid_cells[0],
                 "current_mplus": mplus_cells[0],
                 "current_world": world_cells[0],

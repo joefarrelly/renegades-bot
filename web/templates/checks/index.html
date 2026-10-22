@@ -192,6 +192,7 @@
     Synced every 2 hours from Blizzard. <span class="text-white">White</span> = slot unlocked, <span class="text-yellow-400">yellow</span> = progress toward the next slot, <span class="text-green-400">green</span> = Options requirement met, <span class="text-red-400">red</span> = not yet.
     In the Options / Crests row, M and H are total Myth and Hero Mistcrests earned this season against that week's cap (100 per season week, plus the season's uncapped one-time bonus); green = capped.
     Shows every raider by default; "Show missing only" narrows to raiders who still haven't met the vault requirement configured in /settings/'s Vault tab.
+    Under each name, Venomforged counts upgraded neck, trinket and weapon slots (out of 4 without an off hand); "Missing Venomforged only" narrows to raiders who haven't done them all.
   </p>
 
   <div class="mb-6 flex items-center gap-6">
@@ -206,6 +207,14 @@
         <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
       </span>
       Show missing only
+    </label>
+    <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
+      <span class="relative inline-block w-9 h-5 shrink-0">
+        <input type="checkbox" id="vault-venomforged-toggle" class="peer sr-only">
+        <span class="absolute inset-0 bg-gray-700 rounded-full peer-checked:bg-blue-600 transition-colors"></span>
+        <span class="absolute left-0.5 top-0.5 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-4"></span>
+      </span>
+      Missing Venomforged only
     </label>
     <form method="post" action="/checks/vault/toggle" data-fetch data-fragment-target="#vault-table-wrapper"
       class="flex items-center gap-6">
@@ -231,7 +240,9 @@
   </div>
 
   {{ vault_table.render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) }}
-  <p id="vault-filter-empty" class="hidden text-gray-400 text-base mt-4">Everyone's met this week's vault requirement.</p>
+  <p data-vault-empty="missing" class="hidden text-gray-400 text-base mt-4">Everyone's met this week's vault requirement.</p>
+  <p data-vault-empty="venomforged" class="hidden text-gray-400 text-base mt-4">Everyone's Venomforged every slot.</p>
+  <p data-vault-empty="both" class="hidden text-gray-400 text-base mt-4">No raider is missing both the vault requirement and Venomforged.</p>
 </div>
 
 <div id="panel-gear" class="checks-panel hidden">
@@ -711,22 +722,35 @@
   // web/routers/checks.py:_meets_vault_requirement) is already rendered, this just toggles
   // visibility. Defaults to showing every raider (checkbox unchecked): checking "Show missing
   // only" hides raiders who've already met (or been excused from) this week's requirement.
+  // "Missing Venomforged only" (data-venomforged-done) works the same way; with both checked a
+  // row has to fail both to stay visible.
   function applyVaultFilter() {
     const missingOnly = document.getElementById('vault-filter-toggle')?.checked;
+    const venomforgedOnly = document.getElementById('vault-venomforged-toggle')?.checked;
     const rows = document.querySelectorAll('#panel-vault tbody tr');
     let anyVisible = false;
     rows.forEach((tr) => {
-      const hide = missingOnly && tr.dataset.meetsRequirement === 'true';
+      const hide = (missingOnly && tr.dataset.meetsRequirement === 'true')
+        || (venomforgedOnly && tr.dataset.venomforgedDone === 'true');
       tr.classList.toggle('hidden', hide);
       if (!hide) anyVisible = true;
     });
-    // Only relevant once the filter is actually narrowing the view: an empty roster (no rows at
+    // Only relevant once a filter is actually narrowing the view: an empty roster (no rows at
     // all) is already covered by _vault_table.html's own "No active, linked raiders" message.
-    document.getElementById('vault-filter-empty')?.classList.toggle(
-      'hidden', !(missingOnly && rows.length > 0 && !anyVisible)
-    );
+    // Only ever toggles classes, never text/child nodes: the MutationObserver below re-runs this
+    // on any childList change inside #panel-vault, so writing textContent here loops forever.
+    let emptyKind = null;
+    if (rows.length > 0 && !anyVisible) {
+      if (missingOnly && venomforgedOnly) emptyKind = 'both';
+      else if (venomforgedOnly) emptyKind = 'venomforged';
+      else if (missingOnly) emptyKind = 'missing';
+    }
+    document.querySelectorAll('[data-vault-empty]').forEach((p) => {
+      p.classList.toggle('hidden', p.dataset.vaultEmpty !== emptyKind);
+    });
   }
   document.getElementById('vault-filter-toggle')?.addEventListener('change', applyVaultFilter);
+  document.getElementById('vault-venomforged-toggle')?.addEventListener('change', applyVaultFilter);
   applyVaultFilter();
 
   // The Raid/World toggle form fragment-swaps #vault-table-wrapper with freshly-rendered rows
