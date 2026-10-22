@@ -56,13 +56,13 @@ green regardless from the week the season's `Season.crests_uncapped_date` falls 
 `/settings/`, see `shared.vault.crests_uncapped`). Not on `/checks/vault/history`, and not yet part
 of `meets_requirement`.
 
-A "Gear" column between the name and the row labels carries three lines, all from today's
-`RaiderCurrentGear` rather than any weekly data (they're a current gear state, not per-week
-progress), each green once complete and red otherwise: a "Venomforged x/5" count
-(`_venomforged_cell`) of how many `VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4
-for a raider with no off hand), plus the Gear tab's upgrades-left and non-Myth counts
-(`_upgrade_summaries`, see the Gear tab section below). Informational only, not part of
-`meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
+Three current-gear lines, all from today's `RaiderCurrentGear` rather than any weekly data
+(they're a current gear state, not per-week progress), each green once complete and red
+otherwise: a "Venomforged x/5" count under the name (`_venomforged_cell`) of how many
+`VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4 for a raider with no off hand),
+and a "Gear" column between the name and the row labels with the Gear tab's upgrades-left and
+non-Myth counts (`_upgrade_summaries`, see the Gear tab section below). Informational only, not
+part of `meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
 way "Show missing only" filters on `meets_requirement` (`data-venomforged-done` on each row); with
 both on, only raiders missing both stay visible. A raider with no synced gear counts as not done,
 so they stay visible under the filter rather than silently dropping out.

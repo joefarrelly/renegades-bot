@@ -39,13 +39,13 @@
             <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
               {{ row.raider.character_name }}
             </span>
-          </td>
-          <td class="px-3 py-2 whitespace-nowrap align-middle text-xs border-b-2 border-b-gray-600" rowspan="{{ raider_rowspan }}">
             {% if row.venomforged %}
-            <span class="block {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
+            <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
               Venomforged {{ row.venomforged.done }}/{{ row.venomforged.total }}
             </span>
             {% endif %}
+          </td>
+          <td class="px-3 py-2 whitespace-nowrap align-middle text-xs border-b-2 border-b-gray-600" rowspan="{{ raider_rowspan }}">
             {% if row.upgrades %}
             <span class="block {{ 'text-green-400' if row.upgrades.upgrades_left == 0 else 'text-red-400' }}">
               {{ row.upgrades.upgrades_left }} upgrade{{ '' if row.upgrades.upgrades_left == 1 else 's' }} left
@@ -53,8 +53,7 @@
             <span class="block {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400' }}">
               {{ row.upgrades.non_myth }} non-Myth
             </span>
-            {% endif %}
-            {% if not row.venomforged and not row.upgrades %}
+            {% else %}
             <span class="text-gray-600">-</span>
             {% endif %}
           </td>
