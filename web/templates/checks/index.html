@@ -736,7 +736,7 @@
       if (!hide) anyVisible = true;
     });
     // Only relevant once a filter is actually narrowing the view: an empty roster (no rows at
-    // all) is already covered by _vault_table.html's own "No active, linked raiders" message.
+    // all) is already covered by _vault_table.html's own "No active raiders" message.
     // Only ever toggles classes, never text/child nodes: the MutationObserver below re-runs this
     // on any childList change inside #panel-vault, so writing textContent here loops forever.
     let emptyKind = null;

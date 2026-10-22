@@ -29,6 +29,7 @@ from shared.models import (
     RaiderGearSnapshot,
     RaiderKill,
 )
+from shared.roster import history_sync_scope
 from shared.season_resolution import current_season
 
 # Blizzard's equipment-slot enum -> the lowercase slug Raidbots uses in a Droptimizer report's
@@ -105,10 +106,7 @@ async def sync_kills() -> tuple[int, int]:
     async with AsyncSessionLocal() as session:
         raiders = list(
             await session.scalars(
-                select(Raider).where(
-                    Raider.is_active == True,  # noqa: E712
-                    Raider.discord_id.is_not(None),
-                )
+                select(Raider).where(Raider.is_active == True)  # noqa: E712
             )
         )
         # Load all boss names → id mapping (case-insensitive)
@@ -262,8 +260,10 @@ async def sync_raider_gear_and_profile(
 async def sync_gear() -> tuple[int, int]:
     """Syncs every active raider's currently-equipped gear (and race/level) via
     sync_raider_gear_and_profile: a live per-slot snapshot, overwritten each night. Not
-    filtered to discord_id IS NOT NULL like sync_kills/sync_mounts: gear-checking doesn't need
-    Discord for anything. Returns (raiders_checked, items_touched).
+    filtered to discord_id IS NOT NULL, same as every /checks/ sync: gear-checking doesn't need
+    Discord for anything. Also covers raiders deactivated within shared/roster.py:SYNC_GRACE,
+    since the nightly RaiderGearSnapshot it appends can't be backfilled for missed days.
+    Returns (raiders_checked, items_touched).
     """
     try:
         token = await get_token()
@@ -274,7 +274,9 @@ async def sync_gear() -> tuple[int, int]:
     async with AsyncSessionLocal() as session:
         raiders = list(
             await session.scalars(
-                select(Raider).where(Raider.is_active == True)  # noqa: E712
+                select(Raider).where(
+                    history_sync_scope(datetime.datetime.now(tz=datetime.timezone.utc))
+                )
             )
         )
         items_touched = 0

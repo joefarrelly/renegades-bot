@@ -509,8 +509,11 @@ class Raider(Base):
     raider's channel under the `Feedbacks` category, `web/discord_client.py:
     find_feedback_channel_candidates`) or, when that can't resolve to exactly one candidate, an
     inline picker of every unclaimed Feedbacks-channel member across the whole category
-    (`find_unclaimed_feedback_members`). All tracking (kills, mounts) filters to linked raiders
-    only (`discord_id IS NOT NULL`), so an unlinked raider simply doesn't appear in those views.
+    (`find_unclaimed_feedback_members`). `/checks/` tracking (kills, mounts, vault, gear) syncs
+    and shows every active raider whether linked or not, since none of it needs Discord, and the
+    vault history can't be backfilled for weeks a raider wasn't synced. Only things that actually
+    message a raider (the Tuesday vault reminders, and `/settings/`' vault toggle list that mirrors
+    them) filter to linked raiders (`discord_id IS NOT NULL`).
 
     `role` is one of `tank | healer | ranged | melee`, defaulted from the character's class on
     first sync (`shared/class_data.py:CLASS_DEFAULT_ROLE`) and never overwritten by subsequent
@@ -520,6 +523,12 @@ class Raider(Base):
     `is_active` is owned by the wowaudit roster sync, not set by hand: a raider no longer present
     in wowaudit's tracked roster is deactivated (and `discord_id` cleared) rather than deleted,
     so their kill/mount history survives while dropping out of every display.
+
+    `deactivated_at` is stamped by that same sync when it deactivates a raider and cleared when
+    they reappear in wowaudit. The vault and gear syncs keep covering a raider for
+    `shared/roster.py:SYNC_GRACE` after it, since a raider briefly dropped from wowaudit and re-added
+    a few days later would otherwise lose those weeks of vault/gear history for good (neither can
+    be backfilled). Null for a raider deactivated before this column existed.
 
     `wowaudit_id` is wowaudit's own numeric character id (`/v1/characters`' `id` field), stamped
     during roster sync alongside `character_name` (web/routers/raid.py:_sync_roster). Nullable
@@ -556,6 +565,9 @@ class Raider(Base):
     # fallback channel. Cleared alongside discord_id whenever a raider is unlinked or deactivated.
     feedback_channel_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     role: Mapped[str] = mapped_column(String(10), default="melee")
     # Set once per raider in /raid/'s Roster tab (shared/class_data.py:CLASS_SPECS), separate
     # from `role` (too coarse to pick a talent preset or a spec-reference sim: "healer" alone
