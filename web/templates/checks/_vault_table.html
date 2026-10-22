@@ -50,9 +50,8 @@
             <span class="block {{ 'text-green-400' if row.upgrades.upgrades_left == 0 else 'text-red-400' }}">
               {{ row.upgrades.upgrades_left }} upgrade{{ '' if row.upgrades.upgrades_left == 1 else 's' }} left
             </span>
-            <span class="block mt-1.5 {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400 cursor-help' }}"
-              {% if row.upgrades.non_myth_title %}title="{{ row.upgrades.non_myth_title }}"{% endif %}>
-              {{ row.upgrades.non_myth }} non-Myth
+            <span class="block mt-1.5 {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400' }}">
+              <span {% if row.upgrades.non_myth_title %}data-tip="{{ row.upgrades.non_myth_title }}" class="cursor-help underline decoration-dotted underline-offset-2"{% endif %}>{{ row.upgrades.non_myth }} non-Myth</span>
             </span>
             {% else %}
             <span class="text-gray-600">-</span>

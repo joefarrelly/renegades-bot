@@ -163,7 +163,7 @@ def test_upgrade_cell_names_non_myth_slots_in_paperdoll_order() -> None:
     assert cell == {
         "upgrades_left": 3,
         "non_myth": 2,
-        "non_myth_title": "Hands (Champion), Ring 2 (Hero)",
+        "non_myth_title": "Hands (Champion)\nRing 2 (Hero)",
     }
 
 

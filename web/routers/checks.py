@@ -875,15 +875,16 @@ def _gear_z_tint(z: float) -> str:
 
 def _upgrade_cell(items: list[tuple[str, list[int] | None]]) -> dict:
     """`shared.upgrade_tracks.upgrade_summary` shaped for display: `non_myth` as a count, plus
-    `non_myth_title` naming each of those slots and its track (e.g. "Hands (Hero), Ring 2
-    (Hero)") for the count's hover tooltip, in paperdoll order.
+    `non_myth_title` naming each of those slots and its track, one per line (e.g. "Hands
+    (Hero)\\nRing 2 (Hero)"), for the count's hover tooltip (`data-tip`, see checks/index.html),
+    in paperdoll order.
     """
     ordered = sorted(items, key=lambda item: _SLOT_ORDER.get(item[0], len(_SLOT_ORDER)))
     summary = upgrade_summary(ordered)
     return {
         "upgrades_left": summary["upgrades_left"],
         "non_myth": len(summary["non_myth"]),
-        "non_myth_title": ", ".join(
+        "non_myth_title": "\n".join(
             f"{_SLOT_LABELS.get(slot, slot)} ({track})"
             for slot, track in summary["non_myth"]
         ),

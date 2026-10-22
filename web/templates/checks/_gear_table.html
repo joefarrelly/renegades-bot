@@ -20,8 +20,9 @@
       {% if show_upgrades %}
       {% if row.upgrades %}
       <td class="px-3 py-2 text-center font-medium tabular-nums {{ 'text-green-400' if row.upgrades.upgrades_left == 0 else 'text-red-400' }}">{{ row.upgrades.upgrades_left }}</td>
-      <td class="px-3 py-2 text-center font-medium tabular-nums border-r border-gray-800 {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400 cursor-help' }}"
-        {% if row.upgrades.non_myth_title %}title="{{ row.upgrades.non_myth_title }}"{% endif %}>{{ row.upgrades.non_myth }}</td>
+      <td class="px-3 py-2 text-center font-medium tabular-nums border-r border-gray-800 {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400' }}">
+        <span {% if row.upgrades.non_myth_title %}data-tip="{{ row.upgrades.non_myth_title }}" class="cursor-help underline decoration-dotted underline-offset-2"{% endif %}>{{ row.upgrades.non_myth }}</span>
+      </td>
       {% else %}
       <td class="px-3 py-2 text-center text-gray-600">-</td>
       <td class="px-3 py-2 text-center text-gray-600 border-r border-gray-800">-</td>
