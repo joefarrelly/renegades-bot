@@ -600,10 +600,14 @@ async def update_season(
     preseason_start_date: date = Form(...),
     season_start_date: date = Form(...),
     end_date: str | None = Form(None),
+    crests_uncapped_date: str | None = Form(None),
     session: AsyncSession = Depends(get_session),
 ) -> RedirectResponse:
     season = await session.get(Season, season_id)
     if season:
+        season.crests_uncapped_date = (
+            date.fromisoformat(crests_uncapped_date) if crests_uncapped_date else None
+        )
         season.expansion_id = expansion_id
         season.name = name
         season.slug = slug

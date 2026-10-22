@@ -154,6 +154,17 @@ def crest_target(season_week: int, uncapped_bonus: int) -> int:
     return max(season_week, 0) * CREST_WEEKLY_CAP_STEP + uncapped_bonus
 
 
+def crests_uncapped(week: date, season: Season | None) -> bool:
+    """Whether Blizzard had lifted the weekly crest cap by `week` (a `current_week_start`
+    Wednesday), per `Season.crests_uncapped_date`. The week containing that date counts, so an
+    officer can enter whichever day they noticed rather than the exact reset. Once uncapped there's
+    no cap left to fall short of, so every raider counts as capped for that week onward.
+    """
+    if season is None or season.crests_uncapped_date is None:
+        return False
+    return week + timedelta(days=7) > season.crests_uncapped_date
+
+
 def season_week_number(
     week: date, first_week: date | None, season: Season | None
 ) -> int | None:

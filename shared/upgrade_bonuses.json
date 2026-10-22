@@ -1,0 +1,159 @@
+{
+ "season_id": 37,
+ "steps": {
+  "12817": {
+   "track": "Adventurer",
+   "level": 1,
+   "max": 6
+  },
+  "12818": {
+   "track": "Adventurer",
+   "level": 2,
+   "max": 6
+  },
+  "12819": {
+   "track": "Adventurer",
+   "level": 3,
+   "max": 6
+  },
+  "12820": {
+   "track": "Adventurer",
+   "level": 4,
+   "max": 6
+  },
+  "12821": {
+   "track": "Adventurer",
+   "level": 5,
+   "max": 6
+  },
+  "12822": {
+   "track": "Adventurer",
+   "level": 6,
+   "max": 6
+  },
+  "12825": {
+   "track": "Veteran",
+   "level": 1,
+   "max": 6
+  },
+  "12826": {
+   "track": "Veteran",
+   "level": 2,
+   "max": 6
+  },
+  "12827": {
+   "track": "Veteran",
+   "level": 3,
+   "max": 6
+  },
+  "12828": {
+   "track": "Veteran",
+   "level": 4,
+   "max": 6
+  },
+  "12829": {
+   "track": "Veteran",
+   "level": 5,
+   "max": 6
+  },
+  "12830": {
+   "track": "Veteran",
+   "level": 6,
+   "max": 6
+  },
+  "12833": {
+   "track": "Champion",
+   "level": 1,
+   "max": 6
+  },
+  "12834": {
+   "track": "Champion",
+   "level": 2,
+   "max": 6
+  },
+  "12835": {
+   "track": "Champion",
+   "level": 3,
+   "max": 6
+  },
+  "12836": {
+   "track": "Champion",
+   "level": 4,
+   "max": 6
+  },
+  "12837": {
+   "track": "Champion",
+   "level": 5,
+   "max": 6
+  },
+  "12838": {
+   "track": "Champion",
+   "level": 6,
+   "max": 6
+  },
+  "12841": {
+   "track": "Hero",
+   "level": 1,
+   "max": 6
+  },
+  "12842": {
+   "track": "Hero",
+   "level": 2,
+   "max": 6
+  },
+  "12843": {
+   "track": "Hero",
+   "level": 3,
+   "max": 6
+  },
+  "12844": {
+   "track": "Hero",
+   "level": 4,
+   "max": 6
+  },
+  "12845": {
+   "track": "Hero",
+   "level": 5,
+   "max": 6
+  },
+  "12846": {
+   "track": "Hero",
+   "level": 6,
+   "max": 6
+  },
+  "12849": {
+   "track": "Myth",
+   "level": 1,
+   "max": 6
+  },
+  "12850": {
+   "track": "Myth",
+   "level": 2,
+   "max": 6
+  },
+  "12851": {
+   "track": "Myth",
+   "level": 3,
+   "max": 6
+  },
+  "12852": {
+   "track": "Myth",
+   "level": 4,
+   "max": 6
+  },
+  "12853": {
+   "track": "Myth",
+   "level": 5,
+   "max": 6
+  },
+  "12854": {
+   "track": "Myth",
+   "level": 6,
+   "max": 6
+  }
+ },
+ "venomforged": {
+  "12848": "Hero",
+  "12856": "Myth"
+ }
+}

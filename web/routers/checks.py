@@ -51,13 +51,17 @@ unlocked anywhere guarantees the max catch-up currency from a bad vault roll reg
 category, so distinguishing 3 from 9 isn't useful. The same Options row also carries this
 season's Hero/Myth crest totals per week (`_crest_cell`): each week's lifetime "earned" total
 (`WeeklyVault.hero_crests_earned`/`myth_crests_earned`) against `shared.vault.crest_target` for
-that season week (cumulative weekly cap plus a hardcoded uncapped bonus), green once capped. Not
-on `/checks/vault/history`, and not yet part of `meets_requirement`.
+that season week (cumulative weekly cap plus a hardcoded uncapped bonus), green once capped, and
+green regardless from the week the season's `Season.crests_uncapped_date` falls in (set in
+`/settings/`, see `shared.vault.crests_uncapped`). Not on `/checks/vault/history`, and not yet part
+of `meets_requirement`.
 
-Under each raider's name sits a "Venomforged x/5" count (`_venomforged_cell`) of how many of
-their `VENOMFORGED_SLOTS` items have the Venomforged upgrade, from today's `RaiderCurrentGear`
-rather than any weekly data (it's a current gear state, not per-week progress), out of 4 for a
-raider with no off hand. Green once every slot is done, red otherwise. Informational only, not
+Three current-gear lines, all from today's `RaiderCurrentGear` rather than any weekly data
+(they're a current gear state, not per-week progress), each green once complete and red
+otherwise: a "Venomforged x/5" count under the name (`_venomforged_cell`) of how many
+`VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4 for a raider with no off hand),
+and a "Gear" column between the name and the row labels with the Gear tab's upgrades-left and
+non-Myth counts (`_upgrade_summaries`, see the Gear tab section below). Informational only, not
 part of `meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
 way "Show missing only" filters on `meets_requirement` (`data-venomforged-done` on each row); with
 both on, only raiders missing both stay visible. A raider with no synced gear counts as not done,
@@ -158,6 +162,13 @@ mean/stdev (`_gear_z_tint`) rather than an absolute ilvl gap, so the coloring me
 regardless of how far into a season absolute ilvls have climbed. Each cell's ilvl is formatted to
 2 decimal places, since `equipped_item_level` is itself an average of potentially several daily
 readings within the week.
+
+Two current-gear columns sit right after each name, "Upgrades left" (missing upgrade steps summed
+across every upgradeable item) and "Non-Myth" (items on any track below Myth), decoded from
+today's `RaiderCurrentGear.bonus_ids` by `shared/upgrade_tracks.py` (`_upgrade_summaries`), with
+crafted items excluded from both. They only appear when the selected season is the live one
+(`gear_show_upgrades`), since they describe gear as of the last sync rather than any week in the
+table, and would be misleading next to a past season's history.
 """
 
 import datetime
@@ -183,6 +194,7 @@ from shared.models import (
     WeeklyVault,
 )
 from shared.season_resolution import current_season
+from shared.upgrade_tracks import upgrade_summary
 from shared.vault import (
     HERO_CREST_UNCAPPED_BONUS,
     MPLUS_REQUIREMENT_LEVEL,
@@ -192,6 +204,7 @@ from shared.vault import (
     RAID_SLOT_THRESHOLDS,
     WORLD_SLOT_THRESHOLDS,
     crest_target,
+    crests_uncapped,
     current_week_start,
     meets_mplus_requirement,
     ranked_mplus_row,
@@ -233,6 +246,27 @@ _DIFFICULTY_RANK = {"LFR": 0, "NORMAL": 1, "HEROIC": 2, "MYTHIC": 3}
 
 # RaiderCurrentGear slots that can take the Venomforged upgrade.
 VENOMFORGED_SLOTS = ("neck", "trinket1", "trinket2", "main_hand", "off_hand")
+
+# RaiderCurrentGear slot slug -> display name, in paperdoll order (the non-Myth tooltip's order).
+_SLOT_LABELS = {
+    "head": "Head",
+    "neck": "Neck",
+    "shoulder": "Shoulder",
+    "back": "Back",
+    "chest": "Chest",
+    "wrist": "Wrist",
+    "hands": "Hands",
+    "waist": "Waist",
+    "legs": "Legs",
+    "feet": "Feet",
+    "finger1": "Ring 1",
+    "finger2": "Ring 2",
+    "trinket1": "Trinket 1",
+    "trinket2": "Trinket 2",
+    "main_hand": "Main Hand",
+    "off_hand": "Off Hand",
+}
+_SLOT_ORDER = {slot: i for i, slot in enumerate(_SLOT_LABELS)}
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -405,12 +439,18 @@ def _options_cell(*slot_cell_groups: list[dict]) -> dict:
 
 
 def _crest_cell(
-    earned: int | None, season_week: int | None, uncapped_bonus: int
+    earned: int | None,
+    season_week: int | None,
+    uncapped_bonus: int,
+    uncapped: bool = False,
 ) -> dict:
     """One crest tier's cell: `earned` lifetime crests against the cumulative target for
     `season_week`. `known` is False (rendered as a muted "-") when there's no synced total for
-    that week, or no season week to compute a target from.
+    that week, or no season week to compute a target from. An `uncapped` week (see
+    `shared.vault.crests_uncapped`) has no target left to miss, so any synced total is capped.
     """
+    if earned is not None and uncapped:
+        return {"text": str(earned), "known": True, "capped": True}
     if earned is None or season_week is None:
         return {"text": "-", "known": False, "capped": False}
     target = crest_target(season_week, uncapped_bonus)
@@ -423,17 +463,21 @@ def _crest_cell(
     }
 
 
-def _crest_cells(vault: WeeklyVault | None, season_week: int | None) -> dict:
+def _crest_cells(
+    vault: WeeklyVault | None, season_week: int | None, uncapped: bool = False
+) -> dict:
     return {
         "myth": _crest_cell(
             vault.myth_crests_earned if vault else None,
             season_week,
             MYTH_CREST_UNCAPPED_BONUS,
+            uncapped,
         ),
         "hero": _crest_cell(
             vault.hero_crests_earned if vault else None,
             season_week,
             HERO_CREST_UNCAPPED_BONUS,
+            uncapped,
         ),
     }
 
@@ -529,6 +573,7 @@ async def _vault_context(session: AsyncSession) -> dict:
         else None
     )
     season_weeks = _season_week_numbers(weeks, first_season_week, season)
+    uncapped_weeks = [crests_uncapped(week, season) for week in weeks]
 
     raiders = list(await _active_linked_raiders(session))
     vaults_by_raider_week = {
@@ -538,6 +583,7 @@ async def _vault_context(session: AsyncSession) -> dict:
         )
     }
     venomforged_by_raider = await _venomforged_cells(session, [r.id for r in raiders])
+    upgrades_by_raider = await _upgrade_summaries(session, [r.id for r in raiders])
 
     rows = []
     for raider in raiders:
@@ -558,6 +604,7 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "venomforged": venomforged,
                 "venomforged_done": venomforged is not None
                 and venomforged["done"] == venomforged["total"],
+                "upgrades": upgrades_by_raider.get(raider.id),
                 "current_raid": raid_cells[0],
                 "current_mplus": mplus_cells[0],
                 "current_world": world_cells[0],
@@ -576,9 +623,15 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "prev2_options": _options_cell(
                     raid_cells[2], mplus_cells[2], world_cells[2]
                 ),
-                "current_crests": _crest_cells(vaults[0], season_weeks.get(weeks[0])),
-                "previous_crests": _crest_cells(vaults[1], season_weeks.get(weeks[1])),
-                "prev2_crests": _crest_cells(vaults[2], season_weeks.get(weeks[2])),
+                "current_crests": _crest_cells(
+                    vaults[0], season_weeks.get(weeks[0]), uncapped_weeks[0]
+                ),
+                "previous_crests": _crest_cells(
+                    vaults[1], season_weeks.get(weeks[1]), uncapped_weeks[1]
+                ),
+                "prev2_crests": _crest_cells(
+                    vaults[2], season_weeks.get(weeks[2]), uncapped_weeks[2]
+                ),
                 "meets_requirement": _meets_vault_requirement(
                     raider, current, mplus_slots_required
                 ),
@@ -820,6 +873,38 @@ def _gear_z_tint(z: float) -> str:
     return "neutral"
 
 
+def _upgrade_cell(items: list[tuple[str, list[int] | None]]) -> dict:
+    """`shared.upgrade_tracks.upgrade_summary` shaped for display: `non_myth` as a count, plus
+    `non_myth_title` naming each of those slots and its track, one per line (e.g. "Hands
+    (Hero)\\nRing 2 (Hero)"), for the count's hover tooltip (`data-tip`, see checks/index.html),
+    in paperdoll order.
+    """
+    ordered = sorted(items, key=lambda item: _SLOT_ORDER.get(item[0], len(_SLOT_ORDER)))
+    summary = upgrade_summary(ordered)
+    return {
+        "upgrades_left": summary["upgrades_left"],
+        "non_myth": len(summary["non_myth"]),
+        "non_myth_title": "\n".join(
+            f"{_SLOT_LABELS.get(slot, slot)} ({track})"
+            for slot, track in summary["non_myth"]
+        ),
+    }
+
+
+async def _upgrade_summaries(
+    session: AsyncSession, raider_ids: list[int]
+) -> dict[int, dict]:
+    """raider_id -> `_upgrade_cell` of their current gear; a raider with no synced
+    RaiderCurrentGear rows is simply absent (rendered as "-").
+    """
+    items_by_raider: dict[int, list[tuple[str, list[int] | None]]] = {}
+    for row in await session.scalars(
+        select(RaiderCurrentGear).where(RaiderCurrentGear.raider_id.in_(raider_ids))
+    ):
+        items_by_raider.setdefault(row.raider_id, []).append((row.slot, row.bonus_ids))
+    return {rid: _upgrade_cell(items) for rid, items in items_by_raider.items()}
+
+
 async def _gear_context(
     session: AsyncSession, gear_expansion: str | None, gear_season: str | None
 ) -> dict:
@@ -831,6 +916,7 @@ async def _gear_context(
         "gear_selected_season": selected_season,
         "gear_weeks": [],
         "gear_rows": [],
+        "gear_show_upgrades": False,
         "gear_chart_json_weekly": "{}",
         "gear_chart_json_daily": "{}",
     }
@@ -898,11 +984,19 @@ async def _gear_context(
     # order looks arbitrary rather than meaningful.
     rows.sort(key=lambda row: row["raider"].character_name.lower())
 
+    live_season = await current_season(session)
+    show_upgrades = live_season is not None and live_season.id == selected_season.id
+    if show_upgrades:
+        summaries = await _upgrade_summaries(session, [r.id for r in raiders])
+        for row in rows:
+            row["upgrades"] = summaries.get(row["raider"].id)
+
     return {
         "gear_all_seasons": all_seasons,
         "gear_selected_season": selected_season,
         "gear_weeks": weeks,
         "gear_rows": rows,
+        "gear_show_upgrades": show_upgrades,
         "gear_chart_json_weekly": json.dumps(
             _gear_chart_data(snapshots, raiders, "weekly")
         ),
