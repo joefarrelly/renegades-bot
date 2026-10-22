@@ -46,13 +46,17 @@ def item_upgrade(bonus_ids: list[int] | None) -> ItemUpgrade | None:
     return None
 
 
-def upgrade_summary(bonus_id_lists: list[list[int] | None]) -> dict:
-    """Totals across one raider's equipped items: `upgrades_left` (missing upgrade steps summed
-    over every upgradeable item) and `non_myth` (items on any track below Myth). Crafted items
-    count toward neither.
+def upgrade_summary(items: list[tuple[str, list[int] | None]]) -> dict:
+    """Totals across one raider's equipped `(slot, bonus_ids)` items: `upgrades_left` (missing
+    upgrade steps summed over every upgradeable item) and `non_myth` (`(slot, track)` for each item
+    on a track below Myth, in the order given). Crafted items count toward neither.
     """
-    upgrades = [u for u in map(item_upgrade, bonus_id_lists) if u is not None]
+    upgrades = [
+        (slot, upgrade)
+        for slot, bonus_ids in items
+        if (upgrade := item_upgrade(bonus_ids)) is not None
+    ]
     return {
-        "upgrades_left": sum(u.steps_left for u in upgrades),
-        "non_myth": sum(1 for u in upgrades if u.track != MYTH_TRACK),
+        "upgrades_left": sum(u.steps_left for _, u in upgrades),
+        "non_myth": [(slot, u.track) for slot, u in upgrades if u.track != MYTH_TRACK],
     }

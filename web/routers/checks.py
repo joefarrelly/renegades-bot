@@ -247,6 +247,27 @@ _DIFFICULTY_RANK = {"LFR": 0, "NORMAL": 1, "HEROIC": 2, "MYTHIC": 3}
 # RaiderCurrentGear slots that can take the Venomforged upgrade.
 VENOMFORGED_SLOTS = ("neck", "trinket1", "trinket2", "main_hand", "off_hand")
 
+# RaiderCurrentGear slot slug -> display name, in paperdoll order (the non-Myth tooltip's order).
+_SLOT_LABELS = {
+    "head": "Head",
+    "neck": "Neck",
+    "shoulder": "Shoulder",
+    "back": "Back",
+    "chest": "Chest",
+    "wrist": "Wrist",
+    "hands": "Hands",
+    "waist": "Waist",
+    "legs": "Legs",
+    "feet": "Feet",
+    "finger1": "Ring 1",
+    "finger2": "Ring 2",
+    "trinket1": "Trinket 1",
+    "trinket2": "Trinket 2",
+    "main_hand": "Main Hand",
+    "off_hand": "Off Hand",
+}
+_SLOT_ORDER = {slot: i for i, slot in enumerate(_SLOT_LABELS)}
+
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
 
@@ -852,18 +873,35 @@ def _gear_z_tint(z: float) -> str:
     return "neutral"
 
 
+def _upgrade_cell(items: list[tuple[str, list[int] | None]]) -> dict:
+    """`shared.upgrade_tracks.upgrade_summary` shaped for display: `non_myth` as a count, plus
+    `non_myth_title` naming each of those slots and its track (e.g. "Hands (Hero), Ring 2
+    (Hero)") for the count's hover tooltip, in paperdoll order.
+    """
+    ordered = sorted(items, key=lambda item: _SLOT_ORDER.get(item[0], len(_SLOT_ORDER)))
+    summary = upgrade_summary(ordered)
+    return {
+        "upgrades_left": summary["upgrades_left"],
+        "non_myth": len(summary["non_myth"]),
+        "non_myth_title": ", ".join(
+            f"{_SLOT_LABELS.get(slot, slot)} ({track})"
+            for slot, track in summary["non_myth"]
+        ),
+    }
+
+
 async def _upgrade_summaries(
     session: AsyncSession, raider_ids: list[int]
 ) -> dict[int, dict]:
-    """raider_id -> `shared.upgrade_tracks.upgrade_summary` of their current gear; a raider with
-    no synced RaiderCurrentGear rows is simply absent (rendered as "-").
+    """raider_id -> `_upgrade_cell` of their current gear; a raider with no synced
+    RaiderCurrentGear rows is simply absent (rendered as "-").
     """
-    bonus_ids_by_raider: dict[int, list[list[int] | None]] = {}
+    items_by_raider: dict[int, list[tuple[str, list[int] | None]]] = {}
     for row in await session.scalars(
         select(RaiderCurrentGear).where(RaiderCurrentGear.raider_id.in_(raider_ids))
     ):
-        bonus_ids_by_raider.setdefault(row.raider_id, []).append(row.bonus_ids)
-    return {rid: upgrade_summary(ids) for rid, ids in bonus_ids_by_raider.items()}
+        items_by_raider.setdefault(row.raider_id, []).append((row.slot, row.bonus_ids))
+    return {rid: _upgrade_cell(items) for rid, items in items_by_raider.items()}
 
 
 async def _gear_context(

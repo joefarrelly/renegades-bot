@@ -5,6 +5,7 @@ from web.routers.checks import (
     _crest_cell,
     _crest_cells,
     _season_week_numbers,
+    _upgrade_cell,
     _venomforged_cell,
 )
 
@@ -149,3 +150,22 @@ def test_crest_cells_uncapped_applies_to_both_tiers() -> None:
     cells = _crest_cells(vault, 9, uncapped=True)
     assert cells["myth"]["capped"] is True
     assert cells["hero"]["capped"] is True
+
+
+def test_upgrade_cell_names_non_myth_slots_in_paperdoll_order() -> None:
+    cell = _upgrade_cell(
+        [
+            ("finger2", [6652, 13668, 12846]),
+            ("head", [13334, 12854]),
+            ("hands", [6652, 12835]),
+        ]
+    )
+    assert cell == {
+        "upgrades_left": 3,
+        "non_myth": 2,
+        "non_myth_title": "Hands (Champion), Ring 2 (Hero)",
+    }
+
+
+def test_upgrade_cell_all_myth_has_empty_title() -> None:
+    assert _upgrade_cell([("head", [13334, 12854])])["non_myth_title"] == ""

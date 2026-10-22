@@ -39,15 +39,24 @@ def test_crafted_and_unknown_items_have_no_upgrade() -> None:
     assert item_upgrade(None) is None
 
 
-def test_upgrade_summary_sums_steps_and_counts_non_myth_excluding_crafted() -> None:
+def test_upgrade_summary_sums_steps_and_lists_non_myth_excluding_crafted() -> None:
     summary = upgrade_summary(
-        [MYTH_6_6, HERO_2_6, HERO_VENOMFORGED, [6652, 12851], CRAFTED, None]
+        [
+            ("head", MYTH_6_6),
+            ("hands", HERO_2_6),
+            ("finger2", HERO_VENOMFORGED),
+            ("legs", [6652, 12851]),
+            ("shoulder", CRAFTED),
+            ("wrist", None),
+        ]
     )
-    assert summary == {"upgrades_left": 4 + 3, "non_myth": 2}
+    assert summary == {
+        "upgrades_left": 4 + 3,
+        "non_myth": [("hands", "Hero"), ("finger2", "Hero")],
+    }
 
 
 def test_upgrade_summary_all_myth_and_maxed() -> None:
-    assert upgrade_summary([MYTH_6_6, MYTH_VENOMFORGED, CRAFTED]) == {
-        "upgrades_left": 0,
-        "non_myth": 0,
-    }
+    assert upgrade_summary(
+        [("head", MYTH_6_6), ("neck", MYTH_VENOMFORGED), ("back", CRAFTED)]
+    ) == {"upgrades_left": 0, "non_myth": []}
