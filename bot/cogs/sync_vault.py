@@ -648,7 +648,8 @@ async def _sync_raider_vault(
 
 
 async def sync_vault() -> tuple[int, int]:
-    """Upserts this week's WeeklyVault row for every active, Discord-linked raider, and bulk-
+    """Upserts this week's WeeklyVault row for every active raider, Discord-linked or not (a week
+    missed here can't be backfilled later, see Raider's docstring), and bulk-
     resets every raider's vault_mplus_done/vault_fully_done toggle the first run of a new season
     (see shared/app_settings.py:reset_vault_toggles_if_new_season). Returns
     (raiders_checked, rows_updated).
@@ -665,10 +666,7 @@ async def sync_vault() -> tuple[int, int]:
     async with AsyncSessionLocal() as session:
         raiders = list(
             await session.scalars(
-                select(Raider).where(
-                    Raider.is_active == True,  # noqa: E712
-                    Raider.discord_id.is_not(None),
-                )
+                select(Raider).where(Raider.is_active == True)  # noqa: E712
             )
         )
         season_id, season_boss_names = await _current_season(session)

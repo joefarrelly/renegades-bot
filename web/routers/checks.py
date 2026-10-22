@@ -16,10 +16,10 @@ tooltip.
 
 Kills tab
 ---------
-Mythic boss kill tracker by season. Both the `killed`/`not_killed` lists are built only from
-active, Discord-linked raiders, so a raider dropped from the roster (deactivated by a /raid/
-wowaudit sync) stops appearing automatically: their `RaiderKill` history isn't deleted, just no
-longer displayed.
+Mythic boss kill tracker by season. Like every tab here, the `killed`/`not_killed` lists are built
+from active raiders whether Discord-linked or not, so a raider dropped from the roster
+(deactivated by a /raid/ wowaudit sync) stops appearing automatically: their `RaiderKill` history
+isn't deleted, just no longer displayed.
 
 Mounts tab
 ----------
@@ -299,10 +299,7 @@ async def _kills_context(
     raiders = list(
         await session.scalars(
             select(Raider)
-            .where(
-                Raider.is_active == True,  # noqa: E712
-                Raider.discord_id.is_not(None),
-            )
+            .where(Raider.is_active == True)  # noqa: E712
             .order_by(Raider.character_name)
         )
     )
@@ -344,10 +341,7 @@ async def _mounts_context(session: AsyncSession) -> dict:
     raiders = list(
         await session.scalars(
             select(Raider)
-            .where(
-                Raider.is_active == True,  # noqa: E712
-                Raider.discord_id.is_not(None),
-            )
+            .where(Raider.is_active == True)  # noqa: E712
             .order_by(Raider.character_name)
         )
     )
@@ -543,13 +537,10 @@ async def _venomforged_cells(
     return {rid: _venomforged_cell(rows) for rid, rows in rows_by_raider.items()}
 
 
-def _active_linked_raiders(session: AsyncSession):
+def _active_raiders(session: AsyncSession):
     return session.scalars(
         select(Raider)
-        .where(
-            Raider.is_active == True,  # noqa: E712
-            Raider.discord_id.is_not(None),
-        )
+        .where(Raider.is_active == True)  # noqa: E712
         .order_by(Raider.character_name)
     )
 
@@ -575,7 +566,7 @@ async def _vault_context(session: AsyncSession) -> dict:
     season_weeks = _season_week_numbers(weeks, first_season_week, season)
     uncapped_weeks = [crests_uncapped(week, season) for week in weeks]
 
-    raiders = list(await _active_linked_raiders(session))
+    raiders = list(await _active_raiders(session))
     vaults_by_raider_week = {
         (v.raider_id, v.week_start): v
         for v in await session.scalars(
@@ -700,7 +691,7 @@ async def _vault_history_context(
         await session.scalars(weeks_query.order_by(WeeklyVault.week_start.desc()))
     )
 
-    raiders = list(await _active_linked_raiders(session))
+    raiders = list(await _active_raiders(session))
     vaults_query = select(WeeklyVault)
     if selected_season is not None:
         vaults_query = vaults_query.where(WeeklyVault.season_id == selected_season.id)
@@ -923,7 +914,7 @@ async def _gear_context(
     if selected_season is None:
         return empty
 
-    raiders = list(await _active_linked_raiders(session))
+    raiders = list(await _active_raiders(session))
     if not raiders:
         return empty
 

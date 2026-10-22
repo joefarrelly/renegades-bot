@@ -509,8 +509,11 @@ class Raider(Base):
     raider's channel under the `Feedbacks` category, `web/discord_client.py:
     find_feedback_channel_candidates`) or, when that can't resolve to exactly one candidate, an
     inline picker of every unclaimed Feedbacks-channel member across the whole category
-    (`find_unclaimed_feedback_members`). All tracking (kills, mounts) filters to linked raiders
-    only (`discord_id IS NOT NULL`), so an unlinked raider simply doesn't appear in those views.
+    (`find_unclaimed_feedback_members`). `/checks/` tracking (kills, mounts, vault, gear) syncs
+    and shows every active raider whether linked or not, since none of it needs Discord, and the
+    vault history can't be backfilled for weeks a raider wasn't synced. Only things that actually
+    message a raider (the Tuesday vault reminders, and `/settings/`' vault toggle list that mirrors
+    them) filter to linked raiders (`discord_id IS NOT NULL`).
 
     `role` is one of `tank | healer | ranged | melee`, defaulted from the character's class on
     first sync (`shared/class_data.py:CLASS_DEFAULT_ROLE`) and never overwritten by subsequent
