@@ -1,4 +1,10 @@
-from bot.blizzard import crest_totals_from_statistics, delve_clears_from_statistics
+import httpx
+
+from bot.blizzard import (
+    crest_totals_from_statistics,
+    delve_clears_from_statistics,
+    fetch_character_equipment_full,
+)
 
 
 def _stat(name: str, quantity: float, **extra) -> dict:
@@ -153,3 +159,38 @@ def test_delve_clears_labyrinth_clamped_when_total_stat_missing() -> None:
 def test_delve_clears_empty_when_no_delves_category() -> None:
     assert delve_clears_from_statistics({"categories": []}) == []
     assert delve_clears_from_statistics({}) == []
+
+
+def _equipped(slot: str, display_string: str | None) -> dict:
+    entry = {
+        "slot": {"type": slot},
+        "item": {"id": 1},
+        "name": "Item",
+        "level": {"value": 340},
+    }
+    if display_string is not None:
+        entry["name_description"] = {"display_string": display_string}
+    return entry
+
+
+async def test_equipment_venomforged_read_from_item_subtitle() -> None:
+    payload = {
+        "equipped_items": [
+            _equipped("MAIN_HAND", "Heroic Ascendant Venomforged: Myth"),
+            _equipped("OFF_HAND", "Tidal Crafted Ascendant Venomforged"),
+            _equipped("NECK", "Heroic Venomcursed"),
+            _equipped("TRINKET_1", "Mythic"),
+            _equipped("TRINKET_2", None),
+        ]
+    }
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    )
+    items = await fetch_character_equipment_full(client, "token", "realm", "Name")
+    assert {item["slot"]: item["venomforged"] for item in items} == {
+        "MAIN_HAND": True,
+        "OFF_HAND": True,
+        "NECK": False,
+        "TRINKET_1": False,
+        "TRINKET_2": False,
+    }

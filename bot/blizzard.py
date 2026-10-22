@@ -126,7 +126,7 @@ async def fetch_character_equipment_full(
     """Returns this character's equipped items, each as {"slot": <Blizzard slot enum, e.g.
     "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
     "tier": <bool>, "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
-    "enchant_id": <int | None>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
+    "enchant_id": <int | None>, "venomforged": <bool>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
     item_level/tier) and SimC profile generation (bonus_ids/gem_ids/enchant_id, needed for an
     accurate sim: see shared/simc_profile.py), so both read off one Blizzard call instead of
     two. `name` comes straight off the equipment response (confirmed
@@ -136,6 +136,13 @@ async def fetch_character_equipment_full(
     also puts a `set` key on some non-tier items (e.g. a paired-ring bonus), so `"set" in entry`
     alone isn't enough, same issue and same fix as DroptimizerSim.results[].tier (see
     bot/raidbots_client.py).
+
+    `venomforged` is whether the item's `name_description.display_string` (the green subtitle
+    line, e.g. "Heroic Ascendant Venomforged: Myth") contains "Venomforged", i.e. it has had the
+    Venomforged upgrade applied. Confirmed against real characters that the subtitle is the only
+    reliable signal: no bonus id is shared by every upgraded item (a crafted off hand carries a
+    completely different bonus list), and "Venomcursed" in the same subtitle is an item property
+    present both before and after the upgrade, not the upgrade itself.
     """
     url = _EQUIPMENT_URL.format(
         region=settings.bnet_region,
@@ -168,6 +175,8 @@ async def fetch_character_equipment_full(
                 "enchant_id": enchantments[0]["enchantment_id"]
                 if enchantments
                 else None,
+                "venomforged": "Venomforged"
+                in entry.get("name_description", {}).get("display_string", ""),
             }
         )
     return items
