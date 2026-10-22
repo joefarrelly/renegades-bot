@@ -56,11 +56,13 @@ green regardless from the week the season's `Season.crests_uncapped_date` falls 
 `/settings/`, see `shared.vault.crests_uncapped`). Not on `/checks/vault/history`, and not yet part
 of `meets_requirement`.
 
-Under each raider's name sits a "Venomforged x/5" count (`_venomforged_cell`) of how many of
-their `VENOMFORGED_SLOTS` items have the Venomforged upgrade, from today's `RaiderCurrentGear`
-rather than any weekly data (it's a current gear state, not per-week progress), out of 4 for a
-raider with no off hand. Green once every slot is done, red otherwise. Informational only, not
-part of `meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
+A "Gear" column between the name and the row labels carries three lines, all from today's
+`RaiderCurrentGear` rather than any weekly data (they're a current gear state, not per-week
+progress), each green once complete and red otherwise: a "Venomforged x/5" count
+(`_venomforged_cell`) of how many `VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4
+for a raider with no off hand), plus the Gear tab's upgrades-left and non-Myth counts
+(`_upgrade_summaries`, see the Gear tab section below). Informational only, not part of
+`meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
 way "Show missing only" filters on `meets_requirement` (`data-venomforged-done` on each row); with
 both on, only raiders missing both stay visible. A raider with no synced gear counts as not done,
 so they stay visible under the filter rather than silently dropping out.
@@ -560,6 +562,7 @@ async def _vault_context(session: AsyncSession) -> dict:
         )
     }
     venomforged_by_raider = await _venomforged_cells(session, [r.id for r in raiders])
+    upgrades_by_raider = await _upgrade_summaries(session, [r.id for r in raiders])
 
     rows = []
     for raider in raiders:
@@ -580,6 +583,7 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "venomforged": venomforged,
                 "venomforged_done": venomforged is not None
                 and venomforged["done"] == venomforged["total"],
+                "upgrades": upgrades_by_raider.get(raider.id),
                 "current_raid": raid_cells[0],
                 "current_mplus": mplus_cells[0],
                 "current_world": world_cells[0],

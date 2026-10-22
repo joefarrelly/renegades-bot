@@ -9,6 +9,7 @@
     <table class="text-sm border-collapse table-fixed">
       <colgroup>
         <col class="w-40">
+        <col class="w-36">
         <col class="w-32">
         {% for i in range(3) %}<col class="w-20">{% endfor %}
         {% for i in range(3) %}<col class="w-20">{% endfor %}
@@ -17,6 +18,7 @@
       <thead>
         <tr class="text-left text-gray-400">
           <th class="px-4 py-2 font-medium border-b-2 border-b-gray-600"></th>
+          <th class="px-3 py-2 font-medium border-b-2 border-b-gray-600">Gear</th>
           <th class="px-3 py-2 font-medium border-r-2 border-r-gray-600 border-b-2 border-b-gray-600"></th>
           <th class="px-3 py-2 font-medium text-center border-l border-gray-800 border-b-2 border-b-gray-600" colspan="3">
             This week ({{ vault_current_week.strftime('%-d %b') }})
@@ -30,16 +32,30 @@
         </tr>
       </thead>
       <tbody>
+        {% set raider_rowspan = 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) %}
         {% for row in vault_rows %}
         <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
-          <td class="px-4 py-2 whitespace-nowrap align-middle border-b-2 border-b-gray-600" rowspan="{{ 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) }}">
+          <td class="px-4 py-2 whitespace-nowrap align-middle border-b-2 border-b-gray-600" rowspan="{{ raider_rowspan }}">
             <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
               {{ row.raider.character_name }}
             </span>
+          </td>
+          <td class="px-3 py-2 whitespace-nowrap align-middle text-xs border-b-2 border-b-gray-600" rowspan="{{ raider_rowspan }}">
             {% if row.venomforged %}
-            <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
+            <span class="block {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
               Venomforged {{ row.venomforged.done }}/{{ row.venomforged.total }}
             </span>
+            {% endif %}
+            {% if row.upgrades %}
+            <span class="block {{ 'text-green-400' if row.upgrades.upgrades_left == 0 else 'text-red-400' }}">
+              {{ row.upgrades.upgrades_left }} upgrade{{ '' if row.upgrades.upgrades_left == 1 else 's' }} left
+            </span>
+            <span class="block {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400' }}">
+              {{ row.upgrades.non_myth }} non-Myth
+            </span>
+            {% endif %}
+            {% if not row.venomforged and not row.upgrades %}
+            <span class="text-gray-600">-</span>
             {% endif %}
           </td>
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">M+</td>
