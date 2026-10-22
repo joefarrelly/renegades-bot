@@ -166,6 +166,9 @@ new raid can be added ahead of Blizzard's own journal API being updated for it.
 
 After adding raids, drag to reorder tiers in `/settings/` to control display order on the kills page.
 
+Each new season, also run `python scripts/refresh_upgrade_bonuses.py` and commit the regenerated
+`shared/upgrade_bonuses.json`, or `/checks/`' upgrades-left/non-Myth counts won't recognise new items.
+
 ## Warcraft Logs integration
 
 `bot/cogs/logs.py` polls WCL for new reports, but **only during raid windows**
