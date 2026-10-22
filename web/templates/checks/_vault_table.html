@@ -36,6 +36,11 @@
             <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
               {{ row.raider.character_name }}
             </span>
+            {% if row.venomforged %}
+            <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged.done == row.venomforged.total else 'text-gray-400' }}">
+              Venomforged {{ row.venomforged.done }}/{{ row.venomforged.total }}
+            </span>
+            {% endif %}
           </td>
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">M+</td>
           {% for cell in row.current_mplus %}

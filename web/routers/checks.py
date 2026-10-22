@@ -54,6 +54,12 @@ season's Hero/Myth crest totals per week (`_crest_cell`): each week's lifetime "
 that season week (cumulative weekly cap plus a hardcoded uncapped bonus), green once capped. Not
 on `/checks/vault/history`, and not yet part of `meets_requirement`.
 
+Under each raider's name sits a "Venomforged x/5" count (`_venomforged_cell`) of how many of
+their `VENOMFORGED_SLOTS` items have the Venomforged upgrade, from today's `RaiderCurrentGear`
+rather than any weekly data (it's a current gear state, not per-week progress), out of 4 for a
+raider with no off hand. Green once every slot is done. Informational only, not part of
+`meets_requirement`.
+
 Raid and World each default to hidden behind their own "Show Raid"/"Show World" toggle, since M+
 is the only metric with a weekly requirement. The table is factored into a macro
 (`web/templates/checks/_vault_table.html:render_vault_table`, parameterized on the two toggle
@@ -167,6 +173,7 @@ from shared.models import (
     Mount,
     MountStatus,
     Raider,
+    RaiderCurrentGear,
     RaiderGearSnapshot,
     Season,
     Tier,
@@ -220,6 +227,9 @@ _MPLUS_SLOT_THRESHOLDS = MPLUS_SLOT_THRESHOLDS
 _DIFFICULTY_RANK = {"LFR": 0, "NORMAL": 1, "HEROIC": 2, "MYTHIC": 3}
 # Raid slots aren't checked against a requirement: which bosses get killed is dictated by the
 # roster/officers, not a raider's own choice, so there's nothing to hold an individual to there.
+
+# RaiderCurrentGear slots that can take the Venomforged upgrade.
+VENOMFORGED_SLOTS = ("neck", "trinket1", "trinket2", "main_hand", "off_hand")
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
 templates = Jinja2Templates(directory="web/templates")
@@ -460,6 +470,32 @@ def _meets_vault_requirement(
     )
 
 
+def _venomforged_cell(gear_rows: list[RaiderCurrentGear]) -> dict | None:
+    """Venomforged progress across whichever VENOMFORGED_SLOTS this raider has equipped, so a
+    raider with no off hand (two-hander) is out of 4 rather than 5. None when none of those
+    slots are synced at all, so the Vault tab shows nothing rather than a misleading "0/0".
+    """
+    slotted = [row for row in gear_rows if row.slot in VENOMFORGED_SLOTS]
+    if not slotted:
+        return None
+    done = sum(1 for row in slotted if row.venomforged)
+    return {"done": done, "total": len(slotted)}
+
+
+async def _venomforged_cells(
+    session: AsyncSession, raider_ids: list[int]
+) -> dict[int, dict | None]:
+    rows_by_raider: dict[int, list[RaiderCurrentGear]] = {rid: [] for rid in raider_ids}
+    for row in await session.scalars(
+        select(RaiderCurrentGear).where(
+            RaiderCurrentGear.raider_id.in_(raider_ids),
+            RaiderCurrentGear.slot.in_(VENOMFORGED_SLOTS),
+        )
+    ):
+        rows_by_raider[row.raider_id].append(row)
+    return {rid: _venomforged_cell(rows) for rid, rows in rows_by_raider.items()}
+
+
 def _active_linked_raiders(session: AsyncSession):
     return session.scalars(
         select(Raider)
@@ -498,6 +534,7 @@ async def _vault_context(session: AsyncSession) -> dict:
             select(WeeklyVault).where(WeeklyVault.week_start.in_(weeks))
         )
     }
+    venomforged_by_raider = await _venomforged_cells(session, [r.id for r in raiders])
 
     rows = []
     for raider in raiders:
@@ -514,6 +551,7 @@ async def _vault_context(session: AsyncSession) -> dict:
         rows.append(
             {
                 "raider": raider,
+                "venomforged": venomforged_by_raider[raider.id],
                 "current_raid": raid_cells[0],
                 "current_mplus": mplus_cells[0],
                 "current_world": world_cells[0],
