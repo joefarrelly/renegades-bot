@@ -524,6 +524,12 @@ class Raider(Base):
     in wowaudit's tracked roster is deactivated (and `discord_id` cleared) rather than deleted,
     so their kill/mount history survives while dropping out of every display.
 
+    `deactivated_at` is stamped by that same sync when it deactivates a raider and cleared when
+    they reappear in wowaudit. The vault and gear syncs keep covering a raider for
+    `shared/roster.py:SYNC_GRACE` after it, since a raider briefly dropped from wowaudit and re-added
+    a few days later would otherwise lose those weeks of vault/gear history for good (neither can
+    be backfilled). Null for a raider deactivated before this column existed.
+
     `wowaudit_id` is wowaudit's own numeric character id (`/v1/characters`' `id` field), stamped
     during roster sync alongside `character_name` (web/routers/raid.py:_sync_roster). Nullable
     until the first roster sync after this column was added; not the upsert key itself
@@ -559,6 +565,9 @@ class Raider(Base):
     # fallback channel. Cleared alongside discord_id whenever a raider is unlinked or deactivated.
     feedback_channel_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     role: Mapped[str] = mapped_column(String(10), default="melee")
     # Set once per raider in /raid/'s Roster tab (shared/class_data.py:CLASS_SPECS), separate
     # from `role` (too coarse to pick a talent preset or a spec-reference sim: "healer" alone
