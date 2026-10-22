@@ -1635,6 +1635,11 @@ class RaiderCurrentGear(Base):
     (shared/simc_profile.py:build_simc_text, via scripts/run_raidbots_sims.py) with no live
     Blizzard call at sim time: a real SimC profile line needs the specific bonus-id variant and
     any socketed gems/enchant to sim accurately, not just which base item is equipped.
+
+    `venomforged` (whether the item has had the Venomforged upgrade, see
+    bot/blizzard.py:fetch_character_equipment_full for how it's detected) drives the "Venomforged
+    x/5" count under each raider's name on /checks/'s Vault tab. Only meaningful on the 5
+    upgradeable slots (web/routers/checks.py:VENOMFORGED_SLOTS); false everywhere else.
     """
 
     __tablename__ = "raider_current_gear"
@@ -1650,6 +1655,7 @@ class RaiderCurrentGear(Base):
     bonus_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     gem_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     enchant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    venomforged: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     raider: Mapped["Raider"] = relationship()

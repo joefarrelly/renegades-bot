@@ -1,7 +1,12 @@
 from datetime import date, timedelta
 from types import SimpleNamespace
 
-from web.routers.checks import _crest_cell, _crest_cells, _season_week_numbers
+from web.routers.checks import (
+    _crest_cell,
+    _crest_cells,
+    _season_week_numbers,
+    _venomforged_cell,
+)
 
 WEEK_1 = date(2026, 8, 19)
 
@@ -90,3 +95,38 @@ def test_season_week_numbers_ignore_season_missing_a_date() -> None:
 
 def test_season_week_numbers_empty_without_any_synced_week() -> None:
     assert _season_week_numbers(_weeks(3), None, None) == {}
+
+
+def _gear(slot: str, venomforged: bool) -> SimpleNamespace:
+    return SimpleNamespace(slot=slot, venomforged=venomforged)
+
+
+def test_venomforged_cell_counts_done_out_of_five() -> None:
+    rows = [
+        _gear("neck", False),
+        _gear("trinket1", False),
+        _gear("trinket2", False),
+        _gear("main_hand", True),
+        _gear("off_hand", True),
+    ]
+    assert _venomforged_cell(rows) == {"done": 2, "total": 5}
+
+
+def test_venomforged_cell_out_of_four_without_off_hand() -> None:
+    rows = [
+        _gear("neck", True),
+        _gear("trinket1", True),
+        _gear("trinket2", True),
+        _gear("main_hand", True),
+    ]
+    assert _venomforged_cell(rows) == {"done": 4, "total": 4}
+
+
+def test_venomforged_cell_ignores_slots_that_cannot_be_upgraded() -> None:
+    rows = [_gear("main_hand", True), _gear("head", True), _gear("finger1", True)]
+    assert _venomforged_cell(rows) == {"done": 1, "total": 1}
+
+
+def test_venomforged_cell_none_without_synced_gear() -> None:
+    assert _venomforged_cell([]) is None
+    assert _venomforged_cell([_gear("head", False)]) is None
