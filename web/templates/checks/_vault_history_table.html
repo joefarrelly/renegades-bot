@@ -4,7 +4,12 @@
 <div id="vault-history-table-wrapper">
   <div id="vault-history-scroll"
     class="bg-gray-900 border border-gray-800 rounded-lg overflow-x-auto w-fit max-w-full cursor-grab select-none">
-    <table class="text-sm border-collapse table-fixed">
+    {# table-fixed only takes effect with an explicit table width; without one the browser falls
+       back to auto layout and squeezes every column below its <col> width as weeks accumulate,
+       so the name column ends up narrower than the label column's `left-40` sticky offset and
+       the two sticky columns overlap the first week. Width = the <colgroup> below in rem: 10
+       (name) + 5 (label) + 3 x 5 per week; keep the two in sync. #}
+    <table class="text-sm border-collapse table-fixed" style="width: {{ 15 + 15 * (history_weeks | length) }}rem">
       <colgroup>
         <col class="w-40">
         <col class="w-20">
