@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+{% import "quiz/_fragments.html" as fragments %}
+{% block title %}{{ quiz.title }} | Quiz | RenegadesBot{% endblock %}
+{% block content %}
+
+<div class="flex items-center gap-2 mb-6 text-sm">
+  <a href="/quiz/" class="text-gray-400 hover:text-white">Quiz</a>
+  <span class="text-gray-600">›</span>
+  <span class="text-white font-semibold text-base">{{ quiz.title }}</span>
+</div>
+
+{% set total = quiz.questions | length %}
+
+<div class="bg-gray-900 border border-gray-800 rounded-lg p-4 mb-6 flex flex-wrap items-center gap-4">
+  {% if quiz.finished_at %}
+    <span class="text-sm text-gray-400">Finished. Standings posted to Discord.</span>
+  {% elif not quiz.started_at %}
+    <span class="text-sm text-gray-400">Draft: {{ total }} question{{ 's' if total != 1 }}.</span>
+    {% if total %}
+    <form method="post" action="/quiz/{{ quiz.id }}/start" data-fetch>
+      <button type="button"
+        onclick="openConfirm('Start the quiz? This posts the intro message to Discord and locks the questions.', () => this.closest('form').requestSubmit(), 'Start quiz', false)"
+        class="bg-green-700 hover:bg-green-600 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Start quiz</button>
+    </form>
+    {% endif %}
+  {% elif live and not live.closed_at %}
+    <span class="text-sm text-white">Question {{ quiz.questions.index(live) + 1 }}/{{ total }} is open.</span>
+    {{ fragments.render_live(quiz, live) }}
+    <form method="post" action="/quiz/{{ quiz.id }}/close" data-fetch>
+      <button type="submit" data-loading="Closing..."
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">{% if live.kind == 'text' %}Close answers{% else %}Close &amp; reveal{% endif %}</button>
+    </form>
+  {% else %}
+    {% if unmarked %}
+    <span class="text-sm text-yellow-300">{{ unmarked }} free-text answer{{ 's' if unmarked != 1 }} to mark before finishing.</span>
+    {% endif %}
+    {% if next_question %}
+    <form method="post" action="/quiz/{{ quiz.id }}/next" data-fetch>
+      <button type="submit" data-loading="Posting..."
+        class="bg-green-700 hover:bg-green-600 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Post question {{ quiz.questions.index(next_question) + 1 }}/{{ total }}</button>
+    </form>
+    <form method="post" action="/quiz/{{ quiz.id }}/finish" data-fetch>
+      <button type="button"
+        onclick="openConfirm('Finish early? Questions not asked yet will not count.', () => this.closest('form').requestSubmit(), 'Finish', false)"
+        class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">Finish early</button>
+    </form>
+    {% else %}
+    <span class="text-sm text-gray-400">All questions asked.</span>
+    <form method="post" action="/quiz/{{ quiz.id }}/finish" data-fetch>
+      <button type="submit" data-loading="Posting..."
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Finish &amp; post standings</button>
+    </form>
+    {% endif %}
+  {% endif %}
+  <form method="post" action="/quiz/{{ quiz.id }}/delete" data-fetch class="ml-auto">
+    <button type="button"
+      onclick="openConfirm('Delete this quiz and all its answers? Messages already posted stay in Discord.', () => this.closest('form').requestSubmit())"
+      class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded text-sm transition-colors">Delete quiz</button>
+  </form>
+</div>
+
+<div class="grid gap-6 lg:grid-cols-3">
+  <div class="lg:col-span-2 space-y-3">
+    <div class="quiz-questions space-y-3" data-reorder-url="/quiz/{{ quiz.id }}/questions/reorder">
+      {% for question in quiz.questions %}
+      {{ fragments.render_question(quiz, question, loop.index, raider_names) }}
+      {% else %}
+      <p class="text-gray-400">No questions yet.</p>
+      {% endfor %}
+    </div>
+
+    {% if not quiz.started_at %}
+    <form method="post" action="/quiz/{{ quiz.id }}/questions/choice" data-fetch
+      class="bg-gray-900 border border-gray-800 rounded-lg p-4 space-y-3">
+      <h2 class="text-sm font-semibold text-white">Add a multiple-choice question</h2>
+      <textarea name="text" required maxlength="500" rows="2" placeholder="Question"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white text-sm"></textarea>
+      <label class="flex items-center gap-2 text-sm text-gray-400">
+        Points for a correct answer
+        <input type="number" name="points" value="1" min="1" max="{{ MAX_CHOICE_POINTS }}" step="1" required
+          class="w-16 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white text-center">
+      </label>
+      <p class="text-xs text-gray-400">Fill at least 2 options (up to {{ MAX_OPTIONS }}) in order and tick the correct one. Blank rows at the end are ignored.</p>
+      <div data-option-rows class="space-y-2">
+        {% for i in range(2) %}
+        <label data-option-row class="flex items-center gap-2 text-sm">
+          <input type="radio" name="correct_index" value="{{ i }}" required {{ 'checked' if i == 0 }}>
+          <span data-option-letter class="text-gray-400 font-semibold w-4">{{ option_letter(i) }}</span>
+          <input type="text" name="options" maxlength="200" required placeholder="Option"
+            class="grow bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white">
+        </label>
+        {% endfor %}
+      </div>
+      <button type="button" onclick="addQuizOption(this, {{ MAX_OPTIONS }})"
+        class="text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded text-sm transition-colors">+ Add option</button>
+      <button type="submit" data-loading="Adding..."
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add question</button>
+    </form>
+
+    <form method="post" action="/quiz/{{ quiz.id }}/questions/text" data-fetch
+      class="bg-gray-900 border border-gray-800 rounded-lg p-4 space-y-3">
+      <h2 class="text-sm font-semibold text-white">Add a free-text question</h2>
+      <textarea name="text" required maxlength="500" rows="2" placeholder="Question"
+        class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white text-sm"></textarea>
+      <p class="text-xs text-gray-400">Players type their answer in Discord. After you close the question, mark each answer out of {{ MAX_TEXT_SCORE }} here.</p>
+      <button type="submit" data-loading="Adding..."
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add question</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if quiz.started_at %}
+  <div class="bg-gray-900 border border-gray-800 rounded-lg p-4 h-fit">
+    <h2 class="text-sm font-semibold text-white mb-3">Standings</h2>
+    {% if leaderboard %}
+    <ol class="text-sm space-y-1">
+      {% for row in leaderboard %}
+      <li class="flex justify-between gap-3">
+        <span class="text-gray-300"><span class="text-gray-400 inline-block w-6">{{ row.rank }}.</span>{{ row.name }}</span>
+        <span class="text-white font-semibold">{{ row.points }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="text-sm text-gray-400">Scores appear once a question is closed.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<script>
+  // Drag-to-reorder for a draft quiz's questions, same pattern as /settings/'s position windows:
+  // only the grip handle arms dragging (it's only rendered before the quiz starts), the visible
+  // numbers are renumbered in place, and the new order is persisted on 'dragend'.
+  (function initQuestionReorder() {
+    const list = document.querySelector('.quiz-questions');
+    if (!list || !list.querySelector('.drag-handle')) return;
+    let dragging = null;
+
+    list.querySelectorAll('.quiz-question').forEach(item => {
+      item.querySelector('.drag-handle').addEventListener('mousedown', () => { item.draggable = true; });
+      item.addEventListener('dragstart', (e) => {
+        dragging = item;
+        e.dataTransfer.effectAllowed = 'move';
+      });
+      item.addEventListener('dragend', async () => {
+        item.draggable = false;
+        dragging = null;
+        const items = [...list.querySelectorAll('.quiz-question')];
+        items.forEach((el, i) => { el.querySelector('[data-question-number]').textContent = `${i + 1}.`; });
+        const res = await fetch(list.dataset.reorderUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question_ids: items.map(el => Number(el.dataset.questionId)) }),
+        });
+        if (!res.ok) {
+          const detail = (await res.json().catch(() => ({}))).detail;
+          showToast(`Couldn't save the new order${detail ? `: ${detail}` : ''}. Reload to see the saved order.`, 'error');
+        }
+      });
+    });
+
+    list.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!dragging) return;
+      const target = e.target.closest('.quiz-question');
+      if (!target || target === dragging) return;
+      const rect = target.getBoundingClientRect();
+      const before = (e.clientY - rect.top) < rect.height / 2;
+      target.parentNode.insertBefore(dragging, before ? target : target.nextSibling);
+    });
+  })();
+
+  // Appends one more option row to the multiple-choice form (cloned from the first, so it
+  // matches the server-rendered markup), lettered in sequence, until `max` rows exist.
+  function addQuizOption(button, max) {
+    const rows = button.closest('form').querySelector('[data-option-rows]');
+    const count = rows.querySelectorAll('[data-option-row]').length;
+    if (count >= max) return;
+    const row = rows.querySelector('[data-option-row]').cloneNode(true);
+    const radio = row.querySelector('input[type="radio"]');
+    radio.value = count;
+    radio.checked = false;
+    row.querySelector('[data-option-letter]').textContent = String.fromCharCode(65 + count);
+    const text = row.querySelector('input[type="text"]');
+    text.value = '';
+    text.required = false;
+    text.placeholder = 'Optional';
+    rows.appendChild(row);
+    text.focus();
+    if (count + 1 >= max) button.hidden = true;
+  }
+
+  // Polls the open question (read-only) so the host can watch answers come in: the response maps
+  // element selectors (the answer count, the open question's card) to fresh HTML for each.
+  // The timer lives on window because this script reruns on every ajax <main> swap: each run
+  // replaces the previous run's timer rather than stacking another one.
+  clearInterval(window.quizLiveTimer);
+  window.quizLiveTimer = setInterval(async () => {
+    const el = document.getElementById('quiz-live');
+    if (!el || !el.dataset.liveUrl) {
+      clearInterval(window.quizLiveTimer);
+      return;
+    }
+    const res = await fetch(el.dataset.liveUrl);
+    if (!res.ok) {
+      console.error(`Quiz live poll failed: ${res.status}`);
+      clearInterval(window.quizLiveTimer);
+      return;
+    }
+    for (const [selector, html] of Object.entries(await res.json())) {
+      const target = document.querySelector(selector);
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html.trim();
+      if (target && tpl.content.firstElementChild) target.replaceWith(tpl.content.firstElementChild);
+    }
+  }, 3000);
+</script>
+
+{% endblock %}

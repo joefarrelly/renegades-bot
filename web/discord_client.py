@@ -1,8 +1,8 @@
-"""Discord REST API client for the web process, used only to auto-detect which Discord
-member a wowaudit character belongs to via their Feedbacks channel permission overwrites --
-the same detection `bot/cogs/roster.py`'s old `_link_via_channels` did over the gateway
-cache, run here instead as one-off REST calls with the bot token, since the web process has
-no gateway connection.
+"""Discord REST API client for the web process, which has no gateway connection of its own,
+so everything here is one-off REST calls with the bot token. Used to auto-detect which Discord
+member a wowaudit character belongs to via their Feedbacks channel permission overwrites (the
+same detection `bot/cogs/roster.py`'s old `_link_via_channels` did over the gateway cache), and
+to post/edit /quiz/'s live quiz messages.
 """
 
 import asyncio
@@ -25,19 +25,25 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bot {settings.discord_token}"}
 
 
-async def _get(client: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
-    """A plain `client.get` that retries once on a 429, honoring Discord's `Retry-After`
+async def _request(
+    client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+) -> httpx.Response:
+    """A plain `client.request` that retries once on a 429, honoring Discord's `Retry-After`
     header: defense in depth on top of _all_guild_members's own fix for the rate-limit issue
     this used to hit routinely (see that function's docstring). One retry is enough since
     Discord's bot-token rate limits reset on a short (~1s) window, not something that needs
     exponential backoff.
     """
-    resp = await client.get(url, headers=_headers(), **kwargs)
+    resp = await client.request(method, url, headers=_headers(), **kwargs)
     if resp.status_code == 429:
         retry_after = float(resp.json().get("retry_after", 1))
         await asyncio.sleep(retry_after)
-        resp = await client.get(url, headers=_headers(), **kwargs)
+        resp = await client.request(method, url, headers=_headers(), **kwargs)
     return resp
+
+
+async def _get(client: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
+    return await _request(client, "GET", url, **kwargs)
 
 
 def _ascii_lower(name: str) -> str:
@@ -70,6 +76,42 @@ async def _feedback_channels(client: httpx.AsyncClient) -> list[dict[str, Any]] 
         for c in channels
         if c["type"] == TEXT_CHANNEL_TYPE and c.get("parent_id") == category["id"]
     ]
+
+
+async def fetch_text_channels(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+    """Return every text channel in the guild as {id, name}, sorted by Discord's own channel
+    order: /quiz/'s channel picker.
+    """
+    resp = await _get(client, f"{BASE_URL}/guilds/{settings.discord_guild_id}/channels")
+    resp.raise_for_status()
+    channels = [c for c in resp.json() if c["type"] == TEXT_CHANNEL_TYPE]
+    channels.sort(key=lambda c: c["position"])
+    return [{"id": c["id"], "name": c["name"]} for c in channels]
+
+
+async def post_message(
+    client: httpx.AsyncClient, channel_id: str, payload: dict[str, Any]
+) -> str:
+    """Post a message to a channel and return its id. Raises httpx.HTTPStatusError on failure
+    (e.g. 403 when the bot can't send in that channel)."""
+    resp = await _request(
+        client, "POST", f"{BASE_URL}/channels/{channel_id}/messages", json=payload
+    )
+    resp.raise_for_status()
+    return resp.json()["id"]
+
+
+async def edit_message(
+    client: httpx.AsyncClient, channel_id: str, message_id: str, payload: dict[str, Any]
+) -> None:
+    """Edit one of the bot's own messages. Raises httpx.HTTPStatusError on failure."""
+    resp = await _request(
+        client,
+        "PATCH",
+        f"{BASE_URL}/channels/{channel_id}/messages/{message_id}",
+        json=payload,
+    )
+    resp.raise_for_status()
 
 
 def _user_tag(user: dict[str, Any]) -> str:

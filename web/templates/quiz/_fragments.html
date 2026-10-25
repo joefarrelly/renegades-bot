@@ -1,0 +1,110 @@
+{% macro render_live(quiz, live) %}
+<span id="quiz-live" class="text-sm text-gray-400"
+  {% if live and not live.closed_at %}data-live-url="/quiz/{{ quiz.id }}/live"{% endif %}>
+  {% if live and not live.closed_at %}
+  <span class="text-white font-semibold">{{ live.answers | length }}</span> answered so far
+  {% endif %}
+</span>
+{% endmacro %}
+
+{% macro _name(answer, raider_names) %}{{ raider_names.get(answer.discord_id, answer.discord_display_name) }}{% endmacro %}
+
+{% macro _choice_body(question, raider_names) %}
+<ul class="mt-2 text-sm space-y-1.5">
+  {% for option in question.options %}
+  {% set pickers = question.answers | selectattr('choice_index', 'equalto', loop.index0) | list %}
+  <li>
+    <span class="{{ 'text-green-400' if loop.index0 == question.correct_index else 'text-gray-300' }}">
+      <span class="font-semibold">{{ option_letter(loop.index0) }}.</span> {{ option }}
+    </span>
+    {% if pickers %}
+    <span class="ml-2 text-xs text-gray-400">({{ pickers | length }})</span>
+    <div class="mt-1 ml-5 flex flex-wrap gap-1">
+      {% for answer in pickers | sort(attribute='discord_display_name') %}
+      <span class="text-xs bg-gray-800 text-gray-300 px-2 py-0.5 rounded">{{ _name(answer, raider_names) }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro _text_answers(question, raider_names) %}
+<ul class="mt-3 divide-y divide-gray-800 text-sm">
+  {% for answer in question.answers | sort(attribute='answered_at') %}
+  <li class="py-2">
+    <p class="text-gray-400 text-xs">{{ _name(answer, raider_names) }}</p>
+    <p class="text-gray-200 whitespace-pre-wrap break-words">{{ answer.text_answer }}</p>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+{% macro _marking_form(quiz, question, raider_names) %}
+<form method="post" action="/quiz/{{ quiz.id }}/questions/{{ question.id }}/marks" data-fetch class="mt-3">
+  <ul class="divide-y divide-gray-800 text-sm">
+    {% for answer in question.answers | sort(attribute='answered_at') %}
+    <li class="flex items-start gap-3 py-2">
+      <div class="grow min-w-0">
+        <p class="text-gray-400 text-xs">{{ _name(answer, raider_names) }}</p>
+        <p class="text-gray-200 whitespace-pre-wrap break-words">{{ answer.text_answer }}</p>
+      </div>
+      <input type="number" name="score_{{ answer.id }}" min="0" max="{{ MAX_TEXT_SCORE }}" step="1"
+        value="{{ answer.score if answer.score is not none else '' }}" placeholder="-"
+        aria-label="Mark out of {{ MAX_TEXT_SCORE }}"
+        class="w-16 shrink-0 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white text-center">
+    </li>
+    {% endfor %}
+  </ul>
+  <button type="submit" data-loading="Saving..."
+    class="mt-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save marks</button>
+</form>
+{% endmacro %}
+
+{# One question card. Rendered by the full page and, for the open question, re-rendered by the
+   GET /quiz/{id}/live poll so answers appear as they come in. #}
+{% macro render_question(quiz, question, number, raider_names) %}
+{% set is_text = question.kind == 'text' %}
+{% set answer_count = question.answers | length %}
+{% set correct_count = question.answers | selectattr('choice_index', 'equalto', question.correct_index) | list | length %}
+{% set marked_count = question.answers | rejectattr('score', 'none') | list | length %}
+<div id="question-{{ question.id }}" data-question-id="{{ question.id }}"
+  class="quiz-question bg-gray-900 border border-gray-800 rounded-lg p-4">
+  <div class="flex items-start justify-between gap-3">
+    {% if not quiz.started_at %}
+    <span class="drag-handle cursor-grab active:cursor-grabbing text-gray-600 hover:text-gray-300 shrink-0 mt-1" title="Drag to reorder">
+      <svg class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M7 4a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2zm6-10a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2zm0 5a1 1 0 100 2 1 1 0 000-2z"/></svg>
+    </span>
+    {% endif %}
+    <div class="grow">
+      <p class="text-white"><span data-question-number class="text-gray-400">{{ number }}.</span> {{ question.text }}</p>
+      <p class="text-xs text-gray-400 mt-0.5">
+        {% if is_text %}Free text, marked out of {{ MAX_TEXT_SCORE }}{% else %}Multiple choice, {{ question.points }} point{{ 's' if question.points != 1 }}{% endif %}
+      </p>
+    </div>
+    {% if not quiz.started_at %}
+    <form method="post" action="/quiz/{{ quiz.id }}/questions/{{ question.id }}/delete" data-fetch>
+      <button type="button"
+        onclick="openConfirm('Delete this question?', () => this.closest('form').requestSubmit())"
+        class="text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-2 py-1 rounded text-xs transition-colors">Delete</button>
+    </form>
+    {% elif question.closed_at and is_text %}
+    <span class="text-xs shrink-0 {{ 'text-gray-400' if marked_count == answer_count else 'text-yellow-300' }}">{{ marked_count }}/{{ answer_count }} marked</span>
+    {% elif question.closed_at %}
+    <span class="text-xs text-gray-400 shrink-0">{{ correct_count }}/{{ answer_count }} correct</span>
+    {% elif question.posted_at %}
+    <span class="text-xs text-green-400 shrink-0">Open: {{ answer_count }} answered</span>
+    {% endif %}
+  </div>
+  {% if not is_text %}
+    {{ _choice_body(question, raider_names) }}
+  {% elif question.closed_at and question.answers %}
+    {{ _marking_form(quiz, question, raider_names) }}
+  {% elif question.answers %}
+    {{ _text_answers(question, raider_names) }}
+  {% elif question.posted_at %}
+    <p class="mt-2 text-sm text-gray-400">{{ 'Nobody answered.' if question.closed_at else 'No answers yet.' }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
