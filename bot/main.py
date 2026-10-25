@@ -14,6 +14,7 @@ COGS = [
     "bot.cogs.boes",
     "bot.cogs.logs",
     "bot.cogs.mounts",
+    "bot.cogs.quiz",
     "bot.cogs.sync_discord_tags",
     "bot.cogs.sync_droptimizer_sims",
     "bot.cogs.sync_kills",

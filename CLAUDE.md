@@ -101,6 +101,7 @@ WowauditWishlistUpload (per raider, last Heroic/Mythic report_ids /admin/'s wowa
 WowauditUploadRun (one row per /admin/ wowaudit upload run, manual or scheduled; per-raider uploaded/preserved/failed/skipped detail, experimental)
 WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists; M+ keystone runs are additionally merged with raider.io's data, see WeeklyVault docstring; also lifetime Hero/Myth Mistcrest totals from Blizzard statistics)
 RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightly for a future gearing-trend graph)
+Quiz → QuizQuestion → QuizAnswer (live Discord quiz run from /quiz/: multiple choice or officer-marked free text; one answer per Discord user per question)
 ```
 
 - `Raider`: one character on the tracked roster; upserted from wowaudit by `character_name`.
@@ -153,6 +154,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.
 - `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows, and a read-only Custom Logic section listing that boss's hardcoded mechanics from `bot.wcl_analysis.custom_boss_logic`).
 - `/logs/`: any officer, except report import/delete which are super-admin. Warcraft Logs pull review, the per-boss ability-usage consistency view at `/logs/bosses/`, and a per-boss+difficulty mechanics summary aggregated across a whole report's pulls at `/logs/<report_id>/summary`.
+- `/quiz/`: super admin plus `QUIZ_ADMIN_EMAILS` (who must also be officers to log in). Build a quiz (multiple choice and/or free text marked 0-5) and host it live in Discord: web posts/edits the messages over REST, `bot/cogs/quiz.py` records the button answers.
 - `/admin/`: super-admin only (checked against the real identity, not an impersonation), hash-based tabs (General / Droptimizer / QE Live / wowaudit Upload, same pattern as `/settings/`). Officer emails, View As, feature toggles, manual sync buttons, the Droptimizer/QE Live automation runs, and a wowaudit wishlist upload button with a per-raider log (`WowauditUploadRun`) of what was uploaded, preserved, failed, or skipped and why.
 
 Each page's detailed behavior, route-level rationale and UI gotchas live in the module docstring of
@@ -327,6 +329,7 @@ See `.env.example` for all required vars. Key ones:
 - `DISCORD_TOKEN` / `DISCORD_GUILD_ID` / `DISCORD_OFFICER_ROLE_IDS`: used by both bot and web: web calls Discord's REST API directly (`web/discord_client.py`) for feedback-channel Discord linking, with no gateway connection of its own
 - `BNET_CLIENT_ID` / `BNET_CLIENT_SECRET` / `BNET_REGION`: used by both bot and web for Blizzard API calls
 - `SUPER_ADMIN_EMAIL`: single email address with super admin access; can manage officer emails via `/admin/`
+- `QUIZ_ADMIN_EMAILS`: comma-separated officer emails who can also use `/quiz/`
 - `DISCORD_APPLY_CHANNEL_ID`: channel ID where survey submissions are posted as an officer-visible embed
 - `DISCORD_BOE_FALLBACK_CHANNEL_ID`: fallback channel for BoE notifications when the looting raider has no personal Feedbacks channel (the raider is `@mentioned` instead); also always used for the guild-cut-deposited notification regardless of whether the raider has a channel
 - `DISCORD_BOE_OUTSTANDING_REMINDER_USER_ID`: Discord user ID DM'd nightly at 19:30 UK with any sold BoEs still owing a player payout or guild bank deposit (`bot/cogs/boes.py`'s `outstanding_loop`)
