@@ -108,6 +108,9 @@
       {{ navlink('/boes/', 'BoEs') }}
       {{ navlink('/surveys/', 'Surveys') }}
       {{ navlink('/settings/', 'Settings') }}
+      {% if user is defined and user and user.can_access_quiz %}
+      {{ navlink('/quiz/', 'Quiz') }}
+      {% endif %}
       {% if user is defined and user and user.is_super_admin %}
       <a href="/admin/"
         class="text-sm {% if path.startswith('/admin/') %}text-yellow-300 border-b border-yellow-400 pb-0.5{% else %}text-yellow-400 hover:text-yellow-300{% endif %}">

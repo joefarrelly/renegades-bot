@@ -20,6 +20,7 @@ from web.routers import (
     boes,
     checks,
     logs,
+    quiz,
     raid,
     surveys,
 )
@@ -54,6 +55,7 @@ app.include_router(boes.router)
 app.include_router(checks.router)
 app.include_router(logs.router)
 app.include_router(raid.router)
+app.include_router(quiz.router)
 app.include_router(settings_router.router)
 
 app.mount("/static", StaticFiles(directory="web/static"), name="static")
@@ -70,23 +72,17 @@ async def redirect_unauthenticated(
 
 @app.exception_handler(403)
 async def forbidden(request: Request, exc: HTTPException) -> HTMLResponse:
-    return templates.TemplateResponse(
-        "unauthorized.html", {"request": request}, status_code=403
-    )
+    return templates.TemplateResponse(request, "unauthorized.html", status_code=403)
 
 
 @app.exception_handler(404)
 async def not_found(request: Request, exc: HTTPException) -> HTMLResponse:
-    return templates.TemplateResponse(
-        "not_found.html", {"request": request}, status_code=404
-    )
+    return templates.TemplateResponse(request, "not_found.html", status_code=404)
 
 
 @app.exception_handler(Exception)
 async def server_error(request: Request, exc: Exception) -> HTMLResponse:
-    return templates.TemplateResponse(
-        "server_error.html", {"request": request}, status_code=500
-    )
+    return templates.TemplateResponse(request, "server_error.html", status_code=500)
 
 
 @app.get("/", response_class=HTMLResponse, response_model=None)
@@ -94,14 +90,12 @@ async def index(request: Request) -> RedirectResponse | HTMLResponse:
     user = get_effective_user(request)
     if not user:
         return RedirectResponse(url="/login")
-    return templates.TemplateResponse("index.html", {"request": request, "user": user})
+    return templates.TemplateResponse(request, "index.html", {"user": user})
 
 
 @app.get("/unauthorized", response_class=HTMLResponse)
 async def unauthorized(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(
-        "unauthorized.html", {"request": request}, status_code=403
-    )
+    return templates.TemplateResponse(request, "unauthorized.html", status_code=403)
 
 
 # Some browsers/crawlers request this well-known path directly regardless of base.html's

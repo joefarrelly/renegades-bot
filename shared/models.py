@@ -2301,3 +2301,114 @@ class RequiredEnchant(Base):
 
     def __repr__(self) -> str:
         return f"<RequiredEnchant {self.slot}>"
+
+
+class Quiz(Base):
+    """An officer-built multiple-choice quiz run live in Discord from /quiz/ (super-admin only).
+
+    Lifecycle is derived from timestamps rather than a status column: draft until `started_at`
+    is set, running until `finished_at` is set. Which question is live is likewise derived from
+    QuizQuestion.posted_at/closed_at (the last posted question, by sort_order), so there's no
+    separate current-question pointer to keep in sync.
+
+    `channel_id` is the Discord text channel every question and the final leaderboard are posted
+    to, picked from a channel list when the quiz is created.
+    """
+
+    __tablename__ = "quizzes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(100))
+    channel_id: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    questions: Mapped[list["QuizQuestion"]] = relationship(
+        back_populates="quiz",
+        cascade="all, delete-orphan",
+        order_by="QuizQuestion.sort_order, QuizQuestion.id",
+    )
+
+    def __repr__(self) -> str:
+        return f"<Quiz {self.title}>"
+
+
+class QuizQuestion(Base):
+    """One question of a Quiz, either `kind` "choice" or "text" (shared/quiz.py's
+    CHOICE/TEXT).
+
+    A choice question has 2-10 `options` with `correct_index` into that list, and a correct
+    answer scores `points` (officer-set per question, so multiple choice can be weighted against
+    free text). A text question has no options/correct_index (`options` is `[]`,
+    `correct_index` NULL, `points` unused): each answer is marked 0-5 by an officer after it
+    closes (QuizAnswer.score).
+
+    `message_id` is the Discord message the question was posted as (set alongside `posted_at`
+    when the officer advances to it). Its buttons carry a `quiz:<question id>:<option index>`
+    (choice) or `quiz:<question id>:text` (text, opens a modal) custom_id that bot/cogs/quiz.py
+    routes back to this row; answers are only accepted while `posted_at` is set and
+    `closed_at` isn't.
+    """
+
+    __tablename__ = "quiz_questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id", ondelete="CASCADE"))
+    sort_order: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(String(500))
+    kind: Mapped[str] = mapped_column(String(10))
+    options: Mapped[list] = mapped_column(JSON)
+    correct_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    points: Mapped[int] = mapped_column(Integer)
+    message_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    quiz: Mapped["Quiz"] = relationship(back_populates="questions")
+    answers: Mapped[list["QuizAnswer"]] = relationship(
+        back_populates="question", cascade="all, delete-orphan"
+    )
+
+    def __repr__(self) -> str:
+        return f"<QuizQuestion {self.quiz_id}#{self.sort_order}>"
+
+
+class QuizAnswer(Base):
+    """One Discord user's answer to one QuizQuestion, keyed on (question, discord_id) so a
+    re-click while the question is open overwrites rather than adds.
+
+    Stored by Discord id rather than raider id so anyone in the channel can play, linked or not;
+    the leaderboard shows a linked raider's character name and falls back to
+    `discord_display_name` (captured at answer time) otherwise.
+
+    A choice question's answer sets `choice_index`; a text question's sets `text_answer`, and
+    `score` (0-5) stays NULL until an officer marks it, which /quiz/'s Finish requires first.
+    """
+
+    __tablename__ = "quiz_answers"
+    __table_args__ = (UniqueConstraint("question_id", "discord_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(
+        ForeignKey("quiz_questions.id", ondelete="CASCADE")
+    )
+    discord_id: Mapped[str] = mapped_column(String(20))
+    discord_display_name: Mapped[str] = mapped_column(String(100))
+    choice_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text_answer: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    answered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    question: Mapped["QuizQuestion"] = relationship(back_populates="answers")
+
+    def __repr__(self) -> str:
+        return f"<QuizAnswer {self.discord_id} q{self.question_id}>"
