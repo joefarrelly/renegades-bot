@@ -39,16 +39,18 @@ One button per sync step (`POST /admin/sync/checks`, `/gear`, `/talents`, `/boss
 that e.g. syncing gear before a Droptimizer run doesn't also kick off a fight reanalyze.
 
 `/admin/sync/checks` is the one exception that isn't a single step: it calls
-`bot/cogs/sync_vault.py:run_checks_sync()` (Kills, Mounts and Vault together, same as their shared
-2-hour background loop) rather than three separate buttons, since /checks/'s "Last synced"
-indicator (`AppSetting.checks_synced_at`) only reflects a full successful run of all three
+`bot/cogs/sync_vault.py:run_checks_sync()` (Kills, Mounts, Vault and Gear together, same as
+their shared 2-hour background loop) rather than separate buttons, since /checks/'s "Last synced"
+indicator (`AppSetting.checks_synced_at`) only reflects a full successful run of all of them
 together -- a button running just one of them wouldn't update it and would be misleading.
+`/admin/sync/gear` stays as a quicker gear-only refresh (e.g. right before a Droptimizer run),
+but doesn't stamp that indicator.
 
-`/admin/sync/gear`/`/talents`/`/boss-phases`/`/discord-tags`/`/reanalyze` remain on the nightly
-1am UTC loop (`bot/cogs/sync_kills.py:run_nightly_sync()`), while kills/mounts/vault run together
-every 2 hours on the clock (`SyncVault.sync_loop`, fixed slots at 00:00/02:00/.../22:00 UTC via
-`tasks.loop(time=SYNC_TIMES)` rather than a rolling `hours=2` interval, so restarts don't drift
-the schedule). `/admin/sync/gear` is the web-request equivalent of
+`/admin/sync/talents`/`/boss-phases`/`/discord-tags`/`/reanalyze` remain on the nightly
+1am UTC loop (`bot/cogs/sync_kills.py:run_nightly_sync()`), while kills/mounts/vault/gear run
+together every 2 hours on the clock (`SyncVault.sync_loop`, fixed slots at
+00:00/02:00/.../22:00 UTC via `tasks.loop(time=SYNC_TIMES)` rather than a rolling `hours=2`
+interval, so restarts don't drift the schedule). `/admin/sync/gear` is the web-request equivalent of
 `bot/cogs/sync_kills.py:sync_gear()`. `/admin/sync/discord-tags` refreshes `Raider.discord_tag`,
 normally the separate 1:10am UTC loop in `bot/cogs/sync_discord_tags.py`, run here via
 `web/discord_client.py:fetch_all_guild_member_tags` (a paginated `GET /guilds/{id}/members` REST
@@ -70,7 +72,7 @@ on Raidbots' own armory integration. Each finished report is ingested through th
 
 Before a raider's job batch is submitted, the script also does its own live Blizzard armory
 re-fetch right then (`_refresh_raider_gear`, once per raider not per job), so a sim never runs
-against gear that's gone stale between the last nightly sync and whenever the run actually
+against gear that's gone stale between the last 2-hourly sync and whenever the run actually
 happens; a failed live refresh is logged and falls back to the last-synced data rather than
 aborting that raider's batch.
 
@@ -518,15 +520,15 @@ async def stop_impersonation(
 async def sync_checks_now(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    """Runs Kills, Mounts, and Vault together on demand instead of waiting for their shared
-    2-hour loop (bot/cogs/sync_vault.py:run_checks_sync()): kept as one combined button, not
-    three separate ones, since /checks/'s "Last synced" indicator (AppSetting.checks_synced_at)
-    only reflects a full, successful run of all three together; a button that ran just one of
+    """Runs Kills, Mounts, Vault, and Gear together on demand instead of waiting for their
+    shared 2-hour loop (bot/cogs/sync_vault.py:run_checks_sync()): kept as one combined button,
+    not separate ones, since /checks/'s "Last synced" indicator (AppSetting.checks_synced_at)
+    only reflects a full, successful run of all of them together; a button that ran just one of
     them wouldn't update it and would be misleading.
     """
     await run_checks_sync()
     return RedirectResponse(
-        _ok("/admin/", "Checks sync (kills, mounts, vault) complete."),
+        _ok("/admin/", "Checks sync (kills, mounts, vault, gear) complete."),
         status_code=303,
     )
 
@@ -536,7 +538,8 @@ async def sync_gear_now(
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
     """Refreshes RaiderCurrentGear (and race/level) for every active raider: the same step the
-    scheduled 1am UTC loop runs (bot.cogs.sync_kills.run_nightly_sync), on demand rather than
+    scheduled 2-hour checks loop runs (bot.cogs.sync_vault.run_checks_sync), on demand rather
+    than
     waiting for the next cycle, e.g. right before running Droptimizer sims for the roster.
     """
     checked, touched = await sync_gear()
@@ -639,7 +642,7 @@ async def purge_all_sims(
     that overwrites them, so they'd otherwise linger as stale prior-season data forever. Wiping
     the table and re-running Droptimizer sims for the roster is simpler than retrofitting season
     scoping onto a model that was deliberately built without it (see DroptimizerSim's docstring).
-    RaiderCurrentGear (the nightly Blizzard armory sync) is untouched, so the BIS/Boss Loot tabs
+    RaiderCurrentGear (the 2-hourly Blizzard armory sync) is untouched, so the BIS/Boss Loot tabs
     just show no sim data until the roster is re-simmed.
 
     Also wipes `DroptimizerSimRun` (every past run's tracking row, including the one the

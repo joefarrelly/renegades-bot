@@ -100,7 +100,7 @@ QeGearSnapshot (per raider, last confirmed-run gear signature; lets an unchanged
 WowauditWishlistUpload (per raider, last Heroic/Mythic report_ids /admin/'s wowaudit upload pushed; lets a raider's own more-recent upload be preserved)
 WowauditUploadRun (one row per /admin/ wowaudit upload run, manual or scheduled; per-raider uploaded/preserved/failed/skipped detail, experimental)
 WeeklyVault (one row per raider/week: Great Vault Raid+M+ progress (M+ row includes both keystone runs and Heroic/Normal/Mythic-0 dungeon clears, ranked below any keystone), reconstructed/snapshotted from Blizzard since no vault endpoint exists; M+ keystone runs are additionally merged with raider.io's data, see WeeklyVault docstring; also lifetime Hero/Myth Mistcrest totals from Blizzard statistics)
-RaiderGearSnapshot (one row per raider/day: equipped item level, appended nightly for a future gearing-trend graph)
+RaiderGearSnapshot (one row per raider/day: equipped item level, upserted each gear sync for a gearing-trend graph)
 Quiz → QuizQuestion → QuizAnswer (live Discord quiz run from /quiz/: multiple choice or officer-marked free text; one answer per Discord user per question)
 ```
 
@@ -122,7 +122,7 @@ Quiz → QuizQuestion → QuizAnswer (live Discord quiz run from /quiz/: multipl
 - `DroptimizerSimRun` / `QeUpgradeFinderRun`: progress/status of one automation run.
 - `DroptimizerJobGearSnapshot` / `QeGearSnapshot`: last confirmed-simmed gear signature, to skip unchanged raiders.
 - `DroptimizerConsumableOption` / `DroptimizerConsumablePreset` / `SimcTalentPreset` / `DroptimizerCraftedStatsPreset`: per-class+spec inputs for the automated sims.
-- `RaiderCurrentGear` / `RaiderGearSnapshot`: today's equipped gear, and a nightly item-level history row.
+- `RaiderCurrentGear` / `RaiderGearSnapshot`: today's equipped gear (synced every 2 hours), and a daily item-level history row.
 - `WeeklyVault`: per raider/week Great Vault progress, reconstructed from Blizzard activity data.
 
 Full rationale for every model (nullability reasons, upsert keys, cross-references, confirmed-via-live-API

@@ -7,17 +7,17 @@ Every submission pastes an already-built SimC profile string into Raidbots' SimC
 (bot/raidbots_automation.py:submit_paste_job) rather than looking a character up by name/realm --
 for a real raider, this script builds that profile itself (_raider_simc_text) from
 RaiderCurrentGear/Raider.race/Raider.level and Raider.sim_spec. RaiderCurrentGear/race/level are
-kept current by the nightly sync (bot/cogs/sync_kills.py), but before a raider's job batch runs
-this script also does its own live Blizzard armory re-fetch (_refresh_raider_gear) right then, so
-a sim never runs against gear that's gone stale between the last nightly sync and whenever this
-run actually happens: a failed live refresh just falls back to the last-synced data rather than
-aborting the raider's batch. A raider with no sim_spec configured, whose sim_spec is a non-DPS
-spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), whose gear/profile has never synced at all, or
-who has no SimcTalentPreset for their class/spec is skipped (benign except for the gear case)
-before a browser page is ever opened for them (_raider_precheck), checked once per raider
-(_partition_simmable_raiders), not once per job, since every job for that raider would fail
-identically and there's no reason to pay the per-submission stagger ~20 times over just to
-rediscover the same skip.
+kept current by the 2-hourly checks sync (bot/cogs/sync_vault.py), but before a raider's job
+batch runs this script also does its own live Blizzard armory re-fetch (_refresh_raider_gear)
+right then, so a sim never runs against gear that's gone stale between the last 2-hourly sync
+and whenever this run actually happens: a failed live refresh just falls back to the
+last-synced data rather than aborting the raider's batch. A raider with no sim_spec configured,
+whose sim_spec is a non-DPS spec (bot.raidbots_automation.NON_DPS_SPEC_NAMES), whose
+gear/profile has never synced at all, or who has no SimcTalentPreset for their class/spec is
+skipped (benign except for the gear case) before a browser page is ever opened for them
+(_raider_precheck), checked once per raider (_partition_simmable_raiders), not once per job,
+since every job for that raider would fail identically and there's no reason to pay the
+per-submission stagger ~20 times over just to rediscover the same skip.
 
 Usage (from inside the web container, or standalone: no FastAPI request needed):
     python scripts/run_raidbots_sims.py <run_id> [mode] [target]
@@ -390,8 +390,8 @@ async def _refresh_raider_gear(
     token: str,
 ) -> None:
     """Re-fetches `raider`'s currently-equipped gear and race/level from the Blizzard armory
-    right before their job batch is submitted, rather than trusting whatever the last nightly
-    sync captured: gear can change between the nightly sync and whenever this run happens, and
+    right before their job batch is submitted, rather than trusting whatever the last 2-hourly
+    sync captured: gear can change between that sync and whenever this run happens, and
     an automated sim should reflect what's actually equipped right now, not a stale snapshot.
     Runs once per raider (not per job, same rationale as _raider_precheck), before
     _raider_precheck's gear/talent checks inside _submit_raider_job: so a raider only reaches
@@ -402,7 +402,7 @@ async def _refresh_raider_gear(
     _raider_work_items/_retry_work_items), so no work item needs to be rebuilt after this runs.
     A failed refresh is logged, recorded via _record_gear_refresh, and swallowed rather than
     aborting this raider's batch: falls back to whatever gear was already loaded from the last
-    nightly sync.
+    2-hourly sync.
     """
     try:
         async with (
@@ -437,7 +437,7 @@ def _raider_simc_text(
     raider: Raider, gear_rows: list[RaiderCurrentGear], talent_string: str | None
 ) -> str:
     """Builds a SimC profile for `raider` entirely from the DB (Raider.race/level +
-    RaiderCurrentGear, both kept current by the nightly sync): no live Blizzard call needed at
+    RaiderCurrentGear, both kept current by the 2-hourly sync): no live Blizzard call needed at
     sim-submission time. `gear_rows` are already simc-slug keyed (RaiderCurrentGear.slot), so no
     slot translation is needed here.
     """
@@ -527,7 +527,7 @@ def _raider_precheck(
     if raider.race is None or raider.level is None or not gear_rows:
         raise SimFailedError(
             f"{raider.character_name} has no synced gear/profile data yet: wait for the "
-            "nightly sync or use Refresh Gear on /raid/'s BIS tab."
+            "next gear sync or use Refresh Gear on /raid/'s BIS tab."
         )
     if talent_string is None:
         raise MissingTalentPresetError(

@@ -1,13 +1,14 @@
 """/checks/ -- officer-facing progress trackers, tabbed client-side (same hash-tab pattern as
 /raid/): Kills, Mounts, Vault, and Gear.
 
-No manual sync button on the page: `sync_kills()`, `sync_mounts()` and `sync_vault()` all run
-together every 2 hours on the clock (`bot/cogs/sync_vault.py:run_checks_sync()`, called from
-`SyncVault.sync_loop` -- kills/mounts used to be nightly-only and were folded into Vault's
+No manual sync button on the page: `sync_kills()`, `sync_mounts()`, `sync_vault()` and
+`sync_gear()` all run together every 2 hours on the clock
+(`bot/cogs/sync_vault.py:run_checks_sync()`, called from `SyncVault.sync_loop` --
+kills/mounts/gear used to be nightly-only and were folded into Vault's
 existing 2-hour `SYNC_TIMES` schedule rather than keeping two cadences). An officer who wants one
 to run immediately uses /admin/'s per-step "Sync ..." buttons instead. A "Last synced ..."
 indicator sits next to the page title (`AppSetting.checks_synced_at`,
-`shared/app_settings.py:touch_checks_synced_at()`), stamped only once all three steps have
+`shared/app_settings.py:touch_checks_synced_at()`), stamped only once all four steps have
 actually run rather than just returned their usual `(0, 0)` "nothing to sync" result -- via a
 preflight `get_token()` check, since the sync functions themselves swallow a token failure
 per-raider and return `(0, 0)` either way, indistinguishable from "nothing to sync". Rendered
