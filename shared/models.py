@@ -577,10 +577,10 @@ class Raider(Base):
     # scripts/run_raidbots_sims.py to pick a SimcTalentPreset and know which spec to sim a real
     # raider as, without relying on Raidbots' own armory lookup.
     sim_spec: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    # Populated nightly (bot/cogs/sync_kills.py:sync_raider_gear_and_profile) from Blizzard's
+    # Populated every 2 hours (bot/cogs/sync_kills.py:sync_raider_gear_and_profile) from Blizzard's
     # character profile-summary endpoint. Feeds the `race=`/`level=` lines of a generated SimC
     # profile so bot/raidbots_automation.py's paste-based sims never need a live Blizzard call of
-    # their own. Nullable until the first nightly sync runs for a newly added raider.
+    # their own. Nullable until the first gear sync runs for a newly added raider.
     race: Mapped[str | None] = mapped_column(String(30), nullable=True)
     level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Officer-set, managed in /settings/'s Vault tab: season-long manual overrides for
@@ -1626,7 +1626,7 @@ class DroptimizerSimRun(Base):
 
 
 class RaiderCurrentGear(Base):
-    """One row per (raider, slot), overwritten every night by the Blizzard armory gear sync
+    """One row per (raider, slot), overwritten every 2 hours by the Blizzard armory gear sync
     (see bot/cogs/sync_kills.py:sync_gear, sync_raider_gear_and_profile): a live snapshot of
     what's actually equipped right now, not a history. `name` is captured directly from
     Blizzard's equipment API response
@@ -1684,9 +1684,10 @@ class RaiderCurrentGear(Base):
 
 
 class RaiderGearSnapshot(Base):
-    """One row per (raider, date), recording that night's equipped item level: appended nightly
-    by bot/cogs/sync_kills.py:sync_raider_gear_and_profile (piggybacking on the same Blizzard
-    equipment call already made there for RaiderCurrentGear) rather than overwritten like
+    """One row per (raider, date), recording that day's equipped item level: upserted on every
+    2-hourly gear sync by bot/cogs/sync_kills.py:sync_raider_gear_and_profile (piggybacking on
+    the same Blizzard equipment call already made there for RaiderCurrentGear) rather than
+    overwritten like
     RaiderCurrentGear, so a trend graph of gearing progress week over week (or day over day) can
     be built without a separate history table per slot. `equipped_item_level` is computed here
     (not taken from Blizzard's profile-summary `equipped_item_level` field, which is always a
@@ -1696,9 +1697,9 @@ class RaiderGearSnapshot(Base):
     confirmed against a real character sheet's own average that Blizzard counts the main-hand
     item level a second time for that empty slot rather than averaging over 15 slots, so
     `sync_raider_gear_and_profile` mirrors that before dividing. Upserted by date (`raider_id`,
-    `date` unique together), so
-    a manual "Refresh Gear" click (`/raid/`'s roster route, same function) on a day already
-    snapshotted just updates that day's row to the latest read rather than creating a duplicate.
+    `date` unique together), so a later sync or a manual "Refresh Gear" click (`/raid/`'s
+    roster route, same function) on a day already snapshotted just updates that day's row to the
+    latest read rather than creating a duplicate.
     `season_id` is stamped at snapshot time from `shared/season_resolution.py:current_season()`,
     an FK to Season: lets `/checks/`'s Gear tab scope its season picker the same way Kills/Vault
     already do. Feeds the Gear tab's week-over-week average-item-level table and drilldown chart,

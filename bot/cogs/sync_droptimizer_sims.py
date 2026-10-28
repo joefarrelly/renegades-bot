@@ -12,9 +12,9 @@ successful sim of that job (shared.models.DroptimizerJobGearSnapshot, checked in
 scripts/run_raidbots_sims.py), so a scheduled run on a quiet week mostly no-ops rather than
 re-running the whole roster from scratch.
 
-Scheduled for 5am UTC, a few hours after the 1am UTC nightly sync (bot/cogs/sync_kills.py)
-finishes refreshing RaiderCurrentGear from Blizzard's armory, so it always runs against that
-same night's freshly-synced gear.
+Scheduled for 5am UTC, an hour after the 4am UTC slot of the 2-hourly checks sync
+(bot/cogs/sync_vault.py:run_checks_sync()) refreshes RaiderCurrentGear from Blizzard's armory,
+so it always runs against freshly-synced gear.
 
 Once the batch finishes, also pushes the roster's updated reports to wowaudit
 (web/routers/admin.py:run_wowaudit_wishlist_upload, same as /admin/'s "Upload to wowaudit"

@@ -80,7 +80,7 @@ source/tier fields, everything is auto-detected from the pasted report
 rather than stored. A per-raider chip selector (same pattern as /logs/'s Player tab) shows one card
 per raider; DPS and healer chips share one merged, alphabetically sorted bar
 (`_index_context`'s `bis_chips`) rather than a separate Healers section, since a raider is either
-DPS or healer and never both. Current gear (from `RaiderCurrentGear`, the nightly Blizzard sync)
+DPS or healer and never both. Current gear (from `RaiderCurrentGear`, the 2-hourly Blizzard sync)
 always renders even for a raider with no ingested sim yet: the own-sim column just shows "-" and
 the check/cross stays unresolved (no data to compare against, not a false "missing") until a sim
 exists for them.
@@ -103,7 +103,7 @@ non-null itemSetId isn't unique to the class tier set (confirmed real: some non-
 paired-ring bonus, also carry one), so the "tier" flag is restricted to the 5 armor slots the tier
 set can actually drop in (head/shoulder/chest/hands/legs) at the source -- both in
 `bot/raidbots_client.py` (Droptimizer results) and `bot/blizzard.py:fetch_character_equipment`
-(the nightly current-gear sync) -- so the same fix applies to both the sim candidates and the
+(the 2-hourly current-gear sync) -- so the same fix applies to both the sim candidates and the
 Current Gear column. Whether a currently-equipped item's `is_current` entry resolves `tier`
 correctly also depends on that specific report's own itemLibrary happening to include it:
 confirmed real that a narrow report (e.g. one of the individually-simmed Mythic+ dungeons) doesn't
@@ -681,7 +681,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
         }
 
     # Fetched for every raider being shown, not just ones with an ingested sim: the BIS tab
-    # still shows a raider's actual current gear (from the nightly Blizzard sync) even before
+    # still shows a raider's actual current gear (from the 2-hourly Blizzard sync) even before
     # any Droptimizer report has been pasted for them.
     current_gear_rows = list(
         await session.scalars(
@@ -795,7 +795,7 @@ async def _bis_context(session: AsyncSession, raiders: list[Raider]) -> dict[str
 
             # The is_current entry in the latest own sim's own results (see _rank_candidates)
             # records what was actually equipped in that slot at simming time. If today's live
-            # (nightly-synced) item differs, the raider has gotten a real gear change since
+            # (2-hourly-synced) item differs, the raider has gotten a real gear change since
             # their last sim, so own_baseline_dps and every dps/rank number in own_options below
             # are stale for this slot: a new upgrade might already be equipped without the sim
             # knowing, or the sim's "top pick" might already have been replaced by something
@@ -1112,7 +1112,7 @@ def _raider_slot_bis_entries(
 
     # The item actually equipped in this slot when the sim ran always has a real dps entry in its
     # own slot's results (Droptimizer synthesizes an is_current entry per equipped slot: see
-    # DroptimizerSim's docstring). So this is only None if the raider's live (nightly-synced)
+    # DroptimizerSim's docstring). So this is only None if the raider's live (2-hourly-synced)
     # gear.item_id has since diverged from that: a real gear change since their last sim, same
     # condition _bis_context calls gear_changed_since_sim: not "no sim at all" (the caller
     # already guarantees a sim exists here, see _raider_bis_drops).
@@ -2041,8 +2041,8 @@ async def refresh_gear(
     user: dict = Depends(require_officer),
 ) -> RedirectResponse:
     """Forces a fresh Blizzard gear/race/level pull for one raider (sync_raider_gear_and_profile,
-    the same per-raider work the nightly sync does for everyone) rather than waiting for the next
-    nightly cycle: for an officer about to run/test a Droptimizer sim who wants this raider's
+    the same per-raider work the 2-hourly checks sync does for everyone) rather than waiting
+    for the next cycle: for an officer about to run/test a Droptimizer sim who wants this raider's
     RaiderCurrentGear/race/level current right now.
     """
     raider = await session.get(Raider, raider_id)

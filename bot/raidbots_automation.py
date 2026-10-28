@@ -7,9 +7,9 @@ roster raider into Raidbots' "SimC Addon" input tab (submit_paste_job) rather th
 character up by name/realm through Raidbots' own armory
 integration: the armory flow this module used to also support (submit_job) was removed once
 scripts/run_raidbots_sims.py started generating raider profiles itself (shared/simc_profile.py,
-sourced from RaiderCurrentGear/Raider.race/Raider.level, all synced nightly), since that lets us
-pick which spec gets simmed via Raider.sim_spec instead of trusting whatever Raidbots' armory
-lookup reports as the character's live active_spec (which can be a stale off-spec). This also
+sourced from RaiderCurrentGear/Raider.race/Raider.level, all synced every 2 hours), since that
+lets us pick which spec gets simmed via Raider.sim_spec instead of trusting whatever Raidbots'
+armory lookup reports as the character's live active_spec (which can be a stale off-spec). This also
 means neither this module nor its caller ever needs a live Blizzard call at sim-submission time.
 
 Experimental: this module has no DB access and is the only place that talks to Raidbots' UI, so
