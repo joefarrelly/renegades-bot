@@ -36,7 +36,7 @@ always calls it with talent_string=None since QE Live doesn't use talents. Like 
 automation, this script also does its own live Blizzard armory re-fetch right before each
 raider's run (_refresh_raider_gear, mirrors scripts/run_raidbots_sims.py's own version but
 writes to QeUpgradeFinderRun.gear_refresh instead of DroptimizerSimRun's), so a submission never
-runs against gear that's gone stale since the last nightly sync (bot/cogs/sync_kills.py): a
+runs against gear that's gone stale since the last 2-hourly sync (bot/cogs/sync_vault.py): a
 failed live refresh just falls back to the last-synced data rather than aborting the raider's
 run.
 
@@ -147,7 +147,7 @@ def _raider_precheck(raider: Raider, gear_rows: list[RaiderCurrentGear]) -> None
     if raider.race is None or raider.level is None or not gear_rows:
         raise QeSimFailedError(
             f"{raider.character_name} has no synced gear/profile data yet: wait for the "
-            "nightly sync or use Refresh Gear on /raid/'s BIS tab."
+            "next gear sync or use Refresh Gear on /raid/'s BIS tab."
         )
 
 
@@ -262,15 +262,15 @@ async def _refresh_raider_gear(
 ) -> None:
     """Mirrors Raidbots automation's _refresh_raider_gear: re-fetches `raider`'s
     currently-equipped gear and race/level from the Blizzard armory right before their run
-    submits, rather than trusting whatever the last nightly sync captured -- gear can change
-    between the nightly sync and whenever this run happens, and a submitted-to-QE-Live profile
+    submits, rather than trusting whatever the last 2-hourly sync captured -- gear can change
+    between that sync and whenever this run happens, and a submitted-to-QE-Live profile
     should reflect what's actually equipped right now, not a stale snapshot (a stale off_hand
     row surviving a weapon swap was confirmed live to produce an invalid gear combination QE
     Live's own Import Gear then rejected outright, timing out every later step of the run).
 
     Mutates `raider` in place and updates `gear_by_raider[raider.id]` in place. A failed refresh
     is logged, recorded via _record_gear_refresh, and swallowed rather than aborting this
-    raider's run: falls back to whatever gear was already loaded from the last nightly sync.
+    raider's run: falls back to whatever gear was already loaded from the last 2-hourly sync.
     """
     try:
         async with (

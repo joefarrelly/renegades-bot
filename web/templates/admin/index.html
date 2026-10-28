@@ -167,7 +167,7 @@
             <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
             {% if subject.gear_ok is not none %}
             <span class="{{ 'text-green-400' if subject.gear_ok else 'text-red-400' }}"
-              title="{{ 'Gear refreshed from the armory before this batch ran' if subject.gear_ok else 'Live gear refresh failed: used the last nightly-synced gear instead' }}">
+              title="{{ 'Gear refreshed from the armory before this batch ran' if subject.gear_ok else 'Live gear refresh failed: used the last synced gear instead' }}">
               {{ 'Gear synced' if subject.gear_ok else 'Gear stale' }}
             </span>
             {% endif %}
@@ -237,7 +237,7 @@
     <p class="text-xs text-gray-500 mb-2">
       Deletes every ingested Droptimizer sim (raid, Mythic+, crafted). Use at the start of a new
       season, since M+ dungeon sims and individually-tiled raid sims have nothing that overwrites
-      stale prior-season data on their own. Current gear (nightly Blizzard sync) is unaffected;
+      stale prior-season data on their own. Current gear (2-hourly Blizzard sync) is unaffected;
       re-run Droptimizer sims for the roster afterward.
     </p>
     <form method="post" action="/admin/purge-sims" data-admin-purge-trigger="droptimizer">
@@ -336,7 +336,7 @@
             gearEl.className = subject.gear_ok ? 'text-green-400' : 'text-red-400';
             gearEl.title = subject.gear_ok
               ? 'Gear refreshed from the armory before this batch ran'
-              : 'Live gear refresh failed: used the last nightly-synced gear instead';
+              : 'Live gear refresh failed: used the last synced gear instead';
             gearEl.textContent = subject.gear_ok ? 'Gear synced' : 'Gear stale';
             left.appendChild(gearEl);
           }
@@ -545,7 +545,7 @@
           <span class="font-medium" style="color: {{ class_colors.get(raider_classes.get(subject.name), '#e5e7eb') }}">{{ subject.name }}</span>
           {% if subject.gear_ok is not none %}
           <span class="{{ 'text-green-400' if subject.gear_ok else 'text-red-400' }}"
-            title="{{ 'Gear refreshed from the armory before this run' if subject.gear_ok else 'Live gear refresh failed: used the last nightly-synced gear instead' }}">
+            title="{{ 'Gear refreshed from the armory before this run' if subject.gear_ok else 'Live gear refresh failed: used the last synced gear instead' }}">
             {{ 'Gear synced' if subject.gear_ok else 'Gear stale' }}
           </span>
           {% endif %}
@@ -599,7 +599,7 @@
   <div class="mt-4 pt-4 border-t border-gray-800">
     <p class="text-xs text-gray-500 mb-2">
       Deletes every ingested QE Live result. Use at the start of a new season, since results have
-      no season scoping of their own. Current gear (nightly Blizzard sync) is unaffected; re-run
+      no season scoping of their own. Current gear (2-hourly Blizzard sync) is unaffected; re-run
       the upgrade finder for the roster afterward.
     </p>
     <form method="post" action="/admin/purge-qe-sims" data-admin-purge-trigger="qe">
@@ -670,7 +670,7 @@
             gearEl.className = subject.gear_ok ? 'text-green-400' : 'text-red-400';
             gearEl.title = subject.gear_ok
               ? 'Gear refreshed from the armory before this run'
-              : 'Live gear refresh failed: used the last nightly-synced gear instead';
+              : 'Live gear refresh failed: used the last synced gear instead';
             gearEl.textContent = subject.gear_ok ? 'Gear synced' : 'Gear stale';
             left.appendChild(gearEl);
           }

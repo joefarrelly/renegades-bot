@@ -6,10 +6,11 @@ like the Kills tracker. The Mythic+ row additionally merges in raider.io's weekl
 confirmed live to under-report a character's completed keystone runs some weeks, in a way
 raider.io's data can fill in (and vice versa -- neither source alone is complete).
 
-The same 2-hour loop also drives sync_kills()/sync_mounts() (see run_checks_sync() below) --
-those used to only run as part of the nightly 1am UTC loop in bot/cogs/sync_kills.py, but
-/checks/'s Kills and Mounts tabs benefit from the same tighter cadence Vault already has, so they
-were folded in here rather than kept on two different schedules.
+The same 2-hour loop also drives sync_kills()/sync_mounts()/sync_gear() (see run_checks_sync()
+below) -- those used to only run as part of the nightly 1am UTC loop in bot/cogs/sync_kills.py,
+but /checks/'s Kills, Mounts and current-gear columns (Venomforged, upgrades left, non-Myth)
+benefit from the same tighter cadence Vault already has, so they were folded in here rather than
+kept on two different schedules.
 """
 
 import datetime
@@ -32,7 +33,7 @@ from bot.blizzard import (
     get_token,
 )
 from bot.cogs.mounts import sync_mounts
-from bot.cogs.sync_kills import sync_kills
+from bot.cogs.sync_kills import sync_gear, sync_kills
 from bot.loop_guard import keep_loop_alive
 from bot.raiderio_client import fetch_character_mplus_weekly_runs
 from shared.app_settings import (
@@ -701,12 +702,13 @@ async def sync_vault() -> tuple[int, int]:
 
 
 async def run_checks_sync() -> None:
-    """Runs Kills, Mounts, and Vault sync back to back and, only if every step actually ran (not
-    just returned its usual "nothing to do" zeroes), stamps AppSetting.checks_synced_at for
+    """Runs Kills, Mounts, Vault, and Gear sync back to back and, only if every step actually ran
+    (not just returned its usual "nothing to do" zeroes), stamps AppSetting.checks_synced_at for
     /checks/'s "Last synced" indicator. A Blizzard token failure is checked up front (the same
     preflight the old /checks/ "Sync from Blizzard" button used) rather than inferred from a
-    (0, 0) return, since sync_kills()/sync_mounts()/sync_vault() each swallow a token failure
-    per-raider and return (0, 0) either way: indistinguishable from "nothing to sync" otherwise.
+    (0, 0) return, since sync_kills()/sync_mounts()/sync_vault()/sync_gear() each swallow a
+    token failure per-raider and return (0, 0) either way: indistinguishable from "nothing to
+    sync" otherwise.
     """
     try:
         await get_token()
@@ -720,6 +722,8 @@ async def run_checks_sync() -> None:
     log.info("Mount sync: %d raiders checked, %d statuses updated", checked, updated)
     checked, updated = await sync_vault()
     log.info("Vault sync: %d raiders checked, %d rows updated", checked, updated)
+    checked, touched = await sync_gear()
+    log.info("Gear sync: %d raiders checked, %d items touched", checked, touched)
 
     async with AsyncSessionLocal() as session:
         await touch_checks_synced_at(session)

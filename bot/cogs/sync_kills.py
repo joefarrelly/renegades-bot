@@ -250,7 +250,7 @@ async def sync_raider_gear_and_profile(
         snapshot.equipped_item_level = sum(values) / len(values)
         # Same current-season idiom as WeeklyVault.season_id, resolved per call rather than
         # passed in from the caller, since this function is called from two different call sites
-        # (the nightly batch below, and /raid/'s single-raider "Refresh Gear" button).
+        # (the 2-hourly batch below, and /raid/'s single-raider "Refresh Gear" button).
         season = await current_season(session)
         snapshot.season_id = season.id if season else None
 
@@ -259,10 +259,11 @@ async def sync_raider_gear_and_profile(
 
 async def sync_gear() -> tuple[int, int]:
     """Syncs every active raider's currently-equipped gear (and race/level) via
-    sync_raider_gear_and_profile: a live per-slot snapshot, overwritten each night. Not
+    sync_raider_gear_and_profile: a live per-slot snapshot, overwritten every 2 hours (driven
+    by bot/cogs/sync_vault.py:run_checks_sync(), not the nightly loop in this module). Not
     filtered to discord_id IS NOT NULL, same as every /checks/ sync: gear-checking doesn't need
     Discord for anything. Also covers raiders deactivated within shared/roster.py:SYNC_GRACE,
-    since the nightly RaiderGearSnapshot it appends can't be backfilled for missed days.
+    since the daily RaiderGearSnapshot it upserts can't be backfilled for missed days.
     Returns (raiders_checked, items_touched).
     """
     try:
@@ -294,7 +295,7 @@ async def sync_gear() -> tuple[int, int]:
 async def run_nightly_sync(include_talents: bool = False) -> None:
     """Runs every step of the nightly sync in sequence: wowaudit raids/roster, talent nodes (only
     weekly from the scheduled loop, but always when include_talents=True), cached boss phase
-    data, gear, and fight reanalysis. Kills/mounts are not part of this loop: they run on the
+    data, and fight reanalysis. Kills/mounts/gear are not part of this loop: they run on the
     same 2-hour schedule as Vault instead (bot/cogs/sync_vault.py:run_checks_sync()). wowaudit
     sync runs first so the rest of the loop (and the post-sim wowaudit wishlist upload,
     sync_droptimizer_sims.py/sync_qe_upgrade_finder.py) sees an up-to-date active-raider set and
@@ -325,9 +326,6 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
 
     checked, updated = await sync_boss_example_phases()
     log.info("Boss phase cache: %d bosses checked, %d updated", checked, updated)
-
-    checked, touched = await sync_gear()
-    log.info("Gear sync: %d raiders checked, %d items touched", checked, touched)
 
     # DB-only, no WCL/Blizzard API calls: picks up any TrackedAbility icons self-healed
     # since the last run and backfills them onto already-ingested pulls.
