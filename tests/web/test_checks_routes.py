@@ -98,8 +98,10 @@ def test_season_week_numbers_empty_without_any_synced_week() -> None:
     assert _season_week_numbers(_weeks(3), None, None) == {}
 
 
-def _gear(slot: str, venomforged: bool) -> SimpleNamespace:
-    return SimpleNamespace(slot=slot, venomforged=venomforged)
+def _gear(
+    slot: str, venomforged: bool, item_level: int | None = 337
+) -> SimpleNamespace:
+    return SimpleNamespace(slot=slot, venomforged=venomforged, item_level=item_level)
 
 
 def test_venomforged_cell_counts_done_out_of_five() -> None:
@@ -126,6 +128,16 @@ def test_venomforged_cell_out_of_four_without_off_hand() -> None:
 def test_venomforged_cell_ignores_slots_that_cannot_be_upgraded() -> None:
     rows = [_gear("main_hand", True), _gear("head", True), _gear("finger1", True)]
     assert _venomforged_cell(rows) == {"done": 1, "total": 1}
+
+
+def test_venomforged_cell_drops_slots_already_at_exempt_item_level() -> None:
+    rows = [
+        _gear("neck", True),
+        _gear("trinket1", False, item_level=344),
+        _gear("trinket2", False, item_level=343),
+        _gear("main_hand", True, item_level=None),
+    ]
+    assert _venomforged_cell(rows) == {"done": 2, "total": 3}
 
 
 def test_venomforged_cell_none_without_synced_gear() -> None:
