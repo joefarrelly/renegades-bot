@@ -60,7 +60,9 @@ of `meets_requirement`.
 Three current-gear lines, all from today's `RaiderCurrentGear` rather than any weekly data
 (they're a current gear state, not per-week progress), each green once complete and red
 otherwise: a "Venomforged x/5" count under the name (`_venomforged_cell`) of how many
-`VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4 for a raider with no off hand),
+`VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4 for a raider with no off hand,
+and one fewer per slot holding a `VENOMFORGED_EXEMPT_ITEM_LEVEL`+ item, which outranks a
+Venomforged one and can't itself be Venomforged),
 and a "Gear" column between the name and the row labels with the Gear tab's upgrades-left and
 non-Myth counts (`_upgrade_summaries`, see the Gear tab section below). Informational only, not
 part of `meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
@@ -247,6 +249,9 @@ _DIFFICULTY_RANK = {"LFR": 0, "NORMAL": 1, "HEROIC": 2, "MYTHIC": 3}
 
 # RaiderCurrentGear slots that can take the Venomforged upgrade.
 VENOMFORGED_SLOTS = ("neck", "trinket1", "trinket2", "main_hand", "off_hand")
+# An item at or above this item level is already higher than any Venomforged item and can't be
+# Venomforged itself, so its slot drops out of the Venomforged count. Bump each season.
+VENOMFORGED_EXEMPT_ITEM_LEVEL = 344
 
 # RaiderCurrentGear slot slug -> display name, in paperdoll order (the non-Myth tooltip's order).
 _SLOT_LABELS = {
@@ -514,14 +519,21 @@ def _meets_vault_requirement(
 
 def _venomforged_cell(gear_rows: list[RaiderCurrentGear]) -> dict | None:
     """Venomforged progress across whichever VENOMFORGED_SLOTS this raider has equipped, so a
-    raider with no off hand (two-hander) is out of 4 rather than 5. None when none of those
-    slots are synced at all, so the Vault tab shows nothing rather than a misleading "0/0".
+    raider with no off hand (two-hander) is out of 4 rather than 5. A slot holding a
+    VENOMFORGED_EXEMPT_ITEM_LEVEL+ item is left out of the total too, since there's nothing to
+    upgrade there. None when none of those slots are synced at all, so the Vault tab shows nothing
+    rather than a misleading "0/0".
     """
     slotted = [row for row in gear_rows if row.slot in VENOMFORGED_SLOTS]
     if not slotted:
         return None
-    done = sum(1 for row in slotted if row.venomforged)
-    return {"done": done, "total": len(slotted)}
+    countable = [
+        row
+        for row in slotted
+        if row.item_level is None or row.item_level < VENOMFORGED_EXEMPT_ITEM_LEVEL
+    ]
+    done = sum(1 for row in countable if row.venomforged)
+    return {"done": done, "total": len(countable)}
 
 
 async def _venomforged_cells(
@@ -1022,6 +1034,7 @@ async def checks_index(
         # attribute the moment the JSON contains one (every key/value does). Plain json.dumps
         # goes through normal Jinja autoescaping instead, same as gear_chart_json below.
         "class_colors_json": json.dumps(CLASS_COLORS),
+        "venomforged_exempt_item_level": VENOMFORGED_EXEMPT_ITEM_LEVEL,
     }
     context.update(await _kills_context(session, expansion, season))
     context.update(await _mounts_context(session))
