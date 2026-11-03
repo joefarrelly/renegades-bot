@@ -198,6 +198,25 @@ def test_vault_option_count_dungeon_clears_count_toward_mplus_slots() -> None:
     assert vault_option_count(vault) == 2
 
 
+def test_vault_option_count_ignores_keystones_residual_mythic_clear() -> None:
+    vault = SimpleNamespace(
+        raid_kills=None,
+        mplus_runs=_runs(10, 10, 10),
+        # The same keystoned dungeon's residual MYTHIC encounter record, not a 4th run.
+        dungeon_clears=_dungeon_clears("MYTHIC", dungeon_name="Test Dungeon"),
+        world_clears=None,
+        prey_clears=None,
+        weekly_quest_clears=None,
+        haranir_clears=None,
+        abundance_clears=None,
+        fortify_clears=None,
+        special_assignment_clears=None,
+        stormarion_clears=None,
+        purging_the_vaults_clears=None,
+    )
+    assert vault_option_count(vault) == 1
+
+
 def test_vault_option_count_treats_none_lists_as_empty() -> None:
     vault = SimpleNamespace(
         raid_kills=None,
