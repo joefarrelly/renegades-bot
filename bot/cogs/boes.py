@@ -41,6 +41,100 @@ SLOTS = [
     "misc",
 ]
 
+# One colour per lifecycle stage, so a raider scrolling their channel can tell a new drop from a
+# sale from a payout at a glance.
+LOOTED_COLOUR = 0xA335EE  # WoW epic-quality purple
+SOLD_COLOUR = 0xE0A030
+PAID_COLOUR = 0x2ECC71
+DEPOSITED_COLOUR = 0x3498DB
+OUTSTANDING_COLOUR = 0xE67E22
+# Discord's embed description limit.
+EMBED_DESCRIPTION_LIMIT = 4096
+
+
+def _item_title(boe: BoeItem) -> str:
+    """`item_label()` title-cased for an embed heading ("Heroic Plate Chest BoE"); plain
+    `.title()` would mangle "BoE" into "Boe"."""
+    words = [boe.difficulty, boe.slot]
+    if boe.armour_type != "misc":
+        words.insert(1, boe.armour_type)
+    return " ".join(word.capitalize() for word in words) + " BoE"
+
+
+def looted_embed(boe: BoeItem) -> discord.Embed:
+    return discord.Embed(
+        title=f"{_item_title(boe)} logged",
+        description="It will be sold and you will receive 20% of the sale price once sold.",
+        colour=LOOTED_COLOUR,
+    )
+
+
+def sold_embed(boe: BoeItem) -> discord.Embed:
+    return discord.Embed(
+        title=f"{_item_title(boe)} sold",
+        description=(
+            f"Sold for {boe.sale_amount:,}g. You will receive {boe.player_cut():,}g."
+        ),
+        colour=SOLD_COLOUR,
+    )
+
+
+def paid_embed(boe: BoeItem) -> discord.Embed:
+    return discord.Embed(
+        title=f"{_item_title(boe)} cut paid",
+        description=f"Your {boe.player_cut():,}g cut has been traded to you in game.",
+        colour=PAID_COLOUR,
+    )
+
+
+def deposited_embed(boe: BoeItem) -> discord.Embed:
+    return discord.Embed(
+        title=f"{_item_title(boe)} guild cut deposited",
+        description=(
+            f"Deposited {boe.guild_cut():,}g into the guild bank for "
+            f"{boe.raider.character_name}."
+        ),
+        colour=DEPOSITED_COLOUR,
+    )
+
+
+def _more_line(count: int) -> str:
+    return f"\n\n+{count} more on /boes/"
+
+
+def outstanding_embed(outstanding: list[BoeItem]) -> discord.Embed:
+    """The nightly officer DM listing every sold BoE still owing a player payout and/or guild
+    bank deposit. Blocks that would push the description past Discord's limit are dropped and
+    counted in a trailing "+N more" line instead, rather than failing the whole send.
+    """
+    blocks = []
+    for boe in outstanding:
+        owing = []
+        if not boe.gold_traded:
+            owing.append(f"pay {boe.raider.character_name} {boe.player_cut():,}g")
+        if not boe.guild_cut_deposited:
+            owing.append(f"deposit {boe.guild_cut():,}g to gbank")
+        owing_lines = "\n".join(f"🔸 {o}" for o in owing)
+        blocks.append(
+            f"**{boe.raider.character_name}**: {_item_title(boe)} "
+            f"(sold **{boe.sale_amount:,}g**)\n{owing_lines}"
+        )
+
+    description = ""
+    for shown, block in enumerate(blocks):
+        candidate = f"{description}\n\n{block}" if description else block
+        left_after = len(blocks) - shown - 1
+        reserve = len(_more_line(left_after)) if left_after else 0
+        if len(candidate) + reserve > EMBED_DESCRIPTION_LIMIT:
+            description = (description + _more_line(len(blocks) - shown)).strip()
+            break
+        description = candidate
+    return discord.Embed(
+        title=f"\U0001fa99 Outstanding BoE payouts ({len(outstanding)})",
+        description=description,
+        colour=OUTSTANDING_COLOUR,
+    )
+
 
 class Boes(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
@@ -78,7 +172,7 @@ class Boes(commands.Cog):
             if settings.discord_boe_fallback_channel_id
             else None
         )
-        mention = f"<@{raider.discord_id}> " if raider.discord_id else ""
+        mention = f"<@{raider.discord_id}>" if raider.discord_id else ""
         return fallback, mention
 
     @app_commands.command(
@@ -144,10 +238,7 @@ class Boes(commands.Cog):
             channel, mention = self._target_channel(guild, raider)
             if channel is not None:
                 try:
-                    await channel.send(
-                        f"{mention}Congrats! Your {boe.item_label()} has been logged."
-                        f" It will be sold and you will receive 20% of the sale price once sold."
-                    )
+                    await channel.send(mention or None, embed=looted_embed(boe))
                 except discord.HTTPException as exc:
                     log.warning(
                         "Failed to post looted notice for %s: %s",
@@ -202,10 +293,7 @@ class Boes(commands.Cog):
                 if boe.sold_at and not boe.notification_sent:
                     if channel is not None:
                         try:
-                            await channel.send(
-                                f"{mention}Your {boe.item_label()} sold for {boe.sale_amount:,}g"
-                                f", you will receive {boe.player_cut():,}g"
-                            )
+                            await channel.send(mention or None, embed=sold_embed(boe))
                         except discord.HTTPException as exc:
                             log.warning(
                                 "Failed to notify %s about BoE #%d sale: %s",
@@ -219,10 +307,7 @@ class Boes(commands.Cog):
                 if boe.gold_traded and not boe.gold_traded_notification_sent:
                     if channel is not None:
                         try:
-                            await channel.send(
-                                f"{mention}Your {boe.player_cut():,}g cut for your {boe.item_label()}"
-                                f" has been traded to you in game."
-                            )
+                            await channel.send(mention or None, embed=paid_embed(boe))
                         except discord.HTTPException as exc:
                             log.warning(
                                 "Failed to notify %s about BoE #%d gold trade: %s",
@@ -241,10 +326,7 @@ class Boes(commands.Cog):
                     # bookkeeping about the guild's cut, not something the raider needs tagged in.
                     if fallback_channel is not None:
                         try:
-                            await fallback_channel.send(
-                                f"Deposited {boe.guild_cut():,}g into the guild bank for "
-                                f"{boe.raider.character_name}'s {boe.item_label()}."
-                            )
+                            await fallback_channel.send(embed=deposited_embed(boe))
                         except discord.HTTPException as exc:
                             log.warning(
                                 "Failed to notify guild-cut deposit for BoE #%d: %s",
@@ -285,29 +367,11 @@ class Boes(commands.Cog):
         if not outstanding:
             return
 
-        blocks = []
-        for boe in outstanding:
-            owing = []
-            if not boe.gold_traded:
-                owing.append(f"pay {boe.raider.character_name} {boe.player_cut():,}g")
-            if not boe.guild_cut_deposited:
-                owing.append(f"deposit {boe.guild_cut():,}g to gbank")
-            owing_lines = "\n".join(f"  🔸 {o}" for o in owing)
-            blocks.append(
-                f"**{boe.raider.character_name}**: {boe.item_label()} "
-                f"(sold **{boe.sale_amount:,}g**)\n{owing_lines}"
-            )
-
         try:
             user = await self.bot.fetch_user(
                 settings.discord_boe_outstanding_reminder_user_id
             )
-            await user.send(
-                # A zero-width space keeps Discord from stripping the leading blank line, so the
-                # heading lands on its own line under the bot's username instead of beside it.
-                f"​\n**\U0001fa99 Outstanding BoE payouts ({len(outstanding)})**\n\n"
-                + "\n\n".join(blocks)
-            )
+            await user.send(embed=outstanding_embed(outstanding))
         except discord.HTTPException as exc:
             log.warning("Failed to DM outstanding BoE reminder: %s", exc)
 
