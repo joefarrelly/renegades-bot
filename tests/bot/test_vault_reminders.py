@@ -1,4 +1,4 @@
-from bot.cogs.vault_reminders import _reminder_message
+from bot.cogs.vault_reminders import _reminder_embed, _reminder_message
 from shared.models import AppSetting, Raider, WeeklyVault
 
 DEFAULT_MPLUS_MESSAGE = (
@@ -87,6 +87,74 @@ def test_mplus_done_toggle_switches_to_options_message() -> None:
     assert message == (
         "Just a friendly reminder: you don't currently have 3 vault options this week."
     )
+
+
+def _field_values(embed) -> list[tuple[str, str]]:
+    return [(field.name, field.value) for field in embed.fields]
+
+
+def test_options_reminder_embed_shows_message_and_next_threshold_per_row() -> None:
+    raider = Raider(vault_fully_done=False, vault_mplus_done=True)
+    vault = WeeklyVault(
+        raid_kills=[{"boss": "A", "difficulty": "MYTHIC"}],
+        mplus_runs=[],
+        dungeon_clears=[],
+        world_clears=[{"delve": "Test Delve", "count": 7}],
+    )
+    message = _reminder_message(raider, vault, _settings())
+    assert message is not None
+    embed = _reminder_embed(raider, vault, _settings(), message)
+    assert embed.description == message
+    assert _field_values(embed) == [
+        ("Raid", "⬜ ⬜ ⬜\n1/2 to next slot"),
+        ("Dungeon", "⬜ ⬜ ⬜\n0/1 to next slot"),
+        ("World", "\U0001f7e9 \U0001f7e9 ⬜\n7/8 to next slot"),
+    ]
+    assert embed.footer.text is not None
+    assert "Zone Events" in embed.footer.text
+
+
+def test_options_reminder_with_crest_message_keeps_progress_fields() -> None:
+    raider = Raider(vault_fully_done=False, vault_mplus_done=True)
+    vault = WeeklyVault(
+        raid_kills=[],
+        mplus_runs=[],
+        dungeon_clears=[],
+        world_clears=[{"delve": "Test Delve", "count": 3}],
+        myth_crests_earned=100,
+    )
+    message = _reminder_message(raider, vault, _settings(), season_week=1)
+    assert message == (
+        "Just a friendly reminder: you don't currently have 3 vault options this week. "
+        "You're missing 50 Myth Track crests this week."
+    )
+    embed = _reminder_embed(raider, vault, _settings(), message)
+    assert [name for name, _ in _field_values(embed)] == ["Raid", "Dungeon", "World"]
+
+
+def test_mplus_reminder_embed_has_no_progress_fields() -> None:
+    raider = Raider(vault_fully_done=False, vault_mplus_done=False)
+    vault = WeeklyVault(mplus_runs=_runs(10))
+    message = _reminder_message(raider, vault, _settings())
+    assert message is not None
+    embed = _reminder_embed(raider, vault, _settings(), message)
+    assert embed.description == message
+    assert embed.fields == []
+    assert embed.footer.text is None
+
+
+def test_crest_only_reminder_for_options_raider_has_no_progress_fields() -> None:
+    raider = Raider(vault_fully_done=False, vault_mplus_done=True)
+    vault = WeeklyVault(
+        raid_kills=[],
+        mplus_runs=[],
+        dungeon_clears=[],
+        world_clears=[{"delve": "Test Delve", "count": 8}],
+        myth_crests_earned=100,
+    )
+    message = _reminder_message(raider, vault, _settings(), season_week=1)
+    assert message == "You're missing 50 Myth Track crests this week."
+    assert _reminder_embed(raider, vault, _settings(), message).fields == []
 
 
 def test_mplus_done_toggle_with_enough_options_gets_no_reminder() -> None:

@@ -55,7 +55,9 @@ from shared.vault import (
     mplus_runs_required,
     qualifying_mplus_run_count,
     season_week_number,
+    slots_filled,
     vault_option_count,
+    vault_row_progress,
 )
 
 log = logging.getLogger(__name__)
@@ -78,7 +80,7 @@ def _target_channel(
     own Feedbacks channel, an unmentioned message is easy to miss among older messages and won't
     trigger a push notification the way a real mention does.
     """
-    mention = f"<@{raider.discord_id}> " if raider.discord_id else ""
+    mention = f"<@{raider.discord_id}>" if raider.discord_id else ""
     channel = (
         guild.get_channel(int(raider.feedback_channel_id))
         if raider.feedback_channel_id
@@ -172,6 +174,51 @@ def _reminder_message(
     return vault_message or crest_message
 
 
+FILLED_SLOT = "\U0001f7e9"  # green square
+EMPTY_SLOT = "⬜"  # white square: reads as light grey in Discord's dark theme
+REMINDER_EMBED_TITLE = "Weekly vault reminder"
+REMINDER_EMBED_COLOUR = 0xE0A030
+UNTRACKED_WORLD_FOOTER = (
+    "Zone Events and Special Assignments are not tracked, so World may read low."
+)
+
+
+def _reminder_embed(
+    raider: Raider, vault: WeeklyVault, app_settings: AppSetting, message: str
+) -> discord.Embed:
+    """The whole reminder as an embed, `message` as its description. The @mention goes in the
+    message content instead (see send_vault_reminders), since a mention inside an embed doesn't
+    notify anyone.
+
+    When the options message is firing, Raid/Dungeon/World progress fields are added so a raider
+    short on options can see which row is closest to its next slot, plus a footer naming the
+    World activities we can't track, since a raider comparing against their in-game vault is
+    otherwise left wondering why World reads low. Each field reads "count/next threshold": no
+    row can be full here, since one full row is already OPTIONS_TARGET slots and the options
+    message only fires below that.
+    """
+    embed = discord.Embed(
+        title=REMINDER_EMBED_TITLE, description=message, colour=REMINDER_EMBED_COLOUR
+    )
+    # A non-None vault message for a vault_mplus_done raider is always the options message.
+    if not raider.vault_mplus_done or not _vault_slot_message(
+        raider, vault, app_settings
+    ):
+        return embed
+    for name, count, thresholds in vault_row_progress(vault):
+        filled = slots_filled(count, thresholds)
+        pips = " ".join(
+            [FILLED_SLOT] * filled + [EMPTY_SLOT] * (len(thresholds) - filled)
+        )
+        embed.add_field(
+            name=name,
+            value=f"{pips}\n{count}/{thresholds[filled]} to next slot",
+            inline=True,
+        )
+    embed.set_footer(text=UNTRACKED_WORLD_FOOTER)
+    return embed
+
+
 class VaultReminders(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
@@ -250,7 +297,10 @@ async def send_vault_reminders(bot: commands.Bot) -> None:
                 continue
 
             try:
-                await channel.send(f"{mention}{message}")
+                await channel.send(
+                    mention or None,
+                    embed=_reminder_embed(raider, vault, app_settings, message),
+                )
             except discord.HTTPException as exc:
                 log.warning(
                     "Failed to send vault reminder to %s: %s",

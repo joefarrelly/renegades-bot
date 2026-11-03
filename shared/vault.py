@@ -220,6 +220,24 @@ def world_activity_count(vault) -> int:
     )
 
 
+def vault_row_progress(vault) -> list[tuple[str, int, tuple[int, ...]]]:
+    """Per-row (name, activity count, slot thresholds) for one WeeklyVault row, in the Great
+    Vault's own Raid/Dungeon/World order. The M+ count is ranked_mplus_row's length, so a
+    keystone's residual Mythic encounter record isn't counted twice, matching /checks/' Vault tab.
+    """
+    mplus_row = ranked_mplus_row(vault.mplus_runs or [], vault.dungeon_clears or [])
+    return [
+        ("Raid", len(vault.raid_kills or []), RAID_SLOT_THRESHOLDS),
+        ("Dungeon", len(mplus_row), MPLUS_SLOT_THRESHOLDS),
+        ("World", world_activity_count(vault), WORLD_SLOT_THRESHOLDS),
+    ]
+
+
+def slots_filled(count: int, thresholds: tuple[int, ...]) -> int:
+    """How many of a row's slots `count` activities unlock."""
+    return sum(1 for t in thresholds if count >= t)
+
+
 def vault_option_count(vault) -> int:
     """Total Great Vault reward slots unlocked this week across Raid/M+/World (0-9) for one
     WeeklyVault row: the same underlying count /checks/'s "Options" column caps display at
@@ -227,14 +245,10 @@ def vault_option_count(vault) -> int:
     against that target. M+ slot count includes both real keystone runs and Heroic/Normal/
     Mythic-0 dungeon clears (see ranked_mplus_row): any of the 3 slots can be filled by either.
     """
-    raid_filled = sum(
-        1 for t in RAID_SLOT_THRESHOLDS if len(vault.raid_kills or []) >= t
+    return sum(
+        slots_filled(count, thresholds)
+        for _, count, thresholds in vault_row_progress(vault)
     )
-    mplus_row_count = len(vault.mplus_runs or []) + len(vault.dungeon_clears or [])
-    mplus_filled = sum(1 for t in MPLUS_SLOT_THRESHOLDS if mplus_row_count >= t)
-    world_count = world_activity_count(vault)
-    world_filled = sum(1 for t in WORLD_SLOT_THRESHOLDS if world_count >= t)
-    return raid_filled + mplus_filled + world_filled
 
 
 def current_week_start(now: datetime | None = None) -> date:
