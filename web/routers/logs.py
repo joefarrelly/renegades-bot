@@ -3,7 +3,7 @@ Importing and deleting a report stay `require_super_admin`.
 
 Navigation is list of ingested reports (title, zone, owner, date) -> pulls-as-cards within a
 report (kill/wipe badge, wipe % via `Fight.fight_percentage`) -> per-pull review page, tabbed
-Summary/Details/Player/Buffs/Positions (Summary is the default tab on opening a pull).
+Summary/Details/Player/Defensives/Avoidable/Buffs/Mechanics/Positions (Summary is the default tab on opening a pull).
 
 Pull numbers shown in both the report's pull-card grid and the per-pull page header
 (`_boss_pull_numbers`) are scoped per boss+difficulty (Pull 1/2 on one boss, then Pull 1 again on
@@ -69,6 +69,16 @@ see their whole-fight chronological ability-usage timeline (any `TrackedAbility`
 cooldowns/potions/interrupts/dispels, not just around a death), their avoidable-damage hits, and
 their death card if they died. All computed live per request from `FightRawEvents`, not stored on
 `Fight.analysis` (see `_fight_view_context`).
+
+Defensives tab
+--------------
+Every roster member's personal defensive and external presses this pull, one row per player,
+grouped Tanks/Healers/DPS from WCL's own role buckets in `player_details` (`_defensive_groups`).
+Same per-player timeline the Player tab shows, filtered to the `defensive`/`external`
+`TrackedAbility` kinds, so the whole raid's defensive usage reads at a glance instead of one
+raider at a time. Players who pressed nothing still get a row saying so, and a player who died
+shows their death time, since a press (or lack of one) only means something relative to that.
+Whole-fight like the Player tab: not truncated by "Ignore after N deaths".
 
 Avoidable tab
 -------------
@@ -2715,7 +2725,42 @@ async def fight_detail(
     )
 
 
-_LAZY_FIGHT_TABS = ("details", "player", "avoidable", "mechanics")
+_LAZY_FIGHT_TABS = ("details", "player", "defensives", "avoidable", "mechanics")
+_DEFENSIVE_ROLE_GROUPS = (("tanks", "Tanks"), ("healers", "Healers"), ("dps", "DPS"))
+_DEFENSIVE_KINDS = ("defensive", "external")
+
+
+def _defensive_groups(
+    player_details: dict | list, character_data: dict[int, dict]
+) -> list[dict]:
+    """The Defensives tab's rows: each WCL role bucket (empty ones dropped) with its players
+    sorted by name, each carrying only their defensive/external presses from the Player tab's
+    `character_data` timeline, plus their death time (None if they survived).
+    """
+    if not isinstance(player_details, dict):
+        return []
+    actor_lookup = build_actor_lookup(actors_from_player_details(player_details))
+    groups = []
+    for role_key, label in _DEFENSIVE_ROLE_GROUPS:
+        players = []
+        for player in sorted(player_details.get(role_key, []), key=lambda p: p["name"]):
+            cdata = character_data.get(player["id"], {})
+            death = cdata.get("death")
+            players.append(
+                {
+                    "name": player["name"],
+                    "class": actor_lookup[player["id"]]["class"],
+                    "presses": [
+                        item
+                        for item in cdata.get("timeline", [])
+                        if item["kind"] in _DEFENSIVE_KINDS
+                    ],
+                    "death_ms": death["timestamp_ms"] if death else None,
+                }
+            )
+        if players:
+            groups.append({"label": label, "players": players})
+    return groups
 
 
 @router.get("/{report_id}/fights/{pull_number}/tab/{tab}", response_class=HTMLResponse)
@@ -2728,7 +2773,8 @@ async def fight_tab(
     session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_officer),
 ) -> HTMLResponse:
-    """Lazy-loaded body of one heavy tab (Details/Player/Avoidable/Mechanics) on the pull page.
+    """Lazy-loaded body of one heavy tab (Details/Player/Defensives/Avoidable/Mechanics) on the
+    pull page.
 
     fight.html renders only the Summary tab plus stubs; the browser fetches each other tab's
     fragment on first open, the same pattern the Buffs and Positions tabs already use. A heavy
@@ -2745,13 +2791,22 @@ async def fight_tab(
     )
     if fight is None:
         raise HTTPException(status_code=404, detail="Fight not found")
+    context = await _fight_view_context(fight, session, max_deaths=max_deaths)
+    if tab == "defensives":
+        context["defensive_groups"] = (
+            _defensive_groups(
+                fight.raw_events.player_details, context["character_data"]
+            )
+            if fight.raw_events
+            else []
+        )
     return templates.TemplateResponse(
         f"logs/_fight_tab_{tab}.html",
         {
             "request": request,
             "class_colors": CLASS_COLORS,
             "fight": fight,
-            **(await _fight_view_context(fight, session, max_deaths=max_deaths)),
+            **context,
         },
     )
 
