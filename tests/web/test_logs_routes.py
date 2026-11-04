@@ -27,6 +27,7 @@ from shared.models import (
     FightRawEvents,
     Season,
     Tier,
+    TrackedAbility,
     WarcraftLogsReport,
 )
 from web.deps import get_session, require_officer, require_super_admin
@@ -146,7 +147,7 @@ async def test_fight_tab_fragments_render(session: AsyncSession) -> None:
     # exercises the mechanics-context body (see the module docstring's MissingGreenlet note).
     report = await _make_report_with_pull(session, with_raw_events=True)
     async with _client(session) as client:
-        for tab in ("details", "player", "avoidable", "mechanics"):
+        for tab in ("details", "player", "defensives", "avoidable", "mechanics"):
             resp = await client.get(
                 f"/logs/{report.id}/fights/1/tab/{tab}?max_deaths=3"
             )
@@ -613,6 +614,99 @@ async def test_latest_shows_per_boss_pull_number(
             resp = await client.get(f"/logs/{report.id}/{path}")
             assert resp.status_code == 200, path
             assert "Pull 2 &middot; Heroic" in resp.text, path
+
+
+async def test_fight_tab_defensives_lists_presses_by_role(
+    session: AsyncSession,
+) -> None:
+    # Uniquely-named TrackedAbility rows, so whatever the dev DB already tracks can't collide.
+    uniq = str(abs(hash(object())) % 10**9)
+    wall, guard, burst = f"Wall {uniq}", f"Guard {uniq}", f"Burst {uniq}"
+    session.add_all(
+        [
+            TrackedAbility(name=wall, wow_class="Warrior", kind="defensive"),
+            TrackedAbility(name=guard, wow_class="Paladin", kind="external"),
+            TrackedAbility(name=burst, wow_class="Warrior", kind="dps"),
+        ]
+    )
+    report = await _make_report_with_pull(session, with_raw_events=False)
+    fight = await session.scalar(select(Fight).where(Fight.report_id == report.id))
+    assert fight is not None
+    fight.analysis = {
+        "deaths": [
+            {
+                "player": "Tankguy",
+                "class": "Warrior",
+                "timestamp_ms": 95_000,
+                "killing_ability_name": "Smash",
+                "killing_ability_id": 1,
+                "killing_ability_icon": None,
+            }
+        ]
+    }
+
+    def cast(source_id: int, name: str, ts: int) -> dict:
+        return {
+            "sourceID": source_id,
+            "ability_name": name,
+            "timestamp": ts,
+            "type": "cast",
+        }
+
+    session.add(
+        FightRawEvents(
+            fight_id=fight.id,
+            deaths=[],
+            damage_taken=[],
+            casts=[
+                cast(1, wall, 65_000),
+                cast(1, burst, 10_000),
+                cast(2, guard, 30_000),
+            ],
+            buffs=[],
+            healing=[],
+            player_details={
+                "tanks": [{"id": 1, "name": "Tankguy", "type": "Warrior"}],
+                "healers": [{"id": 2, "name": "Healgal", "type": "Paladin"}],
+                "dps": [{"id": 3, "name": "Idlemage", "type": "Mage"}],
+            },
+            debuffs=[],
+            boss_casts=[],
+            interrupts=[],
+        )
+    )
+    await session.flush()
+
+    async with _client(session) as client:
+        resp = await client.get(f"/logs/{report.id}/fights/1/tab/defensives")
+    assert resp.status_code == 200
+    html = resp.text
+    assert html.index("Tanks") < html.index("Healers") < html.index("DPS")
+    assert "1:05" in html and wall in html
+    assert "Died 1:35" in html
+    assert guard in html and "(External)" in html
+    assert burst not in html
+    assert html.count("No defensives used") == 1
+
+
+def test_defensive_groups_handles_filler_roster_and_drops_empty_roles() -> None:
+    assert logs._defensive_groups([], {}) == []
+    groups = logs._defensive_groups(
+        {"tanks": [], "dps": [{"id": 7, "name": "Solo", "type": "DeathKnight"}]}, {}
+    )
+    assert groups == [
+        {
+            "label": "DPS",
+            "players": [
+                {
+                    "name": "Solo",
+                    "class": "Death Knight",
+                    "presses": [],
+                    "death_ms": None,
+                }
+            ],
+        }
+    ]
 
 
 async def test_fight_tab_unknown_tab_404(session: AsyncSession) -> None:

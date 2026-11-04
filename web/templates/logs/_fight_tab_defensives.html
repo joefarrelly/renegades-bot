@@ -1,0 +1,35 @@
+{% from "logs/_fight_macros.html" import mmss, ability_link with context %}
+{% if not defensive_groups %}
+<p class="text-gray-400 text-sm">No roster data for this pull.</p>
+{% else %}
+{% for group in defensive_groups %}
+<section class="mb-8">
+  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h2>
+  <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
+    {% for p in group.players %}
+    <div class="flex items-start gap-3 px-3 py-2 text-sm">
+      <div class="w-40 shrink-0">
+        <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>
+        {% if p.death_ms is not none %}
+        <span class="block text-xs text-red-400">Died {{ mmss(p.death_ms) }}</span>
+        {% endif %}
+      </div>
+      {% if not p.presses %}
+      <span class="text-gray-400">No defensives used</span>
+      {% else %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for item in p.presses %}
+        <span class="flex items-center gap-1 text-xs px-2 py-1 rounded bg-gray-900 border border-gray-800 text-gray-300">
+          {{ mmss(item.timestamp_ms) }}
+          {{ ability_link(item.icon, item.ability_id, item.name) }}
+          {% if item.kind == 'external' %}<span class="text-gray-400">(External)</span>{% endif %}
+        </span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+{% endif %}
