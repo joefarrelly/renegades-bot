@@ -110,7 +110,14 @@
         Sync Discord tags
       </button>
     </form>
-    <form method="post" action="/admin/sync/reanalyze" data-fetch>
+    <form method="post" action="/admin/sync/reanalyze" class="flex gap-2" data-fetch>
+      <select name="report_id" aria-label="Reports to reanalyze"
+        class="w-64 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-600">
+        <option value="">All reports</option>
+        {% for report in reanalyze_reports %}
+        <option value="{{ report.id }}">{{ report.start_time.strftime("%a %d %b") }}: {{ report.title }}</option>
+        {% endfor %}
+      </select>
       <button type="submit" data-loading="Starting&hellip;"
         class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
         Reanalyze fights

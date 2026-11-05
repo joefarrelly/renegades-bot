@@ -787,3 +787,51 @@ async def test_delete_report_removes_pulls_with_positions_and_ability_usage(
         assert count == 0, model.__name__
     await session.refresh(report)
     assert report.ignored is True
+
+
+def _occurrence(number: int, break_times: list[int], tethered: list[str]) -> dict:
+    return {
+        "occurrence": number,
+        "sides": [{"players": [{"player": name} for name in tethered]}],
+        "batches": [{"snaps": [{"timestamp_ms": ts} for ts in break_times]}],
+    }
+
+
+def test_tether_defensive_windows_keeps_presses_ten_seconds_either_side() -> None:
+    def press(ts: int) -> dict:
+        return {"timestamp_ms": ts, "kind": "defensive", "name": f"at {ts}"}
+
+    groups = [
+        {
+            "label": "DPS",
+            "players": [
+                {
+                    "name": "Snapper",
+                    "presses": [press(t) for t in (89_999, 90_000, 125_000, 125_001)],
+                },
+                {"name": "Bystander", "presses": [press(5_000)]},
+            ],
+        }
+    ]
+    windows = logs._tether_defensive_windows(
+        [
+            _occurrence(1, [115_000, 100_000], ["Snapper"]),
+            _occurrence(2, [], ["Bystander"]),
+        ],
+        groups,
+    )
+
+    assert len(windows) == 1
+    window = windows[0]
+    assert (window["start_ms"], window["end_ms"]) == (90_000, 125_000)
+    assert (window["first_break_ms"], window["last_break_ms"]) == (100_000, 115_000)
+    snapper, bystander = window["groups"][0]["players"]
+    assert [p["timestamp_ms"] for p in snapper["presses"]] == [90_000, 125_000]
+    assert snapper["tethered"] and not bystander["tethered"]
+    assert bystander["presses"] == []
+    assert len(groups[0]["players"][0]["presses"]) == 4
+
+
+def test_tether_defensive_windows_clamps_start_to_pull_start() -> None:
+    windows = logs._tether_defensive_windows([_occurrence(1, [3_000], [])], [])
+    assert windows[0]["start_ms"] == 0

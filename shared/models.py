@@ -927,7 +927,7 @@ class Fight(Base):
     # Computed JSON (deaths with damage/heal/absorb/buff timeline, raid cooldown usage, potion
     # usage, per-death cooldown/consumable status) derived from FightRawEvents via
     # bot/wcl_analysis.py:analyze_fight(). Recomputable at any time with no WCL API calls, since
-    # the raw events are already stored: bot/wcl_reanalyze.py:reanalyze_all_fights() (CLI wrapper
+    # the raw events are already stored: bot/wcl_reanalyze.py:reanalyze_fights() (CLI wrapper
     # scripts/reanalyze_fights.py, --current-season-only flag). Runs automatically nightly over
     # the full history as part of the 1am UTC loop in bot/cogs/sync_kills.py, and whenever a
     # TrackedAbility/RequiredBuffGroup is added/edited/deleted in /settings/ -- that auto-trigger
@@ -1134,9 +1134,10 @@ class FightAbilityUsage(Base):
     dominated by verbose per-death hit-by-hit timelines this view doesn't need, confirmed to
     average ~400KB/fight) so that view stays cheap regardless of how many pulls a boss has.
 
-    Populated as a side effect of `bot/wcl_reanalyze.py:reanalyze_all_fights()`: the same
-    nightly (1am UTC) and TrackedAbility-CRUD-triggered pass that already recomputes
-    `Fight.analysis` from `FightRawEvents.casts`, so no separate job or trigger is needed.
+    Written at ingest time right after each new pull is committed
+    (`bot/wcl_reanalyze.py:write_ability_usage`), then rewritten by every
+    `bot/wcl_reanalyze.py:reanalyze_fights()` pass (nightly 1am UTC, TrackedAbility-CRUD-triggered,
+    and /admin/'s button) alongside `Fight.analysis`.
     """
 
     __tablename__ = "fight_ability_usage"

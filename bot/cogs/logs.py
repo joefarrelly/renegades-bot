@@ -43,11 +43,17 @@ exceptions, not just httpx.HTTPError.
 Raw WCL events are stored in FightRawEvents separately from the computed Fight.analysis, so
 analysis logic (bot/wcl_analysis.py, bot/tracked_abilities.py) can be changed and reapplied to
 already-ingested fights with no WCL API calls; see Fight.analysis and
-bot/wcl_reanalyze.py:reanalyze_all_fights(). Both that and
-scripts/backfill_damage_ability_names.py process rows in batches of BATCH_SIZE, each batch in its
-own session committed before the next is fetched, rather than loading the entire table into one
-session: confirmed via local benchmarking that holding every row's raw JSON blobs in memory at
-once on a full history scales into the multi-GB range and was getting OOM-killed on the VPS.
+bot/wcl_reanalyze.py:reanalyze_fights() (which processes one fight per session, see its
+module docstring for why). scripts/backfill_damage_ability_names.py processes rows in batches of
+BATCH_SIZE, each batch in its own session committed before the next is fetched, rather than
+loading the entire table into one session: holding every row's raw JSON blobs in memory at once
+on a full history scales into the multi-GB range and was getting OOM-killed on the VPS.
+
+FightAbilityUsage (the /logs/bosses/ consistency view's data) is written right after each poll's
+new pulls are committed (bot/wcl_reanalyze.py:write_ability_usage), not only by the nightly
+reanalyze, so a raid night shows up there as it's logged. It runs as a separate step after the
+commit, with any failure logged and swallowed, so it can never lose an ingested pull: the nightly
+reanalyze rewrites every fight's usage anyway and fills in anything missed.
 
 Defensive cooldown talent-gating uses TalentNode (Blizzard Game Data API talent-tree node id ->
 ability name, refreshed weekly via bot/wcl_talents.py:sync_talent_nodes(), folded into the daily
@@ -96,6 +102,7 @@ from bot.wcl_client import (
 )
 from bot.wcl_buffs import capture_buff_tables, missing_buffs_for_fight
 from bot.wcl_positions import capture_position_window
+from bot.wcl_reanalyze import write_ability_usage
 from bot.wcl_talents import load_talent_node_names, player_talents_from_details
 from shared.database import AsyncSessionLocal
 from shared.models import (
@@ -779,6 +786,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             boss = await _boss_for(boss_name)
             return boss.position_windows if boss else []
 
+        ingested_fight_ids: list[int] = []
         pull_number = pull_number_start
         for fight in new_fights:
             fight_start = fight["startTime"]
@@ -961,6 +969,7 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             )
             session.add(new_fight)
             await session.flush()
+            ingested_fight_ids.append(new_fight.id)
             session.add(
                 FightRawEvents(
                     fight_id=new_fight.id,
@@ -1019,6 +1028,13 @@ async def _ingest_report_data(client: httpx.AsyncClient, token: str, code: str) 
             pull_number += 1
 
         await session.commit()
+
+    try:
+        await write_ability_usage(ingested_fight_ids)
+    except Exception:
+        # Deliberately broad: the pulls above are already committed, and nothing in this
+        # optional follow-up step may break the poll. The nightly reanalyze fills it in.
+        log.exception("Writing FightAbilityUsage failed for report %s", code)
 
     log.info(
         "Ingested %d new fight(s) from report %s (%s)",
