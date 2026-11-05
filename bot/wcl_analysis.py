@@ -1069,7 +1069,13 @@ def dawn_crystal_violations(
 # Falls' Dawn Crystal (dawn_crystal_violations). Unlike that mechanic, both Malignant Shell and
 # Caustic Waves are boss-sourced, so they're already present in FightRawEvents.debuffs/
 # damage_taken -- no separate ingestion column needed.
-ULATEK_EGG_DEBUFF_NAME = "Malignant Shell"
+#
+# Mythic uses a differently named egg debuff, "Noxious Shell" (id 1307612), in place of Heroic/
+# Normal's "Malignant Shell" (id 1295360): confirmed 2026-11-05 against prod pulls that it behaves
+# the same (paired apply/remove, same-named ~1s self-damage ticks while held, removed at the
+# Spectral Coils deposit) and that a pull only ever carries one of the two. Mythic's mass waves
+# are smaller (8 eggs vs Heroic's 11-16), still above ULATEK_EGG_INTERMISSION_MIN_HOLDERS.
+ULATEK_EGG_DEBUFF_NAMES = frozenset({"Malignant Shell", "Noxious Shell"})
 ULATEK_EGG_DANGEROUS_ABILITY = "Caustic Waves"
 # Caustic Waves ticks roughly once a second while a target stands in it: confirmed against real
 # pulls. Consecutive same-player hits closer together than this are one continuous exposure, not
@@ -1096,6 +1102,18 @@ ULATEK_EGG_REMOVAL_GRACE_MS = 50
 # ULATEK_EGG_REMOVAL_GRACE_MS of the trigger. Comfortably above the observed real-trigger gaps
 # to their last tick (~300-900ms), comfortably below a deposit-then-later-trigger gap.
 ULATEK_EGG_TICK_CORROBORATION_WINDOW_MS = 1500
+
+
+def _egg_spans(
+    intervals: dict[tuple[int, str], list[tuple[int, int | None]]], target_id: int
+) -> list[tuple[int, int | None]]:
+    """This actor's egg-carry intervals under whichever ULATEK_EGG_DEBUFF_NAMES name the pull
+    uses (see build_debuff_intervals for the span shape)."""
+    return [
+        span
+        for name in ULATEK_EGG_DEBUFF_NAMES
+        for span in intervals.get((target_id, name), [])
+    ]
 
 
 def ulatek_egg_violations(
@@ -1127,12 +1145,11 @@ def ulatek_egg_violations(
     intervals = build_debuff_intervals(debuffs)
     tick_times_by_target: dict[int, list[int]] = defaultdict(list)
     for event in damage_taken:
-        if _ability_name(event) == ULATEK_EGG_DEBUFF_NAME:
+        if _ability_name(event) in ULATEK_EGG_DEBUFF_NAMES:
             tick_times_by_target[event["targetID"]].append(event["timestamp"])
 
     def _held_egg_at(target_id: int, ts: int) -> bool:
-        spans = intervals.get((target_id, ULATEK_EGG_DEBUFF_NAME), [])
-        for start, end in spans:
+        for start, end in _egg_spans(intervals, target_id):
             if start > ts:
                 continue
             if end is not None:
@@ -1349,7 +1366,7 @@ def _egg_apply_clusters(debuffs: list[dict[str, Any]]) -> list[list[dict[str, An
         (
             e
             for e in debuffs
-            if _ability_name(e) == ULATEK_EGG_DEBUFF_NAME
+            if _ability_name(e) in ULATEK_EGG_DEBUFF_NAMES
             and e.get("type") == "applydebuff"
         ),
         key=lambda e: e["timestamp"],
@@ -1464,7 +1481,7 @@ def _egg_deposit_count(
     lo, hi = window
     return sum(
         1
-        for start, end in intervals.get((target_id, ULATEK_EGG_DEBUFF_NAME), [])
+        for start, end in _egg_spans(intervals, target_id)
         if lo <= start <= hi and end is not None
     )
 
@@ -1692,7 +1709,7 @@ def ulatek_egg_outside_pickups(
     {player, class, pickups, deposits}; `deposits` is completed carry cycles (applied then
     removed), so pickups minus deposits is eggs still held at a death or the pull's end.
     """
-    if not any(_ability_name(e) == ULATEK_EGG_DEBUFF_NAME for e in debuffs):
+    if not any(_ability_name(e) in ULATEK_EGG_DEBUFF_NAMES for e in debuffs):
         return []
     name_by_id = {aid: a["name"] for aid, a in actor_lookup.items()}
     intermission_windows = [
@@ -1709,7 +1726,7 @@ def ulatek_egg_outside_pickups(
     }
     for (target_id, dname), spans in build_debuff_intervals(debuffs).items():
         name = name_by_id.get(target_id)
-        if dname != ULATEK_EGG_DEBUFF_NAME or name not in counts:
+        if dname not in ULATEK_EGG_DEBUFF_NAMES or name not in counts:
             continue
         for start, end in spans:
             if any(lo <= start <= hi for lo, hi in intermission_windows):
@@ -7156,7 +7173,7 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
             "title": "Ula'tek egg violations",
             "description": (
                 "Flags anyone hit by Caustic Waves while marked with the boss-applied "
-                '"Malignant Shell" debuff (carrying an egg): the hit both pops the egg and '
+                '"Malignant Shell" debuff ("Noxious Shell" on Mythic; carrying an egg): the hit both pops the egg and '
                 "spawns an add. Shown on the Mechanics tab."
             ),
         },
@@ -7174,10 +7191,10 @@ CUSTOM_BOSS_LOGIC: dict[str, list[dict[str, str]]] = {
             "title": "Egg pickups",
             "description": (
                 "Eggs are an everyone-helps mechanic, not an assignment. The intermission is "
-                "the one Malignant Shell wave where the raid physically splits into its two "
+                "the one egg-debuff wave where the raid physically splits into its two "
                 "teams (detected as the carriers' pickup positions separating into two blobs); "
                 "it shows each team's carriers with pickup and deposit counts, and who on each "
-                "team grabbed none. Every other Malignant Shell pickup -- the targeted use and "
+                "team grabbed none. Every other egg pickup -- the targeted use and "
                 "any mass wave that didn't split -- is counted per raider as 'outside "
                 "intermission'. Both counts also roll up per raider on the report summary page. "
                 "The split itself is the raid roster for Team 1 / Team 2, and the same names "

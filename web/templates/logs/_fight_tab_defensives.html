@@ -1,21 +1,21 @@
 {% from "logs/_fight_macros.html" import mmss, ability_link with context %}
-{% if not defensive_groups %}
-<p class="text-gray-400 text-sm">No roster data for this pull.</p>
-{% else %}
-{% for group in defensive_groups %}
-<section class="mb-8">
-  <h2 class="text-base font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h2>
+
+{% macro role_groups(groups, empty_text) %}
+{% for group in groups %}
+<section class="mb-6">
+  <h3 class="text-sm font-semibold text-gray-300 mb-2 uppercase tracking-wide">{{ group.label }}</h3>
   <div class="bg-gray-900 border border-gray-800 rounded-lg divide-y divide-gray-800">
     {% for p in group.players %}
     <div class="flex items-start gap-3 px-3 py-2 text-sm">
       <div class="w-40 shrink-0">
         <span style="color: {{ class_colors.get(p.class, '#ffffff') }}">{{ p.name }}</span>
+        {% if p.tethered %}<span class="block text-xs text-amber-400">Tethered</span>{% endif %}
         {% if p.death_ms is not none %}
         <span class="block text-xs text-red-400">Died {{ mmss(p.death_ms) }}</span>
         {% endif %}
       </div>
       {% if not p.presses %}
-      <span class="text-gray-400">No defensives used</span>
+      <span class="text-gray-400">{{ empty_text }}</span>
       {% else %}
       <div class="flex flex-wrap gap-1.5">
         {% for item in p.presses %}
@@ -32,4 +32,25 @@
   </div>
 </section>
 {% endfor %}
+{% endmacro %}
+
+{% if not defensive_groups %}
+<p class="text-gray-400 text-sm">No roster data for this pull.</p>
+{% else %}
+{% for window in tether_windows %}
+<section class="mb-10">
+  <h2 class="text-base font-semibold text-white mb-1">Tether breaks {{ window.occurrence }}</h2>
+  <p class="text-sm text-gray-400 mb-3">
+    {{ window.break_count }} break{{ 's' if window.break_count != 1 }} from
+    {{ mmss(window.first_break_ms) }} to {{ mmss(window.last_break_ms) }}.
+    Showing presses from {{ mmss(window.start_ms) }} to {{ mmss(window.end_ms) }}
+    (10s either side).
+  </p>
+  {{ role_groups(window.groups, "No defensives in this window") }}
+</section>
+{% endfor %}
+{% if tether_windows %}
+<h2 class="text-base font-semibold text-white mb-3">Whole pull</h2>
+{% endif %}
+{{ role_groups(defensive_groups, "No defensives used") }}
 {% endif %}
