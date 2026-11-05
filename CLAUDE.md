@@ -190,9 +190,9 @@ newly-finished pulls. Raw WCL events are stored in `FightRawEvents` separately f
 `Fight.analysis`, so analysis logic can be changed and reapplied to already-ingested fights with
 `python scripts/reanalyze_fights.py` — no WCL API calls, safe to run anytime.
 
-Whole-table backfill/reanalyze scripts batch in chunks (`BATCH_SIZE`) rather than loading
-everything into one session: the VPS has ~3.7GiB RAM plus a swapfile at `/swapfile`, and an
-unbatched full-history pass was getting OOM-killed there.
+Whole-table backfill scripts batch in chunks (`BATCH_SIZE`), and reanalyze goes one fight per
+session, rather than loading everything into one session: the VPS has ~3.7GiB RAM plus a
+swapfile at `/swapfile`, and a single heavy pull's raw JSON parses to several hundred MB.
 
 Implementation rationale lives in code, not here:
 - WCL API quirks and query constraints (event batching, `Buffs`/`Healing` volume, `hostilityType`,

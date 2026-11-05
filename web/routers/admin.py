@@ -56,7 +56,7 @@ normally the separate 1:10am UTC loop in `bot/cogs/sync_discord_tags.py`, run he
 `web/discord_client.py:fetch_all_guild_member_tags` (a paginated `GET /guilds/{id}/members` REST
 call) instead of that loop's gateway member cache, since the web process has no gateway
 connection. `/admin/sync/reanalyze` spawns the same background subprocess as everything else that
-triggers a reanalyze, since `reanalyze_all_fights()` is CPU-bound with no `await` in its per-fight
+triggers a reanalyze, since `reanalyze_fights()` is CPU-bound with no `await` in its per-fight
 loop and would otherwise block the web server for the whole pass.
 
 Droptimizer automation (experimental, gated by DROPTIMIZER_AUTOMATION_ENABLED)
@@ -295,6 +295,7 @@ from shared.models import (
     QeUpgradeFinderRun,
     QeUpgradeFinderSim,
     Raider,
+    WarcraftLogsReport,
     WowauditUploadRun,
     WowauditWishlistUpload,
 )
@@ -310,6 +311,8 @@ from web.wowaudit_client import (
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_real_super_admin)])
 templates = Jinja2Templates(directory="web/templates")
 log = logging.getLogger(__name__)
+
+REANALYZE_REPORT_CHOICES = 40
 
 
 def _ok(url: str, msg: str) -> str:
@@ -365,11 +368,22 @@ async def admin_index(
         select(WowauditUploadRun).order_by(WowauditUploadRun.id.desc()).limit(1)
     )
 
+    reanalyze_reports = list(
+        await session.scalars(
+            select(WarcraftLogsReport)
+            .where(
+                WarcraftLogsReport.ignored.is_(False), WarcraftLogsReport.fights.any()
+            )
+            .order_by(WarcraftLogsReport.start_time.desc())
+            .limit(REANALYZE_REPORT_CHOICES)
+        )
+    )
+
     app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
+        request,
         "admin/index.html",
         {
-            "request": request,
             "user": user,
             "officers": officers,
             "super_admin_email": settings.super_admin_email.lower(),
@@ -397,6 +411,7 @@ async def admin_index(
             if latest_wowaudit_run
             else [],
             "wowaudit_wishlist_preserve_days": app_settings.wowaudit_wishlist_preserve_days,
+            "reanalyze_reports": reanalyze_reports,
             "logs_import_enabled": app_settings.logs_import_enabled,
             "raid_bis_ingest_enabled": app_settings.raid_bis_ingest_enabled,
             "survey_responses_enabled": app_settings.survey_responses_enabled,
@@ -615,15 +630,38 @@ async def sync_discord_tags_now(
 @router.post("/sync/reanalyze")
 async def reanalyze_fights_now(
     background_tasks: BackgroundTasks,
+    report_id: str = Form(""),
+    session: AsyncSession = Depends(get_session),
     user: dict = Depends(require_real_super_admin),
 ) -> RedirectResponse:
-    """Spawns fight reanalysis as a subprocess rather than calling reanalyze_all_fights()
+    """Spawns fight reanalysis as a subprocess rather than calling reanalyze_fights()
     in-process, since that step is CPU-bound with no `await` in its per-fight loop and would
     otherwise block the web server for the whole pass.
+
+    `report_id` (the page's dropdown, blank = "All reports"; a str since FastAPI 422s a blank
+    value for an `int | None` form field) scopes it to one report, for
+    checking an analysis change against one raid night without waiting on the whole history.
+    Progress and the final count go to the web container's logs (see
+    spawn_reanalyze_subprocess), not back to this page.
     """
-    background_tasks.add_task(spawn_reanalyze_subprocess)
+    if not report_id:
+        background_tasks.add_task(spawn_reanalyze_subprocess)
+        scope = "all reports"
+    else:
+        report = (
+            await session.get(WarcraftLogsReport, int(report_id))
+            if report_id.lstrip("-").isdigit()
+            else None
+        )
+        if report is None:
+            raise HTTPException(
+                status_code=404, detail=f"No report with id {report_id!r}"
+            )
+        background_tasks.add_task(spawn_reanalyze_subprocess, report_id=report.id)
+        scope = report.title
     return RedirectResponse(
-        _ok("/admin/", "Fight reanalysis started in the background."), status_code=303
+        _ok("/admin/", f"Fight reanalysis ({scope}) started in the background."),
+        status_code=303,
     )
 
 

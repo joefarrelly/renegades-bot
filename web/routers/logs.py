@@ -78,6 +78,10 @@ Same per-player timeline the Player tab shows, filtered to the `defensive`/`exte
 `TrackedAbility` kinds, so the whole raid's defensive usage reads at a glance instead of one
 raider at a time. Players who pressed nothing still get a row saying so, and a player who died
 shows their death time, since a press (or lack of one) only means something relative to that.
+On Ula'tek, each Grasping Fangs occurrence also gets its own section above the whole-pull rows
+(`_tether_defensive_windows`): the same rows filtered to presses from TETHER_DEFENSIVE_WINDOW_MS
+before its first tether break to that long after its last, since the breaks stack Blight Vein on
+the whole raid and that's the stretch where defensive coverage matters.
 Whole-fight like the Player tab: not truncated by "Ignore after N deaths".
 
 Avoidable tab
@@ -2122,7 +2126,7 @@ async def report_boss_summary(
         "report": report,
         "max_deaths": max_deaths,
     }
-    return templates.TemplateResponse("logs/report_summary.html", context)
+    return templates.TemplateResponse(request, "logs/report_summary.html", context)
 
 
 @router.get("/{report_id}/summary/data", response_class=HTMLResponse)
@@ -2184,7 +2188,9 @@ async def report_boss_summary_data(
         "class_colors": CLASS_COLORS,
     }
     if not all_fights:
-        return templates.TemplateResponse("logs/_report_summary_content.html", context)
+        return templates.TemplateResponse(
+            request, "logs/_report_summary_content.html", context
+        )
 
     boss_pull_numbers = _boss_pull_numbers(all_fights)
 
@@ -2246,7 +2252,9 @@ async def report_boss_summary_data(
         )
 
     context["groups"] = groups
-    return templates.TemplateResponse("logs/_report_summary_content.html", context)
+    return templates.TemplateResponse(
+        request, "logs/_report_summary_content.html", context
+    )
 
 
 async def _buff_groups_for_boss(
@@ -2341,6 +2349,7 @@ async def logs_index(
     )
     app_settings = await get_app_settings(session)
     return templates.TemplateResponse(
+        request,
         "logs/index.html",
         {
             "request": request,
@@ -2455,6 +2464,7 @@ async def bosses_index(
     bosses = sorted(by_boss.values(), key=lambda b: b["sort_key"])
 
     return templates.TemplateResponse(
+        request,
         "logs/bosses.html",
         {
             "request": request,
@@ -2486,6 +2496,7 @@ async def boss_consistency(
             status_code=404, detail="No pulls ingested for this boss/difficulty"
         )
     return templates.TemplateResponse(
+        request,
         "logs/boss_consistency.html",
         {
             "request": request,
@@ -2670,6 +2681,7 @@ async def report_detail(
         raise HTTPException(status_code=404, detail="Report not found")
     fights = sorted(report.fights, key=lambda f: f.pull_number)
     return templates.TemplateResponse(
+        request,
         "logs/report.html",
         {
             "request": request,
@@ -2728,6 +2740,7 @@ async def fight_detail(
 _LAZY_FIGHT_TABS = ("details", "player", "defensives", "avoidable", "mechanics")
 _DEFENSIVE_ROLE_GROUPS = (("tanks", "Tanks"), ("healers", "Healers"), ("dps", "DPS"))
 _DEFENSIVE_KINDS = ("defensive", "external")
+TETHER_DEFENSIVE_WINDOW_MS = 10_000
 
 
 def _defensive_groups(
@@ -2761,6 +2774,54 @@ def _defensive_groups(
         if players:
             groups.append({"label": label, "players": players})
     return groups
+
+
+def _tether_defensive_windows(
+    grasping_fangs: list[dict], defensive_groups: list[dict]
+) -> list[dict]:
+    """One Defensives-tab section per Grasping Fangs occurrence with at least one break (see
+    grasping_fangs_timeline): `defensive_groups` with each player's presses cut down to
+    TETHER_DEFENSIVE_WINDOW_MS before the first break through that long after the last, and
+    `tethered` set on whoever held a tether that occurrence.
+    """
+    windows = []
+    for occ in grasping_fangs:
+        break_times = [s["timestamp_ms"] for b in occ["batches"] for s in b["snaps"]]
+        if not break_times:
+            continue
+        start = max(0, min(break_times) - TETHER_DEFENSIVE_WINDOW_MS)
+        end = max(break_times) + TETHER_DEFENSIVE_WINDOW_MS
+        tethered = {m["player"] for side in occ["sides"] for m in side["players"]}
+        groups = [
+            {
+                "label": group["label"],
+                "players": [
+                    {
+                        **player,
+                        "tethered": player["name"] in tethered,
+                        "presses": [
+                            item
+                            for item in player["presses"]
+                            if start <= item["timestamp_ms"] <= end
+                        ],
+                    }
+                    for player in group["players"]
+                ],
+            }
+            for group in defensive_groups
+        ]
+        windows.append(
+            {
+                "occurrence": occ["occurrence"],
+                "first_break_ms": min(break_times),
+                "last_break_ms": max(break_times),
+                "break_count": len(break_times),
+                "start_ms": start,
+                "end_ms": end,
+                "groups": groups,
+            }
+        )
+    return windows
 
 
 @router.get("/{report_id}/fights/{pull_number}/tab/{tab}", response_class=HTMLResponse)
@@ -2800,7 +2861,11 @@ async def fight_tab(
             if fight.raw_events
             else []
         )
+        context["tether_windows"] = _tether_defensive_windows(
+            context["grasping_fangs_timeline"], context["defensive_groups"]
+        )
     return templates.TemplateResponse(
+        request,
         f"logs/_fight_tab_{tab}.html",
         {
             "request": request,
@@ -2897,6 +2962,7 @@ async def fight_buffs(
         else None
     )
     return templates.TemplateResponse(
+        request,
         "logs/_buffs.html",
         {
             "request": request,
@@ -2965,6 +3031,7 @@ async def fight_positions(
             await session.commit()
 
     return templates.TemplateResponse(
+        request,
         "logs/_positions.html",
         {
             "request": request,

@@ -5686,3 +5686,50 @@ def test_twin_fangs_broodling_waves_ambiguous_spot_only_flags_its_candidate_zone
     assert (left["zone_number"], left["number_uncertain"]) == (2, True)
     assert right["zone"] not in ambiguous["candidate_zones"]
     assert right["number_uncertain"] is False
+
+
+def _as_mythic_egg(events: list[dict]) -> list[dict]:
+    """The same events under Mythic's egg debuff name (see ULATEK_EGG_DEBUFF_NAMES)."""
+    return [
+        {**e, "ability_name": "Noxious Shell"}
+        if e.get("ability_name") == "Malignant Shell"
+        else e
+        for e in events
+    ]
+
+
+def test_ulatek_egg_violations_recognises_mythic_debuff() -> None:
+    actor_lookup = build_actor_lookup(ACTORS)
+    closed = _as_mythic_egg(_egg_debuff(1, applied=1000, removed=10000))
+    assert (
+        len(ulatek_egg_violations([_egg_hit(1, 5000)], closed, [], actor_lookup)) == 1
+    )
+
+    # An open interval is corroborated by Noxious Shell's own self-damage tick.
+    open_interval = _as_mythic_egg(_egg_debuff(1, applied=1000, removed=None))
+    ticks = _as_mythic_egg([_egg_tick(1, 4500)])
+    violations = ulatek_egg_violations(
+        ticks, open_interval, [_egg_death(1, 5000)], actor_lookup
+    )
+    assert [v["died"] for v in violations] == [True]
+
+
+def test_ulatek_egg_pickups_recognises_mythic_debuff() -> None:
+    debuffs = _as_mythic_egg(
+        [_egg_apply(1, 10_000), _egg_remove(1, 20_000)]
+        + [_egg_apply(tid, 200_000 + tid) for tid in range(1, 7)]
+        + [_egg_remove(tid, 200_020 + tid) for tid in range(1, 7)]
+    )
+    intermissions = ulatek_egg_pickups(
+        debuffs,
+        _split_egg_positions(200_000),
+        {},
+        EGG_PICKUP_ACTOR_LOOKUP,
+        EGG_PICKUP_ROSTER,
+    )
+    assert len(intermissions) == 1
+    assert intermissions[0]["helped"] == 6
+    outside = ulatek_egg_outside_pickups(
+        debuffs, intermissions, EGG_PICKUP_ACTOR_LOOKUP, EGG_PICKUP_ROSTER
+    )
+    assert {o["player"]: o["pickups"] for o in outside}["Ann"] == 1

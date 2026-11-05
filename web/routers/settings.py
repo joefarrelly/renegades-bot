@@ -130,7 +130,7 @@ officers don't need to add the ability before importing.
 Adding/editing/deleting/bulk-adding a `TrackedAbility`, or importing cooldowns, auto-triggers a
 reanalyze in the background (`bot/wcl_reanalyze.py:spawn_reanalyze_subprocess`, spawning
 `scripts/reanalyze_fights.py` as a separate OS process rather than calling
-`reanalyze_all_fights()` in-process, since that loop is pure CPU-bound Python with no `await`
+`reanalyze_fights()` in-process, since that loop is pure CPU-bound Python with no `await`
 inside it and would otherwise block the web server's event loop for the whole pass) so the change
 applies to already-ingested pulls immediately. The tab also has a smaller Required Buff Groups
 CRUD section (label + comma-separated spell IDs), same inline-edit card pattern.

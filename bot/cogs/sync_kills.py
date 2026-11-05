@@ -19,7 +19,7 @@ from bot.blizzard import (
 from bot.config import settings
 from bot.loop_guard import keep_loop_alive
 from bot.wcl_phases import sync_boss_example_phases
-from bot.wcl_reanalyze import reanalyze_all_fights
+from bot.wcl_reanalyze import reanalyze_fights
 from bot.wcl_talents import sync_talent_nodes
 from shared.database import AsyncSessionLocal
 from shared.models import (
@@ -302,7 +302,7 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
     wowaudit_id, rather than only ever refreshing when an officer clicks /raid/'s manual Sync
     button. Safe to call outside the scheduled loop (see the "Run nightly sync now" admin trigger
     in web/routers/admin.py) since it only awaits I/O-bound steps directly:
-    reanalyze_all_fights() is CPU-bound with no `await` in its per-fight loop, so this is only
+    reanalyze_fights() is CPU-bound with no `await` in its per-fight loop, so this is only
     called directly from the bot process, never from a web request handler (see
     bot.wcl_reanalyze.spawn_reanalyze_subprocess for the web-safe equivalent).
     """
@@ -329,7 +329,7 @@ async def run_nightly_sync(include_talents: bool = False) -> None:
 
     # DB-only, no WCL/Blizzard API calls: picks up any TrackedAbility icons self-healed
     # since the last run and backfills them onto already-ingested pulls.
-    updated, skipped = await reanalyze_all_fights()
+    updated, skipped = await reanalyze_fights()
     log.info("Fight reanalysis: %d updated, %d skipped", updated, skipped)
 
 
