@@ -5,6 +5,7 @@ from web.routers.checks import (
     _crest_cell,
     _crest_cells,
     _season_week_numbers,
+    _socket_cell,
     _upgrade_cell,
     _venomforged_cell,
 )
@@ -143,6 +144,55 @@ def test_venomforged_cell_drops_slots_already_at_exempt_item_level() -> None:
 def test_venomforged_cell_none_without_synced_gear() -> None:
     assert _venomforged_cell([]) is None
     assert _venomforged_cell([_gear("head", False)]) is None
+
+
+def _sockets(slot: str, socket_count: int | None) -> SimpleNamespace:
+    return SimpleNamespace(slot=slot, socket_count=socket_count)
+
+
+FULLY_SOCKETED = [
+    _sockets("head", 1),
+    _sockets("neck", 2),
+    _sockets("wrist", 1),
+    _sockets("waist", 1),
+    _sockets("finger1", 1),
+    _sockets("finger2", 1),
+]
+
+
+def test_socket_cell_fully_socketed_is_seven_of_seven() -> None:
+    assert _socket_cell(FULLY_SOCKETED) == {"done": 7, "total": 7, "missing": ""}
+
+
+def test_socket_cell_lists_short_slots_including_partial_neck() -> None:
+    rows = [
+        _sockets("head", 0),
+        _sockets("neck", 1),
+        _sockets("wrist", 1),
+        _sockets("finger1", 1),
+        _sockets("finger2", 1),
+    ]
+    assert _socket_cell(rows) == {
+        "done": 4,
+        "total": 7,
+        "missing": "Head, Neck, Waist",
+    }
+
+
+def test_socket_cell_extra_sockets_do_not_cover_missing_ones() -> None:
+    rows = [
+        _sockets("head", 0),
+        _sockets("neck", 3),
+        _sockets("chest", 2),
+        *FULLY_SOCKETED[2:],
+    ]
+    assert _socket_cell(rows)["done"] == 6
+
+
+def test_socket_cell_none_until_socket_counts_synced() -> None:
+    assert _socket_cell([]) is None
+    assert _socket_cell([_sockets("head", None), _sockets("neck", None)]) is None
+    assert _socket_cell([_sockets("chest", 3)]) is None
 
 
 def test_crest_cell_uncapped_week_is_capped_whatever_the_total() -> None:

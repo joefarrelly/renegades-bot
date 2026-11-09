@@ -194,3 +194,18 @@ async def test_equipment_venomforged_read_from_item_subtitle() -> None:
         "TRINKET_1": False,
         "TRINKET_2": False,
     }
+
+
+async def test_equipment_socket_count_includes_empty_sockets() -> None:
+    neck = _equipped("NECK", None)
+    neck["sockets"] = [{"item": {"id": 5}}, {"socket_type": {"type": "PRISMATIC"}}]
+    payload = {"equipped_items": [neck, _equipped("HEAD", None)]}
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    )
+    items = await fetch_character_equipment_full(client, "token", "realm", "Name")
+    assert {item["slot"]: item["socket_count"] for item in items} == {
+        "NECK": 2,
+        "HEAD": 0,
+    }
+    assert items[0]["gem_ids"] == [5]
