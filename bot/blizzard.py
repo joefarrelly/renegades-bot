@@ -126,7 +126,8 @@ async def fetch_character_equipment_full(
     """Returns this character's equipped items, each as {"slot": <Blizzard slot enum, e.g.
     "MAIN_HAND"/"FINGER_1">, "item_id": <int>, "name": <str>, "item_level": <int | None>,
     "tier": <bool>, "bonus_ids": <list[int]>, "gem_ids": <list[int]>,
-    "enchant_id": <int | None>, "venomforged": <bool>}. Used by both the nightly RaiderCurrentGear sync (item_id/name/
+    "enchant_id": <int | None>, "venomforged": <bool>, "socket_count": <int>}. Used by both the
+    nightly RaiderCurrentGear sync (item_id/name/
     item_level/tier) and SimC profile generation (bonus_ids/gem_ids/enchant_id, needed for an
     accurate sim: see shared/simc_profile.py), so both read off one Blizzard call instead of
     two. `name` comes straight off the equipment response (confirmed
@@ -143,6 +144,10 @@ async def fetch_character_equipment_full(
     reliable signal: no bonus id is shared by every upgraded item (a crafted off hand carries a
     completely different bonus list), and "Venomcursed" in the same subtitle is an item property
     present both before and after the upgrade, not the upgrade itself.
+
+    `socket_count` is the length of the item's `sockets` array, which has one entry per real
+    socket (innate or bonus-granted), with an `"item"` key only once filled, so it counts empty
+    sockets too. Unlike a bonus-id lookup it also catches a crafted item's innate socket.
     """
     url = _EQUIPMENT_URL.format(
         region=settings.bnet_region,
@@ -177,6 +182,7 @@ async def fetch_character_equipment_full(
                 else None,
                 "venomforged": "Venomforged"
                 in entry.get("name_description", {}).get("display_string", ""),
+                "socket_count": len(entry.get("sockets", [])),
             }
         )
     return items

@@ -208,6 +208,7 @@ async def sync_raider_gear_and_profile(
         existing.gem_ids = entry["gem_ids"]
         existing.enchant_id = entry["enchant_id"]
         existing.venomforged = entry["venomforged"]
+        existing.socket_count = entry["socket_count"]
         existing.updated_at = now
         items_touched += 1
 

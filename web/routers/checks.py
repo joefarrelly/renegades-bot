@@ -57,14 +57,16 @@ green regardless from the week the season's `Season.crests_uncapped_date` falls 
 `/settings/`, see `shared.vault.crests_uncapped`). Not on `/checks/vault/history`, and not yet part
 of `meets_requirement`.
 
-Three current-gear lines, all from today's `RaiderCurrentGear` rather than any weekly data
+Four current-gear lines, all from today's `RaiderCurrentGear` rather than any weekly data
 (they're a current gear state, not per-week progress), each green once complete and red
 otherwise: a "Venomforged x/5" count under the name (`_venomforged_cell`) of how many
 `VENOMFORGED_SLOTS` items have the Venomforged upgrade (out of 4 for a raider with no off hand,
 and one fewer per slot holding a `VENOMFORGED_EXEMPT_ITEM_LEVEL`+ item, which outranks a
 Venomforged one and can't itself be Venomforged),
 and a "Gear" column between the name and the row labels with the Gear tab's upgrades-left and
-non-Myth counts (`_upgrade_summaries`, see the Gear tab section below). Informational only, not
+non-Myth counts (`_upgrade_summaries`, see the Gear tab section below) plus an "x/7 sockets" count
+(`_socket_cell`) against `SOCKET_TARGETS` (Fazzbloom's fully-socketed slots), with the short
+slots in a hover tooltip. Informational only, not
 part of `meets_requirement`. A "Missing Venomforged only" toggle filters on it client-side the same
 way "Show missing only" filters on `meets_requirement` (`data-venomforged-done` on each row); with
 both on, only raiders missing both stay visible. A raider with no synced gear counts as not done,
@@ -252,6 +254,18 @@ VENOMFORGED_SLOTS = ("neck", "trinket1", "trinket2", "main_hand", "off_hand")
 # An item at or above this item level is already higher than any Venomforged item and can't be
 # Venomforged itself, so its slot drops out of the Venomforged count. Bump each season.
 VENOMFORGED_EXEMPT_ITEM_LEVEL = 344
+
+# RaiderCurrentGear slot -> sockets every raider is expected to have there, matching Fazzbloom's
+# fully-socketed gear as of 2026-11-09 (live Blizzard equipment call). Bump if a new season adds
+# socket sources.
+SOCKET_TARGETS = {
+    "head": 1,
+    "neck": 2,
+    "wrist": 1,
+    "waist": 1,
+    "finger1": 1,
+    "finger2": 1,
+}
 
 # RaiderCurrentGear slot slug -> display name, in paperdoll order (the non-Myth tooltip's order).
 _SLOT_LABELS = {
@@ -536,18 +550,49 @@ def _venomforged_cell(gear_rows: list[RaiderCurrentGear]) -> dict | None:
     return {"done": done, "total": len(countable)}
 
 
-async def _venomforged_cells(
+def _socket_cell(gear_rows: list[RaiderCurrentGear]) -> dict | None:
+    """Sockets across SOCKET_TARGETS' slots, out of the target total, each slot capped at its
+    target so a spare socket elsewhere can't hide a missing one. An unsynced slot counts as 0
+    sockets. `missing` names the short slots ("Head, Neck") for the hover tooltip. None until at
+    least one target slot has a synced `socket_count`, so rows synced before that column existed
+    show nothing rather than a misleading "0/7".
+    """
+    counts = {
+        row.slot: row.socket_count
+        for row in gear_rows
+        if row.slot in SOCKET_TARGETS and row.socket_count is not None
+    }
+    if not counts:
+        return None
+    done = 0
+    missing = []
+    for slot, target in SOCKET_TARGETS.items():
+        have = min(counts.get(slot, 0), target)
+        done += have
+        if have < target:
+            missing.append(_SLOT_LABELS[slot])
+    return {
+        "done": done,
+        "total": sum(SOCKET_TARGETS.values()),
+        "missing": ", ".join(missing),
+    }
+
+
+async def _current_gear_cells(
     session: AsyncSession, raider_ids: list[int]
-) -> dict[int, dict | None]:
+) -> tuple[dict[int, dict | None], dict[int, dict | None]]:
+    """Per raider: (_venomforged_cell, _socket_cell), off one RaiderCurrentGear query."""
     rows_by_raider: dict[int, list[RaiderCurrentGear]] = {rid: [] for rid in raider_ids}
     for row in await session.scalars(
         select(RaiderCurrentGear).where(
             RaiderCurrentGear.raider_id.in_(raider_ids),
-            RaiderCurrentGear.slot.in_(VENOMFORGED_SLOTS),
+            RaiderCurrentGear.slot.in_({*VENOMFORGED_SLOTS, *SOCKET_TARGETS}),
         )
     ):
         rows_by_raider[row.raider_id].append(row)
-    return {rid: _venomforged_cell(rows) for rid, rows in rows_by_raider.items()}
+    venomforged = {rid: _venomforged_cell(rows) for rid, rows in rows_by_raider.items()}
+    sockets = {rid: _socket_cell(rows) for rid, rows in rows_by_raider.items()}
+    return venomforged, sockets
 
 
 def _active_raiders(session: AsyncSession):
@@ -586,7 +631,9 @@ async def _vault_context(session: AsyncSession) -> dict:
             select(WeeklyVault).where(WeeklyVault.week_start.in_(weeks))
         )
     }
-    venomforged_by_raider = await _venomforged_cells(session, [r.id for r in raiders])
+    venomforged_by_raider, sockets_by_raider = await _current_gear_cells(
+        session, [r.id for r in raiders]
+    )
     upgrades_by_raider = await _upgrade_summaries(session, [r.id for r in raiders])
 
     rows = []
@@ -608,6 +655,7 @@ async def _vault_context(session: AsyncSession) -> dict:
                 "venomforged": venomforged,
                 "venomforged_done": venomforged is not None
                 and venomforged["done"] == venomforged["total"],
+                "sockets": sockets_by_raider[raider.id],
                 "upgrades": upgrades_by_raider.get(raider.id),
                 "current_raid": raid_cells[0],
                 "current_mplus": mplus_cells[0],
