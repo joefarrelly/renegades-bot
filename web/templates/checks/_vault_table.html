@@ -53,7 +53,13 @@
             <span class="block mt-1.5 {{ 'text-green-400' if row.upgrades.non_myth == 0 else 'text-red-400' }}">
               <span {% if row.upgrades.non_myth_title %}data-tip="{{ row.upgrades.non_myth_title }}" class="cursor-help underline decoration-dotted underline-offset-2"{% endif %}>{{ row.upgrades.non_myth }} non-Myth</span>
             </span>
-            {% else %}
+            {% endif %}
+            {% if row.sockets %}
+            <span class="block {{ 'mt-1.5' if row.upgrades }} {{ 'text-green-400' if row.sockets.done == row.sockets.total else 'text-red-400' }}">
+              <span {% if row.sockets.missing %}data-tip="Missing: {{ row.sockets.missing }}" class="cursor-help underline decoration-dotted underline-offset-2"{% endif %}>{{ row.sockets.done }}/{{ row.sockets.total }} sockets</span>
+            </span>
+            {% endif %}
+            {% if not row.upgrades and not row.sockets %}
             <span class="text-gray-600">-</span>
             {% endif %}
           </td>

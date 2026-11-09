@@ -1660,6 +1660,11 @@ class RaiderCurrentGear(Base):
     bot/blizzard.py:fetch_character_equipment_full for how it's detected) drives the "Venomforged
     x/5" count under each raider's name on /checks/'s Vault tab. Only meaningful on the 5
     upgradeable slots (web/routers/checks.py:VENOMFORGED_SLOTS); false everywhere else.
+
+    `socket_count` is how many gem sockets the item has, filled or empty (unlike `gem_ids`, which
+    only lists filled ones), and drives the "Sockets x/7" count on the same tab
+    (web/routers/checks.py:SOCKET_TARGETS). Nullable so rows synced before the column existed
+    read as unknown rather than as zero sockets until the next gear sync rewrites them.
     """
 
     __tablename__ = "raider_current_gear"
@@ -1676,6 +1681,7 @@ class RaiderCurrentGear(Base):
     gem_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     enchant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     venomforged: Mapped[bool] = mapped_column(Boolean, default=False)
+    socket_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     raider: Mapped["Raider"] = relationship()
