@@ -193,12 +193,16 @@ def _reminder_embed(
     When the options message is firing, Raid/Dungeon/World progress fields are added so a raider
     short on options can see which row is closest to its next slot, plus a footer naming the
     World activities we can't track, since a raider comparing against their in-game vault is
-    otherwise left wondering why World reads low. Each field reads "count/next threshold": no
+    otherwise left wondering why World reads low. The title links to the public /vault/ page
+    (web/routers/public_vault.py), where everyone's progress sits side by side. Each field reads "count/next threshold": no
     row can be full here, since one full row is already OPTIONS_TARGET slots and the options
     message only fires below that.
     """
     embed = discord.Embed(
-        title=REMINDER_EMBED_TITLE, description=message, colour=REMINDER_EMBED_COLOUR
+        title=REMINDER_EMBED_TITLE,
+        description=message,
+        colour=REMINDER_EMBED_COLOUR,
+        url=f"{settings.base_url}/vault/",
     )
     # A non-None vault message for a vault_mplus_done raider is always the options message.
     if not raider.vault_mplus_done or not _vault_slot_message(

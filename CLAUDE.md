@@ -149,7 +149,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 ## Web admin pages
 
 - `/checks/`: any officer. Kills, Mounts, Vault and Gear progress trackers. No sync button; syncs run on a schedule.
-- `/vault/`: any officer for now (meant to go public). Raider accountability board plus a two-week copy of `/checks/`' Vault table.
+- `/vault/`: public, no login. Raider accountability board plus a two-week copy of `/checks/`' Vault table, linked from the Tuesday vault reminder.
 - `/boes/`: any officer. BoE sale/payout lifecycle for drops logged from Discord via `/boe_looted`.
 - `/raid/`: any officer. Upcoming Raids, Roster, BIS and Boss Loot: wowaudit sync, Discord linking, and the Droptimizer/QE-Live-backed loot council view. Plus an NSRT tab, visible/reachable only to the real (non-impersonated) super admin: v1/groundwork only (boss+difficulty picker), no note builder yet.
 - `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.

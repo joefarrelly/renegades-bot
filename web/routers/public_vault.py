@@ -1,8 +1,9 @@
-"""/vault/ -- a raider accountability board: who is still outstanding on this week's vault and
-their gear, by name. Built to be shared with raiders, but officer-only (`require_officer`) for now
-while it's trialled; going public means dropping that dependency and linking the page from the
-Tuesday vault reminder (bot/cogs/vault_reminders.py). The page, titled just "Renegades", already
-blanks base.html's officer nav bar, ready for that.
+"""/vault/ -- the one page anyone can open without logging in: a raider accountability board of
+who is still outstanding on this week's vault and their gear, by name, linked from the Tuesday
+vault reminder (bot/cogs/vault_reminders.py). Titled just "Renegades", with base.html's officer
+nav bar blanked since visitors can't reach any officer link. Its OpenGraph tags carry a live
+"x/y all clear" summary, so a link posted in Discord previews as the board rather than a login
+page.
 
 The board scores every active raider against six checks (`CHECKS`), each resolving to "done",
 "missing" (with a short detail like "3/5" and a `shortfall` used to rank the worst first), or
@@ -38,10 +39,10 @@ from shared.vault import (
     qualifying_mplus_run_count,
     vault_option_count,
 )
-from web.deps import get_session, require_officer
+from web.deps import get_session
 from web.routers.checks import CLASS_COLORS, vault_context
 
-router = APIRouter(prefix="/vault", dependencies=[Depends(require_officer)])
+router = APIRouter(prefix="/vault")
 templates = Jinja2Templates(directory="web/templates")
 
 PUBLIC_VAULT_WEEKS = 2

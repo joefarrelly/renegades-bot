@@ -1,6 +1,6 @@
-"""Route-level tests for the /vault/ accountability board, against the rolled-back dev Postgres
-session with the session dependency overridden, plus the officer check except where a test is
-checking that it applies.
+"""Route-level tests for the public /vault/ accountability board, against the rolled-back dev
+Postgres session with only the session dependency overridden: no auth override, since the page
+must work logged out.
 """
 
 from collections.abc import AsyncIterator
@@ -13,18 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.models import Raider, WeeklyVault
 from shared.vault import current_week_start
-from web.deps import get_session, require_officer
+from web.deps import get_session
 from web.main import app
 
 
 @asynccontextmanager
-async def _client(
-    session: AsyncSession, *, officer: bool = True
-) -> AsyncIterator[httpx.AsyncClient]:
+async def _client(session: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
     app.dependency_overrides[get_session] = lambda: session
-    if officer:
-        fake_user = {"email": "officer@example.com", "name": "Officer"}
-        app.dependency_overrides[require_officer] = lambda: fake_user
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
@@ -55,7 +50,7 @@ async def _raider_with_runs(session: AsyncSession) -> Raider:
     return raider
 
 
-async def test_vault_renders_two_weeks_for_officer(
+async def test_vault_renders_two_weeks_logged_out(
     session: AsyncSession,
 ) -> None:
     raider = await _raider_with_runs(session)
@@ -77,7 +72,15 @@ async def test_vault_has_no_officer_nav(session: AsyncSession) -> None:
     assert 'href="/settings/"' not in resp.text
 
 
-async def test_vault_requires_login(session: AsyncSession) -> None:
-    async with _client(session, officer=False) as client:
+async def test_vault_has_discord_preview_tags(session: AsyncSession) -> None:
+    await _raider_with_runs(session)
+    async with _client(session) as client:
         resp = await client.get("/vault/")
+    assert '<meta property="og:title" content="Renegades: week of' in resp.text
+    assert "all clear. Vault resets in" in resp.text
+
+
+async def test_checks_still_requires_login(session: AsyncSession) -> None:
+    async with _client(session) as client:
+        resp = await client.get("/checks/")
     assert resp.status_code in (302, 307)
