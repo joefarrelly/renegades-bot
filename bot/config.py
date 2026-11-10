@@ -9,6 +9,8 @@ class BotSettings(BaseSettings):
     discord_officer_role_ids: str = ""  # comma-separated
     discord_raider_category: str = "Feedbacks"
     database_url: str
+    # Public web URL, shared with web/config.py: the vault reminder links to its /vault/ page.
+    base_url: str = "http://localhost:5010"
 
     bnet_client_id: str
     bnet_client_secret: str
