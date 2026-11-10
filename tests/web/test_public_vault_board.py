@@ -115,7 +115,10 @@ def test_board_sorts_most_outstanding_first_and_cards_worst_first() -> None:
         "Bob",
     ]
     assert venomforged["done_count"] == 2
-    assert two["outstanding"] == ["Venomforged", "Upgrades left"]
+    assert [item["text"] for item in two["outstanding"]] == [
+        "Venomforged 3/5",
+        "Upgrades 4 left",
+    ]
 
 
 def test_reset_countdown_days_and_hours() -> None:
