@@ -92,6 +92,8 @@
   </div>
   {% endif %}
 
+  {# Blanked by the /vault/ page, meant for raiders who can't reach any officer link. #}
+  {% block nav %}
   <nav class="bg-gray-900 border-b border-gray-800 px-6 py-3 flex items-center justify-between">
     <div class="flex items-center gap-6">
       <a href="/" class="text-yellow-400 font-bold text-lg hover:text-yellow-300">⚔️ Renegades</a>
@@ -128,6 +130,7 @@
     </div>
     {% endif %}
   </nav>
+  {% endblock %}
 
   <div id="pull-banner" class="hidden bg-yellow-600 text-gray-950 text-sm font-medium text-center py-2 cursor-pointer hover:bg-yellow-500">
     New pull ingested &mdash; click to reload
