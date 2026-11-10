@@ -53,9 +53,15 @@
             </span>
             {# Set only by the public /vault/ board (web/routers/public_vault.py). #}
             {% if row.outstanding is defined %}
-            <span class="block mt-0.5 text-xs font-semibold {{ 'text-green-400' if not row.outstanding else 'text-red-400' }}">
-              {{ 'All clear' if not row.outstanding else row.outstanding | length ~ ' missing' }}
-            </span>
+            {% if row.outstanding %}
+            <ul class="mt-1 space-y-0.5 text-xs font-semibold text-red-400">
+              {% for item in row.outstanding %}
+              <li {% if item.tip %}data-tip="{{ item.tip }}" class="cursor-help"{% endif %}>{{ item.text }}</li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <span class="block mt-0.5 text-xs font-semibold text-green-400">All done</span>
+            {% endif %}
             {% endif %}
             {% if show_gear and row.venomforged %}
             <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
