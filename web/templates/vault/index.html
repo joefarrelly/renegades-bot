@@ -3,6 +3,15 @@
 
 {% block title %}Renegades{% endblock %}
 
+{% block head %}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Renegades">
+<meta property="og:title" content="Renegades: week of {{ vault_weeks[0].strftime('%-d %B') }}">
+<meta property="og:description" content="{{ all_clear | length }}/{{ vault_rows | length }} all clear. Vault resets in {{ reset_countdown }}.">
+<meta name="description" content="{{ all_clear | length }}/{{ vault_rows | length }} all clear. Vault resets in {{ reset_countdown }}.">
+<meta name="theme-color" content="#eab308">
+{% endblock %}
+
 {% block nav %}{% endblock %}
 
 {% block main_class %}max-w-[1400px]{% endblock %}

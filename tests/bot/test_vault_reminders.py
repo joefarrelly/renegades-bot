@@ -257,3 +257,11 @@ def test_uncapped_crests_do_not_suppress_vault_slot_message() -> None:
     )
     assert message is not None
     assert "Myth Track crests" not in message
+
+
+def test_reminder_embed_title_links_to_public_vault_page() -> None:
+    raider = Raider(vault_fully_done=False, vault_mplus_done=False)
+    vault = WeeklyVault(mplus_runs=[])
+    embed = _reminder_embed(raider, vault, _settings(), "message")
+    assert embed.url is not None
+    assert embed.url.endswith("/vault/")

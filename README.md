@@ -1,8 +1,8 @@
 # RenegadesBot
 
 Discord bot + web admin for the Renegades WoW raiding guild. Web admin: officer-only panel at
-[renegades.wowapp.uk](https://renegades.wowapp.uk), login via Google OAuth. See `CLAUDE.md` for
-architecture and feature details.
+[renegades.wowapp.uk](https://renegades.wowapp.uk), login via Google OAuth. The one public page is `/vault/`, a
+raider vault and gear accountability board. See `CLAUDE.md` for architecture and feature details.
 
 ## Running locally
 
