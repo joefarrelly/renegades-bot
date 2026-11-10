@@ -1,6 +1,22 @@
 {% import "checks/_vault_cell.html" as vault_cell %}
 
-{% macro render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) %}
+{% macro week_label(index) %}{% if index == 0 %}This week{% elif index == 1 %}Last week{% else %}{{ index }} weeks ago{% endif %}{% endmacro %}
+
+{% macro row_attrs(row) %} data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}"{% endmacro %}
+
+{% macro slot_row(label, row, key) %}
+<tr{{ row_attrs(row) }}>
+  <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">{{ label }}</td>
+  {% for week in row.weeks %}
+  {% for cell in week[key] %}
+  {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
+  {% endfor %}
+  {% endfor %}
+</tr>
+{% endmacro %}
+
+{# `show_gear` is off on the /vault/ page, whose board already lists every gear check. #}
+{% macro render_vault_table(vault_rows, vault_weeks, vault_show_raid, vault_show_world, class_colors, show_gear=true) %}
 <div id="vault-table-wrapper">
   {% if not vault_rows %}
   <p class="text-gray-500">No active raiders to show.</p>
@@ -9,42 +25,45 @@
     <table class="text-sm border-collapse table-fixed">
       <colgroup>
         <col class="w-40">
-        <col class="w-36">
+        {% if show_gear %}<col class="w-36">{% endif %}
         <col class="w-32">
-        {% for i in range(3) %}<col class="w-20">{% endfor %}
-        {% for i in range(3) %}<col class="w-20">{% endfor %}
-        {% for i in range(3) %}<col class="w-20">{% endfor %}
+        {% for i in range(vault_weeks | length * 3) %}<col class="w-20">{% endfor %}
       </colgroup>
       <thead>
         <tr class="text-left text-gray-400">
           <th class="px-4 py-2 font-medium border-b-2 border-b-gray-600"></th>
-          <th class="px-3 py-2 font-medium border-b-2 border-b-gray-600">Gear</th>
+          {% if show_gear %}<th class="px-3 py-2 font-medium border-b-2 border-b-gray-600">Gear</th>{% endif %}
           <th class="px-3 py-2 font-medium border-r-2 border-r-gray-600 border-b-2 border-b-gray-600"></th>
+          {% for week in vault_weeks %}
           <th class="px-3 py-2 font-medium text-center border-l border-gray-800 border-b-2 border-b-gray-600" colspan="3">
-            This week ({{ vault_current_week.strftime('%-d %b') }})
+            {{ week_label(loop.index0) }} ({{ week.strftime('%-d %b') }})
           </th>
-          <th class="px-3 py-2 font-medium text-center border-l border-gray-800 border-b-2 border-b-gray-600" colspan="3">
-            Last week ({{ vault_prev_week.strftime('%-d %b') }})
-          </th>
-          <th class="px-3 py-2 font-medium text-center border-l border-gray-800 border-b-2 border-b-gray-600" colspan="3">
-            2 weeks ago ({{ vault_prev2_week.strftime('%-d %b') }})
-          </th>
+          {% endfor %}
         </tr>
       </thead>
+      {% set raider_rowspan = 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) %}
+      {# One <tbody> per raider so a page can style the whole group on hover (`tbody:hover`),
+         rowspanned name cell included, whichever of its rows the pointer is on. #}
+      {% for row in vault_rows %}
       <tbody>
-        {% set raider_rowspan = 2 + (1 if vault_show_raid else 0) + (1 if vault_show_world else 0) %}
-        {% for row in vault_rows %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
+        <tr{{ row_attrs(row) }}>
           <td class="px-4 py-2 whitespace-nowrap align-middle border-b-2 border-b-gray-600" rowspan="{{ raider_rowspan }}">
             <span style="color: {{ class_colors.get(row.raider.wow_class, '#ffffff') }}">
               {{ row.raider.character_name }}
             </span>
-            {% if row.venomforged %}
+            {# Set only by the public /vault/ board (web/routers/public_vault.py). #}
+            {% if row.outstanding is defined %}
+            <span class="block mt-0.5 text-xs font-semibold {{ 'text-green-400' if not row.outstanding else 'text-red-400' }}">
+              {{ 'All clear' if not row.outstanding else row.outstanding | length ~ ' missing' }}
+            </span>
+            {% endif %}
+            {% if show_gear and row.venomforged %}
             <span class="block mt-0.5 text-xs {{ 'text-green-400' if row.venomforged_done else 'text-red-400' }}">
               Venomforged {{ row.venomforged.done }}/{{ row.venomforged.total }}
             </span>
             {% endif %}
           </td>
+          {% if show_gear %}
           <td class="px-3 py-2 whitespace-nowrap align-middle text-xs border-b-2 border-b-gray-600" rowspan="{{ raider_rowspan }}">
             {% if row.upgrades %}
             <span class="block {{ 'text-green-400' if row.upgrades.upgrades_left == 0 else 'text-red-400' }}">
@@ -63,53 +82,24 @@
             <span class="text-gray-600">-</span>
             {% endif %}
           </td>
+          {% endif %}
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">M+</td>
-          {% for cell in row.current_mplus %}
+          {% for week in row.weeks %}
+          {% for cell in week.mplus %}
           {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
           {% endfor %}
-          {% for cell in row.previous_mplus %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.prev2_mplus %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
           {% endfor %}
         </tr>
-        {% if vault_show_raid %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
-          <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">Raid</td>
-          {% for cell in row.current_raid %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.previous_raid %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.prev2_raid %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-        </tr>
-        {% endif %}
-        {% if vault_show_world %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
-          <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b border-gray-800">World</td>
-          {% for cell in row.current_world %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.previous_world %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-          {% for cell in row.prev2_world %}
-          {{ vault_cell.render_cell(cell, "border-l border-gray-800" if loop.first else "") }}
-          {% endfor %}
-        </tr>
-        {% endif %}
-        <tr data-meets-requirement="{{ 'true' if row.meets_requirement else 'false' }}" data-venomforged-done="{{ 'true' if row.venomforged_done else 'false' }}">
+        {% if vault_show_raid %}{{ slot_row("Raid", row, "raid") }}{% endif %}
+        {% if vault_show_world %}{{ slot_row("World", row, "world") }}{% endif %}
+        <tr{{ row_attrs(row) }}>
           <td class="px-3 py-1.5 text-xs font-medium text-gray-400 border-r-2 border-r-gray-600 border-b-2 border-b-gray-600">Options / Crests</td>
-          {{ vault_cell.render_options_crests_cell(row.current_options, row.current_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
-          {{ vault_cell.render_options_crests_cell(row.previous_options, row.previous_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
-          {{ vault_cell.render_options_crests_cell(row.prev2_options, row.prev2_crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
+          {% for week in row.weeks %}
+          {{ vault_cell.render_options_crests_cell(week.options, week.crests, "border-l border-gray-800 border-b-2 border-b-gray-600", 3) }}
+          {% endfor %}
         </tr>
-        {% endfor %}
       </tbody>
+      {% endfor %}
     </table>
   </div>
   {% endif %}

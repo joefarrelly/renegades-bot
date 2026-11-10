@@ -200,6 +200,10 @@
       class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
       View full history
     </a>
+    <a href="/vault/"
+      class="bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm px-4 py-1.5 rounded border border-gray-600 transition-colors">
+      Renegades page
+    </a>
     <label class="flex items-center gap-2 text-sm text-gray-300 cursor-pointer select-none">
       <span class="relative inline-block w-9 h-5 shrink-0">
         <input type="checkbox" id="vault-filter-toggle" class="peer sr-only">
@@ -239,7 +243,7 @@
     </form>
   </div>
 
-  {{ vault_table.render_vault_table(vault_rows, vault_current_week, vault_prev_week, vault_prev2_week, vault_show_raid, vault_show_world, class_colors) }}
+  {{ vault_table.render_vault_table(vault_rows, vault_weeks, vault_show_raid, vault_show_world, class_colors) }}
   <p data-vault-empty="missing" class="hidden text-gray-400 text-base mt-4">Everyone's met this week's vault requirement.</p>
   <p data-vault-empty="venomforged" class="hidden text-gray-400 text-base mt-4">Everyone's Venomforged every slot.</p>
   <p data-vault-empty="both" class="hidden text-gray-400 text-base mt-4">No raider is missing both the vault requirement and Venomforged.</p>
@@ -764,37 +768,6 @@
       subtree: true,
     });
   }
-
-  // Instant hover tooltip for any [data-tip] on this page (the non-Myth slot lists): the
-  // browser's own `title` tooltip waits about a second and can't be styled. Delegated on
-  // document so fragment-swapped rows need no rebinding, and bound only once since this script
-  // re-runs after every ajax swap. #checks-tip sits outside #panel-vault, so writing its text
-  // never trips that panel's MutationObserver above. position: fixed, not absolute, so the
-  // tables' overflow-x-auto wrappers can't clip it.
-  if (!window.checksTipBound) {
-    window.checksTipBound = true;
-    const hideTip = () => document.getElementById('checks-tip')?.classList.add('hidden');
-    document.addEventListener('mouseover', (e) => {
-      const tip = document.getElementById('checks-tip');
-      if (!tip) return;
-      const target = e.target.closest('[data-tip]');
-      if (!target) {
-        tip.classList.add('hidden');
-        return;
-      }
-      tip.textContent = target.dataset.tip;
-      tip.classList.remove('hidden');
-      const rect = target.getBoundingClientRect();
-      const left = Math.min(rect.left, window.innerWidth - tip.offsetWidth - 8);
-      let top = rect.bottom + 6;
-      if (top + tip.offsetHeight > window.innerHeight - 8) {
-        top = rect.top - tip.offsetHeight - 6;
-      }
-      tip.style.left = `${Math.max(8, left)}px`;
-      tip.style.top = `${top}px`;
-    });
-    window.addEventListener('scroll', hideTip, true);
-  }
 </script>
-<div id="checks-tip" class="hidden fixed z-50 bg-gray-950 border border-gray-700 rounded px-3 py-2 text-xs text-gray-200 pointer-events-none whitespace-pre-line shadow-lg"></div>
+{% include "checks/_data_tip.html" %}
 {% endblock %}

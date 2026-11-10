@@ -289,6 +289,8 @@ _SLOT_LABELS = {
 _SLOT_ORDER = {slot: i for i, slot in enumerate(_SLOT_LABELS)}
 
 router = APIRouter(prefix="/checks", dependencies=[Depends(require_officer)])
+
+VAULT_TAB_WEEKS = 3
 templates = Jinja2Templates(directory="web/templates")
 
 
@@ -603,13 +605,18 @@ def _active_raiders(session: AsyncSession):
     )
 
 
-async def _vault_context(session: AsyncSession) -> dict:
+async def vault_context(session: AsyncSession, week_count: int) -> dict:
+    """Vault table context for the `week_count` most recent weeks, newest first: `vault_weeks`
+    (each week's start date) plus `vault_rows`, one per active raider, whose `weeks` list holds
+    that raider's Raid/M+/World/Options/Crests cells for each week in the same order, plus this
+    week's raw `current_vault` row (None if unsynced) for the public board's M+ detail. Shared by
+    this page's 3-week Vault tab and web/routers/public_vault.py's 2-week public page, so the two
+    can never disagree on what a cell shows.
+    """
     app_settings = await get_app_settings(session)
     mplus_slots_required = app_settings.vault_mplus_slots_required
     this_week = current_week_start()
-    prev_week = this_week - datetime.timedelta(days=7)
-    prev2_week = this_week - datetime.timedelta(days=14)
-    weeks = [this_week, prev_week, prev2_week]
+    weeks = [this_week - datetime.timedelta(days=7 * i) for i in range(week_count)]
 
     season = await current_season(session)
     first_season_week = (
@@ -622,7 +629,6 @@ async def _vault_context(session: AsyncSession) -> dict:
         else None
     )
     season_weeks = _season_week_numbers(weeks, first_season_week, season)
-    uncapped_weeks = [crests_uncapped(week, season) for week in weeks]
 
     raiders = list(await _active_raiders(session))
     vaults_by_raider_week = {
@@ -639,15 +645,6 @@ async def _vault_context(session: AsyncSession) -> dict:
     rows = []
     for raider in raiders:
         vaults = [vaults_by_raider_week.get((raider.id, week)) for week in weeks]
-        raid_cells = [_raid_slot_cells(v.raid_kills or [] if v else []) for v in vaults]
-        mplus_cells = [
-            _mplus_slot_cells(
-                v.mplus_runs or [] if v else [], v.dungeon_clears or [] if v else []
-            )
-            for v in vaults
-        ]
-        world_cells = [_world_slot_cells(_world_activity_count(v)) for v in vaults]
-        current = vaults[0]
         venomforged = venomforged_by_raider[raider.id]
         rows.append(
             {
@@ -657,44 +654,38 @@ async def _vault_context(session: AsyncSession) -> dict:
                 and venomforged["done"] == venomforged["total"],
                 "sockets": sockets_by_raider[raider.id],
                 "upgrades": upgrades_by_raider.get(raider.id),
-                "current_raid": raid_cells[0],
-                "current_mplus": mplus_cells[0],
-                "current_world": world_cells[0],
-                "previous_raid": raid_cells[1],
-                "previous_mplus": mplus_cells[1],
-                "previous_world": world_cells[1],
-                "prev2_raid": raid_cells[2],
-                "prev2_mplus": mplus_cells[2],
-                "prev2_world": world_cells[2],
-                "current_options": _options_cell(
-                    raid_cells[0], mplus_cells[0], world_cells[0]
-                ),
-                "previous_options": _options_cell(
-                    raid_cells[1], mplus_cells[1], world_cells[1]
-                ),
-                "prev2_options": _options_cell(
-                    raid_cells[2], mplus_cells[2], world_cells[2]
-                ),
-                "current_crests": _crest_cells(
-                    vaults[0], season_weeks.get(weeks[0]), uncapped_weeks[0]
-                ),
-                "previous_crests": _crest_cells(
-                    vaults[1], season_weeks.get(weeks[1]), uncapped_weeks[1]
-                ),
-                "prev2_crests": _crest_cells(
-                    vaults[2], season_weeks.get(weeks[2]), uncapped_weeks[2]
-                ),
+                "weeks": [
+                    _vault_week_cells(
+                        vault, season_weeks.get(week), crests_uncapped(week, season)
+                    )
+                    for week, vault in zip(weeks, vaults, strict=True)
+                ],
+                "current_vault": vaults[0],
                 "meets_requirement": _meets_vault_requirement(
-                    raider, current, mplus_slots_required
+                    raider, vaults[0], mplus_slots_required
                 ),
             }
         )
 
+    return {"vault_rows": rows, "vault_weeks": weeks}
+
+
+def _vault_week_cells(
+    vault: WeeklyVault | None, season_week: int | None, uncapped: bool
+) -> dict:
+    """One raider's cells for one week of the vault table: see `vault_context`."""
+    raid = _raid_slot_cells(vault.raid_kills or [] if vault else [])
+    mplus = _mplus_slot_cells(
+        vault.mplus_runs or [] if vault else [],
+        vault.dungeon_clears or [] if vault else [],
+    )
+    world = _world_slot_cells(_world_activity_count(vault))
     return {
-        "vault_rows": rows,
-        "vault_current_week": this_week,
-        "vault_prev_week": prev_week,
-        "vault_prev2_week": prev2_week,
+        "raid": raid,
+        "mplus": mplus,
+        "world": world,
+        "options": _options_cell(raid, mplus, world),
+        "crests": _crest_cells(vault, season_week, uncapped),
     }
 
 
@@ -1086,7 +1077,7 @@ async def checks_index(
     }
     context.update(await _kills_context(session, expansion, season))
     context.update(await _mounts_context(session))
-    context.update(await _vault_context(session))
+    context.update(await vault_context(session, VAULT_TAB_WEEKS))
     context.update(await _gear_context(session, gear_expansion, gear_season))
     return templates.TemplateResponse("checks/index.html", context)
 
@@ -1104,12 +1095,10 @@ async def vault_toggle(
     both checkboxes submit together in one request regardless of which one changed, so this
     always receives the full current toggle state rather than a single flag to flip.
     """
-    context = await _vault_context(session)
+    context = await vault_context(session, VAULT_TAB_WEEKS)
     html = templates.get_template("checks/_vault_table.html").module.render_vault_table(
         context["vault_rows"],
-        context["vault_current_week"],
-        context["vault_prev_week"],
-        context["vault_prev2_week"],
+        context["vault_weeks"],
         show_raid,
         show_world,
         CLASS_COLORS,

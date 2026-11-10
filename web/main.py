@@ -20,6 +20,7 @@ from web.routers import (
     boes,
     checks,
     logs,
+    public_vault,
     quiz,
     raid,
     surveys,
@@ -54,6 +55,7 @@ app.include_router(surveys.router)
 app.include_router(boes.router)
 app.include_router(checks.router)
 app.include_router(logs.router)
+app.include_router(public_vault.router)
 app.include_router(raid.router)
 app.include_router(quiz.router)
 app.include_router(settings_router.router)
