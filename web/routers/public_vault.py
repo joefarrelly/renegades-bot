@@ -2,7 +2,7 @@
 who is still outstanding on this week's vault and their gear, by name, linked from the Tuesday
 vault reminder (bot/cogs/vault_reminders.py). Titled just "Renegades", with base.html's officer
 nav bar blanked since visitors can't reach any officer link. Its OpenGraph tags carry a live
-"x/y all clear" summary, so a link posted in Discord previews as the board rather than a login
+"x/y all done" summary, so a link posted in Discord previews as the board rather than a login
 page.
 
 The board scores every active raider against six checks (`CHECKS`), each resolving to "done",
@@ -47,13 +47,15 @@ templates = Jinja2Templates(directory="web/templates")
 
 PUBLIC_VAULT_WEEKS = 2
 
+# (key, card label, short name prefixed to a shortfall in the weekly table's per-raider list,
+# e.g. "Upgrades 4 left" rather than the card label's "Upgrades left 4 left").
 CHECKS = [
-    ("mplus", "Vault"),
-    ("crests", "Myth crests"),
-    ("venomforged", "Venomforged"),
-    ("sockets", "Sockets"),
-    ("upgrades", "Upgrades left"),
-    ("non_myth", "Non-Myth items"),
+    ("mplus", "Vault", "Vault"),
+    ("crests", "Myth crests", "Myth crests"),
+    ("venomforged", "Venomforged", "Venomforged"),
+    ("sockets", "Sockets", "Sockets"),
+    ("upgrades", "Upgrades left", "Upgrades"),
+    ("non_myth", "Non-Myth items", "Non-Myth"),
 ]
 
 
@@ -130,7 +132,8 @@ def raider_checks(row: dict, slots_required: int) -> dict[str, dict]:
 
 
 def build_board(rows: list[dict], slots_required: int) -> list[dict]:
-    """Annotates each row with `checks` and `outstanding` (labels of its missing checks), sorts
+    """Annotates each row with `checks` and `outstanding` (one `{"text", "tip"}` line per missing
+    check, in `CHECKS` order, e.g. "Sockets 5/7", for the weekly table's name cell), sorts
     `rows` in place most outstanding first (ties: bigger total shortfall, then name A-Z), and
     returns one card per check: who's missing it (worst first), who has no data, and how many
     are done.
@@ -139,7 +142,12 @@ def build_board(rows: list[dict], slots_required: int) -> list[dict]:
         row["checks"] = raider_checks(row, slots_required)
         missing = [c for c in row["checks"].values() if c["status"] == "missing"]
         row["outstanding"] = [
-            label for key, label in CHECKS if row["checks"][key]["status"] == "missing"
+            {
+                "text": f"{short} {row['checks'][key]['detail']}",
+                "tip": row["checks"][key]["tip"],
+            }
+            for key, _, short in CHECKS
+            if row["checks"][key]["status"] == "missing"
         ]
         row["shortfall"] = sum(c["shortfall"] for c in missing)
     rows.sort(
@@ -150,7 +158,7 @@ def build_board(rows: list[dict], slots_required: int) -> list[dict]:
         )
     )
     cards = []
-    for key, label in CHECKS:
+    for key, label, _ in CHECKS:
         by_status: dict[str, list[dict]] = {"done": [], "missing": [], "unknown": []}
         for row in rows:
             by_status[row["checks"][key]["status"]].append(row)

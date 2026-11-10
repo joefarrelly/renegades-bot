@@ -77,7 +77,7 @@ async def test_vault_has_discord_preview_tags(session: AsyncSession) -> None:
     async with _client(session) as client:
         resp = await client.get("/vault/")
     assert '<meta property="og:title" content="Renegades: week of' in resp.text
-    assert "all clear. Vault resets in" in resp.text
+    assert "all done. Vault resets in" in resp.text
 
 
 async def test_checks_still_requires_login(session: AsyncSession) -> None:
