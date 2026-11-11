@@ -28,6 +28,7 @@ from bot.blizzard import (
     fetch_character_achievement_statistics,
     fetch_character_completed_quest_ids,
     fetch_character_dungeon_encounters,
+    fetch_character_last_login,
     fetch_character_mplus_current_period,
     fetch_character_raid_encounters,
     get_token,
@@ -511,11 +512,27 @@ def _world_clears_this_week(
     return clears
 
 
+def _played_since_reset(
+    last_login: datetime.datetime | None, week_start: datetime.date
+) -> bool:
+    """Whether the character has logged in since `week_start`'s reset. Blizzard only refreshes
+    profile data on login, so until then quests/completed still lists last week's weekly
+    completions and would credit them to the new week. An unknown last login counts as not
+    played: a missed completion self-corrects on the next sync, a wrongly credited one misleads.
+    """
+    if last_login is None:
+        return False
+    return last_login >= datetime.datetime.combine(
+        week_start, RESET_TIME, tzinfo=LONDON
+    )
+
+
 def _quest_clears(completed_ids: set[int], known_quests: dict[int, str]) -> list[dict]:
     """Every known quest id present in `completed_ids`, as {"quest_id", "name"}. No baseline/delta
     needed (unlike _world_clears_this_week): relies on quests/completed itself dropping a
     weekly-repeatable quest back out at the next reset, confirmed true 2026-08-17 (see
-    WeeklyVault's docstring).
+    WeeklyVault's docstring), but only after the character's first login since the reset, so
+    callers pass an empty set until _played_since_reset.
     """
     return [
         {"quest_id": qid, "name": name}
@@ -543,6 +560,25 @@ def _haranir_clears_this_week(
     ]
     clears += _quest_clears(completed_ids, _HARANIR_REPEATABLE_IDS)
     return clears
+
+
+def _apply_quest_clears(row: WeeklyVault, weekly_quest_ids: set[int]) -> None:
+    """Sets every quests/completed-backed World column on `row` from `weekly_quest_ids`
+    (empty until the character has logged in since reset, see _played_since_reset)."""
+    row.prey_clears = _quest_clears(weekly_quest_ids, _PREY_QUEST_IDS)
+    row.weekly_quest_clears = _quest_clears(weekly_quest_ids, _META_QUEST_IDS)
+    row.haranir_clears = _haranir_clears_this_week(
+        weekly_quest_ids, row.haranir_baseline
+    )
+    row.abundance_clears = _quest_clears(weekly_quest_ids, _ABUNDANCE_QUEST_IDS)
+    row.fortify_clears = _quest_clears(weekly_quest_ids, _FORTIFY_RUNESTONES_IDS)
+    row.special_assignment_clears = _quest_clears(
+        weekly_quest_ids, _SPECIAL_ASSIGNMENT_IDS
+    )
+    row.stormarion_clears = _quest_clears(weekly_quest_ids, _STORMARION_ASSAULT_IDS)
+    row.purging_the_vaults_clears = _quest_clears(
+        weekly_quest_ids, _PURGING_THE_VAULTS_IDS
+    )
 
 
 async def _sync_raider_vault(
@@ -591,6 +627,14 @@ async def _sync_raider_vault(
     completed_quest_ids = await fetch_character_completed_quest_ids(
         client, token, raider.realm_slug, raider.character_name
     )
+    last_login = await fetch_character_last_login(
+        client, token, raider.realm_slug, raider.character_name
+    )
+    # haranir_baseline below still snapshots the full (possibly stale) list: a stale list is
+    # exactly the state at reset, which is what a baseline should capture.
+    weekly_quest_ids = (
+        completed_quest_ids if _played_since_reset(last_login, week_start) else set()
+    )
 
     existing = await session.scalar(
         select(WeeklyVault).where(
@@ -621,24 +665,7 @@ async def _sync_raider_vault(
     existing.world_clears = _world_clears_this_week(
         delve_stats, existing.world_baseline
     )
-    existing.prey_clears = _quest_clears(completed_quest_ids, _PREY_QUEST_IDS)
-    existing.weekly_quest_clears = _quest_clears(completed_quest_ids, _META_QUEST_IDS)
-    existing.haranir_clears = _haranir_clears_this_week(
-        completed_quest_ids, existing.haranir_baseline
-    )
-    existing.abundance_clears = _quest_clears(completed_quest_ids, _ABUNDANCE_QUEST_IDS)
-    existing.fortify_clears = _quest_clears(
-        completed_quest_ids, _FORTIFY_RUNESTONES_IDS
-    )
-    existing.special_assignment_clears = _quest_clears(
-        completed_quest_ids, _SPECIAL_ASSIGNMENT_IDS
-    )
-    existing.stormarion_clears = _quest_clears(
-        completed_quest_ids, _STORMARION_ASSAULT_IDS
-    )
-    existing.purging_the_vaults_clears = _quest_clears(
-        completed_quest_ids, _PURGING_THE_VAULTS_IDS
-    )
+    _apply_quest_clears(existing, weekly_quest_ids)
     # Keep the stored total when Blizzard didn't return the stat (failed fetch)
     # rather than overwriting it with "unknown".
     if "hero" in crest_totals:

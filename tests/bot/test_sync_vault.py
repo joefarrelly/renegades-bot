@@ -1,7 +1,7 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
@@ -21,7 +21,7 @@ from bot.cogs.sync_vault import (
 )
 from bot.raiderio_client import WeeklyMplusRuns
 from shared.models import Raider, WeeklyVault
-from shared.vault import current_week_start
+from shared.vault import LONDON, RESET_TIME, current_week_start
 
 _WEEK_START = date(2026, 8, 12)  # Wednesday
 _IN_WINDOW_MS = int(
@@ -300,9 +300,16 @@ def _use_test_session(monkeypatch: pytest.MonkeyPatch, session: AsyncSession) ->
     monkeypatch.setattr(sync_vault_module, "AsyncSessionLocal", _factory)
 
 
-def _stub_fetches(monkeypatch: pytest.MonkeyPatch, failing_name: str) -> None:
+def _stub_fetches(
+    monkeypatch: pytest.MonkeyPatch,
+    failing_name: str = "",
+    *,
+    completed_quest_ids: frozenset[int] = frozenset(),
+    last_login: datetime | None = None,
+) -> None:
     """Every Blizzard/raider.io fetch returns an empty result, except the raid encounters fetch
-    for `failing_name`, which drops its connection mid-response like the live incident did.
+    for `failing_name`, which drops its connection mid-response like the live incident did, and
+    the quests/completed and last-login fetches, which return the given values.
     """
 
     async def _token() -> str:
@@ -319,8 +326,11 @@ def _stub_fetches(monkeypatch: pytest.MonkeyPatch, failing_name: str) -> None:
     async def _empty_dict(*args) -> dict:
         return {}
 
-    async def _empty_set(*args) -> set[int]:
-        return set()
+    async def _completed_quests(*args) -> set[int]:
+        return set(completed_quest_ids)
+
+    async def _last_login(*args) -> datetime | None:
+        return last_login
 
     async def _raiderio(*args) -> WeeklyMplusRuns:
         return WeeklyMplusRuns(this_week=[], previous_week=[])
@@ -342,8 +352,9 @@ def _stub_fetches(monkeypatch: pytest.MonkeyPatch, failing_name: str) -> None:
         sync_vault_module, "fetch_character_achievement_statistics", _empty_dict
     )
     monkeypatch.setattr(
-        sync_vault_module, "fetch_character_completed_quest_ids", _empty_set
+        sync_vault_module, "fetch_character_completed_quest_ids", _completed_quests
     )
+    monkeypatch.setattr(sync_vault_module, "fetch_character_last_login", _last_login)
 
 
 async def _linked_raider(session: AsyncSession) -> Raider:
@@ -427,3 +438,74 @@ def test_world_clears_credits_labyrinth_fully_against_a_pre_labyrinth_baseline()
         {"delve": "Kindo'jan's Labyrinth delves", "count": 4},
         {"delve": "Kindo'jan kills", "count": 1},
     ]
+
+
+_RESET = datetime(2026, 8, 12, 5, 0, tzinfo=timezone.utc)  # 06:00 BST on _WEEK_START
+
+
+@pytest.mark.parametrize(
+    ("last_login", "expected"),
+    [
+        (None, False),
+        (_RESET - timedelta(seconds=1), False),
+        (_RESET, True),
+        (_RESET + timedelta(days=2), True),
+    ],
+)
+def test_played_since_reset(last_login: datetime | None, expected: bool) -> None:
+    assert sync_vault_module._played_since_reset(last_login, _WEEK_START) is expected
+
+
+def _this_weeks_reset() -> datetime:
+    return datetime.combine(current_week_start(), RESET_TIME, tzinfo=LONDON)
+
+
+_PREY_ID, _PREY_NAME = next(iter(sync_vault_module._PREY_QUEST_IDS.items()))
+_HARANIR_ONE_TIME_ID = next(iter(sync_vault_module._HARANIR_ONE_TIME_IDS))
+
+
+async def _this_weeks_row(session: AsyncSession, raider: Raider) -> WeeklyVault:
+    row = await session.scalar(
+        select(WeeklyVault).where(
+            WeeklyVault.raider_id == raider.id,
+            WeeklyVault.week_start == current_week_start(),
+        )
+    )
+    assert row is not None
+    return row
+
+
+async def test_sync_vault_ignores_last_weeks_quests_before_first_login_since_reset(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raider = await _linked_raider(session)
+    _use_test_session(monkeypatch, session)
+    _stub_fetches(
+        monkeypatch,
+        completed_quest_ids=frozenset({_PREY_ID, _HARANIR_ONE_TIME_ID}),
+        last_login=_this_weeks_reset() - timedelta(hours=12),
+    )
+
+    await sync_vault()
+
+    row = await _this_weeks_row(session, raider)
+    assert row.prey_clears == []
+    assert row.haranir_clears == []
+    assert row.haranir_baseline == [_HARANIR_ONE_TIME_ID]
+
+
+async def test_sync_vault_credits_quests_once_logged_in_since_reset(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raider = await _linked_raider(session)
+    _use_test_session(monkeypatch, session)
+    _stub_fetches(
+        monkeypatch,
+        completed_quest_ids=frozenset({_PREY_ID}),
+        last_login=_this_weeks_reset() + timedelta(minutes=1),
+    )
+
+    await sync_vault()
+
+    row = await _this_weeks_row(session, raider)
+    assert row.prey_clears == [{"quest_id": _PREY_ID, "name": _PREY_NAME}]
