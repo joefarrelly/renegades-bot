@@ -1,5 +1,6 @@
 """Shared Blizzard API helpers used by both kill and mount sync."""
 
+import datetime
 from base64 import b64encode
 
 import httpx
@@ -118,6 +119,32 @@ async def fetch_character_profile_summary(
         "spec_name": data.get("active_spec", {}).get("name"),
         "equipped_item_level": data.get("equipped_item_level"),
     }
+
+
+async def fetch_character_last_login(
+    client: httpx.AsyncClient, token: str, realm: str, name: str
+) -> datetime.datetime | None:
+    """When this character last logged in (the profile summary's `last_login_timestamp`), or
+    None if the character isn't found, the request fails, or Blizzard omits the field. Blizzard
+    only refreshes a character's profile data on login, so this is what tells the vault sync
+    whether `quests/completed` reflects the current week yet (see
+    bot/cogs/sync_vault.py:_played_since_reset). Swallows HTTP errors like the other vault-sync
+    fetches, rather than raising like fetch_character_profile_summary.
+    """
+    url = _PROFILE_URL.format(
+        region=settings.bnet_region, realm=realm, name=name.lower()
+    )
+    try:
+        resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+        resp.raise_for_status()
+    except httpx.HTTPStatusError:
+        return None
+    timestamp_ms = resp.json().get("last_login_timestamp")
+    if timestamp_ms is None:
+        return None
+    return datetime.datetime.fromtimestamp(
+        timestamp_ms / 1000, tz=datetime.timezone.utc
+    )
 
 
 async def fetch_character_equipment_full(
@@ -440,9 +467,10 @@ async def fetch_character_completed_quest_ids(
 ) -> set[int]:
     """Returns every quest id in this character's lifetime quests/completed list. Used to check
     weekly-repeatable quest completion (Meta Quests, Prey Hunts: see bot/cogs/sync_vault.py)
-    against a fixed set of known quest ids for that content, on the working assumption that a
-    weekly-repeatable quest drops back out of this list at the next reset (unconfirmed as of
-    2026-08, see WeeklyVault's docstring). Confirmed real caveats: entries carry no completion
+    against a fixed set of known quest ids for that content: a weekly-repeatable quest drops back
+    out of this list at the next reset, but only once the character logs in after it (Blizzard
+    refreshes profile data on login), so callers must check fetch_character_last_login first.
+    Confirmed real caveats: entries carry no completion
     timestamp at all (just {id, name}), and Blizzard's own bug reports say this endpoint silently
     omits any quest that 404s against the separate quest-data endpoint: a confirmed permanent
     gap for some other weekly activities (Special Assignments) that this function's callers

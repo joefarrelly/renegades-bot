@@ -2112,7 +2112,10 @@ class WeeklyVault(Base):
     repeatable quest actually drops back out of `quests/completed` at the next reset: confirmed
     true on 2026-08-17 (Fazzmend/Fazzbloom's Meta Quest group, Prey, and Fortify Runestones all
     read back at 0 after the 2026-08-12 reset, having been fully completed on 2026-08-07), not
-    just Joe's live-tested working theory anymore.
+    just Joe's live-tested working theory anymore. The drop only happens once the character
+    logs in after the reset (Blizzard refreshes profile data on login), so these columns stay
+    empty until the profile's `last_login_timestamp` is past this week's reset: otherwise a
+    raider who hasn't played yet shows last week's completions as done this week.
 
     `season_id` is stamped at sync time from `shared/season_resolution.py:current_season()`, an
     FK to Season -- same convention as SeasonSurvey.season_id/BoeItem.season_id. Needed so
