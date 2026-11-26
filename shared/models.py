@@ -17,6 +17,13 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+SURVEY_EMBED_TITLE = "End of Season Survey"
+SURVEY_EMBED_DESCRIPTION = (
+    "With the tier wrapping up, we want to know what everyone is planning "
+    "for next season, as well as get any feedback on how things have gone this time.\n\n"
+    "Click the button below to fill it in. Takes about a minute."
+)
+
 
 class Base(DeclarativeBase):
     pass
@@ -748,6 +755,10 @@ class AppSetting(Base):
     the *unattended* schedule, so the manual "Run Droptimizer now"/"Run QE Live upgrade finder now"
     buttons keep working even while this is off, for an ad-hoc run without turning the whole
     schedule back on.
+
+    `survey_embed_title`/`survey_embed_description` are the embed `/post_season_survey` posts,
+    edited in /surveys/'s Questions tab. Only affects embeds posted after the edit: one already
+    posted keeps its text, though its button always opens the current SurveyQuestion set.
     """
 
     __tablename__ = "app_settings"
@@ -783,10 +794,42 @@ class AppSetting(Base):
         String(500),
         default=("You're missing {myth_missing} Myth Track crests this week."),
     )
+    survey_embed_title: Mapped[str] = mapped_column(
+        String(256), default=SURVEY_EMBED_TITLE
+    )
+    survey_embed_description: Mapped[str] = mapped_column(
+        Text, default=SURVEY_EMBED_DESCRIPTION
+    )
+
+
+class SurveyQuestion(Base):
+    """An officer-editable free-text question on the season survey's Discord modal, edited in
+    /surveys/'s Questions tab and shown in `sort_order`, after the built-in "Who are you?" name
+    field. Class, main role and off-specs stay built in (bot/cogs/apply.py's step-1 dropdowns)
+    because /surveys/' Planning tab is computed from them. Capped at
+    shared/survey.py:MAX_CUSTOM_QUESTIONS, Discord's 5-input modal limit minus the name field.
+
+    `long` picks a paragraph input over a single-line one. Answers are stored on SeasonSurvey
+    as a label snapshot rather than by this row's id, so editing or deleting a question is
+    always safe, even mid-season.
+    """
+
+    __tablename__ = "survey_questions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sort_order: Mapped[int] = mapped_column(Integer)
+    label: Mapped[str] = mapped_column(String(45))
+    placeholder: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    long: Mapped[bool] = mapped_column(Boolean, default=False)
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class SeasonSurvey(Base):
-    """An end-of-tier survey response submitted via Discord."""
+    """An end-of-tier survey response submitted via Discord.
+
+    `answers` holds the custom SurveyQuestion answers as `[{"question": label, "answer": text}]`
+    in the order asked, blank optional answers omitted (shared/survey.py:snapshot_answers).
+    """
 
     __tablename__ = "season_surveys"
 
@@ -798,8 +841,7 @@ class SeasonSurvey(Base):
     wow_class: Mapped[str] = mapped_column(String(30))
     role: Mapped[str] = mapped_column(String(20))
     off_specs: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    alts: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    feedback: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    answers: Mapped[list] = mapped_column(JSON, default=list)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # FK to Season, not a specific Tier/Boss the way Fight has: SeasonSurvey only ever needs to
     # be grouped/filtered the same way Kills/Boss Loot already group by season. Nullable because
