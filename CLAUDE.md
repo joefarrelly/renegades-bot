@@ -78,6 +78,7 @@ Mount (standalone, not linked to a boss)
 Raider → MountStatus (per raider/mount: wants, has)
 MountPoll (one row per active poll message; re-registered on restart; expires after 30 days)
 SeasonSurvey (one row per end-of-tier survey response submitted via Discord)
+SurveyQuestion (officer-editable custom text question on the survey's Discord form; answers snapshot the label onto SeasonSurvey.answers)
 BoeItem (per BoE drop: raider, armour type, slot, difficulty, sale lifecycle, player/guild cut payout tracking, officer-only freetext notes)
 WarcraftLogsReport → Fight → FightRawEvents (raw WCL events; Fight.analysis is derived from this)
 Fight → FightAbilityUsage (lean, precomputed ability-usage timing for the boss consistency view)
@@ -152,7 +153,7 @@ Slash commands restricted to officers use `@is_officer()` from `bot/checks.py`, 
 - `/vault/`: public, no login. Raider accountability board plus a two-week copy of `/checks/`' Vault table, linked from the Tuesday vault reminder.
 - `/boes/`: any officer. BoE sale/payout lifecycle for drops logged from Discord via `/boe_looted`.
 - `/raid/`: any officer. Upcoming Raids, Roster, BIS and Boss Loot: wowaudit sync, Discord linking, and the Droptimizer/QE-Live-backed loot council view. Plus an NSRT tab, visible/reachable only to the real (non-impersonated) super admin: v1/groundwork only (boss+difficulty picker), no note builder yet.
-- `/surveys/`: any officer. End-of-tier survey responses plus a Planning tab; read/edit only.
+- `/surveys/`: any officer. End-of-tier survey responses, a Planning tab, and a Questions tab editing the posted embed text and custom questions.
 - `/settings/`: any officer. Raid Setup, Mounts, Logs, Loot and Vault configuration, plus the per-boss edit page (flagged abilities, map images, position windows, and a read-only Custom Logic section listing that boss's hardcoded mechanics from `bot.wcl_analysis.custom_boss_logic`).
 - `/logs/`: any officer, except report import/delete which are super-admin. Warcraft Logs pull review, the per-boss ability-usage consistency view at `/logs/bosses/`, and a per-boss+difficulty mechanics summary aggregated across a whole report's pulls at `/logs/<report_id>/summary`.
 - `/quiz/`: super admin plus `QUIZ_ADMIN_EMAILS` (who must also be officers to log in). Build a quiz (multiple choice and/or free text marked 0-5) and host it live in Discord: web posts/edits the messages over REST, `bot/cogs/quiz.py` records the button answers.

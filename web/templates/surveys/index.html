@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_season_selector.html" as season_selector %}
+{% import "surveys/_questions.html" as survey_questions %}
 {% block title %}Season Surveys | RenegadesBot{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between mb-6">
@@ -12,6 +13,8 @@
       class="px-4 py-1.5 text-white bg-gray-800">Responses</button>
     <button onclick="showTab('planning')" id="tab-planning"
       class="px-4 py-1.5 text-gray-400 hover:text-white">Planning</button>
+    <button onclick="showTab('questions')" id="tab-questions"
+      class="px-4 py-1.5 text-gray-400 hover:text-white">Questions</button>
   </div>
 </div>
 
@@ -29,8 +32,9 @@
         <th class="px-4 py-3">Class</th>
         <th class="px-4 py-3">Role</th>
         <th class="px-4 py-3">Off-specs</th>
-        <th class="px-4 py-3">Alts</th>
-        <th class="px-4 py-3">Feedback</th>
+        {% for question in questions %}
+        <th class="px-4 py-3">{{ question.label }}</th>
+        {% endfor %}
         <th class="px-4 py-3">Date</th>
         <th class="px-4 py-3"></th>
       </tr>
@@ -52,8 +56,10 @@
         </td>
         <td class="px-4 py-3 text-gray-300 whitespace-nowrap">{{ survey.role }}</td>
         <td class="px-4 py-3 text-gray-400 max-w-[10rem] truncate">{{ survey.off_specs or '-' }}</td>
-        <td class="px-4 py-3 text-gray-400 max-w-[10rem] truncate">{{ survey.alts or '-' }}</td>
-        <td class="px-4 py-3 text-gray-400 max-w-xs truncate">{{ survey.feedback or '-' }}</td>
+        {% set answers = answers_by_survey[survey.id] %}
+        {% for question in questions %}
+        <td class="px-4 py-3 text-gray-400 max-w-[12rem] truncate">{{ answers.get(question.label) or '-' }}</td>
+        {% endfor %}
         <td class="px-4 py-3 text-gray-600 text-xs whitespace-nowrap">
           {{ survey.submitted_at.strftime('%d %b %Y') }}
         </td>
@@ -77,22 +83,18 @@
         </td>
       </tr>
       <tr id="expand-{{ survey.id }}" class="hidden border-b border-gray-800 bg-gray-800/30">
-        <td colspan="9" class="px-6 py-4">
+        <td colspan="{{ 7 + questions | length }}" class="px-6 py-4">
           <div class="grid grid-cols-2 gap-4 text-sm">
             <div>
               <span class="text-xs text-gray-500 uppercase tracking-wide block mb-1">Off-specs</span>
               <span class="text-gray-300">{{ survey.off_specs or 'None' }}</span>
             </div>
-            <div>
-              <span class="text-xs text-gray-500 uppercase tracking-wide block mb-1">Alts</span>
-              <span class="text-gray-300">{{ survey.alts or 'None' }}</span>
-            </div>
-            {% if survey.feedback %}
+            {% for answer in survey.answers %}
             <div class="col-span-2">
-              <span class="text-xs text-gray-500 uppercase tracking-wide block mb-1">Season feedback</span>
-              <span class="text-gray-300 whitespace-pre-wrap">{{ survey.feedback }}</span>
+              <span class="text-xs text-gray-400 uppercase tracking-wide block mb-1">{{ answer.question }}</span>
+              <span class="text-gray-300 whitespace-pre-wrap">{{ answer.answer }}</span>
             </div>
-            {% endif %}
+            {% endfor %}
           </div>
         </td>
       </tr>
@@ -253,6 +255,11 @@
 </div>
 </div>
 
+<!-- Questions tab -->
+<div id="pane-questions" class="hidden">
+  {{ survey_questions.render_questions(app_settings, questions, max_questions) }}
+</div>
+
 <!-- Edit modal -->
 <div id="edit-modal" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center z-50">
   <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 w-full max-w-sm">
@@ -395,7 +402,7 @@
   });
 
   function showTab(name, pushState = true) {
-    ['responses', 'planning'].forEach(t => {
+    ['responses', 'planning', 'questions'].forEach(t => {
       document.getElementById('pane-' + t).classList.toggle('hidden', t !== name);
       const btn = document.getElementById('tab-' + t);
       btn.classList.toggle('text-white', t === name);
@@ -406,7 +413,8 @@
     if (pushState) location.hash = name;
   }
 
-  const initialTab = location.hash === '#planning' ? 'planning' : 'responses';
+  const initialTab = ['#planning', '#questions'].includes(location.hash)
+    ? location.hash.slice(1) : 'responses';
   showTab(initialTab, false);
 </script>
 {% endblock %}

@@ -4,16 +4,21 @@ from datetime import datetime, timezone
 import discord
 from discord import app_commands
 from discord.ext import commands
+from sqlalchemy import select
 
 from bot.checks import is_officer
 from shared.app_settings import get_app_settings
 from shared.database import AsyncSessionLocal
-from shared.models import SeasonSurvey
+from shared.models import SeasonSurvey, SurveyQuestion
 from shared.season_resolution import current_season
+from shared.survey import answer_max_length, snapshot_answers
 
 log = logging.getLogger(__name__)
 
 APPLY_BUTTON_ID = "apply_now"
+# Discord rejects an embed field value over 1024 chars; long answers are cut for the officer post
+# (the full text is stored and shown on /surveys/).
+EMBED_FIELD_VALUE_LIMIT = 1024
 
 WOW_CLASSES = [
     "Death Knight",
@@ -35,28 +40,21 @@ ROLES = ["Tank", "Healer", "Ranged DPS", "Melee DPS"]
 
 
 class SurveyModal(discord.ui.Modal, title="Season Survey"):
+    """Step 2: the built-in name field, then one text input per SurveyQuestion in order."""
+
     ingame_name = discord.ui.TextInput(
         label="Who are you?",
         placeholder="However you're known in the guild",
         max_length=50,
     )
-    alts = discord.ui.TextInput(
-        label="Alts you plan to gear / raid on",
-        placeholder="Leave blank if none",
-        required=False,
-        max_length=500,
-    )
-    feedback = discord.ui.TextInput(
-        label="Season feedback (optional)",
-        placeholder="What did we do well, not so well, and what could we improve? As much or as little as you want.",
-        style=discord.TextStyle.paragraph,
-        required=False,
-        max_length=2000,
-    )
 
-    def __init__(self, cog: "Apply") -> None:
+    def __init__(self, cog: "Apply", questions: list[SurveyQuestion]) -> None:
         super().__init__()
         self._cog = cog
+        self._questions = questions
+        self._inputs = [_question_input(q) for q in questions]
+        for text_input in self._inputs:
+            self.add_item(text_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -82,8 +80,9 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
                 wow_class=pending["wow_class"],
                 role=pending["role"],
                 off_specs=pending.get("off_specs") or None,
-                alts=self.alts.value.strip() or None,
-                feedback=self.feedback.value.strip() or None,
+                answers=snapshot_answers(
+                    self._questions, [i.value for i in self._inputs]
+                ),
                 submitted_at=datetime.now(timezone.utc),
                 season_id=season.id if season else None,
             )
@@ -96,6 +95,26 @@ class SurveyModal(discord.ui.Modal, title="Season Survey"):
         )
 
         await self._cog._post_officer_embed(interaction, survey)
+
+
+def _question_input(question: SurveyQuestion) -> discord.ui.TextInput:
+    return discord.ui.TextInput(
+        label=question.label,
+        placeholder=question.placeholder,
+        style=(
+            discord.TextStyle.paragraph if question.long else discord.TextStyle.short
+        ),
+        required=question.required,
+        max_length=answer_max_length(question),
+    )
+
+
+async def _load_questions() -> list[SurveyQuestion]:
+    async with AsyncSessionLocal() as session:
+        result = await session.scalars(
+            select(SurveyQuestion).order_by(SurveyQuestion.sort_order)
+        )
+        return list(result)
 
 
 class SurveyStep1View(discord.ui.View):
@@ -163,7 +182,8 @@ class SurveyStep1View(discord.ui.View):
             "role": role,
             "off_specs": ", ".join(off_specs) if off_specs else None,
         }
-        await interaction.response.send_modal(SurveyModal(self._cog))
+        questions = await _load_questions()
+        await interaction.response.send_modal(SurveyModal(self._cog, questions))
 
 
 class SurveyView(discord.ui.View):
@@ -209,13 +229,11 @@ class Apply(commands.Cog):
     )
     @is_officer()
     async def post_season_survey(self, interaction: discord.Interaction) -> None:
+        async with AsyncSessionLocal() as session:
+            app_settings = await get_app_settings(session)
         embed = discord.Embed(
-            title="End of Season Survey",
-            description=(
-                "With the tier wrapping up, we want to know what everyone is planning "
-                "for next season, as well as get any feedback on how things have gone this time.\n\n"
-                "Click the button below to fill it in. Takes about a minute."
-            ),
+            title=app_settings.survey_embed_title,
+            description=app_settings.survey_embed_description,
             color=discord.Color.gold(),
         )
         await interaction.response.send_message(embed=embed, view=SurveyView(self))
@@ -247,10 +265,12 @@ class Apply(commands.Cog):
         embed.add_field(name="Role", value=survey.role, inline=True)
         if survey.off_specs:
             embed.add_field(name="Off-specs", value=survey.off_specs, inline=False)
-        if survey.alts:
-            embed.add_field(name="Alts", value=survey.alts, inline=False)
-        if survey.feedback:
-            embed.add_field(name="Season feedback", value=survey.feedback, inline=False)
+        for answer in survey.answers:
+            embed.add_field(
+                name=answer["question"],
+                value=answer["answer"][:EMBED_FIELD_VALUE_LIMIT],
+                inline=False,
+            )
         embed.set_footer(
             text=f"#{survey.id} · {survey.discord_display_name} ({survey.discord_username})"
         )
