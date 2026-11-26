@@ -1,0 +1,103 @@
+{% macro _question_fields(question=none) %}
+<div class="grid gap-2 sm:grid-cols-2">
+  <label class="block">
+    <span class="block text-xs text-gray-400 uppercase tracking-wide mb-1">Question</span>
+    <input type="text" name="label" maxlength="45" required value="{{ question.label if question else '' }}"
+      class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+  </label>
+  <label class="block">
+    <span class="block text-xs text-gray-400 uppercase tracking-wide mb-1">Placeholder (optional)</span>
+    <input type="text" name="placeholder" maxlength="100" value="{{ (question.placeholder or '') if question else '' }}"
+      class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+  </label>
+</div>
+<div class="flex flex-wrap items-center gap-4 mt-2 text-sm text-gray-300">
+  <label class="flex items-center gap-2 cursor-pointer select-none">
+    <input type="checkbox" name="long" value="1" class="accent-blue-500" {% if question and question.long %}checked{% endif %}>
+    Long answer (paragraph box)
+  </label>
+  <label class="flex items-center gap-2 cursor-pointer select-none">
+    <input type="checkbox" name="required" value="1" class="accent-blue-500" {% if question and question.required %}checked{% endif %}>
+    Required
+  </label>
+</div>
+{% endmacro %}
+
+{# The whole Questions tab body. Rendered by the full page and re-rendered as the fragment
+   response of every form inside it (web/routers/surveys.py:_questions_pane). #}
+{% macro render_questions(app_settings, questions, max_questions) %}
+<div id="survey-questions" class="space-y-6 max-w-3xl">
+  <section class="bg-gray-900 border border-gray-800 rounded-lg p-4">
+    <h2 class="text-sm font-semibold text-gray-200 mb-1">Survey embed</h2>
+    <p class="text-xs text-gray-400 mb-3">Posted by <code>/post_season_survey</code>. Changes apply to the next post, not to embeds already in Discord.</p>
+    <form method="post" action="/surveys/embed" data-fetch data-fragment-target="#survey-questions" class="space-y-2">
+      <label class="block">
+        <span class="block text-xs text-gray-400 uppercase tracking-wide mb-1">Title</span>
+        <input type="text" name="title" maxlength="256" required value="{{ app_settings.survey_embed_title }}"
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">
+      </label>
+      <label class="block">
+        <span class="block text-xs text-gray-400 uppercase tracking-wide mb-1">Text</span>
+        <textarea name="description" rows="4" maxlength="4096" required
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white">{{ app_settings.survey_embed_description }}</textarea>
+      </label>
+      <button type="submit" data-loading="Saving..."
+        class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save embed</button>
+    </form>
+  </section>
+
+  <section>
+    <h2 class="text-sm font-semibold text-gray-200 mb-1">Questions</h2>
+    <p class="text-xs text-gray-400 mb-3">
+      Always asked first: class, main role and off-specs (dropdowns, used by the Planning tab), then "Who are you?".
+      After that, up to {{ max_questions }} questions of your own. Editing or deleting a question never changes past answers.
+    </p>
+    <div class="space-y-3">
+      {% for question in questions %}
+      <div class="bg-gray-900 border border-gray-800 rounded-lg p-4">
+        <form method="post" action="/surveys/questions/{{ question.id }}" data-fetch data-fragment-target="#survey-questions">
+          <p class="text-xs text-gray-400 mb-2">Question {{ loop.index }}</p>
+          {{ _question_fields(question) }}
+          <button type="submit" data-loading="Saving..."
+            class="mt-3 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Save</button>
+        </form>
+        <div class="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-800">
+          {% if not loop.first %}
+          <form method="post" action="/surveys/questions/{{ question.id }}/move" data-fetch data-fragment-target="#survey-questions">
+            <input type="hidden" name="direction" value="up">
+            <button type="submit" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Move up</button>
+          </form>
+          {% endif %}
+          {% if not loop.last %}
+          <form method="post" action="/surveys/questions/{{ question.id }}/move" data-fetch data-fragment-target="#survey-questions">
+            <input type="hidden" name="direction" value="down">
+            <button type="submit" class="text-xs text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1 rounded transition-colors">Move down</button>
+          </form>
+          {% endif %}
+          <form method="post" action="/surveys/questions/{{ question.id }}/delete" data-fetch data-fragment-target="#survey-questions" class="ml-auto">
+            <button type="button"
+              onclick="openConfirm('Delete this question? Past answers to it are kept.', () => this.closest('form').requestSubmit())"
+              class="text-xs text-red-400 hover:text-red-300 border border-red-900/50 hover:border-red-700 px-3 py-1 rounded transition-colors">Delete</button>
+          </form>
+        </div>
+      </div>
+      {% else %}
+      <p class="text-sm text-gray-400">No custom questions. The survey will only ask the built-in fields.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if questions | length < max_questions %}
+  <section class="bg-gray-900 border border-gray-800 rounded-lg p-4">
+    <h2 class="text-sm font-semibold text-gray-200 mb-3">Add a question</h2>
+    <form method="post" action="/surveys/questions" data-fetch data-fragment-target="#survey-questions">
+      {{ _question_fields() }}
+      <button type="submit" data-loading="Adding..."
+        class="mt-3 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-1.5 rounded transition-colors">Add question</button>
+    </form>
+  </section>
+  {% else %}
+  <p class="text-sm text-gray-400">That's the most Discord's form allows. Delete one to add another.</p>
+  {% endif %}
+</div>
+{% endmacro %}
