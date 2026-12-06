@@ -118,7 +118,13 @@ async def _load_questions() -> list[SurveyQuestion]:
 
 
 class SurveyStep1View(discord.ui.View):
-    """Ephemeral view with class, role, and off-spec dropdowns plus a Continue button."""
+    """Ephemeral view with class, role, and off-spec dropdowns plus a Continue button.
+
+    Items deliberately have no explicit custom_id: discord.py stores a view sent in reply to a
+    component click under message_id=None, keyed by custom_id, so a fixed id would let each new
+    user's view replace the previous one and route everyone's picks into the latest view.
+    The auto-generated ids are unique per view instance.
+    """
 
     def __init__(self, cog: "Apply") -> None:
         super().__init__(timeout=600)
@@ -127,7 +133,6 @@ class SurveyStep1View(discord.ui.View):
         self.class_select = discord.ui.Select(
             placeholder="Class you plan to play next season...",
             options=[discord.SelectOption(label=c) for c in WOW_CLASSES],
-            custom_id="survey_class",
         )
         self.class_select.callback = self._ack
         self.add_item(self.class_select)
@@ -135,7 +140,6 @@ class SurveyStep1View(discord.ui.View):
         self.role_select = discord.ui.Select(
             placeholder="Main role you plan to play next season...",
             options=[discord.SelectOption(label=r) for r in ROLES],
-            custom_id="survey_role",
         )
         self.role_select.callback = self._ack
         self.add_item(self.role_select)
@@ -145,7 +149,6 @@ class SurveyStep1View(discord.ui.View):
             options=[discord.SelectOption(label=r) for r in ROLES],
             min_values=0,
             max_values=len(ROLES),
-            custom_id="survey_offspecs",
         )
         self.offspec_select.callback = self._ack
         self.add_item(self.offspec_select)
@@ -153,7 +156,6 @@ class SurveyStep1View(discord.ui.View):
         continue_btn = discord.ui.Button(
             label="Continue",
             style=discord.ButtonStyle.primary,
-            custom_id="survey_continue",
         )
         continue_btn.callback = self._continue
         self.add_item(continue_btn)
